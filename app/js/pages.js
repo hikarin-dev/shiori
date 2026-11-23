@@ -14,7 +14,7 @@ export const PAGES = Object.freeze({
   '': 'app/library.html',
   library: 'app/library.html',
   settings: 'app/settings.html',
-  reader: 'app/reader.html',
+  reader: APP_PAGE,   // SPIKE (spike/reader-mount): the reader drawn by the one page
   overview: 'app/overview.html',
   tasks: 'app/tasks.html',
   components: APP_PAGE,
