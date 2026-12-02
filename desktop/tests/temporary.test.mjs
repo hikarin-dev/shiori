@@ -3,7 +3,7 @@
 // place or folder of its own — so a flush, a restart, a check, hiding or removing another folder and a change of the
 // default leave it as it is. Kept, it is placed where new galleries go and settled there as any new gallery is: its
 // pages renamed into its folder (no page written again on the same drive), then published. Deleted, nothing of it
-// is left in staging.
+// is left in staging. The library sweeps the expired ones by itself, a moment after it opens and then hourly.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -162,4 +162,35 @@ test('deleted, nothing of it is left in staging; a sweep deletes it the same way
   library.leftReader(swept);
   assert.deepEqual(await library.temporaryClear(), [swept]);
   await until(() => !walk(path.join(library.dataDir, 'staging', swept)).length, 'its staged files deleted');
+});
+
+test('the library sweeps by itself: a moment after it opens, never holding the open up, then hourly; a sweep that fails is tried at the next; none once closed', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const HOUR = 3_600_000;
+  const ctx = await open(t);
+  // Expired: made long ago (their ids' time), never read.
+  const expired = async (gid, name) => { await ctx.library.galleryCreate(gid, { title: title(name) }, { temp: true }); return gid; };
+  const first = await expired('1700000000301', 'Swept as it opens');
+  ctx.library.close();
+  const library = ctx.library = await new Library({ ...ctx.where, sweepAfter: 20 }).open();
+  assert.ok(library._statGet(first), 'not swept within the open');
+  await until(() => !library._statGet(first), 'swept a moment after it opened');
+  const later = await expired('1700000000302', 'Swept at the next hour');
+  const settled = () => new Promise(r => setTimeout(r, 50));
+  let failed = 0;
+  library._temporaries = () => { failed++; throw new Error('no answer'); };
+  try { t.mock.timers.tick(HOUR); await settled(); } finally { delete library._temporaries; }
+  assert.equal(failed, 1, 'the hour\'s sweep ran');
+  assert.ok(library._statGet(later), 'a failed sweep deletes nothing');
+  t.mock.timers.tick(HOUR - 1);
+  await settled();
+  assert.ok(library._statGet(later), 'not before the hour');
+  t.mock.timers.tick(1);
+  await until(() => !library._statGet(later), 'swept at the next hour');
+  let swept = 0;
+  library.temporarySweep = async () => { swept++; return []; };
+  library.close();
+  t.mock.timers.tick(2 * HOUR);
+  await settled();
+  assert.equal(swept, 0, 'none once closed');
 });

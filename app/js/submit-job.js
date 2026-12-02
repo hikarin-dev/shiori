@@ -5,7 +5,7 @@
 // status broadcasts everywhere.
 import { RUNNERS, cancelJobRun, runPoll } from './jobs-runner.js';
 import * as platform from './platform.js';
-import { capabilities, keeperJobs } from './api.js';
+import { capabilities, galleries, keeperJobs } from './api.js';
 
 // The desktop app's runner itself routes nothing back to the app.
 const _inDesktopRunner = platform.runner.kind === 'desktop-background';
@@ -48,9 +48,11 @@ async function _runInTab(kind, payload, existingKey = null) {
 }
 
 // Resolves where it went: 'desktop', 'sw' or 'tab' — or 'busy' when the desktop app is translating
-// that gallery already (a few pages asked for meanwhile), or null for a kind nothing runs.
+// that gallery already (a few pages asked for meanwhile), or null for a kind nothing runs. A translation
+// is lasting work: a temporary gallery it is for is kept first (storage/temporary.js), before it goes anywhere.
 export async function submitJob(kind, payload) {
   if (!RUNNERS[kind]) return null;
+  if (kind === 'translate') await galleries.keep(payload?.galleryId).catch(() => {});
   if (kind === 'translate' && !_inDesktopRunner) {
     const answer = await keeperJobs.run('translate', payload);
     if (answer?.ok) return 'desktop';

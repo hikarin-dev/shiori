@@ -73,7 +73,8 @@ const maintenanceReady = new Promise((resolve) => {
 
 // Ordered one-time repairs, then the recurring sweeps. Both live in migrations.js — a step
 // records completion only after it actually succeeded, so a failed repair retries next boot. They
-// repair the library this browser keeps; a library kept by the desktop app looks after itself.
+// repair the library this browser keeps; a library kept by the desktop app looks after itself (and sweeps its own
+// temporary galleries).
 if (capabilities.browserLibrary) maintenanceReady.then(async () => {
   const { runMigrations, runMaintenance } = await import('./migrations.js');
   await runMigrations(undefined, _updateReport());
@@ -82,6 +83,9 @@ if (capabilities.browserLibrary) maintenanceReady.then(async () => {
   const { offerStorageUpgrade } = await import('./storage-upgrade.js');
   await offerStorageUpgrade().catch(() => {});
 });
+// Then hourly while the page stays open, its temporary galleries that expired swept (migrations.js sweepTemporary; the
+// first is runMaintenance's): one timer for the page's life, set as it starts, which loads nothing until it fires.
+if (capabilities.browserLibrary) setInterval(() => { import('./migrations.js').then((m) => m.sweepTemporary()).catch(() => {}); }, 3_600_000);
 
 // One-time library updates show a progress modal, but only while one takes long enough to notice.
 function _updateReport() {

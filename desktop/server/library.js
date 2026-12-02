@@ -113,6 +113,8 @@ const MOUNTED = 'gid NOT IN (SELECT gid FROM unmounted)';
 const LISTED = `${MOUNTED} AND gid NOT IN (SELECT gid FROM stats WHERE temp = 1)`;
 // The setting how long a temporary gallery is kept after its last read (ms), in `kv`.
 const KEEP_FOR = 'temporaryKeepFor';
+// When the library sweeps its temporary galleries by itself (temporarySweep): a moment after it opens, then hourly (ms).
+const SWEEP_AFTER = 30_000, SWEEP_EVERY = 3_600_000;
 // A file staged in the library's own staging (staging/ beside the index), not a folder's.
 const DATA_STAGED = '~data/';
 // Whether folder `dir` is folder `inner`, or holds it.
@@ -320,8 +322,9 @@ export class Library {
   // after its last change before they are moved into its folder; `describeDelay`: how long it is
   // left alone, when nothing settles it sooner, before its folder's descriptions are rewritten;
   // `archiveAfter` and `archiveFormat`: when and how it is archived (files.js). `hide(dir)` hides a
-  // library folder's own .shiori folder (the desktop app's, on Windows).
-  constructor({ dataDir, libraryDir, remove, placeDelay, describeDelay, archiveAfter, archiveFormat, hide } = {}) {
+  // library folder's own .shiori folder (the desktop app's, on Windows). `sweepAfter` and `sweepEvery`: when
+  // it sweeps its expired temporary galleries by itself, after it opens and from then on (ms).
+  constructor({ dataDir, libraryDir, remove, placeDelay, describeDelay, archiveAfter, archiveFormat, hide, sweepAfter = SWEEP_AFTER, sweepEvery = SWEEP_EVERY } = {}) {
     this.dataDir = path.resolve(dataDir);
     this.libraryDir = path.resolve(libraryDir);
     this._hide = hide || (() => {});
@@ -348,6 +351,7 @@ export class Library {
     this._stagingIn = new Map();    // a folder in staging → how many files are on their way into it (_writeStaged)
     this._stagingOut = new Map();   // a folder in staging → its removal under way, a promise (_clearStaging)
     this.reading = new Map();   // gid → how many readers show it (server.js 'reading'): never archived meanwhile
+    this._sweepAt = { after: sweepAfter, every: sweepEvery };
     this._transfers = new Map();   // a gallery arriving in parts: transfer id → what its parts wrote so far (transferWrite)
     this.writes = new WriteMeter(path.join(this.dataDir, 'writes.json'));
     this.files = new FileLibrary(this, Object.fromEntries(Object.entries({ placeDelay, describeDelay, archiveAfter, archiveFormat })
@@ -388,11 +392,20 @@ export class Library {
     this._personalFromMeta();
     await this.files.start();
     this.folders.resume();
+    // Its expired temporary galleries swept by itself (never one a reader shows: `reading`), a moment after it opens and
+    // then hourly, never holding the open up; a sweep that fails is tried again at the next.
+    const sweep = () => { this.temporarySweep().catch(() => {}); };
+    this._sweepFirst = setTimeout(sweep, this._sweepAt.after);
+    this._sweepTimer = setInterval(sweep, this._sweepAt.every);
+    this._sweepFirst.unref?.();
+    this._sweepTimer.unref?.();
     return this;
   }
 
   close() {
     clearInterval(this._meterTimer);
+    clearTimeout(this._sweepFirst);
+    clearInterval(this._sweepTimer);
     try { this._meterDb({ checkpoint: true }); } catch {}
     this.writes.save();
     this.files.close();

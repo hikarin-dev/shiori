@@ -153,4 +153,16 @@ export async function runMaintenance() {
   };
   const locks = globalThis.navigator?.locks;
   (locks ? locks.request('shiori-median-pages', { ifAvailable: true }, lock => lock && measure()) : measure()).catch(() => {});
+
+  sweepTemporary();
+}
+
+// Temporary galleries (storage/temporary.js) that expired, swept: those no reader shows, deleted (db.js temporarySweep)
+// — as the page starts (runMaintenance) and then hourly while it stays open (boot-core.js).
+// Never awaited by start-up, and under no lock of its own (one held across a deletion would sit outside the library's
+// lock order): pages sweeping at once only repeat a read, each deletion asking in its own transaction whether its gallery
+// is still temporary. One that fails says nothing and is tried again at the next.
+export function sweepTemporary() {
+  return import('./db.js').then(({ temporarySweep }) => temporarySweep())
+    .then((gone) => { if (gone.length) console.log(`[shiori] removed ${gone.length} expired temporary galleries`); }).catch(() => {});
 }

@@ -4314,8 +4314,9 @@ export async function temporaryList() {
 export async function temporarySize() {
   return (await _temporaryStats()).reduce((n, s) => n + (Number(s.size) || 0), 0);
 }
-// Every temporary gallery expired now that no reader shows, deleted as any gallery is (deleteGallery) — each asked
-// again a moment before whether it is still temporary (kept meanwhile). Resolves the ids deleted.
+// Every temporary gallery expired now that no reader shows, deleted as any gallery is (seriesCommand 'delete') — only
+// if its deletion's own transaction still finds it temporary (planDelete `temporary`: one kept meanwhile is left as it
+// is, nothing logged or announced). Resolves the ids deleted.
 export const temporarySweep = () => _sweepTemporary(Date.now());
 // Every temporary gallery no reader shows, deleted.
 export const temporaryClear = () => _sweepTemporary(Infinity);
@@ -4323,8 +4324,7 @@ async function _sweepTemporary(now) {
   const [entries, { keepFor }, open] = await Promise.all([_temporaries(), _folders(), _readersShow()]);
   const gone = [];
   for (const gid of dueOf(entries, { keepFor, now, open })) {
-    if (!(await galleryGet(gid))?.temp) continue;
-    try { await deleteGallery(gid); gone.push(gid); } catch {}
+    try { if (await seriesCommand('delete', gid, { temporary: true })) gone.push(gid); } catch {}
   }
   return gone;
 }

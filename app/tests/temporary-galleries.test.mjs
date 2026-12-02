@@ -2,8 +2,9 @@
 // its id like any other, but none of the library's — out of its list, count, search, tags, totals and places'
 // counts, out of both backups and of a library's move — until it is kept (by hand, or by a favorite), when it is the
 // library's with its pages as they were. A restore of one is the library's. Its metadata can't carry the mark. A
-// sweep deletes every expired one no reader shows, and none other; the setting moves every one at once. (Where the
-// desktop keeps its files: desktop/tests/temporary.test.mjs.) The website's library from IndexedDB 20 opens as 21
+// sweep deletes every expired one no reader shows, and none other — nor one kept as it deletes it; the setting moves
+// every one at once. This browser's library is swept by its page. (Where the desktop keeps
+// its files, and its own sweep: desktop/tests/temporary.test.mjs.) The website's library from IndexedDB 20 opens as 21
 // with the mark's index and every record as it was.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -265,4 +266,45 @@ test('clearing deletes every temporary gallery but one a reader shows', async (t
   await new Promise(r => setTimeout(r, 20));
   assert.deepEqual(await api.temporary.clear(), [b]);
   assert.equal(await api.temporary.size(), 0);
+});
+
+test('a gallery kept while a sweep deletes it stays, kept: its deletion asks again in its own transaction', { skip: !!desktop && 'the website\'s (the desktop asks and deletes in one synchronous step)' }, async () => {
+  await api.temporary.sweep();   // (none other due: the keep lands in this one's deletion)
+  const gid = await temporary('1700000000105', 'Kept as it is swept');
+  const pages = await pagesOf(gid);
+  // The keep lands as the deletion begins: when it first reads the gallery, before its own transaction.
+  const transaction = IDBDatabase.prototype.transaction;
+  let keeping = null;
+  IDBDatabase.prototype.transaction = function (stores, mode) {
+    const tx = transaction.call(this, stores, mode);
+    if (!keeping && mode === 'readonly' && [].concat(stores).join() === 'metadata,galleries') keeping = api.galleries.keep(gid);
+    return tx;
+  };
+  let swept;
+  try { swept = await api.temporary.sweep(); } finally { IDBDatabase.prototype.transaction = transaction; }
+  assert.equal(await keeping, true, 'kept between the sweep\'s read and its deletion');
+  assert.deepEqual(swept, []);
+  const entity = await api.galleries.get(gid);
+  assert.ok(entity, 'not deleted');
+  assert.equal(entity.temp, undefined);
+  assert.deepEqual(await listedIn(gid), EVERYWHERE);
+  assert.deepEqual(await pagesOf(gid), pages);
+});
+
+test('this browser\'s library is swept by the page (as it starts, then hourly: boot-core.js); a sweep that fails says nothing, and the next sweeps', { skip: !!desktop && 'the website\'s (the desktop sweeps its own: desktop/tests/temporary.test.mjs)' }, async () => {
+  const { sweepTemporary } = await import('../js/migrations.js');
+  await api.temporary.sweep();
+  const first = await temporary('1700000000106', 'Swept as the page starts');
+  await sweepTemporary();
+  assert.equal(await api.galleries.get(first), null);
+  const later = await temporary('1700000000107', 'Swept at the next');
+  // A sweep that fails (the readers can't be asked): it resolves, nothing said, nothing deleted.
+  const locks = navigator.locks;
+  let failed = 0;
+  Object.defineProperty(locks, 'query', { configurable: true, value: () => { failed++; throw new Error('no answer'); } });
+  try { await sweepTemporary(); } finally { delete locks.query; }
+  assert.equal(failed, 1, 'it ran');
+  assert.ok(await api.galleries.get(later), 'a failed sweep deletes nothing');
+  await sweepTemporary();
+  assert.equal(await api.galleries.get(later), null, 'the next sweeps it');
 });

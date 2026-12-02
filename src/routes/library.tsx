@@ -346,25 +346,27 @@ export default function Library() {
     totalsRef.current = readTotalsAgain;
     // A gallery the page shows no card for may need one (an import or a download just made it, or a
     // change moved it onto this page): the page read again to see. Never for a chapter of a series
-    // shown merged (it has no card of its own; its series' card hears of it), and once in 5 s at most
-    // for any one gallery.
+    // shown merged (it has no card of its own; its series' card hears of it), nor for a temporary
+    // gallery (storage/temporary.js: none of the library's until it is kept, when it is revealed at once),
+    // and once in 5 s at most for any one gallery. Resolves false for a temporary gallery.
     const reveal = revealRef.current = async (gid: string) => {
-      if (idsRef.current.includes(gid)) return;
-      if (mergeRef.current) {
-        if (galleriesRef.current.some((g) => g.chapters?.some((c) => String(c.id) === gid))) return;
-        const g = await client.fetchQuery({ ...galleryQuery(gid), staleTime: 0 }).catch(() => null) as Gallery | null;
-        if (g?.parentId) return;
-      }
+      if (idsRef.current.includes(gid)) return true;
+      if (mergeRef.current && galleriesRef.current.some((g) => g.chapters?.some((c) => String(c.id) === gid))) return true;
+      const g = await client.fetchQuery({ ...galleryQuery(gid), staleTime: 0 }).catch(() => null) as Gallery | null;
+      if (g?.temp) return false;
+      if (mergeRef.current && g?.parentId) return true;
       const now = Date.now();
-      if (now - (revealed.get(gid) || 0) < REVEAL_EVERY_MS) return;
+      if (now - (revealed.get(gid) || 0) < REVEAL_EVERY_MS) return true;
       revealed.set(gid, now);
       reload();
+      return true;
     };
     const off = api.events.watch((gid: string) => {
-      readTotalsAgain();
       // Much changed at once (a folder's galleries set aside or brought back): the page read again.
-      if (gid === '*') { reload(); return; }
-      if (!idsRef.current.includes(gid)) reveal(String(gid)).catch(() => {});
+      if (gid === '*') { readTotalsAgain(); reload(); return; }
+      // (A temporary gallery's changes — each page stored as it is read — change none of the totals.)
+      if (idsRef.current.includes(gid)) readTotalsAgain();
+      else reveal(String(gid)).then((ours) => { if (ours) readTotalsAgain(); }).catch(() => {});
     });
     // A gallery of the page gone from the library: the page read again, to fill its place.
     const offCache = client.getQueryCache().subscribe((event) => {

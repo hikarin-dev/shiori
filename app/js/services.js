@@ -229,6 +229,8 @@ export const services = {
 
       case 'CACHE_ALL_PAGES': {                                          // download → external helper
         const gid = String(msg.galleryId);
+        // A download is lasting work: a temporary gallery is kept first (storage/temporary.js).
+        await api.galleries.keep(gid).catch(() => {});
         platform.jobs.publish({ gid, kind: 'download', status: 'started', labelKey: 'prog.contacting_helper', runner: { kind: 'helper', host: platform.helperHost } });
         // One forwarded intent. `series` means "this item and whatever belongs with it" — the
         // receiver expands that; the app neither enumerates chapters nor schedules the work.

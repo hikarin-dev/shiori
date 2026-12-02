@@ -269,11 +269,14 @@ export function planWrite(s, ownerId, chapters, { seriesTitle = '', seriesTags =
 }
 
 // Delete one gallery and keep its series whole: a chapter leaves its series' list (the series
-// dissolving below two chapters), an owner hands the series to its next chapter.
-export function planDelete(s, gid) {
+// dissolving below two chapters), an owner hands the series to its next chapter. `temporary`: only while
+// its stat record, as the plan reads it, still marks it temporary (storage/temporary.js: the sweep's) — one kept
+// meanwhile is left as it is, nothing changed (result false).
+export function planDelete(s, gid, { temporary = false } = {}) {
   gid = _id(gid);
-  const meta = s.meta(gid);
-  if (meta === undefined) return s.need([gid]);
+  const meta = s.meta(gid), stat = s.stat(gid);
+  if (meta === undefined || (temporary && stat === undefined)) return s.need([gid]);
+  if (temporary && !stat?.temp) { const plan = _plan(); plan.result = false; return plan; }
   if (meta?.parentId) return planRemove(s, meta.parentId, gid, { deleteImages: true });
   if (Array.isArray(meta?.chapters) && meta.chapters.length > 1) return planRemove(s, gid, gid, { deleteImages: true });
   const plan = _plan();

@@ -228,11 +228,12 @@ const OPS = {
     })) };
   },
 
-  // Everything an engine needs to decide what to do with a gallery: stats + the meta record.
+  // Everything an engine needs to decide what to do with a gallery: stats + the meta record, and `temp`
+  // for a temporary gallery (storage/temporary.js: a copy read but not kept, none of the library's yet).
   async gallery_info({ galleryId }) {
     const gid = _id(galleryId);
     const [gal, meta] = await Promise.all([api.galleries.get(gid), api.meta.get(gid)]);
-    return { gid, count: gal?.count || 0, size: gal?.size || 0, meta: meta || null };
+    return { gid, count: gal?.count || 0, size: gal?.size || 0, meta: meta || null, ...(gal?.temp ? { temp: true } : {}) };
   },
 
   async source_galleries({ source }) {
@@ -373,9 +374,14 @@ const OPS = {
     return { ok: true };
   },
 
-  // Relay job status into the app's live job channel (registry + broadcast to every tab).
+  // Relay job status into the app's live job channel (registry + broadcast to every tab). A download is
+  // lasting work: one starting for a temporary gallery keeps it first (storage/temporary.js).
   async publish_job({ job }) {
-    if (job && job.gid != null) { _id(job.gid); await platform.jobs.publish(job); }
+    if (job && job.gid != null) {
+      const gid = _id(job.gid);
+      if (job.kind === 'download' && job.status === 'started') await api.galleries.keep(gid).catch(() => {});
+      await platform.jobs.publish(job);
+    }
     return { ok: true };
   },
 };

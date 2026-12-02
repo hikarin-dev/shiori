@@ -19,7 +19,7 @@ format).
 | `folder-lifecycle.js` | A library folder's states, what each allows (the write gate), its jobs, how a removal ends. |
 | `linked-source.js` | Content Shiori didn't make (linked galleries): their overlays, `source.json`, `removed.json`. A source is where it is: one renamed or moved joins as new (plan D5). |
 | `personal.js` | The person's own marks on a gallery (favorite, reading progress): kept by each library in a store of its own, never in a folder (plan D6, D11). |
-| `temporary.js` | When a temporary gallery expires: a gallery whose stat record carries `temp: 1` (read without being kept), in no library folder and out of the library's lists until kept, deleted by a sweep once its last read (else its making) is the library's setting ago, never while a reader shows it (`plans/library-storage.md` 6.13). |
+| `temporary.js` | When a temporary gallery expires: a gallery whose stat record carries `temp: 1` (read without being kept), in no library folder and out of the library's lists until kept, deleted by a sweep once its last read (else its making) is the library's setting ago, never while a reader shows it, nor once kept (the deletion asks in its own transaction); the sweep runs as the library opens (the desktop) or a page starts (the website), then hourly; a translation or a download keeps it first (`plans/library-storage.md` 6.13). |
 | `folder-store-web.js` | The website's adapter: the contract over File System Access. |
 
 The desktop's adapter is `desktop/server/folder-store.js`, over node fs.
