@@ -111,9 +111,11 @@ export function routeDependencies(filename: string, deps: string[]) {
 // What the built site carries besides the bundle: the same files, at the same places, each with the
 // date it has here (so a host's "changed since?" answer follows the file, not the build). The app's
 // served modules (app/js) without their comments, each line where it is (build/served-copy.mjs): about
-// a quarter of their bytes, which every visitor fetched and the worker installed.
+// a quarter of their bytes, which every visitor fetched and the worker installed. Not the app's tests, nor
+// the built-in sources' (their cases and hand-written pages).
 const COPIED = ['app', 'icons', 'vendor', 'sw.js', '404.html', 'CHANGELOG.md'];
-const NOT_COPIED = new Set([path.join(ROOT, 'app', 'tests')]);
+const NOT_COPIED = new Set([path.join(ROOT, 'app', 'tests'), path.join(ROOT, 'app', 'js', 'sources', 'tests')]);
+const copied = (src: string) => ![...NOT_COPIED].some((dir) => src === dir || src.startsWith(dir + path.sep));
 const SERVED_MODULES = path.join(ROOT, 'app', 'js');
 
 // Once the bundle is written: the copies beside it, then the service worker (shell.mjs: shell-files.js,
@@ -132,11 +134,11 @@ export function siteFiles(): Plugin {
         fs.cpSync(path.join(ROOT, name), path.join(outDir, name), {
           recursive: true,
           preserveTimestamps: true,
-          filter: (src) => !NOT_COPIED.has(src),
+          filter: copied,
         });
       }
       for (const file of fs.readdirSync(SERVED_MODULES, { recursive: true }) as string[]) {
-        if (file.endsWith('.js')) copyServed(path.join(SERVED_MODULES, file), path.join(outDir, 'app', 'js', file));
+        if (file.endsWith('.js') && copied(path.join(SERVED_MODULES, file))) copyServed(path.join(SERVED_MODULES, file), path.join(outDir, 'app', 'js', file));
       }
       await writeWorker(outDir, leftOut);
     },

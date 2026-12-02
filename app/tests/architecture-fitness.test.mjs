@@ -1,8 +1,9 @@
 // architecture-fitness.test.mjs — boundaries that are easy to breach silently and expensive to
 // re-establish: schema knowledge confined to the data layer, the storage module standing on its
 // own, a library folder's files reached only through its folder store adapter, no source-site or
-// helper naming in the public app, and no third-party acquisition URLs in app code. (The desktop's
-// own adapter rule: desktop/tests/architecture-fitness.test.mjs.)
+// helper naming in the public app, and no third-party acquisition URLs in app code (both but in the
+// built-in sources' own folder, app/js/sources/). (The desktop's own adapter rule:
+// desktop/tests/architecture-fitness.test.mjs.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -12,6 +13,7 @@ import { placeWritersOff, functionsOf, code as asCode } from './stale-view-opera
 import { livesOff } from './gallery-lives.mjs';
 import { ORDER, WITHIN, ASKED_THERE } from './lock-net.mjs';
 import { builtSite } from '../../build/built.mjs';
+import { SOURCES } from '../js/sources/registry.js';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const appJs = join(repo, 'app', 'js');
@@ -541,17 +543,48 @@ test('S33, review 10 B7: a change refused for now is worded through backend-erro
   }
 });
 
+// The app's built-in sources (app/js/sources/): the one place in the app a source site may be named or its
+// addresses known.
+const builtInSource = (f) => f.startsWith('sources/');
+
 test('the app never names a source site or the companion helper', () => {
   // The app is site-agnostic and must carry no evidence of the companion relationship in
   // user-facing copy. Bridge message names (EXT_*) are the sanctioned contract and stay.
   const banned = /\b(?:nhentai|hitomi|exhentai|e-hentai|mangafire)\b/i;
   const offenders = [];
-  for (const f of modules) if (banned.test(read(f))) offenders.push(`app/js/${f}`);
+  for (const f of modules) if (!builtInSource(f) && banned.test(read(f))) offenders.push(`app/js/${f}`);
   for (const f of readdirSync(join(repo, 'app')).filter((x) => /\.(html|css)$/.test(x))) {
     if (banned.test(readFileSync(join(repo, 'app', f), 'utf8'))) offenders.push(`app/${f}`);
   }
   for (const [f, text] of [...uiSources(), ...uiBundle()]) if (banned.test(text)) offenders.push(f);
   assert.deepEqual(offenders, [], 'source-site names must exist only in the private companion');
+});
+
+test('a built-in source\'s name and hosts appear nowhere in the app, its UI or the desktop app but in its own folder', () => {
+  // Read from the registry, so nothing here names one: its name as the registry writes it (a word that is also a
+  // kind of comic may stand in lower case), its hosts and the domain each is under, in any case. Every text file of
+  // app/ (its tests too), src/ and desktop/, and the built bundle; not what is installed or built there.
+  const words = SOURCES.map((s) => s.name);
+  const hosts = SOURCES.flatMap((s) => s.hosts.flatMap((h) => [h, h.split('.').slice(-2).join('.')]));
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const named = new RegExp(`\\b(?:${words.map(escape).join('|')})\\b`);
+  const hosted = new RegExp(`\\b(?:${hosts.map(escape).join('|')})\\b`, 'i');
+  const names = (text) => named.test(text) || hosted.test(text);
+  const notRead = new Set(['node_modules', 'dist', 'dist-dev', join('desktop', 'ui'), join('app', 'js', 'sources')]);
+  const offenders = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(join(repo, dir), { withFileTypes: true })) {
+      const rel = join(dir, entry.name);
+      if (entry.isDirectory()) { if (!notRead.has(entry.name) && !notRead.has(rel)) walk(rel); }
+      else if (/\.(?:[cm]?js|tsx?|json|html|css|md|txt|svg|webmanifest)$/.test(entry.name) && names(readFileSync(join(repo, rel), 'utf8'))) {
+        offenders.push(rel.replace(/\\/g, '/'));
+      }
+    }
+  };
+  for (const dir of ['app', 'src', 'desktop']) walk(dir);
+  for (const [f, text] of uiBundle()) if (names(text)) offenders.push(f);
+  assert.ok(words.length && hosts.length, 'the registry lists the built-in sources');
+  assert.deepEqual(offenders, [], 'only app/js/sources/ may name a built-in source or its hosts');
 });
 
 test('the app never opens the browser\'s own confirm / alert / prompt boxes', () => {
@@ -575,6 +608,7 @@ test('no third-party acquisition URLs are constructed in the app', () => {
     // This project's own release downloads are its own artifacts, not a content source.
     .filter((u) => !/^https:\/\/github\.com\/hikarin-dev\/shiori\//.test(u));
   for (const f of modules) {
+    if (builtInSource(f)) continue;
     const hits = outside(code(read(f)));
     if (hits.length) offenders.push(`app/js/${f}: ${hits.join(', ')}`);
   }

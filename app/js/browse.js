@@ -1,0 +1,158 @@
+// browse.js — the Browse page's one way to the app's built-in sources (sources/registry.js; the module
+// interface: sources/README.md). Knows no source: it lists the registry's, loads a source's module when first
+// asked, and hands it the two things it may use, a paced fetch and an HTML parser.
+//
+// Each source has one gate for all of its requests (createGate): page loads one at a time, spaced by the
+// source's pace; pictures a few at once; an answer asking for slower requests (429, or 503 with Retry-After)
+// holds every request to the source until the time it names; a timeout, a network failure or a 5xx is tried
+// again three times with back-off, any other 4xx never. A list's and a search's answers are kept five minutes
+// in memory. A source is reached only where this window can fetch for it (platform.js sourceFetch: Shiori
+// Desktop); elsewhere there is none.
+//
+// Everything fails with a BackendError whose code the page says a line for:
+//   unavailable  the source can't be reached now (or not from here)
+//   throttled    the source kept asking for slower requests
+//   not-found    no such source, list, item or page
+//   sign-in      the source wants the person signed in
+//   changed      the source's answer no longer looks as expected
+import { BackendError } from './backend-error.js';
+import { sourceFetch } from './platform.js';
+import { SOURCES } from './sources/registry.js';
+
+const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'changed']);
+const KEPT = 5 * 60_000;          // a list's or a search's answer
+const PAGE_TIMEOUT = 20_000;
+const IMAGE_TIMEOUT = 60_000;
+const RETRIES = 3;
+const BACKOFF = 2000;             // doubled each try
+const HOLD = 30_000;              // a throttle that names no time
+const TIMED_OUT = Symbol('timed out');
+
+// The picture's type, from its first bytes (a source may label one wrongly, or answer a page in its place).
+function imageType(bytes) {
+  const b = new Uint8Array(bytes, 0, Math.min(12, bytes.byteLength));
+  const ascii = (from, to) => String.fromCharCode(...b.slice(from, to));
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (ascii(0, 4) === '\x89PNG') return 'image/png';
+  if (ascii(0, 4) === 'GIF8') return 'image/gif';
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+  if (ascii(4, 12) === 'ftypavif' || ascii(4, 12) === 'ftypavis') return 'image/avif';
+  return null;
+}
+
+// A source's gate: `request(url, { image, headers })` through `transport(id, { url, headers })`.
+function createGate(id, { interval, jitter, images }, { transport, now, wait, random }) {
+  let line = Promise.resolve(), next = 0, hold = 0, active = 0;
+  const queued = [];
+  const retryAt = (value) => {
+    const seconds = Number(value);
+    const at = value != null && value !== '' && Number.isFinite(seconds) ? now() + seconds * 1000 : Date.parse(value ?? '');
+    return Number.isFinite(at) && at > now() ? at : now() + HOLD;
+  };
+
+  async function send(url, headers, image) {
+    for (let tries = 0; ; tries++) {
+      for (let delay; (delay = Math.max(hold, image ? 0 : next) - now()) > 0;) await wait(delay);
+      if (!image) next = now() + interval + Math.floor(random() * jitter);
+      const answer = await Promise.race([
+        Promise.resolve().then(() => transport(id, { url, headers })).catch((error) => ({ error })),
+        wait(image ? IMAGE_TIMEOUT : PAGE_TIMEOUT).then(() => TIMED_OUT),
+      ]);
+      let code, why, again = true;
+      if (answer === TIMED_OUT) [code, why] = ['unavailable', 'timed out'];
+      else if (answer.error) [code, why] = ['unavailable', String(answer.error?.message || answer.error)];
+      else if (answer.status === 429 || (answer.status === 503 && answer.headers?.['retry-after'])) {
+        hold = Math.max(hold, retryAt(answer.headers?.['retry-after']));
+        [code, why] = ['throttled', 'the source asked for slower requests'];
+      } else if (answer.status >= 500 || answer.status === 408) [code, why] = ['unavailable', `HTTP ${answer.status}`];
+      else if (answer.status < 200 || answer.status > 299) {
+        [code, why, again] = [answer.status === 404 || answer.status === 410 ? 'not-found' : 'unavailable', `HTTP ${answer.status}`, false];
+      } else if (!image) return { url: answer.url, headers: answer.headers || {}, text: new TextDecoder().decode(answer.body) };
+      else {
+        const type = imageType(answer.body);
+        if (type) return { bytes: answer.body, type };
+        [code, why] = ['changed', 'the source sent something that is not a picture'];
+      }
+      if (!again || tries >= RETRIES) throw new BackendError(code, `${url}: ${why}`);
+      if (hold <= now()) await wait(BACKOFF * 2 ** tries);
+    }
+  }
+
+  return function request(url, { image = false, headers = {} } = {}) {
+    if (!image) {
+      const run = line.then(() => send(url, headers, false));
+      line = run.catch(() => {});
+      return run;
+    }
+    return (async () => {
+      if (active >= images) await new Promise((resolve) => queued.push(resolve));
+      else active++;
+      try { return await send(url, headers, true); } finally {
+        if (queued.length) queued.shift()();
+        else active--;
+      }
+    })();
+  };
+}
+
+// The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere).
+export function createBrowse({
+  registry, transport, html = (text) => new DOMParser().parseFromString(text, 'text/html'),
+  now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
+}) {
+  const opened = new Map();   // source id → its module's calls (a promise)
+  const kept = new Map();     // list or search key → { at, answer }
+
+  const entryOf = (id) => {
+    if (!transport) throw new BackendError('unavailable', 'no built-in source can be reached from here');
+    const entry = registry.find((s) => s.id === id);
+    if (!entry) throw new BackendError('not-found', `no source ${id}`);
+    return entry;
+  };
+  const open = (entry) => {
+    if (!opened.has(entry.id)) {
+      const fetch = createGate(entry.id, entry.pace, { transport, now, wait, random });
+      const calls = entry.load().then((m) => m.default({ fetch, html }));
+      calls.catch(() => opened.delete(entry.id));
+      opened.set(entry.id, calls);
+    }
+    return opened.get(entry.id);
+  };
+  // A call of the source's module; whatever it throws leaves as a BackendError.
+  async function call(id, name, ...args) {
+    const entry = entryOf(id);
+    try {
+      return await (await open(entry))[name](...args);
+    } catch (e) {
+      if (e instanceof BackendError) throw e;
+      throw new BackendError(CODES.has(e?.code) ? e.code : 'changed', `${id} ${name}: ${e?.message || e}`);
+    }
+  }
+  // A list's or a search's answer, kept KEPT.
+  async function remembered(key, ask) {
+    for (const [k, v] of kept) if (now() - v.at >= KEPT) kept.delete(k);
+    const hit = kept.get(key);
+    if (hit) return hit.answer;
+    const answer = await ask();
+    kept.set(key, { at: now(), answer });
+    return answer;
+  }
+
+  return {
+    sources: () => (transport ? registry.map(({ id, name, lists, search, signIn }) => ({ id, name, lists: [...lists], search: !!search, signIn: !!signIn })) : []),
+    async list(id, kind, next = null) {
+      if (!entryOf(id).lists.includes(kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
+      return remembered(JSON.stringify([id, 'list', kind, next]), () => call(id, 'list', kind, next));
+    },
+    async search(id, query, next = null) {
+      if (!entryOf(id).search) throw new BackendError('not-found', `${id} has no search`);
+      return remembered(JSON.stringify([id, 'search', query, next]), () => call(id, 'search', query, next));
+    },
+    item: (id, ref) => call(id, 'item', ref),
+    pages: (id, ref) => call(id, 'pages', ref),
+    page: (id, value) => call(id, 'page', value),
+    cover: (id, value) => call(id, 'cover', value),
+  };
+}
+
+export const { sources, list, search, item, pages, page, cover } = createBrowse({ registry: SOURCES, transport: sourceFetch });

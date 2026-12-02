@@ -31,6 +31,8 @@ const { firstLibrary } = await import('./server/files.js');
 const { removeOutright } = await import('./server/remove.js');
 const { startServer, networkAddresses } = await import('./server/server.js');
 const { BackupJobs, backupName } = await import('./server/backup.js');
+const { sourceRegistry } = await import('./server/shared.js');
+const { sourceFetcher, netSend } = await import('./source-fetch.js');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
 function hide(dir) {
@@ -323,6 +325,16 @@ ipcMain.on('shiori:lang', (event, value) => {
   if (!fromApp(event) || !isLanguage(value) || value === lang) return;
   writeSettings({ lang: value });
   useLanguage(value);
+});
+
+// A built-in source's request (app/js/browse.js), for the app's own pages only: to the hosts the registry
+// lists for that source (source-fetch.js), on a session of the sources' own, whose cookies a source's
+// sign-in will share.
+let fetchForSource = null;
+ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
+  if (!fromApp(event)) throw new Error('not available');
+  fetchForSource ??= sourceFetcher({ sources: sourceRegistry.SOURCES, send: netSend(net, session.fromPartition('persist:sources')) });
+  return fetchForSource(sourceId, request);
 });
 
 // ── Settings → System (and the library folders' card in Settings → Storage) ──

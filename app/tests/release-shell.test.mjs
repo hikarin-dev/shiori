@@ -88,12 +88,17 @@ test('the built site carries every app/js and vendor file at its place, the app\
   // The bundle imports these by address and carries no copy; the worker, the desktop app and the
   // pages that have a file of their own load them from the same addresses. The app's own modules
   // (app/js/**/*.js) without their comments, every line where it is (build/served-copy.mjs,
-  // served-copy.test.mjs); everything else the same bytes.
+  // served-copy.test.mjs); everything else the same bytes. Not the built-in sources' tests (their cases and
+  // hand-written pages), which the site never carries.
   const served = (f) => /^app\/js\/.*\.js$/.test(f);
-  const changed = [...filesUnder('app/js'), ...filesUnder('vendor')]
+  const sourceTests = (f) => f.startsWith('app/js/sources/tests/');
+  const changed = [...filesUnder('app/js').filter((f) => !sourceTests(f)), ...filesUnder('vendor')]
     .filter((f) => !existsSync(built(f)) || (served(f) ? withoutComments(f, readFileSync(join(repo, f), 'utf8')) !== readFileSync(built(f), 'utf8')
       : !readFileSync(join(repo, f)).equals(readFileSync(built(f)))));
   assert.deepEqual(changed, [], 'missing from the built site, or not what the build makes of it');
+  const tests = filesUnder('app/js').filter(sourceTests);
+  assert.ok(tests.length, 'the built-in sources have tests');
+  assert.deepEqual(tests.filter((f) => existsSync(built(f))), [], 'the built site carries none of their tests');
   // A bundle chunk sits in assets/, one folder under the site's root: what it imports from above
   // is one of those files.
   const assets = filesUnder('assets', builtSite()).filter((f) => f.endsWith('.js'));

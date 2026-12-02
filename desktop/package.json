@@ -34,6 +34,7 @@
     "files": [
       "main.js",
       "preload.cjs",
+      "source-fetch.js",
       "i18n.js",
       "titlebar.html",
       "titlebar.js",

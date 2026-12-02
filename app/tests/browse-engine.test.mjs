@@ -1,0 +1,224 @@
+// browse-engine.test.mjs — the Browse engine (browse.js) with a stand-in source on a virtual clock: page loads
+// spaced by the source's pace, pictures sharing its slots; a throttle holding every request to the source until
+// the time it names; retries with back-off for timeouts, network failures and 5xx, none for another 4xx; lists
+// kept five minutes; every failure a BackendError with its code; and no built-in source where this context
+// can't fetch for one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.BroadcastChannel = class { postMessage() {} close() {} };
+const { createBrowse, sources } = await import('../js/browse.js');
+const { BackendError } = await import('../js/backend-error.js');
+
+// Time that moves only when everything else waits: `run(promise)` lets the work settle, then wakes the
+// earliest timer, until `promise` settles.
+function virtualClock() {
+  let t = 0;
+  const timers = [];
+  const idle = () => new Promise((resolve) => setImmediate(resolve));
+  return {
+    now: () => t,
+    wait: (ms) => new Promise((resolve) => timers.push({ at: t + ms, resolve })),
+    async run(promise) {
+      let settled = false;
+      promise.then(() => { settled = true; }, () => { settled = true; });
+      for (;;) {
+        for (let i = 0; i < 5; i++) await idle();
+        if (settled) return promise;
+        assert.ok(timers.length, 'waiting with no timer to wake');
+        timers.sort((a, b) => a.at - b.at);
+        const next = timers.shift();
+        t = Math.max(t, next.at);
+        next.resolve();
+      }
+    },
+  };
+}
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).buffer;
+const text = (s) => new TextEncoder().encode(s).buffer;
+const ok = (body, headers = {}) => ({ status: 200, url: 'https://stand-in.test/', headers, body });
+
+// A stand-in source whose module asks for what each call names: item(url) a page, page(url) a picture,
+// list/search through `calls`.
+function standIn(calls = {}) {
+  const made = { count: 0 };
+  const entry = {
+    id: 'stand-in', name: 'Stand-in', hosts: ['stand-in.test'], lists: ['popular'], search: true, signIn: false,
+    pace: { interval: 1000, jitter: 400, images: 2 },
+    load: async () => ({ default: ({ fetch, html }) => {
+      made.count++;
+      return {
+        item: async (url) => html((await fetch(url)).text),
+        page: (url) => fetch(url, { image: true, headers: { referer: 'https://stand-in.test/' } }),
+        cover: (url) => fetch(url, { image: true }),
+        pages: async () => { throw Object.assign(new Error('wants a sign-in'), { code: 'sign-in' }); },
+        ...calls,
+      };
+    } }),
+  };
+  return { entry, made };
+}
+
+// An engine over the stand-in whose transport answers `answer(request, log)` after `takes` ms, logging each.
+function engine({ answer = () => ok(text('page')), takes = 100, calls } = {}) {
+  const clock = virtualClock();
+  const log = [];
+  const { entry, made } = standIn(calls);
+  const browse = createBrowse({
+    registry: [entry], html: (s) => `parsed ${s}`, now: clock.now, wait: clock.wait, random: () => 0.5,
+    transport: async (id, request) => {
+      const entry = { t: clock.now(), id, ...request };
+      log.push(entry);
+      await clock.wait(takes);
+      entry.done = clock.now();
+      return answer(request, log);
+    },
+  });
+  return { browse, clock, log, made };
+}
+const codeOf = (code) => (e) => e instanceof BackendError && e.code === code;
+
+test('no built-in source where this context can\'t fetch for one', async () => {
+  assert.deepEqual(sources(), [], 'node has no desktop main process to fetch for it');
+  const { entry } = standIn();
+  const nowhere = createBrowse({ registry: [entry], transport: null });
+  assert.deepEqual(nowhere.sources(), []);
+  await assert.rejects(nowhere.list('stand-in', 'popular'), codeOf('unavailable'));
+  await assert.rejects(nowhere.item('stand-in', 'https://stand-in.test/a'), codeOf('unavailable'));
+  const { browse } = engine();
+  assert.deepEqual(browse.sources(), [{ id: 'stand-in', name: 'Stand-in', lists: ['popular'], search: true, signIn: false }]);
+});
+
+test('page loads go one at a time, spaced by the source\'s pace; pictures share its slots, unspaced', async () => {
+  const { browse, clock, log } = engine({
+    answer: (request) => (request.url.endsWith('.png') ? ok(PNG) : ok(text(`page ${request.url}`))),
+  });
+  const pagesAsked = ['a', 'b', 'c'].map((n) => browse.item('stand-in', `https://stand-in.test/${n}`));
+  const answers = await clock.run(Promise.all(pagesAsked));
+  assert.deepEqual(answers, ['parsed page https://stand-in.test/a', 'parsed page https://stand-in.test/b', 'parsed page https://stand-in.test/c']);
+  // Each 1000 ms + half of the 400 ms jitter after the one before it started, and never while one is out.
+  assert.deepEqual(log.map((r) => r.t), [0, 1200, 2400]);
+
+  log.length = 0;
+  const start = clock.now();
+  const pictures = await clock.run(Promise.all([1, 2, 3, 4, 5].map((n) => browse.page('stand-in', `https://stand-in.test/${n}.png`))));
+  assert.ok(pictures.every((p) => p.type === 'image/png' && p.bytes === PNG));
+  assert.deepEqual(log.map((r) => r.t - start), [0, 0, 100, 100, 200], 'two slots, the next as one frees');
+  assert.deepEqual(log[0].headers, { referer: 'https://stand-in.test/' }, 'the module\'s headers go with it');
+  assert.equal(log[0].id, 'stand-in');
+});
+
+test('a throttle holds every request to the source until the time it names, then the request is tried again', async () => {
+  let throttled = 0;
+  const { browse, clock, log } = engine({
+    answer: (request) => {
+      if (request.url.endsWith('/slow') && throttled++ === 0) return { status: 429, url: request.url, headers: { 'retry-after': '10' }, body: text('') };
+      return request.url.endsWith('.png') ? ok(PNG) : ok(text('fine'));
+    },
+  });
+  const page = browse.item('stand-in', 'https://stand-in.test/slow');
+  // A picture asked for once the throttle came back (at 100 ms).
+  const later = clock.wait(150).then(() => browse.page('stand-in', 'https://stand-in.test/1.png'));
+  const [answer] = await clock.run(Promise.all([page, later]));
+  assert.equal(answer, 'parsed fine');
+  const slow = log.filter((r) => r.url.endsWith('/slow'));
+  assert.deepEqual(slow.map((r) => r.t), [0, 10_100], 'tried again when the hold ends, no sooner');
+  assert.ok(log.find((r) => r.url.endsWith('.png')).t >= 10_100, 'a picture waited for the hold too');
+
+  // A 503 holds only when it names a time (here a date); a date in the past, or none, holds for 30 s.
+  const at = engine({ answer: (r, l) => (l.length === 1 ? { status: 503, url: r.url, headers: { 'retry-after': new Date(20_000).toUTCString() }, body: text('') } : ok(text('x'))) });
+  await at.clock.run(at.browse.item('stand-in', 'https://stand-in.test/x'));
+  assert.equal(at.log[1].t, 20_000);
+  const bare = engine({ answer: (r, l) => (l.length === 1 ? { status: 429, url: r.url, headers: {}, body: text('') } : ok(text('x'))) });
+  await bare.clock.run(bare.browse.item('stand-in', 'https://stand-in.test/x'));
+  assert.equal(bare.log[1].t, 30_100);
+});
+
+test('a source that keeps throttling fails "throttled" after three more tries', async () => {
+  const { browse, clock, log } = engine({ answer: (r) => ({ status: 429, url: r.url, headers: { 'retry-after': '1' }, body: text('') }) });
+  await assert.rejects(clock.run(browse.item('stand-in', 'https://stand-in.test/x')), codeOf('throttled'));
+  assert.equal(log.length, 4);
+});
+
+test('timeouts, network failures and 5xx are tried three more times with back-off; another 4xx never', async () => {
+  // A 500 each time: tried at 0, then 2 s, 4 s and 8 s after each failure (each answer takes 100 ms).
+  const failing = engine({ answer: (r) => ({ status: 500, url: r.url, headers: {}, body: text('') }) });
+  await assert.rejects(failing.clock.run(failing.browse.item('stand-in', 'https://stand-in.test/x')), codeOf('unavailable'));
+  assert.deepEqual(failing.log.map((r) => r.t), [0, 2100, 6200, 14_300]);
+
+  // A network failure, then a success.
+  let thrown = 0;
+  const flaky = engine();
+  const flakyBrowse = createBrowse({
+    registry: [standIn().entry], html: (s) => s, now: flaky.clock.now, wait: flaky.clock.wait, random: () => 0,
+    transport: async () => { if (thrown++ < 2) throw new TypeError('net::ERR_CONNECTION_RESET'); return ok(text('after')); },
+  });
+  assert.equal(await flaky.clock.run(flakyBrowse.item('stand-in', 'https://stand-in.test/x')), 'after');
+  assert.equal(thrown, 3);
+
+  // No answer within 20 s, four times.
+  const silent = virtualClock();
+  let asked = 0;
+  const hung = createBrowse({
+    registry: [standIn().entry], html: (s) => s, now: silent.now, wait: silent.wait, random: () => 0,
+    transport: () => { asked++; return new Promise(() => {}); },
+  });
+  await assert.rejects(silent.run(hung.item('stand-in', 'https://stand-in.test/x')), codeOf('unavailable'));
+  assert.equal(asked, 4);
+
+  for (const [status, code] of [[404, 'not-found'], [410, 'not-found'], [403, 'unavailable'], [400, 'unavailable']]) {
+    const once = engine({ answer: (r) => ({ status, url: r.url, headers: {}, body: text('') }) });
+    await assert.rejects(once.clock.run(once.browse.item('stand-in', 'https://stand-in.test/x')), codeOf(code), String(status));
+    assert.equal(once.log.length, 1, `${status} is not tried again`);
+  }
+});
+
+test('a picture is typed by its bytes; something else in its place is tried again, then "changed"', async () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]).buffer;
+  const { browse, clock } = engine({ answer: () => ok(jpeg, { 'content-type': 'image/png' }) });
+  assert.deepEqual(await clock.run(browse.cover('stand-in', 'https://stand-in.test/c')), { bytes: jpeg, type: 'image/jpeg' });
+  const page = engine({ answer: () => ok(text('<html>sign in</html>'), { 'content-type': 'image/jpeg' }) });
+  await assert.rejects(page.clock.run(page.browse.page('stand-in', 'https://stand-in.test/1')), codeOf('changed'));
+  assert.equal(page.log.length, 4);
+});
+
+test('a list\'s and a search\'s answers are kept five minutes, by source, list or query, and cursor', async () => {
+  let asked = 0;
+  const { browse, clock } = engine({ calls: {
+    list: async (kind, next) => ({ items: [{ ref: `${kind}:${next}`, title: 'T', cover: null }], next: String(++asked) }),
+    search: async (query, next) => ({ items: [], next: `${query}:${next}:${++asked}` }),
+  } });
+  const first = await browse.list('stand-in', 'popular');
+  assert.equal(await browse.list('stand-in', 'popular'), first, 'the same answer, not asked again');
+  await browse.list('stand-in', 'popular', '1');
+  assert.equal(asked, 2, 'another cursor is another answer');
+  assert.deepEqual(await browse.search('stand-in', 'q'), { items: [], next: 'q:null:3' });
+  assert.deepEqual(await browse.search('stand-in', 'q'), { items: [], next: 'q:null:3' });
+  await browse.search('stand-in', 'r');
+  assert.equal(asked, 4);
+  await clock.run(clock.wait(5 * 60_000 - 1));
+  await browse.list('stand-in', 'popular');
+  assert.equal(asked, 4, 'still kept just before five minutes');
+  await clock.run(clock.wait(1));
+  assert.notEqual(await browse.list('stand-in', 'popular'), first, 'asked again once five minutes have passed');
+  assert.equal(asked, 5);
+
+  // A failure is not kept.
+  let fails = 1;
+  const failing = engine({ calls: { list: async () => { if (fails-- > 0) throw new Error('odd page'); return { items: [], next: null }; } } });
+  await assert.rejects(failing.browse.list('stand-in', 'popular'), codeOf('changed'));
+  assert.deepEqual(await failing.browse.list('stand-in', 'popular'), { items: [], next: null });
+});
+
+test('every failure leaves as a BackendError with a code the page can say a line for', async () => {
+  const { browse, made } = engine({ calls: { item: async () => { throw new TypeError('x is undefined'); } } });
+  await assert.rejects(browse.item('stand-in', 'r'), codeOf('changed'), 'a module that no longer understands the page');
+  await assert.rejects(browse.pages('stand-in', 'r'), codeOf('sign-in'), 'a module\'s own verdict');
+  await assert.rejects(browse.item('elsewhere', 'r'), codeOf('not-found'));
+  await assert.rejects(browse.list('stand-in', 'latest'), codeOf('not-found'));
+  assert.equal(made.count, 1, 'the module is opened once');
+  const { entry } = standIn();
+  const quiet = createBrowse({ registry: [{ ...entry, search: false }], transport: async () => ok(text('')) });
+  await assert.rejects(quiet.search('stand-in', 'q'), codeOf('not-found'));
+});

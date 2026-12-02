@@ -44,6 +44,11 @@ export const runner = (() => {
   return { kind: g.shioriDesktop ? 'desktop-window' : 'tab', get page() { return pageOf(); }, id: contextId };
 })();
 
+// How this context fetches for the app's built-in sources (browse.js): `sourceFetch(sourceId, { url, headers })`
+// → { status, url, headers, body }, carried out by the desktop app's main process. Null where it can't: anywhere
+// but a window of the desktop app (a browser tab using the desktop's library too).
+export const sourceFetch = typeof globalThis.shioriDesktop?.sourceFetch === 'function' ? globalThis.shioriDesktop.sourceFetch : null;
+
 // ── Change feed ──────────────────────────────────────────────────────────────────────────
 // One beacon `{ gid, context, n, at }` per gallery mutation, delivered to every same-origin context so
 // each surface re-reads just the gallery that changed (see store.js).
