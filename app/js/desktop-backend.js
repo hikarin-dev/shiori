@@ -24,7 +24,8 @@ import { activeDesktop, findDesktop, savedLocation, setLocation } from './librar
 
 // The operations forwarded as they are (db.js's names).
 const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery', 'getGalleriesByIds', 'getStats', 'tagCounts',
-  'metaGetAllMap', 'resolveGalleryId', 'galleryCreate', 'mutateGallery', 'rebuildGalleryEntry', 'deleteGallery',
+  'metaGetAllMap', 'resolveGalleryId', 'galleryCreate', 'galleryKeep', 'mutateGallery', 'rebuildGalleryEntry', 'deleteGallery',
+  'temporaryList', 'temporarySweep', 'temporarySize', 'temporaryClear', 'temporaryKeepFor', 'temporarySetKeepFor',
   'metaGet', 'metaGetAll', 'metaPut', 'personalGet', 'personalAll', 'personalSet', 'seriesResolve', 'seriesChapters', 'seriesCommand', 'refreshSeriesAggregate',
   'pageList', 'pageSources', 'pageHas', 'pageGet', 'getGalleryImageRecords', 'pagePut', 'deleteStaleGalleryImages',
   'putTranslatedPage', 'putTranslatedImage', 'putPageStudy', 'setPagesOwn', 'clearGalleryTranslations',
@@ -252,9 +253,17 @@ export const tagCounts = ownCall('tagCounts');
 export const metaGetAllMap = ownCall('metaGetAllMap');
 export const resolveGalleryId = ownCall('resolveGalleryId');
 export const galleryCreate = ownCall('galleryCreate');
+export const galleryKeep = ownCall('galleryKeep');
 export const mutateGallery = ownCall('mutateGallery');
 export const rebuildGalleryEntry = ownCall('rebuildGalleryEntry');
 export const deleteGallery = ownCall('deleteGallery');
+// Temporary galleries (storage/temporary.js): the sweep asked here runs in the desktop app, which knows every reader.
+export const temporaryList = ownCall('temporaryList');
+export const temporarySweep = ownCall('temporarySweep');
+export const temporarySize = ownCall('temporarySize');
+export const temporaryClear = ownCall('temporaryClear');
+export const temporaryKeepFor = ownCall('temporaryKeepFor');
+export const temporarySetKeepFor = ownCall('temporarySetKeepFor');
 export const metaGet = ownCall('metaGet');
 export const metaGetAll = ownCall('metaGetAll');
 export const metaPut = ownCall('metaPut');

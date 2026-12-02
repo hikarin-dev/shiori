@@ -734,13 +734,16 @@ export class FileLibrary {
   // are in) — never wherever new galleries go now, so a gallery with no files yet (a series not
   // downloaded) stays in its folder when the default changes, and is hidden or removed with it. One
   // with files but no place yet (a record with metadata only that had a cover of its own) is where its
-  // files are; one with neither goes where new galleries go.
+  // files are; one with neither goes where new galleries go. A temporary gallery (storage/temporary.js) is
+  // in none (null): no folder of the library's is written for it — what it has waits in the library's own
+  // staging (library.js _stagedName, stageOwn), never settled, claimed or archived (each asks writable here).
   rootFor(gid) {
     const id = String(gid);
     const place = this.library._s('SELECT root FROM places WHERE gid = ?').get(id)?.root;
     if (place) return place;
     const row = this._row(id);
-    return row ? this._split(row.path).root : this.library.defaultRoot();
+    if (row) return this._split(row.path).root;
+    return this.library._s('SELECT temp FROM stats WHERE gid = ?').get(id)?.temp ? null : this.library.defaultRoot();
   }
 
   // Gallery `gid`'s folder, or null when it has none (not placed yet, kept in an archive, or its library
@@ -1636,11 +1639,11 @@ export class FileLibrary {
   }
 
   // The pictures of its own gallery `gid`'s folder or archive holds (translated/, study/, pipeline/,
-  // covers/), as paths in it.
+  // covers/), as paths in it — and those staged for it (one with no folder: a temporary gallery's).
   async ownNames(gid) {
     const row = this._row(gid);
-    if (!row) return [];
     const derived = /^(translated|study\/bg|study\/text|pipeline|covers)\/[^/]+$/;
+    if (!row) return this._stagedOwn(gid).map(s => s.rel).filter(n => derived.test(n));
     const at = this._at(row.path);
     const names = !at ? []
       : row.format === 'folder' ? await filesIn(at).catch(() => [])

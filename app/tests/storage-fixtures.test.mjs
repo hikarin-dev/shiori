@@ -59,7 +59,7 @@ for (const name of INDEXEDDB_FIXTURES) {
     const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, SHIORI_IDB_FIXTURE: name }, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
     const got = JSON.parse(run.stdout);
-    assert.equal(got.version, 20);
+    assert.equal(got.version, 21);
     for (const store of ['folders', 'dormant', 'undescribed', 'blobs', 'changes', 'personal']) assert.ok(got.stores.includes(store), store);
     assert.deepEqual(got.galleries[FIXTURE_GIDS.a], { title: 'Fixture A', count: 2, pages: [webp(1), webp(2)], translated: png(1), cover: png(9),
       favorite: [true, null] }, 'its favorite a mark of its own, no longer in its metadata');

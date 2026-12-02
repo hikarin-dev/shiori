@@ -286,6 +286,7 @@ export async function makeArchive({ source, out, settings, onProgress = () => {}
   let bytes = 0;
   const one = async (gid) => {
     const records = await source.read(gid);
+    if (records?.stat?.temp) { at.delete(gid); return; }   // a temporary gallery is none of the library's (storage/temporary.js)
     const { entry, pictures, missing: lost } = galleryEntry(gid, records || {});
     if (!records || (!records.meta && !records.stat && !entry.pages.length && !entry.cover)) { at.delete(gid); return; }
     // A gallery read again (it changed meanwhile — often only its totals): a picture already written

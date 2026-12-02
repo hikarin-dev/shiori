@@ -137,7 +137,8 @@ export class Folders {
   // likewise, so its removal writes back what only the library has before forgetting it (kept, it
   // comes back hidden, out of the way); every gallery's place from where its files are, else from the
   // folder noted for it (`homes`) or that hid it (`unmounted`), else the first folder (where an index
-  // from before folders kept everything). Records with metadata only had places too: no longer.
+  // from before folders kept everything). Records with metadata only had places too: no longer; a
+// temporary gallery (storage/temporary.js) never has one.
   _migrateIn() {
     const lib = this.library;
     const run = (sql, ...args) => lib._db.prepare(sql).run(...args);
@@ -167,7 +168,7 @@ export class Folders {
       for (const r of all(`SELECT gid, root FROM ${name}`)) if (!noted.has(r.gid) && this.has(r.root)) noted.set(r.gid, r.root);
     }
     const files = lib.files;
-    for (const { gid } of all('SELECT gid FROM stats WHERE gid NOT IN (SELECT gid FROM places)')) {
+    for (const { gid } of all('SELECT gid FROM stats WHERE gid NOT IN (SELECT gid FROM places) AND temp = 0')) {
       const row = files._row(gid);
       run('INSERT INTO places (gid, root) VALUES (?, ?)', gid, row ? files._split(row.path).root : noted.get(gid) ?? this.primaryId);
     }

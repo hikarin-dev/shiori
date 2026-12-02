@@ -17,6 +17,7 @@ import { mounted, writeAllowed, changeRefusal, unfoundEnd, unfoundMayBeIn } from
 import { galleryIdOf, seriesOf, MANIFEST_FILE } from './storage/folder-content.js';
 import { REMOVED_FILE, ARCHIVE_NAME, overlayDir, parseRemoved, removedText, withRemoved, provenanceOf, pageToken, madeFromPage } from './storage/linked-source.js';
 import { withoutPersonal, marksOf, withMarks, importMarks, favoriteMoved } from './storage/personal.js';
+import { keepForOf, expiresAt, lastRead, dueOf } from './storage/temporary.js';
 import { createFolderLibrary } from './folder-library.js';
 import { zipEntries } from './zip-read.js';
 import { imageSize, medianPage, describePage } from './page-size.js';
@@ -24,7 +25,7 @@ import { BackendError } from './backend-error.js';
 import { planAttach, planRemove, planReorder, planChapterTitle, planWrite, planDelete, planDeleteSeries, planRelink } from './series-plan.js';
 
 const DB_NAME = 'shiori-cache';
-const DB_VERSION = 20;
+const DB_VERSION = 21;
 export const STORE = 'images';
 const META_STORE = 'metadata';
 const GALLERY_STORE = 'galleries';
@@ -287,6 +288,8 @@ export function openDB() {
       if (!gal.indexNames.contains('parentId')) gal.createIndex('parentId', 'parentId', { unique: false });
       // Galleries kept in a library folder whose pictures wait in this browser (see "Library folders").
       if (!gal.indexNames.contains('spilled')) gal.createIndex('spilled', 'spilled', { unique: false });
+      // Temporary galleries (`temp: 1`: storage/temporary.js), out of the library's lists until kept (IndexedDB 21).
+      if (!gal.indexNames.contains('temp')) gal.createIndex('temp', 'temp', { unique: false });
 
       // Covers live in their own store so gallery stat records stay tiny and a
       // sort/scan over the whole library never loads cover blobs.
@@ -469,10 +472,10 @@ const _markIn = (tx, gid, rev) => tx.objectStore(UNDESCRIBED_STORE).put({ gid, r
 // change galleries placed there alone (_logIn), never where a removal moves them to (F02).
 const _workOn = (work, folder) => (work && (work.folder === folder || work.folder === '*') ? work.kind : null);
 // The state of the place of the gallery whose stat record is `stat`, read in `tx` and passed to
-// `found`: its folder's, or this browser's — 'shown' for one with no stat, null for a folder the
-// library doesn't know.
+// `found`: its folder's, or this browser's — 'shown' for one with no stat, and for a temporary gallery (in no
+// folder: it is read and written while this browser is hidden), null for a folder the library doesn't know.
 function _placeStateIn(tx, stat, found) {
-  if (!stat) { found('shown', null); return; }
+  if (!stat || (stat.temp && !stat.folder)) { found('shown', null); return; }
   const req = tx.objectStore(FOLDER_STORE).get(stat.folder || BROWSER);
   req.onsuccess = () => found(req.result ? req.result.state || 'shown' : stat.folder ? null : 'shown', req.result ?? null);
 }
@@ -678,6 +681,9 @@ const _loadCovers = (tx, recs) => _loadBlobs(tx, recs, COVER);
 // reading one into the library, is folder-library.js's (see the end of this section).
 export const BROWSER = 'browser';
 const DEFAULT_FOLDER = '$default';
+// How long a temporary gallery is kept after its last read ({ id, ms }: storage/temporary.js), the library's
+// setting for all of them, kept beside where new galleries go.
+const KEEP_FOR = '$keepFor';
 let _foldersRead = null;
 const _grants = new Map();     // folder id → { state, owned, claim, at }: what it allows, asked at most every few seconds
 const GRANT_TTL_MS = 2000;     // as the desktop's (folders.js IDENTITY_TTL): the window a read may lag a folder swapped by hand
@@ -698,22 +704,23 @@ function _folderRecordV19(r) {
 }
 
 // { byId: Map id → folder of the library's (shown or hidden), removing: Map id → folder being removed,
-// defaultId, browser (this browser's place: { id, state }), unmounted }. `unmounted`: the places whose
-// galleries are out of the library meanwhile — hidden, or being removed.
+// defaultId, browser (this browser's place: { id, state }), unmounted, keepFor }. `unmounted`: the places whose
+// galleries are out of the library meanwhile — hidden, or being removed. `keepFor`: the temporary galleries' setting.
 function _folders() {
   return _foldersRead ??= openDB().then(db => new Promise((resolve, reject) => {
     const tx = _tx(db, FOLDER_STORE, 'readonly');
     const req = tx.objectStore(FOLDER_STORE).getAll();
     tx.oncomplete = () => {
       const byId = new Map(), removing = new Map();
-      let defaultId = null, browser = { id: BROWSER, state: 'shown' };
+      let defaultId = null, browser = { id: BROWSER, state: 'shown' }, keepFor = null;
       for (const r of req.result || []) {
         if (r.id === DEFAULT_FOLDER) defaultId = r.folder || null;
+        else if (r.id === KEEP_FOR) keepFor = r.ms;
         else if (r.id === BROWSER) browser = r;
         else if (!String(r.id).startsWith('$')) (r.state === 'removing' ? removing : byId).set(r.id, r);
       }
       const unmounted = new Set([...byId.values(), ...removing.values(), browser].filter(f => !mounted(f.state)).map(f => f.id));
-      resolve({ byId, removing, defaultId: byId.has(defaultId) ? defaultId : null, browser, unmounted });
+      resolve({ byId, removing, defaultId: byId.has(defaultId) ? defaultId : null, browser, unmounted, keepFor: keepForOf(keepFor) });
     };
     tx.onerror = () => reject(_txError(tx));
   })).catch((e) => { _foldersRead = null; throw e; });
@@ -1189,6 +1196,8 @@ async function _writing(gid, fn, life = null) {
 // gallery's only if it is free at that moment — else that gallery can't be read now ('unreadable', `busy`: nothing
 // decided, weighed again at its next publication or check). Every holder says which gallery's lock it holds (`held`,
 // its id, or null for none) down to every place that asks for one.
+// Apart from the order, a reader's lock (shiori:reading: and a gallery's id, shared: reading) is asked where no lock is
+// held, and nothing is waited for within it; nothing that holds a lock asks for it — the sweep only reads who holds it.
 const _galleryLocked = (gid, fn) => folderFiles.withLock(`shiori:gallery:${gid}`, fn);
 // `fn` under gallery `gid`'s lock, the caller holding gallery `held`'s (null: none) — by the rule above.
 function _galleryWork(gid, held, fn) {
@@ -2501,9 +2510,9 @@ async function _placeOf(id) {
 // A gallery's place (its stat record `g`): its folder, or BROWSER — this browser, or a folder the
 // library no longer knows (`f`: _folders()) — and whether it is in the library (its place neither
 // hidden nor being removed: one out of it is never read as the library's; nor written to — the mount
-// check, _logIn).
+// check, _logIn). A temporary gallery, in no folder, is always there (_placeStateIn).
 const _placeKey = (g, { byId, removing }) => (g?.folder && (byId.has(g.folder) || removing.has(g.folder)) ? g.folder : BROWSER);
-const _mounted = (g, f) => !f.unmounted.size || !f.unmounted.has(_placeKey(g, f));
+const _mounted = (g, f) => !f.unmounted.size || (!!g?.temp && !g.folder) || !f.unmounted.has(_placeKey(g, f));
 
 // Gallery `gid` moved to `to` (a library folder's id, or BROWSER) — a series owner with every chapter
 // of its series, unless `series` is false. Its pictures are copied there, its records switched over
@@ -2851,12 +2860,13 @@ export async function personalAll() {
 // Gallery `galleryId`'s marks changed (personal.js withMarks: { favorite }, or { read: { page, pages } }).
 // A favorite is shown with the gallery, so its change is logged and announced like any other (refused,
 // like any other, while the gallery's folder is hidden) — but no description of its folder carries it,
-// so its folder isn't marked to publish anything. Reading progress is neither. Resolves the marks.
+// so its folder isn't marked to publish anything. Reading progress is neither. A favorite set on a temporary
+// gallery keeps it, in the same transaction (_keepIn). Resolves the marks.
 export async function personalSet(galleryId, change) {
   const gid = String(galleryId);
   const shown = typeof change?.favorite === 'boolean';
   const db = await openDB();
-  let next = null;
+  let next = null, kept = false, folder = null;
   await new Promise((resolve, reject) => {
     const tx = _tx(db, PERSONAL_STORE, 'readwrite');
     const store = tx.objectStore(PERSONAL_STORE);
@@ -2864,12 +2874,14 @@ export async function personalSet(galleryId, change) {
     req.onsuccess = () => {
       next = withMarks(req.result, change);
       if (next) store.put({ gid, ...next }); else store.delete(gid);
+      if (change?.favorite === true) _keepIn(tx, gid, (k, f) => { kept = k; folder = f; });
       if (shown) _logIn(tx, gid, { mark: false });
     };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(_txError(tx));
   });
   if (shown) publishFeed(gid);
+  if (kept) _afterKeep(gid, folder);
   return next;
 }
 // Inside `tx` (which holds PERSONAL_STORE): the favorite an earlier version's metadata `meta` carries
@@ -2937,6 +2949,18 @@ export async function galleryGetAll() {
     req.onerror = () => reject(req.error);
   });
 }
+// The temporary galleries' stat records, and their ids (one read of their index: storage/temporary.js).
+async function _temporaryStats({ keys = false } = {}) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = _tx(db, GALLERY_STORE, 'readonly');
+    const index = tx.objectStore(GALLERY_STORE).index('temp');
+    const req = keys ? index.getAllKeys() : index.getAll();
+    tx.oncomplete = () => resolve(req.result || []);
+    tx.onerror = () => reject(_txError(tx));
+  });
+}
+const _temporaryIds = async () => (await _temporaryStats({ keys: true })).map(String);
 
 // ── Cover store helpers ──
 
@@ -3177,8 +3201,8 @@ function _deriveLangs(m, tags = effectiveTagsOf(m)) {
 }
 
 // A gallery as surfaces render it: its stat record and metadata merged, with the favorite of its
-// personal marks (`marks`).
-function _entityFrom(id, gal, meta, marks = null) {
+// personal marks (`marks`) — and, a temporary gallery, when it expires (`keepFor`: the library's setting).
+function _entityFrom(id, gal, meta, marks = null, keepFor = null) {
   const g = gal || {};
   const m = meta || {};
   const isSeries = isSeriesMeta(m);
@@ -3229,6 +3253,8 @@ function _entityFrom(id, gal, meta, marks = null) {
     ...(g.missing ? { missing: true } : {}),
     // A gallery whose files Shiori didn't make (linked-source.js): where they are, read as they are.
     linked: g.linked ? { kind: g.linked.kind, path: g.linked.path, ...(g.linked.inner ? { inner: g.linked.inner } : {}) } : null,
+    // A temporary gallery (storage/temporary.js): out of the library until kept, deleted once it expires.
+    ...(g.temp ? { temp: true, expiresAt: expiresAt(g, marks, keepFor) } : {}),
   };
 }
 
@@ -3570,7 +3596,7 @@ export async function transferRead(galleryId, { pages: withPages = true, unread 
 // it), its pages and its cover's images — all of it, or nothing. Where the gallery is kept, and what
 // only this library knows of it there (`folder`, `dir`, `spilled`, `stamp`, `linked`) and its mark (`born`),
 // stay as the record it replaces has them — a gallery with none is made with a mark of its own: a bundle never
-// carries them. Its pictures go to its folder first (the
+// carries them. A bundle's temporary mark (`temp`) is dropped: a gallery restored is the library's. Its pictures go to its folder first (the
 // commit protocol: _writing). Sizes are brought up to date afterwards. Refused before anything is
 // written: a page with no page number or no picture, and a page whose key another gallery's page is
 // stored under (`conflict`: it would be taken from that gallery — checked again as it commits).
@@ -3622,7 +3648,8 @@ export async function transferWrite({ galleryId = null, meta = null, stat = null
         if (stat) {
           const cur = stats.get(gid);
           cur.onsuccess = () => {
-            stats.put({ ..._forTransfer(stat), galleryId: gid, uploadDate: uploadDateSeconds(stat.uploadDate ?? (Number(meta?.uploadDate) || 0)),
+            const { temp, ...given } = _forTransfer(stat);
+            stats.put({ ...given, galleryId: gid, uploadDate: uploadDateSeconds(stat.uploadDate ?? (Number(meta?.uploadDate) || 0)),
               ..._homeOf(cur.result), ..._homeFields(home, left || !!cur.result?.spilled), ..._born(cur.result) });
             _logIn(tx, gid);
           };
@@ -3839,9 +3866,10 @@ export async function resolveGalleryId(id, source = '') {
 
 // ── Stats / gallery helpers ──
 
+// The library's totals and each gallery's (a temporary gallery is none of the library's: storage/temporary.js).
 export async function getStats() {
   const f = await _folders();
-  const entries = (await galleryGetAll()).filter(g => _mounted(g, f));
+  const entries = (await galleryGetAll()).filter(g => !g.temp && _mounted(g, f));
   const galleries = {};
   let totalImages = 0, totalSize = 0, totalOrig = 0;
   for (const e of entries) {
@@ -3930,7 +3958,8 @@ export async function purgePagelessStubs() {
   const stubs = allMeta.filter(m => m.isStub && Number(m.galleryId) < _stubCutoff);
   if (!stubs.length) return 0;
   const stats = await getStats();
-  const pagelessStubs = stubs.filter(m => !(stats.galleries[m.galleryId]?.count > 0));
+  const temporary = new Set(await _temporaryIds());   // (counted nowhere: the sweep's, temporarySweep)
+  const pagelessStubs = stubs.filter(m => !(stats.galleries[m.galleryId]?.count > 0) && !temporary.has(String(m.galleryId)));
   await Promise.all(pagelessStubs.map(m =>
     metaDelete(m.galleryId).then(() => galleryDelete(m.galleryId)).catch(() => {})
   ));
@@ -3964,7 +3993,7 @@ export async function galleriesPage({ sort = 'updated', dir, offset = 0, limit =
       // lists every gallery instead. We skip manually instead of cur.advance because offset counts
       // visible rows only.
       if (merge && cur.value.parentId) { cur.continue(); return; }
-      if (!_mounted(cur.value, f)) { cur.continue(); return; }
+      if (cur.value.temp || !_mounted(cur.value, f)) { cur.continue(); return; }
       if (skipped < offset) { skipped++; cur.continue(); return; }
       out.push(cur.value);
       if (out.length >= limit) { resolve(out); return; }
@@ -3990,16 +4019,18 @@ async function childGalleryCount() {
 
 export async function galleriesCount({ merge = true } = {}) {
   const f = await _folders();
-  if (f.unmounted.size) return (await galleryGetAll()).filter(g => _mounted(g, f) && (!merge || !g.parentId)).length;
+  if (f.unmounted.size) return (await galleryGetAll()).filter(g => !g.temp && _mounted(g, f) && (!merge || !g.parentId)).length;
   const db = await openDB();
   const total = await new Promise((resolve, reject) => {
     const req = _tx(db, GALLERY_STORE, 'readonly').objectStore(GALLERY_STORE).count();
     req.onsuccess = () => resolve(req.result);
     req.onerror   = () => reject(req.error);
   });
+  // Temporary galleries aren't the library's (a chapter among them is counted with the chapters).
+  const temporary = await _temporaryStats();
   // Unmerged view counts every gallery; merged view counts a series as one top-level row.
-  if (!merge) return total;
-  return total - await childGalleryCount();
+  if (!merge) return total - temporary.length;
+  return total - await childGalleryCount() - temporary.filter(g => !g.parentId).length;
 }
 
 // Gallery ids in sorted order, keys only (no records, no covers). Used by search:
@@ -4015,11 +4046,15 @@ export async function galleryIdsSorted({ sort = 'updated', dir } = {}) {
     // 'id' cursors the primary key (galleryId) itself; everything else uses its sort index — keys
     // only, unless some galleries are out of the library (their records then say which).
     const source = sort === 'id' ? store : store.index(_SORT_INDEX[sort] || 'latestAt');
+    // (Temporary galleries left out by their index's keys, read first: requests in a transaction run in order.)
+    const temporary = store.index('temp').getAllKeys();
     const req = f.unmounted.size ? source.openCursor(null, direction) : source.openKeyCursor(null, direction);
+    let skip = null;
     req.onsuccess = (e) => {
       const c = e.target.result;
       if (!c) { resolve(out); return; }
-      if (!f.unmounted.size || _mounted(c.value, f)) out.push(String(c.primaryKey));
+      skip ??= new Set((temporary.result || []).map(String));
+      if (!skip.has(String(c.primaryKey)) && (!f.unmounted.size || _mounted(c.value, f))) out.push(String(c.primaryKey));
       c.continue();
     };
     req.onerror = () => reject(req.error);
@@ -4030,9 +4065,10 @@ export async function galleryIdsSorted({ sort = 'updated', dir } = {}) {
 export async function metaGetAllMap() {
   const all = await metaGetAll();
   const f = await _folders();
-  const out = f.unmounted.size ? new Set((await galleryGetAll()).filter(g => !_mounted(g, f)).map(g => String(g.galleryId))) : null;
+  const out = new Set(f.unmounted.size ? (await galleryGetAll()).filter(g => !_mounted(g, f)).map(g => String(g.galleryId)) : []);
+  for (const gid of await _temporaryIds()) out.add(gid);
   const map = new Map();
-  for (const m of all) if (!out?.has(String(m.galleryId))) map.set(String(m.galleryId), m);
+  for (const m of all) if (!out.has(String(m.galleryId))) map.set(String(m.galleryId), m);
   return map;
 }
 
@@ -4052,10 +4088,12 @@ export async function tagCounts({ keys, prefix } = {}) {
     // Only galleries in the library (their records then say which, when some are out of it).
     const allReq = f.unmounted.size ? gals.getAll() : gals.getAllKeys();
     const childReq = gals.index('parentId').getAllKeys();
+    const tempReq = gals.index('temp').getAllKeys();   // temporary galleries: none of the library's
     const counted = (gid) => entries.has(gid) && !children.has(gid);
     const index = tx.objectStore(META_STORE).index('tagNames');
-    childReq.onsuccess = () => {
+    tempReq.onsuccess = () => {
       entries = new Set(f.unmounted.size ? allReq.result.filter(g => _mounted(g, f)).map(g => String(g.galleryId)) : allReq.result.map(String));
+      for (const gid of tempReq.result) entries.delete(String(gid));
       children = new Set(childReq.result.map(String));
       if (keys) {
         for (const key of new Set(keys)) {
@@ -4083,7 +4121,7 @@ export async function getGallery(galleryId) {
   const [gal, meta, marks, f] = await Promise.all([galleryGet(gid), metaGet(gid), personalGet(gid), _folders()]);
   if (!gal && !meta) return null;
   if (gal && !_mounted(gal, f)) return null;   // its place hidden or removed
-  return _entityFrom(gid, gal, meta, marks);
+  return _entityFrom(gid, gal, meta, marks, f.keepFor);
 }
 
 export async function getGalleriesByIds(ids) {
@@ -4123,8 +4161,9 @@ export async function mutateGallery(galleryId, patch, opts = {}) {
 
 // A gallery under a caller-minted id (its creation time), its metadata merged in: an import reserves
 // its card this way before its first page arrives. A gallery that already has a stat record keeps
-// it (its pages, sizes and sort times); one without gets an empty one.
-export async function galleryCreate(galleryId, meta = {}) {
+// it (its pages, sizes and sort times); one without gets an empty one — with `temp`, a temporary
+// gallery's (storage/temporary.js), kept in this browser whatever the default place.
+export async function galleryCreate(galleryId, meta = {}, { temp = false } = {}) {
   const gid = String(galleryId);
   const db = await openDB();
   let info = { written: false };
@@ -4132,7 +4171,7 @@ export async function galleryCreate(galleryId, meta = {}) {
     const tx = _tx(db, [META_STORE, GALLERY_STORE], 'readwrite');
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(_txError(tx));
-    _mutateIn(tx, gid, meta, { ensureStat: true }, (r) => { info = r; });
+    _mutateIn(tx, gid, meta, { ensureStat: true, temp }, (r) => { info = r; });
   });
   _afterMutate(gid, info);
   publishFeed(gid);
@@ -4146,8 +4185,9 @@ function _afterMutate(gid, { prevSourceId = null, nextSourceId = null, nextSourc
 }
 
 // mutateGallery's work inside `tx` (which includes META_STORE and GALLERY_STORE). `done` gets
-// { written, prevSourceId, nextSourceId } once its writes are issued.
-function _mutateIn(tx, gid, patch, { touch = true, onlyIfExists = false, ensureStat = false } = {}, done = () => {}) {
+// { written, prevSourceId, nextSourceId } once its writes are issued. `temp`: a stat record made here is a
+// temporary gallery's (galleryCreate).
+function _mutateIn(tx, gid, patch, { touch = true, onlyIfExists = false, ensureStat = false, temp = false } = {}, done = () => {}) {
   const metaPatch = {}, galPatch = {};
   // Everything a change names is metadata (kept as given, so a new field travels with the gallery),
   // except what the library derives (gallery-model.js), which only creating a gallery sets.
@@ -4194,10 +4234,11 @@ function _mutateIn(tx, gid, patch, { touch = true, onlyIfExists = false, ensureS
     };
     galReq.onsuccess = () => {
       if (!hasGal || galReq.result) { write(null); return; }
-      // A new gallery goes where new galleries go, as this transaction reads it.
+      // A new gallery goes where new galleries go, as this transaction reads it — a temporary one stays in this browser.
       const now = Date.now();
-      _defaultIn(tx, (folder) => write({ galleryId: gid, count: 0, size: 0, latestAt: now, addedAt: Number(gid) || now,
-        uploadDate: Number(merged?.uploadDate) || 0, ...(folder ? { folder } : {}), ..._born() }));
+      const made = (folder) => write({ galleryId: gid, count: 0, size: 0, latestAt: now, addedAt: Number(gid) || now,
+        uploadDate: Number(merged?.uploadDate) || 0, ...(folder ? { folder } : {}), ...(temp ? { temp: 1 } : {}), ..._born() });
+      if (temp) made(null); else _defaultIn(tx, made);
     };
   };
 }
@@ -4211,6 +4252,114 @@ function _defaultIn(tx, found) {
     const folder = places.get(req.result.folder);
     folder.onsuccess = () => found(mounted(folder.result?.state) ? req.result.folder : null);
   };
+}
+
+// ── Temporary galleries (storage/temporary.js) ──
+// A gallery made with `temp` (galleryCreate) is kept in this browser, out of the library's lists, counts, search,
+// totals, backups and moves, until it is kept or it expires. Kept (galleryKeep, a favorite set on it), it is the
+// library's at once, where new galleries go: in a library folder, its pictures wait in this browser for it as any
+// gallery's do there (`spilled`) and are copied out as they are stored (_relocate, else settleFolders later) —
+// nothing fetched or encoded again.
+
+// Inside `tx` (which holds GALLERY_STORE and FOLDER_STORE): temporary gallery `gid` kept — its mark cleared, placed
+// where new galleries go as this transaction reads it. `done(kept, folder)`: whether it was temporary, and the folder it
+// goes to (null: this browser).
+function _keepIn(tx, gid, done = () => {}) {
+  const stats = tx.objectStore(GALLERY_STORE);
+  const req = stats.get(gid);
+  req.onsuccess = () => {
+    const cur = req.result;
+    if (!cur?.temp) { done(false, null); return; }
+    _defaultIn(tx, (folder) => {
+      const { temp, ...rest } = cur;
+      stats.put(folder ? { ...rest, folder, spilled: 1 } : rest);
+      _logIn(tx, gid);   // (after its record is put: the folder it takes is checked)
+      done(true, folder);
+    });
+  };
+}
+// After a keep committed: what waits in this browser for its folder copied out now, in the background.
+const _afterKeep = (gid, folder) => { if (folder) _relocate(gid, folder).catch(() => {}); };
+
+// Temporary gallery `gid` kept: the library's from now on. Resolves whether it was temporary.
+export async function galleryKeep(galleryId) {
+  const gid = String(galleryId);
+  const db = await openDB();
+  let kept = false, folder = null;
+  await new Promise((resolve, reject) => {
+    const tx = _tx(db, GALLERY_STORE, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(_txError(tx));
+    _keepIn(tx, gid, (k, f) => { kept = k; folder = f; });
+  });
+  if (!kept) return false;
+  publishFeed(gid);
+  _afterKeep(gid, folder);
+  return true;
+}
+
+// The temporary galleries: { gid, stat, marks } each.
+async function _temporaries() {
+  const [stats, marks] = await Promise.all([_temporaryStats(), personalAll()]);
+  return stats.map(stat => ({ gid: String(stat.galleryId), stat, marks: marks.get(String(stat.galleryId)) || null }));
+}
+// The temporary galleries as cards show them, last read first, each with when it expires (`expiresAt`).
+export async function temporaryList() {
+  const [entries, { keepFor }] = await Promise.all([_temporaries(), _folders()]);
+  entries.sort((a, b) => lastRead(b.stat, b.marks) - lastRead(a.stat, a.marks));
+  const metas = await Promise.all(entries.map(e => metaGet(e.gid)));
+  return entries.map((e, i) => _entityFrom(e.gid, e.stat, metas[i], e.marks, keepFor));
+}
+// The bytes the temporary galleries take now.
+export async function temporarySize() {
+  return (await _temporaryStats()).reduce((n, s) => n + (Number(s.size) || 0), 0);
+}
+// Every temporary gallery expired now that no reader shows, deleted as any gallery is (deleteGallery) — each asked
+// again a moment before whether it is still temporary (kept meanwhile). Resolves the ids deleted.
+export const temporarySweep = () => _sweepTemporary(Date.now());
+// Every temporary gallery no reader shows, deleted.
+export const temporaryClear = () => _sweepTemporary(Infinity);
+async function _sweepTemporary(now) {
+  const [entries, { keepFor }, open] = await Promise.all([_temporaries(), _folders(), _readersShow()]);
+  const gone = [];
+  for (const gid of dueOf(entries, { keepFor, now, open })) {
+    if (!(await galleryGet(gid))?.temp) continue;
+    try { await deleteGallery(gid); gone.push(gid); } catch {}
+  }
+  return gone;
+}
+// How long a temporary gallery is kept after its last read (ms), and that setting changed — for every one at once.
+export async function temporaryKeepFor() { return (await _folders()).keepFor; }
+export async function temporarySetKeepFor(ms) {
+  if (!(typeof ms === 'number' && Number.isSafeInteger(ms) && ms > 0)) throw new BackendError('invalid', 'how long to keep is a whole number of milliseconds');
+  await _folderWrite((store) => store.put({ id: KEEP_FOR, ms }));
+  return ms;
+}
+
+// ── Which galleries a reader shows ──
+// A page's reader holds a lock named after the gallery it shows (Web Locks, shared: across the site's tabs and its
+// service worker) for as long as it shows it; the sweep reads who holds such locks and never takes one (_readersShow).
+// Where Web Locks are missing, this context's own reader alone is known.
+let _shown = null;   // { gid, release }: the gallery this page's reader shows
+// The gallery this page's reader shows now (null: none).
+export function reading(galleryId) {
+  const gid = galleryId == null ? null : String(galleryId);
+  if ((_shown?.gid ?? null) === gid) return;
+  _shown?.release();
+  _shown = null;
+  if (gid == null) return;
+  let release = () => {};
+  const shown = new Promise((resolve) => { release = resolve; });
+  _shown = { gid, release };
+  globalThis.navigator?.locks?.request?.(`shiori:reading:${gid}`, { mode: 'shared' }, () => shown).catch(() => {});
+}
+// The ids of the galleries a reader shows now, in any of the site's pages.
+async function _readersShow() {
+  const open = new Set(_shown ? [_shown.gid] : []);
+  const locks = globalThis.navigator?.locks;
+  const { held = [], pending = [] } = typeof locks?.query === 'function' ? await locks.query().catch(() => ({})) : {};
+  for (const { name } of [...held, ...pending]) if (String(name).startsWith('shiori:reading:')) open.add(String(name).slice('shiori:reading:'.length));
+  return open;
 }
 
 // ── Series aggregate ──

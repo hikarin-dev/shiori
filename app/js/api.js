@@ -13,7 +13,10 @@
 //     mark (storage/personal.js: those are `personal`'s);
 //   • pages are addressed by (gallery id, page number); a page's `url` is the key it is stored
 //     under, a name for it, not its address;
-//   • a refused command rejects with a BackendError whose `code` says why (backend-error.js).
+//   • a refused command rejects with a BackendError whose `code` says why (backend-error.js);
+//   • a temporary gallery (galleries.create's `temp`: storage/temporary.js) is a gallery like any other to
+//     read and write by its id, but none of the library's until it is kept: out of its lists, counts, search,
+//     tags, totals, places, backups and moves, in no library folder, and deleted once it expires (temporary).
 
 import * as browserLibrary from './db.js';
 import * as desktopLibrary from './desktop-backend.js';
@@ -57,13 +60,15 @@ export const connection = {
 // ({ url, token }), opened for the move and closed after it.
 export function browserLibraryForMove() {
   return _typed({
-    // Every gallery it holds: { gid, isStub, addedAt, count }, read without any page.
+    // Every gallery it holds: { gid, isStub, addedAt, count, temp }, read without any page (`temp`: a temporary
+    // gallery, which never moves).
     async list() {
-      const [ids, metas, entries] = await Promise.all([browserLibrary.transferIds(), browserLibrary.metaGetAllMap(),
-        browserLibrary.galleriesPage({ sort: 'id', limit: Infinity, merge: false })]);
+      const [ids, metas, entries, temporary] = await Promise.all([browserLibrary.transferIds(), browserLibrary.metaGetAllMap(),
+        browserLibrary.galleriesPage({ sort: 'id', limit: Infinity, merge: false }), browserLibrary.temporaryList()]);
       const byId = new Map(entries.map(e => [e.id, e]));
+      const temp = new Set(temporary.map(e => e.id));
       return ids.map(gid => ({ gid, isStub: !!metas.get(gid)?.isStub, addedAt: byId.get(gid)?.addedAt ?? (Number(gid) || 0),
-        count: byId.get(gid)?.count || 0 }));
+        count: byId.get(gid)?.count || 0, temp: temp.has(gid) }));
     },
     ids: () => browserLibrary.transferIds(),
     // A picture in a library folder that can't be read now is given as false, never none (db.js
@@ -119,7 +124,12 @@ function _typed(group) {
   }
   return group;
 }
+// A temporary gallery's mark is the library's (galleries.create, galleries.keep), never a field of its metadata.
+function _noMark(record) {
+  if (record && typeof record === 'object' && 'temp' in record) throw new BackendError('invalid', 'temp is the library\'s own mark (galleries.create, galleries.keep)');
+}
 function _metadataOnly(patch) {
+  _noMark(patch);
   const derived = Object.keys(patch || {}).filter(k => DERIVED_FIELDS.has(k));
   if (derived.length) throw new BackendError('invalid', `the library works out ${derived.join(', ')} itself`);
   const marks = Object.keys(patch || {}).filter(k => PERSONAL_FIELDS.includes(k));
@@ -140,8 +150,13 @@ export const galleries = _typed({
   // added when several galleries share it.
   resolveSource: (ref, source) => backend.resolveGalleryId(ref, source),
   // A gallery under a minted id with this metadata merged in (an import reserving its card); an
-  // empty stat record when it has none yet.
-  create: (gid, meta = {}) => { _metadataOnly(meta); return backend.galleryCreate(_gid(gid), meta); },
+  // empty stat record when it has none yet — with `temp`, a temporary gallery's (a gallery that has one
+  // already keeps it as it is).
+  create: (gid, meta = {}, { temp = false } = {}) => { _metadataOnly(meta); return backend.galleryCreate(_gid(gid), meta, ...(temp ? [{ temp: true }] : [])); },
+  // A temporary gallery kept: the library's from now on, where new galleries go — its pictures carried there
+  // as they are stored, in the background (setting a favorite on it does the same). Resolves whether it was
+  // temporary.
+  keep: (gid) => backend.galleryKeep(_gid(gid)),
   mutate: (gid, patch, opts) => { _metadataOnly(patch); return backend.mutateGallery(_gid(gid), patch, opts); },
   recount: (gid, opts) => backend.rebuildGalleryEntry(_gid(gid), opts),
   // Refused (BackendError 'unavailable', `reason` its folder's refusal) while the library folder the
@@ -251,7 +266,24 @@ export const keeperJobs = {
 export const meta = _typed({
   get: (gid) => backend.metaGet(gid),
   all: () => backend.metaGetAll(),
-  put: (record, opts) => backend.metaPut(record, opts),
+  put: (record, opts) => { _noMark(record); return backend.metaPut(record, opts); },
+});
+
+// ── Temporary galleries (storage/temporary.js) ──
+// What is read without being kept: galleries.create's `temp`. Each expires `keepFor` after it was last read
+// (personal.read; never read: after it was made), and a sweep deletes it then, unless a reader shows it.
+export const temporary = _typed({
+  // [Gallery] as cards show them, last read first, each with `temp` and `expiresAt` (ms).
+  list: () => backend.temporaryList(),
+  // Every one expired now that no reader shows, deleted: resolves their ids.
+  sweep: () => backend.temporarySweep(),
+  // The bytes they take now.
+  size: () => backend.temporarySize(),
+  // Every one no reader shows, deleted: resolves their ids.
+  clear: () => backend.temporaryClear(),
+  // How long one is kept after it was last read (ms; a day unless set), the library's setting for them all.
+  keepFor: () => backend.temporaryKeepFor(),
+  setKeepFor: (ms) => backend.temporarySetKeepFor(Number(ms)),
 });
 
 // ── The person's own marks ──

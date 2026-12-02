@@ -26,7 +26,8 @@ const progressFn = (arg) => typeof arg === 'function' ? arg : (arg?.onProgress |
 
 // ── Metadata-only export (.shi) ─────────────────────────────────────────────────────────────
 // Only galleries in the library: metadata that never became a gallery (a download that failed
-// before its first page) would otherwise come back from the backup as an empty gallery. Each record
+// before its first page) would otherwise come back from the backup as an empty gallery, and a
+// temporary gallery (storage/temporary.js) is none of the library's. Each record
 // keeps the person's favorite (storage/personal.js) as an earlier version's metadata did.
 export async function exportMetadata({ onProgress = () => {}, signal = null } = {}) {
   const payload = [];
@@ -34,7 +35,7 @@ export async function exportMetadata({ onProgress = () => {}, signal = null } = 
   for (let i = 0; i < ids.length; i++) {
     if (signal?.aborted) throw new BackupError('cancelled');
     const { meta, stat, personal } = await api.transfer.read(ids[i], { pages: false });
-    if (meta && stat) {
+    if (meta && stat && !stat.temp) {
       const { pageExts, ...rest } = meta;
       payload.push(typeof personal?.favorite === 'boolean' ? { ...rest, favorite: personal.favorite } : rest);
     }

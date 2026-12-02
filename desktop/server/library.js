@@ -16,7 +16,8 @@
 //                        cover that is a picture of its own in covers/. Which folders, and each
 //                        one's lifecycle: folders.js;
 //   staging/             what waits for a folder that can't be written to now (another app's, out
-//                        of reach), beside the index.
+//                        of reach), beside the index — and a temporary gallery's pages and pictures
+//                        (storage/temporary.js), which never go into a library folder until it is kept.
 // Where db.js keeps a Blob, a record here keeps a reference: { $file, size, type } for a cache file,
 // { $own: 'translated/0001.png', size, type } for a file in the gallery's folder, { $orig, size,
 // type } for the page's original, { $page: n, size, type } for a cover that is its gallery's page n.
@@ -33,7 +34,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { plans, model, titles, pageSize, files as galleryFilesModule, galleryExport, lifecycle, linked as linkedSource, personal, manifest as format, BackendError } from './shared.js';
+import { plans, model, titles, pageSize, files as galleryFilesModule, galleryExport, lifecycle, linked as linkedSource, personal, manifest as format, temporary, BackendError } from './shared.js';
 import { disk, folderStore, writeNewIn } from './folder-store.js';
 import { FileLibrary, libraryId, sourceToken } from './files.js';
 import { Folders } from './folders.js';
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS stats (
   upload_date REAL,
   parent_key TEXT,
   child INTEGER NOT NULL DEFAULT 0,
+  temp INTEGER NOT NULL DEFAULT 0,
   record TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS stats_latest ON stats (latest_at, gid) WHERE latest_at IS NOT NULL;
@@ -106,6 +108,11 @@ CREATE TABLE IF NOT EXISTS personal (gid TEXT PRIMARY KEY, record TEXT NOT NULL)
 // A gallery in the library (not one placed in a folder that is hidden or being removed: folders.js
 // `unmounted`), in a query.
 const MOUNTED = 'gid NOT IN (SELECT gid FROM unmounted)';
+// One of the library's galleries, as its lists, counts, search and totals have them: in the library, and not a
+// temporary gallery (storage/temporary.js), in a query.
+const LISTED = `${MOUNTED} AND gid NOT IN (SELECT gid FROM stats WHERE temp = 1)`;
+// The setting how long a temporary gallery is kept after its last read (ms), in `kv`.
+const KEEP_FOR = 'temporaryKeepFor';
 // A file staged in the library's own staging (staging/ beside the index), not a folder's.
 const DATA_STAGED = '~data/';
 // Whether folder `dir` is folder `inner`, or holds it.
@@ -354,6 +361,9 @@ export class Library {
     await disk.mkdir(this.stagingDir, { recursive: true });
     this._db = new DatabaseSync(path.join(this.dataDir, 'library.db'));
     this._db.exec(SCHEMA);
+    // An index from before temporary galleries: their column added (every gallery the library's).
+    if (!this._db.prepare('PRAGMA table_info(stats)').all().some(c => c.name === 'temp')) this._db.exec('ALTER TABLE stats ADD COLUMN temp INTEGER NOT NULL DEFAULT 0');
+    this._db.exec('CREATE INDEX IF NOT EXISTS stats_temp ON stats (gid) WHERE temp = 1');
     this.primaryId = libraryId(this.libraryDir);
     // The change log numbered by the library itself (an index made before 2026-10-08 kept a counter
     // of its own, written with every change): taken over as it is.
@@ -756,11 +766,11 @@ export class Library {
     const gid = String(rec.galleryId);
     const text = JSON.stringify(rec);
     const cols = { latest_at: num(rec.latestAt), added_at: num(rec.addedAt), size: num(rec.size), count: num(rec.count),
-      upload_date: num(rec.uploadDate), parent_key: indexKey(rec.parentId), child: rec.parentId ? 1 : 0 };
-    const cur = this._s('SELECT latest_at, added_at, size, count, upload_date, parent_key, child, record FROM stats WHERE gid = ?').get(gid);
+      upload_date: num(rec.uploadDate), parent_key: indexKey(rec.parentId), child: rec.parentId ? 1 : 0, temp: rec.temp ? 1 : 0 };
+    const cur = this._s('SELECT latest_at, added_at, size, count, upload_date, parent_key, child, temp, record FROM stats WHERE gid = ?').get(gid);
     if (!cur) {
-      this._s(`INSERT INTO stats (gid, latest_at, added_at, size, count, upload_date, parent_key, child, record)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(gid, ...Object.values(cols), text);
+      this._s(`INSERT INTO stats (gid, latest_at, added_at, size, count, upload_date, parent_key, child, temp, record)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(gid, ...Object.values(cols), text);
       return true;
     }
     if (cur.record === text) return false;
@@ -877,13 +887,15 @@ export class Library {
 
   // Inside a transaction about to commit: the galleries it changed (`logged`) placed. A gallery has a
   // place while it has a stat record: the folder its files are in, else — a gallery just made, with no
-  // files yet — where new galleries go; a record with metadata only has none. Then none may be left in
-  // a folder out of the library (_mountCheck), unless this is that folder's own work.
+  // files yet — where new galleries go; a record with metadata only has none, nor has a temporary gallery
+  // (storage/temporary.js: in no library folder, it is never hidden, removed or written back with one). Then
+  // none may be left in a folder out of the library (_mountCheck), unless this is that folder's own work.
   _placesIn(logged) {
     for (const gid of logged) {
       if (gid === '*') continue;
       const row = this.files._row(gid);
-      if (!this._s('SELECT 1 FROM stats WHERE gid = ?').get(gid)) this._s('DELETE FROM places WHERE gid = ?').run(gid);
+      const stat = this._s('SELECT temp FROM stats WHERE gid = ?').get(gid);
+      if (!stat || stat.temp) this._s('DELETE FROM places WHERE gid = ?').run(gid);
       else if (row) this._s('INSERT INTO places (gid, root) VALUES (?, ?) ON CONFLICT(gid) DO UPDATE SET root = excluded.root WHERE root <> excluded.root')
         .run(gid, this.files._split(row.path).root);
       else this._s('INSERT OR IGNORE INTO places (gid, root) VALUES (?, ?)').run(gid, this.folders.defaultRoot());
@@ -1172,22 +1184,22 @@ export class Library {
   async galleriesPage({ sort = 'updated', dir, offset = 0, limit = 60, merge = true } = {}) {
     const order = dir === 'asc' ? 'ASC' : 'DESC';
     const col = sort === 'id' ? null : (SORT_COLUMN[sort] || 'latest_at');
-    const where = [col ? `${col} IS NOT NULL` : '1', merge ? 'child = 0' : '1', MOUNTED].join(' AND ');
+    const where = [col ? `${col} IS NOT NULL` : '1', merge ? 'child = 0' : '1', LISTED].join(' AND ');
     const rows = this._s(`SELECT gid, record FROM stats WHERE ${where} ORDER BY ${col ? `${col} ${order}, ` : ''}gid ${order} LIMIT ? OFFSET ?`)
       .all(Math.max(0, Number(limit) || 0), Math.max(0, Number(offset) || 0));
     return rows.map(r => this._entity(r.gid, parse(r.record), this._metaGet(r.gid)));
   }
 
   async galleriesCount({ merge = true } = {}) {
-    const total = Number(this._s(`SELECT count(*) AS c FROM stats WHERE ${MOUNTED}`).get().c);
+    const total = Number(this._s(`SELECT count(*) AS c FROM stats WHERE ${LISTED}`).get().c);
     if (!merge) return total;
-    return total - Number(this._s(`SELECT count(*) AS c FROM stats WHERE parent_key IS NOT NULL AND ${MOUNTED}`).get().c);
+    return total - Number(this._s(`SELECT count(*) AS c FROM stats WHERE parent_key IS NOT NULL AND ${LISTED}`).get().c);
   }
 
   async galleryIdsSorted({ sort = 'updated', dir } = {}) {
     const order = dir === 'asc' ? 'ASC' : 'DESC';
     const col = sort === 'id' ? null : (SORT_COLUMN[sort] || 'latest_at');
-    return this._s(`SELECT gid FROM stats WHERE ${col ? `${col} IS NOT NULL AND ` : ''}${MOUNTED} ORDER BY ${col ? `${col} ${order}, ` : ''}gid ${order}`)
+    return this._s(`SELECT gid FROM stats WHERE ${col ? `${col} IS NOT NULL AND ` : ''}${LISTED} ORDER BY ${col ? `${col} ${order}, ` : ''}gid ${order}`)
       .all().map(r => String(r.gid));
   }
 
@@ -1203,7 +1215,10 @@ export class Library {
   // can't be found in the library folder, `archived` when it is kept in an archive there.
   _entity(gid, gal, meta) {
     const entity = entityFrom(gid, gal, meta);
-    entity.favorite = !!this._marks(gid)?.favorite;
+    const marks = this._marks(gid);
+    entity.favorite = !!marks?.favorite;
+    // A temporary gallery (storage/temporary.js): in no library folder (`folder` null), deleted once it expires.
+    if (gal?.temp) Object.assign(entity, { temp: true, expiresAt: temporary.expiresAt(gal, marks, this._kvGet(KEEP_FOR)) });
     const row = this.files._row(gid);
     if (row?.state === 'missing') entity.missing = true;
     if (row && row.format !== 'folder') entity.archived = true;
@@ -1219,7 +1234,7 @@ export class Library {
   async getStats() {
     const galleries = {};
     let totalImages = 0, totalSize = 0, totalOrig = 0;
-    for (const row of this._s(`SELECT record FROM stats WHERE ${MOUNTED} ORDER BY gid`).all()) {
+    for (const row of this._s(`SELECT record FROM stats WHERE ${LISTED} ORDER BY gid`).all()) {
       const e = parse(row.record);
       galleries[e.galleryId] = { count: e.count, size: e.size, latestAt: e.latestAt, medianPage: e.medianPage };
       totalImages += e.count;
@@ -1229,9 +1244,9 @@ export class Library {
     return { totalImages, totalSize, totalOrig, galleries };
   }
 
-  // How many cards carry each tag: a gallery entry that isn't a series' chapter.
+  // How many cards carry each tag: a gallery entry that isn't a series' chapter (nor a temporary gallery).
   async tagCounts({ keys, prefix } = {}) {
-    const counted = 'EXISTS (SELECT 1 FROM stats s WHERE s.gid = t.gid AND s.parent_key IS NULL) AND t.gid NOT IN (SELECT gid FROM unmounted)';
+    const counted = 'EXISTS (SELECT 1 FROM stats s WHERE s.gid = t.gid AND s.parent_key IS NULL AND s.temp = 0) AND t.gid NOT IN (SELECT gid FROM unmounted)';
     const counts = new Map();
     if (keys) {
       for (const key of new Set(keys)) {
@@ -1248,7 +1263,7 @@ export class Library {
 
   async metaGetAllMap() {
     const map = new Map();
-    for (const r of this._s(`SELECT gid, record FROM meta WHERE ${MOUNTED} ORDER BY gid`).all()) map.set(String(r.gid), parse(r.record));
+    for (const r of this._s(`SELECT gid, record FROM meta WHERE ${LISTED} ORDER BY gid`).all()) map.set(String(r.gid), parse(r.record));
     return map;
   }
 
@@ -1287,17 +1302,21 @@ export class Library {
     return map;
   }
   // A favorite is shown with the gallery: logged and announced (refused while its folder is hidden), but
-  // never a change for its folder. Reading progress is neither. Resolves the marks.
+  // never a change for its folder. Reading progress is neither. A favorite set on a temporary gallery keeps
+  // it, in the same transaction (_keepIn). Resolves the marks.
   async personalSet(galleryId, change) {
     const gid = String(galleryId);
     const shown = typeof change?.favorite === 'boolean';
+    let kept = false;
     const next = this._tx(() => {
       const marks = withMarks(this._marks(gid), change);
       this._marksPut(gid, marks);
+      if (change?.favorite === true) kept = this._keepIn(gid);
       if (shown) this._logIn(gid);
       return marks;
     });
     if (shown) this.publishFeed(gid);
+    if (kept) this.settle(gid);
     return next;
   }
 
@@ -1345,14 +1364,15 @@ export class Library {
     return info.written;
   }
 
-  async galleryCreate(galleryId, meta = {}) {
+  // `temp`: a stat record made here is a temporary gallery's (storage/temporary.js), which no folder takes.
+  async galleryCreate(galleryId, meta = {}, { temp = false } = {}) {
     const gid = String(galleryId);
-    const info = this._tx(() => this._mutateIn(gid, meta, { ensureStat: true }));
+    const info = this._tx(() => this._mutateIn(gid, meta, { ensureStat: true, temp }));
     this.publishFeed(gid);
     return info.written;
   }
 
-  _mutateIn(gid, patch, { touch = true, onlyIfExists = false, ensureStat = false } = {}) {
+  _mutateIn(gid, patch, { touch = true, onlyIfExists = false, ensureStat = false, temp = false } = {}) {
     const metaPatch = {}, galPatch = {};
     for (const [k, v] of Object.entries(patch || {})) {
       if (model.DERIVED_FIELDS.has(k)) galPatch[k] = v; else metaPatch[k] = v;
@@ -1379,7 +1399,7 @@ export class Library {
     if (hasGal) {
       if (!cur) {
         const now = Date.now();
-        cur = { galleryId: gid, count: 0, size: 0, latestAt: now, addedAt: Number(gid) || now, uploadDate: Number(merged?.uploadDate) || 0 };
+        cur = { galleryId: gid, count: 0, size: 0, latestAt: now, addedAt: Number(gid) || now, uploadDate: Number(merged?.uploadDate) || 0, ...(temp ? { temp: 1 } : {}) };
       }
       cur = { ...cur, ...galPatch, galleryId: gid };
     }
@@ -1591,6 +1611,64 @@ export class Library {
   }
 
   async deleteGallery(galleryId) { await this.seriesCommand('delete', String(galleryId)); }
+
+  // ── Temporary galleries (storage/temporary.js) ──
+  // A gallery made with `temp` (galleryCreate) has no place: its pages and pictures are staged in the library's own
+  // staging (files.js rootFor: in no library folder), and it is out of the library's lists, counts, search, totals and
+  // backups until it is kept or it expires. Kept, it is placed where new galleries go as any new gallery is (_placesIn),
+  // and its settle moves what is staged into its folder — renamed on the same drive, copied across — nothing fetched or
+  // encoded again.
+
+  // Inside a transaction: temporary gallery `gid` kept (its mark cleared). Returns whether it was temporary.
+  _keepIn(gid) {
+    const stat = this._statGet(gid);
+    if (!stat?.temp) return false;
+    const { temp, ...rest } = stat;
+    this._statPut(rest);
+    this._logIn(gid);
+    return true;
+  }
+  // Temporary gallery `gid` kept: the library's from now on, its files settled into its folder in the background.
+  // Resolves whether it was temporary.
+  async galleryKeep(galleryId) {
+    const gid = String(galleryId);
+    if (!this._tx(() => this._keepIn(gid))) return false;
+    this.publishFeed(gid);
+    this.settle(gid);
+    return true;
+  }
+  _temporaries() {
+    return this._s('SELECT gid, record FROM stats WHERE temp = 1 ORDER BY gid').all()
+      .map(r => ({ gid: String(r.gid), stat: parse(r.record), marks: this._marks(r.gid) }));
+  }
+  // The temporary galleries as cards show them, last read first, each with when it expires (`expiresAt`).
+  async temporaryList() {
+    const entries = this._temporaries().sort((a, b) => temporary.lastRead(b.stat, b.marks) - temporary.lastRead(a.stat, a.marks));
+    return entries.map(e => this._entity(e.gid, e.stat, this._metaGet(e.gid)));
+  }
+  // The bytes they take now.
+  async temporarySize() { return Number(this._s('SELECT sum(size) AS n FROM stats WHERE temp = 1').get()?.n || 0); }
+  // Every temporary gallery expired now that no reader shows, deleted (_sweepTemporary); every one, cleared.
+  async temporarySweep() { return this._sweepTemporary(Date.now()); }
+  async temporaryClear() { return this._sweepTemporary(Infinity); }
+  // Every temporary gallery expired at `now` that no reader shows (`reading`), deleted as any gallery is — asked again
+  // as its deletion begins, in the same step (still temporary, still shown by none). Resolves the ids deleted.
+  async _sweepTemporary(now) {
+    const due = temporary.dueOf(this._temporaries(), { keepFor: this._kvGet(KEEP_FOR), now, open: new Set(this.reading.keys()) });
+    const gone = [];
+    for (const gid of due) {
+      if (!this._statGet(gid)?.temp || this.reading.has(gid)) continue;
+      try { await this.deleteGallery(gid); gone.push(gid); } catch {}
+    }
+    return gone;
+  }
+  // How long a temporary gallery is kept after its last read (ms), and that setting changed — for every one at once.
+  async temporaryKeepFor() { return temporary.keepForOf(this._kvGet(KEEP_FOR)); }
+  async temporarySetKeepFor(ms) {
+    if (!(typeof ms === 'number' && Number.isSafeInteger(ms) && ms > 0)) throw new BackendError('invalid', 'how long to keep is a whole number of milliseconds');
+    this._kvSet(KEEP_FOR, ms);
+    return ms;
+  }
 
   // Everything a gallery has, deleted inside the caller's transaction — refused, with it, while its
   // library folder can't be written to now (files.js deleteIn, which reads what it recorded writing
@@ -2108,7 +2186,8 @@ export class Library {
         if (state.meta) this._metaPutRaw(canonicalMeta({ ...state.meta, galleryId: gid }));
         if (state.personal !== undefined) this._marksPut(gid, marksOf(state.personal));
         else this._importMarks(gid, state.meta);
-        if (state.stat) this._statPut({ ...state.stat, galleryId: gid, uploadDate: uploadDateSeconds(state.stat.uploadDate ?? (Number(state.meta?.uploadDate) || 0)) });
+        // (A bundle's temporary mark dropped: a gallery restored is the library's.)
+        if (state.stat) { const { temp, ...stat } = state.stat; this._statPut({ ...stat, galleryId: gid, uploadDate: uploadDateSeconds(stat.uploadDate ?? (Number(state.meta?.uploadDate) || 0)) }); }
         for (const p of staged) {
           const prev = this._pageRowByKey(p.key);
           if (prev && prev.gid !== gid) throw new BackendError('conflict', `page ${p.n} is stored for gallery ${prev.gid}`);
@@ -2250,10 +2329,10 @@ export class Library {
     return !!now && !sameOrig(now, orig) && at(now);
   }
 
-  // Every own file in every gallery's folder or archive, as `own:<gid>/<name>`.
+  // Every own file in every gallery's folder or archive, or staged for one with none, as `own:<gid>/<name>`.
   async _ownFiles(away = new Set()) {
     const out = [];
-    for (const { gid } of this._s('SELECT gid FROM files').all()) {
+    for (const { gid } of this._s('SELECT gid FROM files UNION SELECT gid FROM staged_own').all()) {
       if (away.has(gid)) continue;
       for (const name of await this.files.ownNames(gid)) if (ownName(name)) out.push(`own:${gid}/${name}`);
     }

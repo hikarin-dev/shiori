@@ -63,8 +63,8 @@ const _notFound = (id) => new BackendError('not-found', `no library folder ${id}
 // The galleries kept in folder `id`: their stat records.
 const _placedIn = async (id) => (await K.galleryGetAll()).filter(g => g.folder === id);
 // Whether gallery `g` (its stat record) is kept in place `id` — for this browser, in no folder of the
-// library's (`f`: the kernel's folders()).
-const _keptIn = (id, g, f) => (id === K.BROWSER ? K.placeKey(g, f) === K.BROWSER : g.folder === id);
+// library's (`f`: the kernel's folders()). A temporary gallery (storage/temporary.js) is in none.
+const _keptIn = (id, g, f) => !g.temp && (id === K.BROWSER ? K.placeKey(g, f) === K.BROWSER : g.folder === id);
 // Another app's claim as the person is told of it: who (`by`), whether it still holds it, since when —
 // null for a claim that can't be read.
 const _ownerOf = (read) => (read?.state === 'claim' ? { ...(read.by || {}), active: !!read.owner, at: read.at } : null);
@@ -93,6 +93,7 @@ async function foldersList() {
   const { byId, defaultId, browser } = await K.folders();
   const tally = new Map([[K.BROWSER, { galleries: 0, size: 0 }], ...[...byId.keys()].map(id => [id, { galleries: 0, size: 0 }])]);
   for (const g of await K.galleryGetAll()) {
+    if (g.temp) continue;   // a temporary gallery is none of the library's
     const t = tally.get(g.folder && byId.has(g.folder) ? g.folder : K.BROWSER);
     t.galleries++;
     t.size += Number(g.size) || 0;

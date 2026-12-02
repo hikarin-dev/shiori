@@ -23,11 +23,11 @@ function writeJournal(token, done) {
 }
 function clearJournal() { try { localStorage.removeItem(JOURNAL_KEY); } catch {} }
 
-// The galleries this browser holds (placeholders with nothing in them aside), those added at or
-// after `since` when given.
+// The galleries this browser holds (placeholders with nothing in them aside, and temporary ones), those
+// added at or after `since` when given.
 export async function browserGalleries({ since = null } = {}) {
   const list = await api.browserLibraryForMove().list();
-  return list.filter(g => (!g.isStub || g.count > 0) && (since == null || g.addedAt >= since)).map(g => g.gid);
+  return list.filter(g => !g.temp && (!g.isStub || g.count > 0) && (since == null || g.addedAt >= since)).map(g => g.gid);
 }
 
 // Move `ids` into the desktop library `config` names ({ url, token }). `onProgress(done, total)`
