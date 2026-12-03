@@ -1,6 +1,6 @@
 // library.tsx — the library page, as the one page draws it (at / and /library): the header's parts (the
 // page menu, the search, the totals, the buttons), the toolbar (the sort and the filter), the grid of
-// cards, one page of 30 at a time, and the paging.
+// cards, a page at a time (as many as Settings → Library has a page hold), and the paging.
 // What a card's buttons do is ./library/actions.ts's (1.3's questions, and its words to the library
 // and to whatever runs things); the jobs on cards are the page's job store's (src/lib/library-jobs.ts),
 // each card reading its own gallery's. Import (the picker, a drop of files or folders, the tracker of
@@ -36,7 +36,8 @@
 // Drawn on 1.3's sizes (library.css): the toolbar 12px 24px round (10px 12px at 600px or less), its two
 // controls 12 apart; the grid of cards at least 240px wide, 16 apart, 1512px wide at most, 24px in at
 // the sides and 40 under it (two to a row, 10 apart, 12 in and 32 under at 600px or less); the paging
-// 8px under it and 48 above the page's end, its buttons 5 apart.
+// 8px under it and 48 above the page's end, its buttons 5 apart (at 600px or less the whole width is
+// theirs, as 1.3's ran past the sides on a phone; wider than the window, they wrap).
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
@@ -175,6 +176,7 @@ export default function Library() {
   const overviewShown = usePref<boolean>('readerSkipOverview');
   const seriesView = usePref<string>('seriesView');
   const filterJson = usePref<string>('libFilter');
+  const size = Number(usePref<string>('libPerPage')) || 25;
   const filter = useMemo(() => JSON.parse(filterJson) as LibFilter, [filterJson]);
 
   // ── The header's choices: Safe Mode, read as the page shows, and the pin, Settings' ──
@@ -207,10 +209,11 @@ export default function Library() {
   typedRef.current = typed;
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(searchTimer.current), []);
-  // A change of the filter or of merging (here, in another tab, or in Settings) starts at page 1.
-  const [seen, setSeen] = useState({ filterJson, merge });
-  if (seen.filterJson !== filterJson || seen.merge !== merge) {
-    setSeen({ filterJson, merge });
+  // A change of the filter, of merging or of how many a page holds (here, in another tab, or in
+  // Settings) starts at page 1.
+  const [seen, setSeen] = useState({ filterJson, merge, size });
+  if (seen.filterJson !== filterJson || seen.merge !== merge || seen.size !== size) {
+    setSeen({ filterJson, merge, size });
     setPage(1);
   }
 
@@ -275,7 +278,7 @@ export default function Library() {
   const { sites, translatorOnline } = useRunners(icons);
 
   // ── The page ──
-  const ask: PageAsk = { sort, page, query, filter: filterJson, merge };
+  const ask: PageAsk = { sort, page, size, query, filter: filterJson, merge };
   const pageQuery = useQuery({
     queryKey: pageKey(ask), queryFn: () => readPage(client, ask, iconsReady),
     placeholderData: keepPreviousData, staleTime: 0,
@@ -507,7 +510,7 @@ export default function Library() {
   }, []);
 
   // ── Paging: a button, or the arrows and A/D (Shift: the first or the last page); W/S; F5 ──
-  const pages = data ? pageCount(data.total) : 1;
+  const pages = data ? pageCount(data.total, size) : 1;
   const shownPage = data?.page ?? page;
   const goToPage = useCallback((n: number) => {
     setPage(n);
@@ -682,7 +685,7 @@ export default function Library() {
             <EmptyState loose className="empty">{t('lib.empty_title')}<br />{t('lib.empty_sub')}</EmptyState>
           )}
         </div>
-        <div id="pagination" className="flex items-center justify-center gap-[5px] px-[24px] pt-[8px] pb-[48px]">
+        <div id="pagination" className="flex items-center justify-center gap-[5px] px-[24px] pt-[8px] pb-[48px] [@media(max-width:600px)]:px-0">
           <Pagination page={shownPage} count={pages} onPage={goToPage} />
         </div>
       </main>

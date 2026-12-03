@@ -1,5 +1,8 @@
 // Pagination — the library's page buttons under its grid: ← 1 … 8 9 [10] 11 12 … 20 →.
-// Its own small buttons (32×28, radius 5, on the surface), not Button's: §3 keeps their look.
+// Its own small buttons (32×28, radius 5, on the surface), not Button's: §3 keeps their look. Under a
+// coarse pointer each takes presses 9px past its frame above and below too (a 44px tall target; as
+// wide as it is: eleven 44px targets do not fit across a phone). Where the buttons don't fit across
+// (three-digit pages on a phone) they wrap onto a second row, 18 apart so no two targets meet.
 import { Button as ButtonPrimitive } from '@base-ui/react/button';
 import { formatCount } from '@lib/format.js';
 import { cn } from '@/lib/utils';
@@ -29,6 +32,7 @@ export function PageButton({ current, className, ...props }: PageButtonProps) {
       data-slot="page-button"
       aria-current={current ? 'page' : undefined}
       className={cn(
+        'relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-[9px]',
         'min-w-[32px] cursor-pointer rounded-5 border border-solid border-border bg-card px-[11px] py-[6px] text-center text-11 text-muted-foreground',
         'transition-[color,background-color,border-color] duration-fast ease-standard',
         'hover:not-aria-[current=page]:border-primary hover:not-aria-[current=page]:text-primary',
@@ -45,7 +49,7 @@ export function Pagination({ page, count, onPage, className }: { page: number; c
   if (count <= 1) return null;
   return (
     <nav data-slot="pagination" className={cn('flex items-center justify-center', className)}>
-      <ul className="flex list-none items-center gap-[5px]">
+      <ul className="flex list-none flex-wrap items-center justify-center gap-[5px] pointer-coarse:gap-y-[18px]">
         <li><PageButton disabled={page === 1} onClick={() => onPage(page - 1)}>←</PageButton></li>
         {pageNumbers(page, count).map((n, i) => (n === null
           ? <li key={`gap${i}`} aria-hidden className="px-[3px] text-11 text-muted-foreground select-none">…</li>

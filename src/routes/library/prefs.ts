@@ -18,6 +18,7 @@ const TABLE: Record<string, Pref> = {
   libQuickActionsMode: S.libQuickActionsMode,   // 'hover' | 'always' | 'hidden'
   libHideAppLangFlag: S.libHideAppLangFlag,     // the app's own language's flag left off
   libShowCategoryTag: S.libShowCategoryTag,     // the category tag shown
+  libPerPage: S.libPerPage,                     // '25' | '50' | '75' | '100' | 'continuous'
   readerSkipOverview: S.readerSkipOverview,     // the chapter overview shown (stored as skipped)
   // The overview's choice of chapters or volumes, by which a series' badge counts.
   seriesView: { read: (value) => (value === 'volumes' ? 'volumes' : 'chapters'), write: (value: string) => value },

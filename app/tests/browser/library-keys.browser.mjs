@@ -49,7 +49,7 @@ async function open(path, size = { width: 1280, height: 700 }) {
   await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
   await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('shiori:lib')) localStorage.removeItem(k); localStorage.removeItem('shiori-safe-mode'); });
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
-  await until(page, () => document.querySelectorAll('#grid > .card').length === 30 && [...document.querySelectorAll('#grid > .card img.card-thumb')].every((i) => i.getAttribute('src') && i.complete),
+  await until(page, () => document.querySelectorAll('#grid > .card').length === 25 && [...document.querySelectorAll('#grid > .card img.card-thumb')].every((i) => i.getAttribute('src') && i.complete),
     null, { what: 'the page' });
   await sleep(300);
   // The page's scroll in every frame from here (kept in the page).
@@ -240,7 +240,7 @@ test('the new page left five times with W held, the menu open and Safe Mode on: 
   const go = (href) => page.evaluate((href) => { const a = document.createElement('a'); a.href = href; document.body.append(a); a.click(); a.remove(); }, href);
   // Once, to load what the page loads the first time.
   await go(NEW);
-  await until(page, () => document.querySelectorAll('#grid > .card').length === 30, null, { what: 'the library' });
+  await until(page, () => document.querySelectorAll('#grid > .card').length === 25, null, { what: 'the library' });
   await sleep(500);
   await go('/tasks');
   await page.waitForSelector('#tkList');
@@ -248,7 +248,7 @@ test('the new page left five times with W held, the menu open and Safe Mode on: 
   const start = await at();
   for (let i = 0; i < 5; i++) {
     await go(NEW);
-    await until(page, () => document.querySelectorAll('#grid > .card').length === 30, null, { what: 'the library' });
+    await until(page, () => document.querySelectorAll('#grid > .card').length === 25, null, { what: 'the library' });
     await sleep(300);
     if (i === 0) { await page.click('#safeBtn'); await sleep(200); }
     await page.click('#burgerBtn');

@@ -62,7 +62,7 @@ async function open(path, { size = { width: 1280, height: 900 }, storage = {}, a
   return page;
 }
 // Every card's cover in.
-const covered = (page, n = 30) => until(page, (n) => document.querySelectorAll('#grid > .card').length === n
+const covered = (page, n = 25) => until(page, (n) => document.querySelectorAll('#grid > .card').length === n
   && [...document.querySelectorAll('#grid > .card img.card-thumb')].every((img) => img.getAttribute('src') && img.complete && img.naturalWidth > 0), n, { what: 'the covers' });
 
 // Marks every card and cover, and counts from here on each cover's loads, by gallery.
@@ -177,7 +177,7 @@ test('galleries added and removed in another context: the page follows, as 1.3\'
     const added = await page.evaluate(() => [document.querySelectorAll('#grid > .card').length, document.getElementById('hTotalGalleries').textContent]);
     await other.evaluate(async (gid) => (await import('/app/js/store.js')).remove(gid), add);
     await page.bringToFront();
-    await until(page, (gid) => !document.querySelector(`#grid > .card[data-gallery-id="${gid}"]`) && document.querySelectorAll('#grid > .card').length === 30, add, { what: `${path}: removed` });
+    await until(page, (gid) => !document.querySelector(`#grid > .card[data-gallery-id="${gid}"]`) && document.querySelectorAll('#grid > .card').length === 25, add, { what: `${path}: removed` });
     await until(page, (was) => document.getElementById('hTotalGalleries').textContent === was, before, { what: `${path}: the totals after the gallery was removed` });
     const now = { added, removed: await page.evaluate(() => [document.querySelectorAll('#grid > .card').length, document.getElementById('hTotalGalleries').textContent]) };
     await other.close();

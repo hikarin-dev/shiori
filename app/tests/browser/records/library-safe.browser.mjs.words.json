@@ -259,56 +259,6 @@
         "tagsBare": false,
         "idReal": true,
         "link": "https://a.example/g/909x7"
-      },
-      {
-        "gid": "1790006000008",
-        "sfw": false,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": true,
-        "tagsBare": false,
-        "idReal": true,
-        "link": null
-      },
-      {
-        "gid": "1790006000007",
-        "sfw": false,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": true,
-        "tagsBare": false,
-        "idReal": true,
-        "link": "https://a.example/g/907x7"
-      },
-      {
-        "gid": "1790006000006",
-        "sfw": true,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": true,
-        "tagsBare": false,
-        "idReal": true,
-        "link": null
-      },
-      {
-        "gid": "1790006000005",
-        "sfw": true,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": true,
-        "tagsBare": false,
-        "idReal": true,
-        "link": "https://a.example/g/905x7"
-      },
-      {
-        "gid": "1790006000004",
-        "sfw": false,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": true,
-        "tagsBare": false,
-        "idReal": true,
-        "link": null
       }
     ]
   },
@@ -897,121 +847,6 @@
         "tagsStood": true,
         "idStood": true,
         "noLink": true
-      },
-      {
-        "gid": "1790006000008",
-        "real": "Gallery number 8 has a title of several words",
-        "tagsReal": [
-          "category:doujinshi",
-          "artist:artist 8",
-          "tag:a rather long tag 8",
-          "tag:female:glasses",
-          "tag:male:x"
-        ],
-        "flags": [
-          "Japanese"
-        ],
-        "add": "+",
-        "idReal": "1790006000008",
-        "sfw": false,
-        "blur": "blur(22px) matrix(1.06, 0, 0, 1.06, 0, 0)",
-        "openTip": "Set source site",
-        "titleStood": true,
-        "tagsStood": true,
-        "idStood": true,
-        "noLink": true
-      },
-      {
-        "gid": "1790006000007",
-        "real": "Gallery number 7 has a title of several words",
-        "tagsReal": [
-          "category:manga",
-          "artist:artist 7",
-          "tag:a rather long tag 7",
-          "tag:female:glasses",
-          "tag:male:x"
-        ],
-        "flags": [
-          "Japanese"
-        ],
-        "add": "+",
-        "idReal": "907x7",
-        "sfw": false,
-        "blur": "blur(22px) matrix(1.06, 0, 0, 1.06, 0, 0)",
-        "openTip": "a.example: https://a.example/g/907x7",
-        "titleStood": true,
-        "tagsStood": true,
-        "idStood": true,
-        "noLink": true
-      },
-      {
-        "gid": "1790006000006",
-        "real": "Gallery number 6 has a title of several words",
-        "tagsReal": [
-          "category:doujinshi",
-          "artist:artist 6",
-          "tag:a rather long tag 6",
-          "tag:female:glasses",
-          "tag:male:x"
-        ],
-        "flags": [
-          "Japanese"
-        ],
-        "add": "+",
-        "idReal": "1790006000006",
-        "sfw": true,
-        "blur": "none none",
-        "openTip": "Set source site",
-        "titleStood": true,
-        "tagsStood": true,
-        "idStood": true,
-        "noLink": true
-      },
-      {
-        "gid": "1790006000005",
-        "real": "Gallery number 5 has a title of several words",
-        "tagsReal": [
-          "category:manga",
-          "artist:artist 5",
-          "tag:a rather long tag 5",
-          "tag:female:glasses",
-          "tag:male:x"
-        ],
-        "flags": [
-          "Japanese"
-        ],
-        "add": "+",
-        "idReal": "905x7",
-        "sfw": true,
-        "blur": "none none",
-        "openTip": "a.example: https://a.example/g/905x7",
-        "titleStood": true,
-        "tagsStood": true,
-        "idStood": true,
-        "noLink": true
-      },
-      {
-        "gid": "1790006000004",
-        "real": "Gallery number 4 has a title of several words",
-        "tagsReal": [
-          "category:doujinshi",
-          "artist:artist 4",
-          "tag:a rather long tag 4",
-          "tag:female:glasses",
-          "tag:male:x"
-        ],
-        "flags": [
-          "Japanese"
-        ],
-        "add": "+",
-        "idReal": "1790006000004",
-        "sfw": false,
-        "blur": "blur(22px) matrix(1.06, 0, 0, 1.06, 0, 0)",
-        "openTip": "Set source site",
-        "titleStood": true,
-        "tagsStood": true,
-        "idStood": true,
-        "noLink": true
       }
     ]
   },
@@ -1029,11 +864,124 @@
     "card-id@data-safe-href",
     "card-id@data-safe-href",
     "card-id@data-safe-href",
-    "card-id@data-safe-href",
-    "card-id@data-safe-href",
     "card-id@data-safe-href"
   ],
   "page2": [
+    {
+      "gid": "1790006000008",
+      "real": "Gallery number 8 has a title of several words",
+      "tagsReal": [
+        "category:doujinshi",
+        "artist:artist 8",
+        "tag:a rather long tag 8",
+        "tag:female:glasses",
+        "tag:male:x"
+      ],
+      "flags": [
+        "Japanese"
+      ],
+      "add": "+",
+      "idReal": "1790006000008",
+      "sfw": false,
+      "blur": "blur(22px) matrix(1.06, 0, 0, 1.06, 0, 0)",
+      "openTip": "Set source site",
+      "titleStood": true,
+      "tagsStood": true,
+      "idStood": true,
+      "noLink": true
+    },
+    {
+      "gid": "1790006000007",
+      "real": "Gallery number 7 has a title of several words",
+      "tagsReal": [
+        "category:manga",
+        "artist:artist 7",
+        "tag:a rather long tag 7",
+        "tag:female:glasses",
+        "tag:male:x"
+      ],
+      "flags": [
+        "Japanese"
+      ],
+      "add": "+",
+      "idReal": "907x7",
+      "sfw": false,
+      "blur": "blur(22px) matrix(1.06, 0, 0, 1.06, 0, 0)",
+      "openTip": "a.example: https://a.example/g/907x7",
+      "titleStood": true,
+      "tagsStood": true,
+      "idStood": true,
+      "noLink": true
+    },
+    {
+      "gid": "1790006000006",
+      "real": "Gallery number 6 has a title of several words",
+      "tagsReal": [
+        "category:doujinshi",
+        "artist:artist 6",
+        "tag:a rather long tag 6",
+        "tag:female:glasses",
+        "tag:male:x"
+      ],
+      "flags": [
+        "Japanese"
+      ],
+      "add": "+",
+      "idReal": "1790006000006",
+      "sfw": true,
+      "blur": "none none",
+      "openTip": "Set source site",
+      "titleStood": true,
+      "tagsStood": true,
+      "idStood": true,
+      "noLink": true
+    },
+    {
+      "gid": "1790006000005",
+      "real": "Gallery number 5 has a title of several words",
+      "tagsReal": [
+        "category:manga",
+        "artist:artist 5",
+        "tag:a rather long tag 5",
+        "tag:female:glasses",
+        "tag:male:x"
+      ],
+      "flags": [
+        "Japanese"
+      ],
+      "add": "+",
+      "idReal": "905x7",
+      "sfw": true,
+      "blur": "none none",
+      "openTip": "a.example: https://a.example/g/905x7",
+      "titleStood": true,
+      "tagsStood": true,
+      "idStood": true,
+      "noLink": true
+    },
+    {
+      "gid": "1790006000004",
+      "real": "Gallery number 4 has a title of several words",
+      "tagsReal": [
+        "category:doujinshi",
+        "artist:artist 4",
+        "tag:a rather long tag 4",
+        "tag:female:glasses",
+        "tag:male:x"
+      ],
+      "flags": [
+        "Japanese"
+      ],
+      "add": "+",
+      "idReal": "1790006000004",
+      "sfw": false,
+      "blur": "blur(22px) matrix(1.06, 0, 0, 1.06, 0, 0)",
+      "openTip": "Set source site",
+      "titleStood": true,
+      "tagsStood": true,
+      "idStood": true,
+      "noLink": true
+    },
     {
       "gid": "1790006000003",
       "real": "Gallery number 3 has a title of several words",
@@ -1407,56 +1355,6 @@
         "tagsBare": true,
         "idReal": true,
         "link": "https://a.example/g/909x7"
-      },
-      {
-        "gid": "1790006000008",
-        "sfw": false,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": false,
-        "tagsBare": true,
-        "idReal": true,
-        "link": null
-      },
-      {
-        "gid": "1790006000007",
-        "sfw": false,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": false,
-        "tagsBare": true,
-        "idReal": true,
-        "link": "https://a.example/g/907x7"
-      },
-      {
-        "gid": "1790006000006",
-        "sfw": true,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": false,
-        "tagsBare": true,
-        "idReal": true,
-        "link": null
-      },
-      {
-        "gid": "1790006000005",
-        "sfw": true,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": false,
-        "tagsBare": true,
-        "idReal": true,
-        "link": "https://a.example/g/905x7"
-      },
-      {
-        "gid": "1790006000004",
-        "sfw": false,
-        "blur": "none none",
-        "titleReal": true,
-        "tagsReal": false,
-        "tagsBare": true,
-        "idReal": true,
-        "link": null
       }
     ]
   }

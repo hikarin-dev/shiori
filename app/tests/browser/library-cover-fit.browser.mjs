@@ -100,9 +100,9 @@ const seen = (page) => page.evaluate(() => {
 const forget = (page) => page.evaluate(() => { const W = window.__fit; W.cards = {}; W.first = {}; W.paints.length = 0; window.__sig = ''; });
 
 function fittedFromTheFirstFrame(cards, when) {
-  assert.equal(cards.length, 30, `${when}: a page of cards`);
+  assert.equal(cards.length, 25, `${when}: a page of cards`);
   const wide = cards.filter((c) => c.landscape);
-  assert.equal(wide.length, 10, `${when}: its landscape covers`);
+  assert.equal(wide.length, cards.filter((c) => (c.id - BASE) % 3 === 0).length, `${when}: its landscape covers`);
   assert.deepEqual(cards.filter((c) => c.unfitted).map((c) => `${c.id}: ${c.unfitted} frame(s)`), [], `${when}: no cover seen unfitted`);
   for (const c of wide) {
     assert.ok(c.cover != null && c.glow != null, `${when}: ${c.id}'s cover and glow painted`);
@@ -129,7 +129,7 @@ test('a landscape cover shows fitted, its glow with it, from its first frame: a 
   await until(page, () => {
     const kept = Object.keys(JSON.parse(sessionStorage.getItem('shiori-covers') || '{}'));
     const ids = [...document.querySelectorAll('#grid > .card')].map((c) => c.dataset.galleryId);
-    return ids.length === 30 && ids.every((id) => kept.includes(`${id}:gallery`));
+    return ids.length === 25 && ids.every((id) => kept.includes(`${id}:gallery`));
   }, null, { what: "the session's covers written" });
   await page.reload({ waitUntil: 'load' });
   await coversIn(page, 'the reload');

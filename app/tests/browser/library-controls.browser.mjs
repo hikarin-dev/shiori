@@ -51,7 +51,7 @@ async function seed() {
   }
 }
 
-const ready = (page) => until(page, () => document.getElementById('hTotalGalleries')?.textContent !== '—' && document.querySelectorAll('#grid > .card').length === 30
+const ready = (page) => until(page, () => document.getElementById('hTotalGalleries')?.textContent !== '—' && document.querySelectorAll('#grid > .card').length === 25
   && !!document.getElementById('hSizeStat')?.dataset.tip, null, { what: 'the page and its totals' });
 async function open(path, size = { width: 1500, height: 900 }, storage = {}) {
   const page = await openPage(browser, origin);

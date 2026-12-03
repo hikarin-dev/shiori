@@ -1,6 +1,6 @@
 // What the library page reads, through the app's one query cache (T4, src/lib/library-query.ts): a page
-// of galleries for what the page asks (its sort, its page, its search, its filter, whether series are
-// merged), and the header's totals.
+// of galleries for what the page asks (its sort, its page and how many a page holds, its search, its
+// filter, whether series are merged), and the header's totals.
 //
 // A page is read from the library as 1.3's applyFilters read it: store.getPage, the database sorting
 // and paging it alone when nothing narrows it, the search's predicate otherwise; one past the end falls
@@ -20,16 +20,16 @@ import { SEARCH_TYPES } from '@lib/search-field.js';
 import { galleryKey, readMark, withEdits } from '@/lib/library-query';
 import { libraryMatch, type LibFilter, type SearchRules } from '@/lib/library-search';
 
-export const PAGE_SIZE = 30;
 export const RULES: SearchRules = { searchTypes: SEARCH_TYPES, langNameToCode: LANG_NAME_TO_CODE };
 
-// What the page asks for. `filter` is the filter's canonical form (prefs' libFilter).
-export type PageAsk = { sort: string; page: number; query: string; filter: string; merge: boolean };
+// What the page asks for. `size`: the galleries a page holds; `filter` is the filter's canonical form
+// (prefs' libFilter).
+export type PageAsk = { sort: string; page: number; size: number; query: string; filter: string; merge: boolean };
 export type PageData = { page: number; total: number; ids: string[] };
 
 export const PAGES = ['library-page'] as const;
 export const pageKey = (ask: PageAsk) => ['library-page', ask] as const;
-export const pageCount = (total: number) => Math.max(1, Math.ceil(total / PAGE_SIZE));
+export const pageCount = (total: number, size: number) => Math.max(1, Math.ceil(total / size));
 
 type Entity = { id: string | number; [field: string]: unknown };
 const getPage = store.getPage as unknown as (opts: { sort: string; page: number; pageSize: number; match: ((g: never) => boolean) | null; merge: boolean }) => Promise<{ items: Entity[]; total: number }>;
@@ -40,8 +40,8 @@ export async function readPage(client: QueryClient, ask: PageAsk, ready: Promise
   let page = ask.page;
   for (;;) {
     const started = Date.now(), mark = readMark();
-    const { items, total } = await getPage({ sort: ask.sort, page, pageSize: PAGE_SIZE, match: match as ((g: never) => boolean) | null, merge: ask.merge });
-    const last = pageCount(total);
+    const { items, total } = await getPage({ sort: ask.sort, page, pageSize: ask.size, match: match as ((g: never) => boolean) | null, merge: ask.merge });
+    const last = pageCount(total, ask.size);
     if (page > last) { page = last; continue; }
     for (const g of items) {
       const key = galleryKey(String(g.id));

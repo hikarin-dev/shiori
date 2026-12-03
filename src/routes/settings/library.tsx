@@ -1,8 +1,9 @@
-// Settings → Library: the language, the top bar (pinned, its totals), the gallery cards, the gallery
-// export, and (where the app can draw its own scrollbars: Chromium) the experimental section. Each control saved as it
+// Settings → Library: the language, the top bar (pinned, its totals), the gallery cards (and how many a
+// page holds), the gallery export, and (where the app can draw its own scrollbars: Chromium) the experimental section. Each control saved as it
 // changes, said so for 2.5 s in its section's status line; the language changes the whole page at once.
 import { applyScrollbarPreference, customScrollbarAvailable } from '@lib/scrollbar.js';
 import { LANG_NAMES, SUPPORTED, getLang, setLang } from '@lib/i18n.js';
+import { formatCount } from '@lib/format.js';
 import { Select } from '@/components/ui/select';
 import { SettingRow } from '@/components/ui/setting-row';
 import { Switch } from '@/components/ui/switch';
@@ -30,6 +31,12 @@ export function PrefSelect({ pref, label, description, options, saved }: {
   return <SettingRow label={label} description={description}
     control={<Select id={pref} data-value={value} options={options} value={value} onValueChange={(next) => { set(next); saved(); }} />} />;
 }
+
+// Galleries a page: a number of them, or Continuous (the library's here, Browse's in Settings → Browse).
+export const perPageOptions = (t: (key: string) => string) => [
+  ...['25', '50', '75', '100'].map((n) => ({ value: n, label: formatCount(n) as string })),
+  { value: 'continuous', label: t('set.per_page_continuous') },
+];
 
 // Whether the library's header stays at the window's top (kept under its own key: header-pin.ts).
 function PinSwitch({ label, description, saved }: { label: string; description: string; saved: () => void }) {
@@ -63,6 +70,7 @@ export function LibraryPanel() {
           options={[{ value: 'hover', label: t('set.lib_quick_actions_hover') }, { value: 'always', label: t('set.lib_quick_actions_always') }, { value: 'hidden', label: t('set.lib_quick_actions_hidden') }]} />
         <PrefSwitch pref="libHideAppLangFlag" id="libAppLangFlag" label={t('set.lib_applang_flag')} description={t('set.lib_applang_flag_desc')} saved={saved(showCards)} />
         <PrefSwitch pref="libShowCategoryTag" label={t('set.lib_card_category')} description={t('set.lib_card_category_desc')} saved={saved(showCards)} />
+        <PrefSelect pref="libPerPage" label={t('set.per_page')} description={t('set.per_page_desc')} options={perPageOptions(t)} saved={saved(showCards)} />
         <SectionStatus id="libStatus" status={cards} />
       </Section>
       <Section title={t('set.lib_export')}>

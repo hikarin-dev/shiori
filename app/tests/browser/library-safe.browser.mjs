@@ -69,7 +69,7 @@ async function open(path, safe) {
     if (safe == null) localStorage.removeItem('shiori-safe-mode'); else localStorage.setItem('shiori-safe-mode', safe);
   }, safe);
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
-  await shown(page, 30);
+  await shown(page, 25);
   return page;
 }
 const shown = (page, n) => until(page, (n) => document.querySelectorAll('#grid > .card').length === n
@@ -148,18 +148,18 @@ test('on: every card\'s words stood in for as 1.3\'s, the covers blurred, the id
     await sleep(300);
     const on = await page.evaluate(cards);
     r.on = { state: await page.evaluate(state), cards: on.map(onRules) };
-    // (A digit may come out as itself: some of the thirty ids differ.)
+    // (A digit may come out as itself: some of the twenty-five ids differ.)
     r.idsChanged = on.some((c) => c.id[0] !== c.id[1]);
     r.address = on.flatMap((c) => c.address);
     // The next page lands while it is on.
     await page.evaluate(() => [...document.querySelectorAll('#pagination button')].find((b) => b.textContent === '2').click());
-    await until(page, (base) => document.querySelector('#grid > .card')?.dataset.galleryId === String(base + 3), BASE, { what: 'page 2' });
-    await shown(page, 4);
+    await until(page, (base) => document.querySelector('#grid > .card')?.dataset.galleryId === String(base + 8), BASE, { what: 'page 2' });
+    await shown(page, 9);
     await sleep(300);
     r.page2 = (await page.evaluate(cards)).map(onRules);
     // A gallery made while it is on, back on page 1: its card lands scrambled.
     await page.evaluate(() => [...document.querySelectorAll('#pagination button')].find((b) => b.textContent === '1').click());
-    await shown(page, 30);
+    await shown(page, 25);
     const added = String(BASE + 90);
     await page.evaluate(async (gid) => {
       const api = await import('/app/js/api.js');
@@ -173,7 +173,7 @@ test('on: every card\'s words stood in for as 1.3\'s, the covers blurred, the id
     r.landed = { ...onRules(landed), gid: 'new', address: landed.address };
     await page.evaluate(async (gid) => (await import('/app/js/store.js')).remove(gid), added);
     await until(page, (gid) => document.querySelector('#grid > .card')?.dataset.galleryId !== gid, added, { what: 'the new gallery gone' });
-    await shown(page, 30);
+    await shown(page, 25);
     // Off: every word back.
     await page.click('#safeBtn');
     await until(page, () => [...document.querySelectorAll('#grid > .card .card-title')].every((t) => t.textContent === t.dataset.original), null, { what: 'restored' });
@@ -210,19 +210,19 @@ test('the choice: kept across a reload and a change of route; the button\'s face
     const page = await open(NEW, '1');
     const r = { load: await page.evaluate(state) };
     await page.reload({ waitUntil: 'load' });
-    await shown(page, 30);
+    await shown(page, 25);
     r.reload = await page.evaluate(state);
     r.reloadScrambled = (await page.evaluate(cards)).every((c) => onRules(c).titleStood);
     // Away to Tasks (a load), and back.
     await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
     await page.goBack({ waitUntil: 'load' });
-    await shown(page, 30);
+    await shown(page, 25);
     r.back = await page.evaluate(state);
     await page.click('#safeBtn');
     await sleep(300);
     r.off = await page.evaluate(state);
     await page.reload({ waitUntil: 'load' });
-    await shown(page, 30);
+    await shown(page, 25);
     r.offReload = await page.evaluate(state);
     const now = r;
     assert.deepEqual(page.problems, []);
@@ -241,7 +241,7 @@ test('the change of route inside the app (the new page): to Tasks and back by hi
   await page.evaluate(() => { window.__same = true; const a = document.createElement('a'); a.href = '/tasks'; document.body.append(a); a.click(); a.remove(); });
   await page.waitForSelector('#tkList');
   await page.evaluate(() => history.back());
-  await shown(page, 30);
+  await shown(page, 25);
   assert.equal(await page.evaluate(() => window.__same), true, 'no page load');
   assert.equal(await page.evaluate(() => performance.getEntriesByType('navigation').length), loads);
   const s = await page.evaluate(state);

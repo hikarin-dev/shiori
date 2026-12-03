@@ -5,7 +5,7 @@
     "newCovers": 0,
     "loads": 0,
     "still": true,
-    "cards": 30
+    "cards": 25
   },
   {
     "kind": "title",
@@ -13,7 +13,7 @@
     "newCovers": 0,
     "loads": 0,
     "still": true,
-    "cards": 30
+    "cards": 25
   },
   {
     "kind": "tags",
@@ -21,7 +21,7 @@
     "newCovers": 0,
     "loads": 0,
     "still": true,
-    "cards": 30
+    "cards": 25
   },
   {
     "kind": "translated",
@@ -29,7 +29,7 @@
     "newCovers": 0,
     "loads": 0,
     "still": true,
-    "cards": 30
+    "cards": 25
   },
   {
     "kind": "source",
@@ -37,7 +37,7 @@
     "newCovers": 0,
     "loads": 0,
     "still": true,
-    "cards": 30
+    "cards": 25
   },
   {
     "kind": "cover",
@@ -45,7 +45,7 @@
     "newCovers": 0,
     "loads": 1,
     "still": true,
-    "cards": 30
+    "cards": 25
   },
   {
     "kind": "series",
@@ -53,7 +53,7 @@
     "newCovers": 1,
     "loads": 1,
     "still": null,
-    "cards": 30,
+    "cards": 25,
     "chapterShown": true,
     "ownerShown": true
   },
@@ -63,7 +63,7 @@
     "newCovers": 1,
     "loads": 1,
     "still": null,
-    "cards": 30,
+    "cards": 25,
     "chapterShown": true,
     "ownerShown": true
   }
