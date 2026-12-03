@@ -1,0 +1,134 @@
+// browse.tsx — the Browse page (/browse): the sources the app can read (app/js/browse.js), looked through
+// without storing anything. Under the common header as "/ Browse". Its state is its address
+// (./browse/data.ts): the front (a search box, then a row per source and list, each with See all), a search
+// (a row per source that found something, each shown as its answer comes, in the order they came), one list
+// as a grid that loads its next part as its end comes near, and an item (./browse/item.tsx). Back, Forward
+// and a reload go between them; a card, See all and a search push an entry, the back arrow goes back.
+// Where nothing can be browsed (no source this window can reach) it says so and nothing more.
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { browsable } from '@lib/browsable.js';
+import { HeaderSlot } from '@/components/header-slot';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Input } from '@/components/ui/input';
+import { PageMenu } from '@/components/ui/page-menu';
+import { Spinner } from '@/components/ui/spinner';
+import { useT, type Translate } from '@/lib/i18n';
+import { goTo } from '@/lib/links';
+import { useTitle } from '@/lib/title';
+import { addressOf, listName, sourceName, sources, useListAll, useListPart, useSearches, viewOf, type View } from './browse/data';
+import { ItemView } from './browse/item';
+import { Back, Failure, Grid, Row, useNear } from './browse/parts';
+
+// The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front.
+function SearchBox({ t, q }: { t: Translate; q: string }) {
+  const navigate = useNavigate();
+  const [text, setText] = useState(q);
+  const [was, setWas] = useState(q);
+  if (was !== q) { setWas(q); setText(q); }
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const query = text.trim();
+    if (query !== q) goTo(navigate, addressOf(query ? { kind: 'search', q: query } : { kind: 'front' }));
+  };
+  return (
+    <form role="search" className="browse-search" onSubmit={submit}>
+      <Input id="browseSearch" type="search" variant="inset" size="xl" value={text} placeholder={t('browse.search_ph')} aria-label={t('browse.search_ph')}
+        autoComplete="off" spellCheck={false} onChange={(e) => setText(e.currentTarget.value)} />
+    </form>
+  );
+}
+
+// A row of the front page: a list's first part.
+function ListRow({ t, source, name, list }: { t: Translate; source: string; name: string; list: string }) {
+  const { data, error, refetch } = useListPart(source, list);
+  return (
+    <Row t={t} source={source} heading={name} sub={listName(t, list)} rowId={`${source}:${list}`} entries={data?.items ?? null} error={error}
+      onRetry={() => refetch()} more={data?.next != null ? addressOf({ kind: 'list', source, list }) : undefined} />
+  );
+}
+
+function Front({ t }: { t: Translate }) {
+  return (
+    <>
+      {sources().flatMap((s) => s.lists.map((list) => <ListRow key={`${s.id}:${list}`} t={t} source={s.id} name={s.name} list={list} />))}
+    </>
+  );
+}
+
+// A search: a row for each source that found something, in the order the answers came; a source that found
+// nothing or failed is left out; once all have answered and none found anything, one line says so.
+function Results({ t, q }: { t: Translate; q: string }) {
+  const answers = useSearches(q);
+  const found = answers.filter(({ answer }) => answer.data?.items.length)
+    .sort((a, b) => a.answer.dataUpdatedAt - b.answer.dataUpdatedAt);
+  const waiting = answers.some(({ answer }) => answer.isPending);
+  return (
+    <div data-searched={q}>
+      {found.map(({ source, answer }) => (
+        <Row key={source.id} t={t} source={source.id} heading={source.name} rowId={source.id} entries={answer.data!.items} />
+      ))}
+      {waiting
+        ? <div className="flex justify-center py-[24px]"><Spinner size="sm" /></div>
+        : !found.length && <EmptyState id="browseNone">{t('browse.no_results')}</EmptyState>}
+    </div>
+  );
+}
+
+// Below a list's last part: asks for the next once it comes within 800px of the window's bottom. One for each
+// part (keyed by the parts read), so each asks once.
+function Ahead({ onNear }: { onNear: () => void }) {
+  const self = useRef<HTMLDivElement>(null);
+  const near = useNear(self, null, '0px 0px 800px');
+  useEffect(() => { if (near) onNear(); }, [near]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return <div ref={self} />;
+}
+
+// One list, whole: its parts one after another, the next asked for as the end comes near.
+function Whole({ t, source, list }: { t: Translate; source: string; list: string }) {
+  const { data, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isPending } = useListAll(source, list);
+  const parts = data?.pages.length ?? 0;
+  const entries = data?.pages.flatMap((p) => p.items) ?? [];
+  return (
+    <>
+      <Back t={t} title={sourceName(source)} sub={listName(t, list)} />
+      {error && !data
+        ? <Failure t={t} error={error} onRetry={() => refetch()} />
+        : (
+          <Grid source={source} entries={entries} loading={isPending}>
+            <div className="browse-more">
+              {isFetchingNextPage ? <div className="flex justify-center"><Spinner size="sm" /></div>
+                : error ? <Failure t={t} error={error} onRetry={() => fetchNextPage()} className="justify-center" />
+                : hasNextPage && <Ahead key={parts} onNear={() => fetchNextPage()} />}
+            </div>
+          </Grid>
+        )}
+    </>
+  );
+}
+
+function Shown({ t, view }: { t: Translate; view: View }) {
+  if (view.kind === 'item') return <ItemView t={t} source={view.source} itemRef={view.ref} />;
+  if (view.kind === 'list') return <Whole key={`${view.source}:${view.list}`} t={t} source={view.source} list={view.list} />;
+  return (
+    <>
+      <SearchBox t={t} q={view.kind === 'search' ? view.q : ''} />
+      {view.kind === 'search' ? <Results key={view.q} t={t} q={view.q} /> : <Front t={t} />}
+    </>
+  );
+}
+
+export default function Browse() {
+  useTitle('Browse');
+  const t = useT();
+  const { search } = useLocation();
+  const view = viewOf(search);
+  return (
+    <>
+      <HeaderSlot side="left"><span className="brand-sep">/</span><PageMenu page="browse" /></HeaderSlot>
+      <main className="browse-page" data-view={view.kind}>
+        {browsable() ? <Shown t={t} view={view} /> : <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
+      </main>
+    </>
+  );
+}

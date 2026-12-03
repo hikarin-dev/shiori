@@ -1,0 +1,51 @@
+/* browse.css — the Browse page (src/routes/browse.tsx): its column, the search box's place, a row (its heading,
+   See all, the run of cards that scrolls sideways), a list's grid (the library grid's columns), an item's view
+   (the overview's hero: the cover beside the title, tags and chapters), and their phone forms (600px or less,
+   as the library's; the item's at 640, as the overview's). The cards are the library's (gallery-card.css): what
+   the page changes of them is at the end. */
+@layer components {
+  .browse-page { max-width: 1512px; margin: 0 auto; padding: 20px 24px 48px; }
+  .browse-search { width: 670px; max-width: 100%; margin: 0 auto 24px; }
+
+  .browse-row + .browse-row { margin-top: 28px; }
+  .browse-row-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 10px; }
+  .browse-row-title {
+    min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--foreground); font-size: var(--text-14); font-weight: 600; line-height: 1.4;
+  }
+  .browse-row-sub { color: var(--muted-foreground); font-weight: 400; }
+  /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). */
+  .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; }
+  .browse-run-cell { flex: none; width: 160px; }
+
+  .browse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-items: start; gap: 16px; }
+  .browse-more { min-height: 1px; padding-top: 20px; }
+
+  /* An item: the cover beside its title, source, tags and chapters. */
+  .browse-item { max-width: 980px; margin: 0 auto; }
+  .browse-hero { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 26px; align-items: start; margin-bottom: 30px; }
+  .browse-cover { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--card); }
+  .browse-cover .card-thumb-wrap { border-radius: 0; }
+  .browse-info { display: flex; min-width: 0; flex-direction: column; gap: 10px; }
+
+  @media (max-width: 600px) {
+    .browse-page { padding: 12px 12px 32px; }
+    .browse-row + .browse-row { margin-top: 22px; }
+    .browse-run { gap: 10px; }
+    .browse-run-cell { width: 128px; }
+    .browse-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  }
+  @media (max-width: 640px) {
+    .browse-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .browse-cover { width: 170px; }
+  }
+}
+
+/* What the page changes of the library's card: it never grows under the pointer (a run that scrolls sideways
+   can't let it grow below), so its title stays two lines (the whole title is its tip); its body is the title
+   alone; a stand-in answers no pointer. Here, beside the card's own rules' layer, so it outranks them. */
+@layer utilities {
+  .browse-card .card-body { min-height: 0; }
+  .browse-card .card-title { max-height: calc(12px * 1.35 * 2); }
+  .browse-placeholder { pointer-events: none; }
+}

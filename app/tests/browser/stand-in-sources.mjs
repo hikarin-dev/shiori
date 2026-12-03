@@ -1,0 +1,96 @@
+// stand-in-sources.mjs — made-up sources for the Browse page's tests, run by the app's own engine (browse.js:
+// its gate, its five-minute keeping, its codes) in place of the built-in ones. openPage(browser, origin,
+// { browse: STAND_IN }) answers app/js/browse.js wired to them (harness.mjs browseEntry), and standIn(page,
+// spec) defines them in the page before it loads. Nothing leaves the page: the transport answers every
+// request itself and keeps it in window.__standIn.requests.
+//
+// spec.sources: [{ id, name, lists: { <kind>: { total, part } }, search: { <query>: count } | false,
+//   chapters?: count, locked?: [index…] }]. A list's items are "<name> <kind> <i>" (ref "<id>-<kind>-<i>"), a
+// search's "<name> <query> <i>"; an item's title is its ref's, a ref starting "single" is a single work (no
+// chapters), one holding "wide" has a landscape cover. Every item has the tags "Action" and "Drama".
+// spec.fail: keys ("<id>:list:<kind>", "<id>:search", "<id>:item") that fail as unavailable while listed in
+// window.__standIn.fail; spec.delays: { <key>: ms } before a key's answer; spec.holds (keys), or
+// window.__standIn.held(key), holds a key's answers until window.__standIn.release(key).
+export const STAND_IN = 'globalThis.__standIn.wiring';
+
+export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
+
+function install(spec) {
+  const covers = new Map();
+  const picture = (wide) => {
+    if (!covers.has(wide)) {
+      const c = new OffscreenCanvas(wide ? 320 : 200, wide ? 180 : 283), x = c.getContext('2d');
+      x.fillStyle = wide ? '#2a6' : '#a62'; x.fillRect(0, 0, c.width, c.height);
+      covers.set(wide, c.convertToBlob({ type: 'image/png' }).then((b) => b.arrayBuffer()));
+    }
+    return covers.get(wide);
+  };
+  const holds = new Map();
+  const state = {
+    requests: [], fail: new Set(spec.fail || []), delays: spec.delays || {},
+    held: (key) => { let release; holds.set(key, { promise: new Promise((r) => { release = r; }), release: () => release() }); },
+    release: (key) => { holds.get(key)?.release(); holds.delete(key); },
+  };
+  const json = (url, value) => ({ status: 200, url, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(JSON.stringify(value)).buffer });
+  const answer = async (source, url) => {
+    const [, id, what, ...rest] = new URL(url).pathname.split('/');
+    const arg = decodeURIComponent(rest.join('/'));
+    const part = Number(new URL(url).searchParams.get('part') || 0);
+    if (what === 'cover') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(arg.includes('wide')) };
+    const key = what === 'list' ? `${id}:list:${arg}` : `${id}:${what}`;
+    if (state.delays[key]) await new Promise((r) => setTimeout(r, state.delays[key]));
+    if (holds.has(key)) await holds.get(key).promise;
+    if (state.fail.has(key)) return json(url, { fail: 'unavailable' });
+    const cover = (ref) => `standin://x/${id}/cover/${encodeURIComponent(ref)}`;
+    if (what === 'list') {
+      const { total, part: size } = source.lists[arg];
+      const from = part * size, to = Math.min(total, from + size);
+      const items = Array.from({ length: Math.max(0, to - from) }, (_, k) => {
+        const i = from + k, ref = `${id}-${arg}-${i}`;
+        return { ref, title: `${source.name} ${arg} ${i}`, cover: cover(ref) };
+      });
+      return json(url, { items, next: to < total ? part + 1 : null });
+    }
+    if (what === 'search') {
+      const n = source.search[arg.toLowerCase()] ?? 0;
+      return json(url, { items: Array.from({ length: n }, (_, i) => ({ ref: `${id}-found-${i}`, title: `${source.name} ${arg} ${i}`, cover: cover(`${id}-found-${i}`) })), next: null });
+    }
+    if (what === 'item') {
+      const single = arg.startsWith('single');
+      return json(url, {
+        title: arg, cover: cover(arg), tags: ['Action', 'Drama'],
+        ...(single ? {} : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${arg}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i) })) }),
+      });
+    }
+    return { status: 404, url, headers: {}, body: new ArrayBuffer(0) };
+  };
+  // A source's module, as app/js/sources/README.md has one: everything through the fetch it is handed.
+  const open = (id) => ({ fetch }) => {
+    const read = async (url) => {
+      const got = JSON.parse((await fetch(url)).text);
+      if (got.fail) throw Object.assign(new Error('stand-in failure'), { code: got.fail });
+      return got;
+    };
+    const at = (what, arg, part) => `standin://x/${id}/${what}/${encodeURIComponent(arg)}${part ? `?part=${part}` : ''}`;
+    return {
+      list: (kind, next) => read(at('list', kind, next)),
+      search: (query, next) => read(at('search', query, next)),
+      item: (ref) => read(at('item', ref)),
+      pages: async () => [],
+      page: async () => { throw new Error('no pages'); },
+      cover: (value) => fetch(value, { image: true }),
+    };
+  };
+  state.wiring = {
+    registry: spec.sources.map((s) => ({
+      id: s.id, name: s.name, hosts: [], lists: Object.keys(s.lists), search: !!s.search, signIn: false,
+      pace: { interval: 0, jitter: 0, images: 4 }, load: async () => ({ default: open(s.id) }),
+    })),
+    transport: (id, { url }) => {
+      state.requests.push(url);
+      return answer(spec.sources.find((s) => s.id === id), url);
+    },
+  };
+  for (const key of spec.holds || []) state.held(key);
+  globalThis.__standIn = state;
+}

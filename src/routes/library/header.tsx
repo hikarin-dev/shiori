@@ -1,5 +1,6 @@
 // The library's parts of the common header (1.3's, app/library.html): after the brand, the page menu, the
-// search and the pin; at the right the menu button, the three totals (galleries, images, stored, each
+// search and the pin, then Browse where there is something to browse (browsable.js; absent, not disabled,
+// where there is none: the header is then 1.3's to the pixel); at the right the menu button, the three totals (galleries, images, stored, each
 // with its tip), Import, Safe Mode and Settings. Drawn on 1.3's sizes (library.css): wider than 1400px
 // the totals sit in the bar and Import shows its word; at 1400px or less the totals fold behind the
 // menu button, shown under the bar's right end while it is open, and Import is its icon alone, 28
@@ -11,11 +12,12 @@
 // and its class `open`); a press anywhere else closes it, as 1.3's did (not Escape: 1.3 had no key for
 // it), and it is closed again whenever the page shows.
 import { useEffect, useState, type SVGProps } from 'react';
-import { Menu, Settings, Upload } from 'lucide-react';
+import { Compass, Menu, Settings, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { TIERS, describePage } from '@lib/page-size.js';
 import { formatBytes, formatCount } from '@lib/format.js';
 import { getLang } from '@lib/i18n.js';
+import { browsable } from '@lib/browsable.js';
 import { HeaderSlot } from '@/components/header-slot';
 import { Button } from '@/components/ui/button';
 import { PageMenu } from '@/components/ui/page-menu';
@@ -124,6 +126,17 @@ export function LibraryHeader({ t, query, onQueryChange, totals, showTotals, onI
         <Button id="pinBtn" variant="ghost" size="icon" coarse="40" className="btn-pin" aria-label={pinTip} data-tip={pinTip} onClick={onPin}>
           {pinned ? <PinIcon /> : <UnpinIcon />}
         </Button>
+        {/* Browse: a link, no frame, a fill under the pointer; its word where Import shows its own (wider than
+            1400px), its icon alone at 1400px or less, 28 square (40 under a finger), as Import. */}
+        {browsable() && (
+          <Button id="browseBtn" variant="ghost" size="compact" coarse="40" href="browse" aria-label={t('nav.browse')} data-tip={t('nav.browse')}
+            className={cn('btn-browse gap-[5px] font-semibold',
+              '[@media(max-width:1400px)]:w-[28px] [@media(max-width:1400px)]:gap-0 [@media(max-width:1400px)]:px-0',
+              '[@media(pointer:coarse)_and_(max-width:1400px)]:size-[40px]')}>
+            <Compass className="size-[13px] [@media(max-width:1400px)]:size-[15px]" />
+            <span className={WIDE_ONLY}>{t('nav.browse')}</span>
+          </Button>
+        )}
       </HeaderSlot>
       <HeaderSlot side="right">
         {showTotals && (

@@ -67,11 +67,13 @@ test('what the worker leaves out is the bundle\'s files only routes it doesn\'t 
   const start = startData();
   const leftOut = notInstalled(start, ROUTES);
   const uninstalled = Object.entries(ROUTES).filter(([, route]) => !route.installed).map(([segment]) => segment);
-  // Today one such route: the comparison page; its chunk is left out. The library's, Settings', the
+  // Today two such routes: the comparison page and Browse (only Shiori Desktop's windows have anything to
+  // browse, and the desktop app serves them itself); their chunks are left out. The library's, Settings', the
   // overview's and the reader's are installed.
-  assert.deepEqual(uninstalled, ['components']);
+  assert.deepEqual(uninstalled, ['components', 'browse']);
   assert.ok(!leftOut.some((f) => /^assets\/reader-[\w-]+\.js$/.test(f)), 'the reader\'s chunk is installed');
   assert.ok(leftOut.some((f) => /^assets\/components-[\w-]+\.js$/.test(f)), 'the comparison page\'s chunk');
+  assert.ok(leftOut.some((f) => /^assets\/browse-[\w-]+\.js$/.test(f)), 'Browse\'s chunk');
   assert.ok(!leftOut.some((f) => /^assets\/overview-[\w-]+\.js$/.test(f)), 'the overview\'s chunk is installed');
   assert.ok(!leftOut.some((f) => /^assets\/library-[\w-]+\.js$/.test(f)), 'the library\'s chunk is installed');
   assert.ok(!leftOut.some((f) => /^assets\/settings-[\w-]+\.js$/.test(f)), 'Settings\' chunk is installed');

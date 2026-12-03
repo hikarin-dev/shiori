@@ -1,0 +1,155 @@
+// The Browse page's pieces: the back arrow, a source's card (the library card's frame, cover box and title: gallery-card.css),
+// its quiet stand-in while a list loads, a row (a heading, See all, and a run of cards that scrolls sideways),
+// the grid of a whole list, and the line a failure shows. Layout and sizes: ./browse.css.
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import type { Translate } from '@/lib/i18n';
+import { goTo } from '@/lib/links';
+import { cn } from '@/lib/utils';
+import { useCover } from './covers';
+import { addressOf, failureLine, retries, type Entry } from './data';
+import '@/components/gallery-card.css';
+import './browse.css';
+
+// Whether `target` has come within `margin` of `root` (null: the window) yet; it stays true once it has.
+export function useNear(target: RefObject<Element | null>, root: RefObject<Element | null> | null, margin: string, on = true) {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = target.current;
+    if (near || !on || !el) return;
+    const watch = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) setNear(true); },
+      { root: root?.current ?? null, rootMargin: margin });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [near, on, margin]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return near;
+}
+
+// A cover in the card's portrait box (the library card's .card-thumb-wrap): the box's ground until the picture
+// can be shown as it will stay, then the picture, with its glow when it is landscape.
+export function CoverBox({ source, value, wanted, className }: { source: string; value?: string | null; wanted: boolean; className?: string }) {
+  const shown = useCover(source, value, wanted);
+  const fit = shown?.fit;
+  return (
+    <span className={cn('card-thumb-wrap', className)}>
+      {fit?.glow && <img className="card-thumb-glow" alt="" aria-hidden="true" decoding="sync" src={fit.glow.src} style={{ filter: fit.glow.blur }} />}
+      {shown && <img className={fit?.landscape ? 'card-thumb landscape' : 'card-thumb'} alt="" draggable={false} decoding={fit?.landscape ? 'sync' : undefined} src={shown.src} />}
+    </span>
+  );
+}
+
+// A source's item as a card: the cover, and two lines of its title (its whole title in its tip). It opens the
+// item's view. `wanted`: whether its cover may be asked for (the card is on or near the screen).
+function SourceCard({ source, entry, wanted }: { source: string; entry: Entry; wanted: boolean }) {
+  return (
+    <a className="card browse-card no-underline" href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
+      data-ref={entry.ref} data-tip={entry.title}>
+      <CoverBox source={source} value={entry.cover} wanted={wanted} />
+      <span className="card-body"><span className="card-title">{entry.title}</span></span>
+    </a>
+  );
+}
+
+// A card of a row: wanted once its row is near the window and it is near the row's shown part.
+function RunCard({ source, entry, run, rowNear }: { source: string; entry: Entry; run: RefObject<HTMLDivElement | null>; rowNear: boolean }) {
+  const self = useRef<HTMLDivElement>(null);
+  const near = useNear(self, run, '0px 50%', rowNear);
+  return <div ref={self} className="browse-run-cell"><SourceCard source={source} entry={entry} wanted={rowNear && near} /></div>;
+}
+
+// A card of a grid: wanted once it is near the window.
+function GridCard({ source, entry }: { source: string; entry: Entry }) {
+  const self = useRef<HTMLDivElement>(null);
+  const near = useNear(self, null, '400px 0px');
+  return <div ref={self} className="browse-grid-cell"><SourceCard source={source} entry={entry} wanted={near} /></div>;
+}
+
+// The stand-in for a card whose list is still loading: its frame and empty cover box, nothing to press.
+export function Placeholder({ hidden = false }: { hidden?: boolean }) {
+  return (
+    <div className={cn('card browse-card browse-placeholder', hidden && 'invisible')} aria-hidden="true">
+      <span className="card-thumb-wrap" />
+      <span className="card-body"><span className="card-title" /></span>
+    </div>
+  );
+}
+
+// What a failure says, and Try again where trying again may help.
+export function Failure({ t, error, onRetry, className }: { t: Translate; error: unknown; onRetry: () => void; className?: string }) {
+  return (
+    <div className={cn('browse-failure flex flex-wrap items-center gap-[10px] text-12 text-muted-foreground', className)} role="status">
+      <span>{failureLine(t, error)}</span>
+      {retries(error) && <Button variant="quiet" size="compact" coarse="40" onClick={onRetry}>{t('browse.retry')}</Button>}
+    </div>
+  );
+}
+
+const RUN_PLACEHOLDERS = 10;
+
+// A row: its heading (the source's name, and the list's), See all where there is more, and a run of cards
+// that scrolls sideways. While its part loads, quiet stand-ins in the cards' places; failed, its line over a
+// run as tall as the cards (nothing below moves when it comes).
+export function Row({ t, source, heading, sub, entries, error, more, onRetry, rowId }: {
+  t: Translate; source: string; heading: string; sub?: string; entries: Entry[] | null; error?: unknown; more?: string; onRetry?: () => void; rowId?: string;
+}) {
+  const self = useRef<HTMLElement>(null);
+  const run = useRef<HTMLDivElement>(null);
+  const near = useNear(self, null, '400px 0px');
+  let body: ReactNode;
+  if (error) {
+    body = (
+      <div className="browse-run browse-run-failed">
+        <div className="browse-run-cell"><Placeholder hidden /></div>
+        <Failure t={t} error={error} onRetry={() => onRetry?.()} className="absolute inset-0 justify-center px-[12px]" />
+      </div>
+    );
+  } else if (!entries) {
+    body = <div className="browse-run">{Array.from({ length: RUN_PLACEHOLDERS }, (_, i) => <div key={i} className="browse-run-cell"><Placeholder /></div>)}</div>;
+  } else {
+    body = <div ref={run} className="browse-run">{entries.map((e, i) => <RunCard key={`${i}:${e.ref}`} source={source} entry={e} run={run} rowNear={near} />)}</div>;
+  }
+  return (
+    <section ref={self} className="browse-row" data-row={rowId} aria-label={sub ? `${heading} · ${sub}` : heading}>
+      <div className="browse-row-head">
+        <h2 className="browse-row-title">{heading}{sub && <span className="browse-row-sub"> · {sub}</span>}</h2>
+        {more && (
+          <Button variant="ghost" size="compact" coarse="40" href={more} className="browse-see-all gap-[2px] pr-[6px] font-semibold">
+            {t('browse.see_all')}<ChevronRight className="size-[14px]" />
+          </Button>
+        )}
+      </div>
+      {body}
+    </section>
+  );
+}
+
+// A whole list as a grid; `children` after it (what loads the next part, or its failure).
+export function Grid({ source, entries, loading, children }: { source: string; entries: Entry[]; loading: boolean; children?: ReactNode }) {
+  return (
+    <>
+      <div className="browse-grid">
+        {entries.map((e, i) => <GridCard key={`${i}:${e.ref}`} source={source} entry={e} />)}
+        {loading && Array.from({ length: 12 }, (_, i) => <div key={i} className="browse-grid-cell"><Placeholder /></div>)}
+      </div>
+      {children}
+    </>
+  );
+}
+
+// The back arrow and the view's name, over a list or an item.
+export function Back({ t, title, sub }: { t: Translate; title?: string; sub?: string }) {
+  const navigate = useNavigate();
+  const { key } = useLocation();
+  // Back where this document has been somewhere before; else to the front.
+  const back = () => (key !== 'default' ? navigate(-1) : goTo(navigate, 'browse'));
+  return (
+    <div className="mb-[16px] flex min-h-[28px] items-center gap-[8px]">
+      <Button id="browseBack" variant="ghost" size="icon" coarse="40" aria-label={t('browse.back')} data-tip={t('browse.back')} onClick={back}>
+        <ArrowLeft className="size-[16px]" />
+      </Button>
+      {title && <h1 className="browse-row-title">{title}{sub && <span className="browse-row-sub"> · {sub}</span>}</h1>}
+    </div>
+  );
+}

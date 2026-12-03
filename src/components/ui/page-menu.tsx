@@ -1,7 +1,8 @@
 // PageMenu — the header's page name, "/ Library ▾": a quiet menu of the app's pages, the one showing
 // chosen. Choosing another goes there, by a change of route (src/lib/links.ts, goTo).
 // A gallery's overview is offered where the address names a gallery, the reader only in the reader,
-// as app/js/page-nav.js does in the reader's own top bar.
+// as app/js/page-nav.js does in the reader's own top bar; Browse where there is something to browse
+// (browsable.js), and always on Browse itself.
 //
 // Drawn closed as 1.3's .page-nav to the pixel: Select's ghost look at xs (26px, 6px in, 13px, as
 // wide as the page's name), 5px into the "/"'s gap (styles/frame.css: the header's forms place it). With a pointer its list is the app's; under a
@@ -11,8 +12,9 @@ import { useLocation, useNavigate } from 'react-router';
 import { Select } from './select';
 import { goTo } from '@/lib/links';
 import { useT } from '@/lib/i18n';
+import { browsable } from '@lib/browsable.js';
 
-export type Page = 'library' | 'overview' | 'reader' | 'settings' | 'tasks';
+export type Page = 'library' | 'overview' | 'reader' | 'settings' | 'tasks' | 'browse';
 
 // Each page, its name, and its address from the site's root given the address showing.
 const PAGES: { id: Page; label: string; path: (query: URLSearchParams, search: string) => string }[] = [
@@ -21,6 +23,7 @@ const PAGES: { id: Page; label: string; path: (query: URLSearchParams, search: s
   { id: 'reader', label: 'nav.reader', path: (_, search) => `reader${search}` },
   { id: 'settings', label: 'nav.settings', path: () => 'settings' },
   { id: 'tasks', label: 'tasks.title', path: () => 'tasks' },
+  { id: 'browse', label: 'nav.browse', path: () => 'browse' },
 ];
 
 type Props = { page: Page; id?: string } & { [data: `data-${string}`]: string | undefined };
@@ -30,7 +33,7 @@ function PageMenu({ page, id = 'pageNav', ...data }: Props) {
   const navigate = useNavigate();
   const { search } = useLocation();
   const query = new URLSearchParams(search);
-  const offered = PAGES.filter((p) => p.id === page || (p.id === 'overview' ? !!query.get('g') : p.id !== 'reader'));
+  const offered = PAGES.filter((p) => p.id === page || (p.id === 'overview' ? !!query.get('g') : p.id === 'browse' ? browsable() : p.id !== 'reader'));
   return (
     <Select
       variant="ghost"

@@ -5,7 +5,7 @@
 //
 //   page    the module that draws it; for the app's own pages also the name the shiori-app meta
 //           carries while it shows
-//   app     one of the app's own pages (library, overview, reader, settings, tasks): the meta is
+//   app     one of the app's own pages (library, overview, reader, settings, tasks, browse): the meta is
 //           there while it shows; on any other route there is none
 //   header  drawn under the common header, which index.html paints before any script has run
 //   installed  its own files (its chunk, and what only it imports) are among those the service worker
@@ -29,4 +29,7 @@ export const ROUTES: Readonly<Record<string, Route>> = {
   // The reader (?g=, &page=): 1.3's page answered it until its switch (2026-11-26). Its own top bar, no
   // common header; its stylesheet the file 1.3's page linked.
   reader: { page: 'reader', app: true, header: false, installed: true, sheets: ['app/reader.css'] },
+  // Browsing the sources (?q=, ?source=&list=, ?source=&item=). Not installed: only Shiori Desktop's
+  // windows have anything to browse, and the desktop app serves them itself.
+  browse: { page: 'browse', app: true, header: true, installed: false },
 };

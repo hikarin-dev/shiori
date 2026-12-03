@@ -1,0 +1,101 @@
+// What the Browse page reads, and its addresses. Every answer is the engine's (app/js/browse.js), read
+// through the app's query cache: a view come back to (Back, a reload of an answer the engine still keeps) is
+// drawn from what was read, in its first frame, with no placeholders seen again. Answers stay five minutes,
+// as the engine keeps a list's or a search's; nothing is retried here (the engine retries what it should).
+//
+// The page's state is its address, one of:
+//   browse                         the search box and a row per source and list
+//   browse?q=…                     a search of every source that searches
+//   browse?source=…&list=…         one list, as a grid that loads its next parts
+//   browse?source=…&item=…         an item: its title, cover, tags and chapters
+// (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address).
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
+import * as browse from '@lib/browse.js';
+import type { Translate } from '@/lib/i18n';
+
+export type Source = { id: string; name: string; lists: string[]; search: boolean; signIn: boolean };
+export type Entry = { ref: string; title: string; cover?: string | null };
+export type Part = { items: Entry[]; next: unknown };
+export type Chapter = { ref: string; title: string; locked?: boolean };
+export type Item = { title: string; cover?: string | null; tags?: string[]; direction?: string; chapters?: Chapter[] };
+
+// The engine's calls as its contract gives them (app/js/sources/README.md; browse.js, a plain module, says no types).
+export const engine = browse as unknown as {
+  sources(): Source[];
+  list(id: string, kind: string, next?: unknown): Promise<Part>;
+  search(id: string, query: string, next?: unknown): Promise<Part>;
+  item(id: string, ref: string): Promise<Item>;
+  cover(id: string, value: string): Promise<{ bytes: ArrayBuffer; type: string }>;
+};
+
+export type View =
+  | { kind: 'front' }
+  | { kind: 'search'; q: string }
+  | { kind: 'list'; source: string; list: string }
+  | { kind: 'item'; source: string; ref: string };
+
+export function viewOf(search: string): View {
+  const query = new URLSearchParams(search);
+  const source = query.get('source'), list = query.get('list'), ref = query.get('item'), q = query.get('q')?.trim();
+  if (source && ref != null) return { kind: 'item', source, ref };
+  if (source && list) return { kind: 'list', source, list };
+  if (q) return { kind: 'search', q };
+  return { kind: 'front' };
+}
+
+// A view's address, from the site's root.
+export function addressOf(view: View): string {
+  const query: Record<string, string> | null = view.kind === 'search' ? { q: view.q }
+    : view.kind === 'list' ? { source: view.source, list: view.list }
+    : view.kind === 'item' ? { source: view.source, item: view.ref }
+    : null;
+  return query ? `browse?${new URLSearchParams(query)}` : 'browse';
+}
+
+export const sources = (): Source[] => engine.sources();
+export const sourceName = (id: string) => sources().find((s) => s.id === id)?.name ?? '';
+
+// A list's name: the page's own word for its kind, or the kind itself where it has none.
+export function listName(t: Translate, kind: string) {
+  const key = `browse.list.${kind}`, said = t(key);
+  return said !== key ? said : kind.charAt(0).toUpperCase() + kind.slice(1);
+}
+
+// The line a failure shows, by the engine's code; and whether trying again may help.
+const CODES = ['unavailable', 'throttled', 'not-found', 'sign-in', 'changed'];
+export const codeOf = (error: unknown) => {
+  const code = (error as { code?: string } | null)?.code ?? '';
+  return CODES.includes(code) ? code : 'changed';
+};
+export const failureLine = (t: Translate, error: unknown) => t(`browse.err.${codeOf(error)}`);
+export const retries = (error: unknown) => ['unavailable', 'throttled'].includes(codeOf(error));
+
+const KEPT = 5 * 60_000;
+
+// A list's first part (a row of the front page).
+export const useListPart = (source: string, list: string, enabled = true) =>
+  useQuery<Part>({ queryKey: ['browse', 'list', source, list], queryFn: () => engine.list(source, list), staleTime: KEPT, gcTime: KEPT, enabled });
+
+// A whole list, part after part (See all): its first part is the one the engine already keeps for the row.
+export const useListAll = (source: string, list: string) =>
+  useInfiniteQuery({
+    queryKey: ['browse', 'all', source, list],
+    queryFn: ({ pageParam }) => engine.list(source, list, pageParam),
+    initialPageParam: null as unknown,
+    getNextPageParam: (last: Part) => last.next ?? undefined,
+    staleTime: KEPT, gcTime: KEPT,
+  });
+
+// The first part of every searching source's answer to `q`, each as it comes.
+export const useSearches = (q: string) => {
+  const searching = sources().filter((s) => s.search);
+  const answers = useQueries({
+    queries: searching.map((s) => ({
+      queryKey: ['browse', 'search', s.id, q], queryFn: () => engine.search(s.id, q), staleTime: KEPT, gcTime: KEPT,
+    })),
+  });
+  return searching.map((source, i) => ({ source, answer: answers[i] }));
+};
+
+export const useItem = (source: string, ref: string) =>
+  useQuery<Item>({ queryKey: ['browse', 'item', source, ref], queryFn: () => engine.item(source, ref), staleTime: KEPT, gcTime: KEPT });

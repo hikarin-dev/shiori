@@ -17,6 +17,7 @@ export const PAGES = Object.freeze({
   reader: APP_PAGE,
   overview: APP_PAGE,
   tasks: APP_PAGE,
+  browse: APP_PAGE,
   components: APP_PAGE,
 });
 

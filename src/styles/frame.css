@@ -51,14 +51,18 @@
 
   /* A phone: every page's header comes 12px in at the sides (the library's did, and Settings' from
      520px down; Tasks' kept 20: the logo moved 8px between them). A header with a search wraps
-     besides, the search on a row of its own under the brand, the page menu and the buttons; the
-     brand's word and the "/" give way so the menu keeps its place. */
+     besides, the search on a row of its own (the library's Browse beside it) under the brand, the page
+     menu and the buttons; the brand's word and the "/" give way so the menu keeps its place. */
   @media (max-width: 600px) {
     .app-header { padding-left: 12px; padding-right: calc(12px + var(--page-scrollbar-gap)); }
     .app-header:has(.search-wrap) { flex-wrap: wrap; height: auto; min-height: 54px; padding: 7px 12px; gap: 8px; }
     .app-header:has(.search-wrap) .header-left { display: contents; }
     .app-header:has(.search-wrap) :is(.brand-text, .brand-sep) { display: none; }
     .app-header .search-wrap { order: 9; flex: 1 1 100%; width: auto; }
+    /* The library's Browse button, where there is something to browse: on the search's row, after it (no
+       wider than 48px with its gap), so the first row is as it is without it. */
+    .app-header .search-wrap:has(~ .btn-browse) { flex: 1 1 0; min-width: calc(100% - 56px); }
+    .app-header .search-wrap ~ .btn-browse { order: 10; }
     .app-header:has(.search-wrap) .header-right { margin-left: auto; gap: 6px; }
   }
 }

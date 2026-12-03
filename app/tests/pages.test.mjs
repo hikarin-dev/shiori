@@ -53,7 +53,7 @@ test('the one page draws exactly the addresses the map gives it', async () => {
 
 test('the shiori-app meta names the app\'s own pages only', async () => {
   const { ROUTES } = await import('../../src/routes.ts');
-  const own = new Set(['library', 'overview', 'reader', 'settings', 'tasks']);
+  const own = new Set(['library', 'overview', 'reader', 'settings', 'tasks', 'browse']);
   for (const [segment, route] of Object.entries(ROUTES)) {
     assert.equal(route.app, own.has(route.page), `/${segment}: the meta is there exactly on the app's own pages`);
   }

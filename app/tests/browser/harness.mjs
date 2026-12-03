@@ -62,6 +62,18 @@ function readerEntry(reader) {
   return readFileSync(join(builtSite(), 'app', 'js', 'reader.js'), 'utf8') + READER_ENTRY_TAIL[reader];
 }
 
+// The Browse page's engine over stand-in sources, for a test (openPage's `browse`): app/js/browse.js is answered
+// with the built module, its one wiring line (the app's registry, reached through platform.js's sourceFetch,
+// which only Shiori Desktop's windows have) given `wiring` instead, an expression the test's page defines (with
+// evaluateOnNewDocument): `{ registry, transport }` of stand-in sources. Nothing else of the app is told it runs
+// in the desktop app, and the app itself has no way to be given other sources.
+const BROWSE_WIRING = 'createBrowse({ registry: SOURCES, transport: sourceFetch })';
+function browseEntry(wiring) {
+  const built = readFileSync(join(builtSite(), 'app', 'js', 'browse.js'), 'utf8');
+  if (built.split(BROWSE_WIRING).length !== 2) throw new Error(`harness: app/js/browse.js no longer wires its engine as "${BROWSE_WIRING}"`);
+  return built.replace(BROWSE_WIRING, `createBrowse(${wiring})`);
+}
+
 // The stylesheet of the bare pages the scrollbar tests draw app/js/scrollbar.js on (app/tests/fixtures/
 // scrollbars.css), at an address of the test server's origin: a page links SCROLLBARS_SHEET, and its
 // request handler answers it with scrollbarsSheet(request, origin) (true when it did).
@@ -94,8 +106,8 @@ const NOWHERE = 'ws://127.0.0.1:9/';
 // is kept in `page.refused`, so a test can say nothing was asked of an address.
 // `reader`: the reader's engine held (READER_ENTRY_TAIL, above); READER_START in the environment for
 // every page a test opens. `onePage`: sheets (by address) the one page's document links after its own
-// stylesheet (onePageWith).
-export async function openPage(browser, origin, { allow = [], reader = process.env.READER_START, onePage = null } = {}) {
+// stylesheet (onePageWith). `browse`: the Browse page's engine over stand-in sources (browseEntry, above).
+export async function openPage(browser, origin, { allow = [], reader = process.env.READER_START, onePage = null, browse = null } = {}) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
   await page.setBypassServiceWorker(true);
@@ -114,10 +126,15 @@ export async function openPage(browser, origin, { allow = [], reader = process.e
   workersInterceptedRightly(page);
   const readerModule = reader ? readerEntry(reader) : null;
   const onePageDoc = onePage ? onePageWith(onePage) : null;
+  const browseModule = browse ? browseEntry(browse) : null;
   page.on('request', (req) => {
     const url = req.url();
     if (readerModule && url.startsWith(origin) && new URL(url).pathname === '/app/js/reader.js') {
       req.respond({ status: 200, contentType: 'text/javascript', body: readerModule });
+      return;
+    }
+    if (browseModule && url.startsWith(origin) && new URL(url).pathname === '/app/js/browse.js') {
+      req.respond({ status: 200, contentType: 'text/javascript', body: browseModule });
       return;
     }
     if (onePageDoc && url.startsWith(origin) && req.isNavigationRequest() && /^\/[a-z]*$/.test(new URL(url).pathname)) {
