@@ -1,9 +1,8 @@
 // Settings → Storage: where the library is kept (./folders.tsx, and in the desktop app's window the
 // archiving card), the library's backup (Export… asks which, Import…, Check…), the library upgrades
-// (the stored layout; category and rating, only while something answers the bridge), how long pages read
-// from Browse are kept, with the space they take and Clear (where there is something to browse, or such
-// pages are kept), the sources' sign-ins (in the desktop app's window: ./accounts.tsx), the total disk writes with its Reset, and the danger zone (Clear All, Factory Reset: each
-// asked twice, never while a backup runs in any window). A library kept by the desktop app has no upgrades,
+// (the stored layout; category and rating, only while something answers the bridge), the total disk writes
+// with its Reset, and the danger zone (Clear All, Factory Reset: each asked twice, never while a backup runs
+// in any window). A library kept by the desktop app has no upgrades,
 // and seen from a site no stats either.
 //
 // What each says, asks and does is app/js/storage-settings.js's; a backup is
@@ -18,9 +17,6 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from '@lib/api.js';
 import * as platform from '@lib/platform.js';
 import { checkBackup, exportBackup, importBackups } from '@lib/backup-ui.js';
-import { browsable } from '@lib/browsable.js';
-import { formatBytes } from '@lib/format.js';
-import { confirmDialog } from '@lib/notice.js';
 import {
   DESK_WRITES_EVERY, FACTORY_RELOAD_MS, browserWrites, classifyAll, classifyStatus, clearLibrary, convertLayout, desktopWrites, factoryReset,
   layoutStatus, resetWrites, storageSections,
@@ -30,11 +26,9 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { OptionCard } from '@/components/ui/option-card';
 import { SettingRow } from '@/components/ui/setting-row';
-import { Select } from '@/components/ui/select';
 import { Stat } from '@/components/ui/stat';
 import { useT } from '@/lib/i18n';
 import { attachNativeBackupOnce } from '@/lib/native-backup';
-import { AccountsSection } from './accounts';
 import { ArchiveSection, FoldersSection } from './folders';
 import { Section, SectionStatus, useStatus } from './parts';
 
@@ -50,8 +44,6 @@ export function StoragePanel() {
       <ArchiveSection />
       <BackupSection />
       <UpgradesSection shown={sections.upgrades} />
-      <BrowseSection />
-      <AccountsSection />
       <StatsSection shown={sections.stats} />
       <DangerSection />
     </>
@@ -136,53 +128,6 @@ function UpgradesSection({ shown }: { shown: boolean }) {
               onClick={async () => { setClassifying(true); try { await classifyAll(); await readClassify(); } finally { setClassifying(false); } }}>{t('set.classify_now')}</Button>
           )} />
       )}
-    </Section>
-  );
-}
-
-// ── Pages read from Browse ─────────────────────────────────────────────────────────────────────
-
-// How long they are kept after they were last read (api.temporary.keepFor), the choices.
-const DAY = 86_400_000;
-const KEEP_FOR: [string, number][] = [['1d', DAY], ['3d', 3 * DAY], ['1w', 7 * DAY], ['1m', 30 * DAY]];
-const askToClear = confirmDialog as unknown as (ask: { title: string; body: string; ok: string; danger?: boolean }) => Promise<boolean>;
-type Temporary = { keepFor: number; size: number; any: boolean };
-const temporary = api.temporary as unknown as { keepFor(): Promise<number>; setKeepFor(ms: number): Promise<number>; size(): Promise<number>; list(): Promise<unknown[]>; clear(): Promise<string[]> };
-
-function BrowseSection() {
-  const t = useT();
-  const [state, setState] = useState<Temporary | null>(null);
-  const [status, show] = useStatus();
-  const reread = useRef(() => {});
-  // Read as the panel is drawn, and again whenever the library changes (one made, kept, removed or swept).
-  useEffect(() => {
-    let live = true;
-    const read = reread.current = () => {
-      Promise.all([temporary.keepFor(), temporary.size(), temporary.list()])
-        .then(([keepFor, size, list]) => { if (live) setState({ keepFor, size, any: list.length > 0 }); }, () => {});
-    };
-    read();
-    const off = api.events.watch(read);
-    return () => { live = false; off(); };
-  }, []);
-  if (!state || !(browsable() || state.any)) return null;
-  const options = KEEP_FOR.map(([key, ms]) => ({ value: String(ms), label: t(`set.browse_keep_${key}`) }));
-  return (
-    <Section id="browseSection" title={t('nav.browse')}>
-      <SettingRow label={t('set.browse_keep')} description={<span id="browseSize">{t('set.browse_size', { size: formatBytes(state.size) })}</span>}
-        control={(
-          <Select id="browseKeepFor" data-value={String(state.keepFor)} options={options} value={String(state.keepFor)}
-            onValueChange={async (v) => { await temporary.setKeepFor(Number(v)); reread.current(); }} />
-        )} />
-      <SettingRow kind="footer" className="actions-row">
-        <StatusText id="browseStatus" tone={status.tone} shown={status.shown}>{status.text}</StatusText>
-        <Button id="browseClearBtn" variant="danger" disabled={!state.any} onClick={async () => {
-          if (!(await askToClear({ title: t('dlg.browse_clear_title'), body: t('dlg.browse_clear_body'), ok: t('set.browse_clear'), danger: true }))) return;
-          await temporary.clear().catch(() => {});
-          reread.current();
-          show(t('set.browse_cleared'));
-        }}>{t('set.browse_clear')}</Button>
-      </SettingRow>
     </Section>
   );
 }

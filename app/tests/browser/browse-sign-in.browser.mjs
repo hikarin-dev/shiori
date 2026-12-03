@@ -1,5 +1,5 @@
 // browse-sign-in.browser.mjs — signing in to the built-in sources, over stand-in sources (stand-in-sources.mjs) and a
-// stand-in for the desktop app's sign-in (stand-in-sign-in.mjs). Settings → Storage shows a line per source with
+// stand-in for the desktop app's sign-in (stand-in-sign-in.mjs). Settings → Browse shows a line per source with
 // accounts only where this window can sign in (none in a browser), in its three states (Sign in; Signed in as {name};
 // Signed in, the site naming no one), and asks only the sources kept as signed in as it shows (one that now answers no
 // one signed out); Sign in waits for its window to close, then asks that source; Sign out removes what is kept. On the
@@ -45,9 +45,9 @@ async function open(t, path, { signing = ['alpha', 'beta'], kept = null, signedI
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
   return page;
 }
-async function storagePanel(page) {
-  await until(page, () => !!document.getElementById('navStorage') && !!document.getElementById('clearAllBtn'), null, { what: 'the Storage panel' });
-  await until(page, () => { const panel = document.getElementById('panelStorage'); if (!panel.classList.contains('active')) document.getElementById('navStorage').click(); return panel.classList.contains('active'); }, null, { what: 'Storage shown' });
+async function browsePanel(page) {
+  await until(page, () => !!document.getElementById('navBrowse') && !!document.getElementById('browseSection'), null, { what: 'the Browse panel' });
+  await until(page, () => { const panel = document.getElementById('panelBrowse'); if (!panel.classList.contains('active')) document.getElementById('navBrowse').click(); return panel.classList.contains('active'); }, null, { what: 'Browse shown' });
 }
 // Each line: [source, what it says, its button, the button's accessible name].
 const lines = (page) => page.$$eval('#browseAccounts [data-source]', (rows) => rows.map((r) => {
@@ -59,7 +59,7 @@ const signs = (page) => page.evaluate(() => ({ calls: globalThis.__signIn.calls,
 test('in a browser\'s page no line is shown and no site asked; the Browse page\'s line stands alone', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/settings', { signing: null, kept: { alpha: { name: 'a' } } });
-  await storagePanel(page);
+  await browsePanel(page);
   await until(page, () => !!document.getElementById('browseSection'), null, { what: 'the Browse section' });
   assert.equal(await page.$('#browseAccounts'), null);
   assert.deepEqual(await page.evaluate(() => globalThis.__standIn.requests), []);
@@ -72,7 +72,7 @@ test('Settings: a line per source with accounts, in its three states, asking onl
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   // Kept: Alpha (whose site now says no one) and Beta (whose site names the reader).
   const page = await open(t, '/settings', { kept: { alpha: { name: 'old' }, beta: { name: 'reader' } }, signedIn: { beta: { name: 'reader' } } });
-  await storagePanel(page);
+  await browsePanel(page);
   await until(page, () => document.querySelectorAll('#browseAccounts [data-source]').length === 2
     && !!document.querySelector('#browseAccounts [data-source="alpha"] [data-action="sign-in"]'), null, { what: 'the lines, Alpha signed out' });
   assert.equal(await page.$eval('#browseAccounts', (s) => s.previousElementSibling.id), 'browseSection', 'after Browse');
@@ -110,7 +110,7 @@ test('Settings: a line per source with accounts, in its three states, asking onl
   // Shown again (a reload): only the source kept as signed in is asked.
   await page.evaluate(() => { globalThis.__signIn.asked.length = 0; });
   await page.reload({ waitUntil: 'load' });
-  await storagePanel(page);
+  await browsePanel(page);
   await until(page, () => document.querySelectorAll('#browseAccounts [data-source]').length === 2, null, { what: 'the lines again' });
   await until(page, () => globalThis.__signIn.asked.length >= 1, null, { what: 'the refresh' });
   await new Promise((r) => setTimeout(r, 300));
@@ -151,7 +151,7 @@ test('the layout checklist on the new lines and buttons: desktop and phone width
   for (const [width, phone] of [[1280, false], [700, false], [390, true], [320, true]]) {
     const viewport = phone ? { width, height: 844, hasTouch: true, isMobile: true } : { width, height: 900 };
     const page = await open(t, '/settings', { kept, signedIn, viewport });
-    await storagePanel(page);
+    await browsePanel(page);
     await ready(page);
     const fit = await page.evaluate((phone) => {
       const section = document.getElementById('browseAccounts').getBoundingClientRect();

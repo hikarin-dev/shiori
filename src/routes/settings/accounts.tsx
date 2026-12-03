@@ -1,4 +1,4 @@
-// Settings → Storage, after Browse: the built-in sources whose sites have accounts, one row each (the source's name;
+// Settings → Browse, last: the built-in sources whose sites have accounts, one row each (the source's name;
 // Sign in, or "Signed in as {name}" / "Signed in" with Sign out), only where this window can sign in to them (the
 // desktop app's window: @lib/browse-accounts.js). Sign in opens the site's own sign-in page in a window of the desktop
 // app; once that is closed the site is asked who is signed in. As the section shows, only the sources kept as signed in
