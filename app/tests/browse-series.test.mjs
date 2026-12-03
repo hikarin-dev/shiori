@@ -78,7 +78,13 @@ async function seriesOf(gid) {
   const s = await api.series.resolve(gid);
   return s && { owner: String(s.ownerId), ids: s.chapters.map((c) => String(c.id)), titles: s.chapters.map((c) => c.title) };
 }
-const inSeries = (gid, ids) => until(async () => { const s = await seriesOf(gid); return s && s.ids.join() === ids.join() && s; }, `series ${ids}`);
+// Gallery `gid`'s series once it is `ids` and settled: a settle makes a series in several commands (attached, titled,
+// placed) and clears its chapters' marks last, so none of them still carries one.
+const inSeries = (gid, ids) => until(async () => {
+  if ((await seriesOf(gid))?.ids.join() !== ids.join()) return false;
+  if ((await Promise.all(ids.map((id) => api.meta.get(id)))).some((m) => m?.joinsSeries)) return false;
+  return seriesOf(gid);
+}, `series ${ids}`);
 const picture = (n) => new Blob([new Uint8Array([n])], { type: 'image/webp' });
 
 test('a kept chapter makes its series with the next; each joins at its place in the source\'s order, whatever the order of keeping', async (t) => {

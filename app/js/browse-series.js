@@ -96,7 +96,10 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     }
     const joined = loose.filter((c) => c.gid !== owner);
     for (const c of joined) await library.series.attach(owner, c.gid, { title: c.title });
-    if (made) await library.series.setChapterTitle(owner, owner, loose[0].title);
+    // The head's own entry, titled as the source titles it, while it still carries the mark: in a series made now, and in
+    // one whose making was cut short before its marks were cleared.
+    const head = marked.find((c) => c.gid === owner);
+    if (head) await library.series.setChapterTitle(owner, owner, head.title);
     // (in place even in a series just made: another page may have attached a chapter to it meanwhile)
     if (joined.length) owner = await place(owner, joined, held);
     for (const c of marked) await library.galleries.mutate(c.gid, { joinsSeries: null }, { touch: false, onlyIfExists: true });
