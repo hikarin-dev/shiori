@@ -144,6 +144,7 @@ export type RowView = {
   pages: string;
   translated: boolean;
   missing: boolean;
+  locked: boolean;           // its source won't let it be read: its place and name only
 };
 
 export function rowView(ch: Ref, idx: number, e: Entity | null, deps: {
@@ -161,9 +162,10 @@ export function rowView(ch: Ref, idx: number, e: Entity | null, deps: {
     num, href: deps.readerHref(ch.id), custom, fallback, title: custom.trim() || fallback,
     // The id opens the chapter's source page, as a library card's id does.
     id: { text: `#${e?.sourceId || ch.id}`, href: sourceHref },
-    pages: e ? `${f.count(e.count || 0)}${e.numPages ? ` / ${f.count(e.numPages)}` : ''} ${t('card.pages')}` : t('ov.missing'),
+    pages: ch.locked ? t('ov.locked') : e ? `${f.count(e.count || 0)}${e.numPages ? ` / ${f.count(e.numPages)}` : ''} ${t('card.pages')}` : t('ov.missing'),
     translated: !!e?.translated,
     missing: !!e?.missing,
+    locked: !!ch.locked,
   };
 }
 

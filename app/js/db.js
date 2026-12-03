@@ -4559,7 +4559,7 @@ export async function seriesChapters(ownerId) {
   const chapters = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter(c => !out?.has(String(c?.id)));
   const entities = await getGalleriesByIds(chapters.map(c => c.id));
   return chapters.map((c, i) => ({ id: String(c.id), title: c.title || '', ...(c.number != null ? { number: c.number } : {}),
-    ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: true } : {}), entity: entities[i] || null }));
+    ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: c.locked } : {}), entity: entities[i] || null }));
 }
 
 // ── Series commands ──

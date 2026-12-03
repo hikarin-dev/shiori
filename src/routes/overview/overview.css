@@ -103,6 +103,9 @@
   }
   .ch-thumb .ph { position: relative; z-index: 1; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 16px; opacity: .5; }
   .ch-thumb.link { cursor: pointer; }
+  /* A locked chapter (its source won't let it be read): a lock for its cover, its words quiet (below). */
+  .ch-row.locked .ch-thumb .ph { opacity: 1; color: var(--muted-dim); }
+  .ch-row.locked .ch-thumb .ph svg { width: 14px; height: 14px; }
 
   .ch-main { flex: 1; min-width: 0; }
   .ch-title-wrap { position: relative; display: inline-grid; max-width: 100%; vertical-align: top; }
@@ -225,3 +228,5 @@
    to those. (Written inside it, and for a class the chapter's title no longer has, the rule coloured
    neither title from the day the page was ported until 2026-11-27.) */
 :is(.series-title-wrap:has(.series-title-open:hover), .ch-title-wrap:has(.ch-title-open:hover)) [data-slot="inline-edit"]:read-only { color: var(--primary); }
+/* A locked chapter's title, quiet (outside the layer, as above). */
+.ch-row.locked [data-slot="inline-edit"]:read-only { color: var(--muted-foreground); }

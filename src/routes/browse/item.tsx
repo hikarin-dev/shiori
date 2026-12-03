@@ -8,8 +8,8 @@
 // temporary for it (@lib/browse-read.js open: a request or two to the source), the row showing it is busy meanwhile
 // and the engine's line if it fails. A single work's Download starts the app's own download job for that gallery
 // (services.js CACHE_ALL_PAGES), made first as Read makes it; it is the library's from then on. A chapter the library
-// holds as its own is marked In library (the library's lookup, @lib/api.js galleries.findSource), and opens the
-// library's copy. A locked chapter is not pressable.
+// holds as its own with pages is marked In library (the library's lookup, @lib/api.js galleries.findSource; a series'
+// empty chapters are the library's too), and one it holds at all opens the library's copy. A locked chapter is not pressable.
 //
 // A series' Download (asked first, with how many chapters) and a chapter row's own Download (an icon at the row's
 // end) make those chapters the library's, joined in its series, and start the app's own download job for each that
@@ -120,7 +120,7 @@ function ChapterRow({ t, source, chapter, held, jobs, busy, downloading, idle, f
   t: Translate; source: string; chapter: Chapter; held?: Held; jobs: ChapterJobs; busy: boolean; downloading: boolean; idle: boolean; failed: unknown;
   onRead: () => void; onDownload: () => void; onRetry: () => void;
 }) {
-  const owned = !!held && !held.temp;
+  const owned = !!held && !held.temp && held.pages;
   const job = useJob(jobs, held?.gid);
   const shown = job?.kind === 'download' ? job : null;
   const running = !!shown && !isEnded(shown);
@@ -222,7 +222,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                       {t('browse.download')}
                       {opening.what === 'download' && <Spinner size="sm" />}
                     </Button>
-                    {held?.get(item.ref) && !held.get(item.ref)!.temp && <InLibrary t={t} />}
+                    {held?.get(item.ref) && !held.get(item.ref)!.temp && held.get(item.ref)!.pages && <InLibrary t={t} />}
                     {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
                     {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
                   </div>

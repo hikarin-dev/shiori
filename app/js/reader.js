@@ -934,9 +934,10 @@ async function init() {
   // Merge into the flat list by chapter-local page number. Metadata supplies the true total;
   // cached keys fill their fixed slots and every gap remains a placeholder until its page arrives.
   // With no declared total, a chapter holds up to its highest cached page and grows as later pages
-  // or its total arrive (_growChapters). With nothing cached either, a chapter of a series reads as one
-  // loading page — navigable, and announced like any page so it can fill in (where something fetches
-  // for it); a gallery of its own does when it can still be downloaded, and has nothing to show if not.
+  // or its total arrive (_growChapters). With nothing cached either, a chapter of a series the library
+  // holds reads as one loading page — navigable, and announced like any page so it can fill in (where
+  // something fetches for it); a gallery of its own does when it can still be downloaded, and has nothing
+  // to show if not (nor has a chapter whose gallery is gone).
   pages = [];
   _chapters = [];
   _pageIdxByUrl.clear();
@@ -950,7 +951,7 @@ async function init() {
     }
     const declaredTotal = Number(metas[i]?.numPages);
     const trueTotal = Number.isSafeInteger(declaredTotal) && declaredTotal > 0 ? declaredTotal : 0;
-    const count = Math.max(highestCached, trueTotal) || (_series || canDownload(metas[i]) ? 1 : 0);
+    const count = Math.max(highestCached, trueTotal) || ((_series && metas[i]) || canDownload(metas[i]) ? 1 : 0);
     if (!count) return;
     const slots = Array.from({ length: count }, (_, pageIdx) =>
       cachedByNum.get(pageIdx + 1) || { gid: c.id, pageNum: pageIdx + 1, url: null, cached: false }

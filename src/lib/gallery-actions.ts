@@ -21,7 +21,7 @@ export type Ask = { title: string; body?: string; detail?: string | string[]; co
 export const confirmNotice = confirmDialog as unknown as (ask: Ask) => Promise<boolean>;
 export const alertNotice = alertDialog as unknown as (ask: Ask) => Promise<void>;
 export const promptNotice = promptDialog as unknown as (ask: Ask) => Promise<string | null>;
-export const choose = choiceDialog as unknown as (ask: Ask & { choices: { value: string; label: string; detail?: string }[]; checks: { name: string; label: string; checked?: boolean }[] }) => Promise<{ value: string; checks: Record<string, boolean> } | null>;
+export const choose = choiceDialog as unknown as (ask: Ask & { choices: { value: string; label: string; detail?: string; disabled?: boolean }[]; checks: { name: string; label: string; checked?: boolean }[] }) => Promise<{ value: string; checks: Record<string, boolean> } | null>;
 export const t = translate as (key: string, vars?: Record<string, string | number>) => string;
 export const rpc = (msg: Record<string, unknown>) => platform.rpc(msg) as Promise<{ ok?: boolean } | null>;
 

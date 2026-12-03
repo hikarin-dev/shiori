@@ -1,10 +1,11 @@
 // browse-series.browser.mjs — a series of a built-in source in the library (browse-series.js; the item view's Download
 // and its rows', src/routes/browse/item.tsx) over made-up sources run by the app's own engine (stand-in-sources.mjs).
-// The series' Download, asked first with how many chapters: every chapter not locked is the library's and one series,
-// in the source's order (its card in the Library, its chapters' titles), the Tasks page shows a job a chapter, each
-// under the series' title, one running and the rest waiting, and only the pages the library lacked are asked of the
-// source, each once. A chapter read (temporary), then downloaded from its row, leaves Recently read and joins the series
-// at its place; a row's Download is its Stop while it runs, and its marks follow the library. And the layout checklist
+// The series' Download, asked first with how many chapters: every chapter the library's and one series, in the
+// source's order, the locked one listed locked and never started (its card in the Library counting the others, its
+// chapters' titles), the Tasks page shows a job a chapter, each under the series' title, one running and the rest
+// waiting, and only the pages the library lacked are asked of the source, each once. One chapter kept makes the whole
+// series: a chapter read (temporary) leaves Recently read and joins at its place, one not read joins empty; In library
+// marks only a chapter with pages; a row's Download is its Stop while it runs, and its marks follow the library. And the layout checklist
 // on the rows' new button and the series' Download: phone widths, its place in the row, a row's line coming moves
 // nothing, nothing darker under the pointer, no eased transform, nothing moving after a resize.
 import test, { before, after } from 'node:test';
@@ -51,10 +52,11 @@ const read = (page, i, pages = []) => page.evaluate(async (series, i, pages) => 
 }, SERIES, i, pages);
 // The gallery of chapter `i` in the library ({ gid, temp }), or null.
 const held = (page, i) => page.evaluate(async (ref) => (await (await import('/app/js/api.js')).galleries.findSource([ref], 'alpha'))[0] ?? null, `${SERIES}#${i}`);
-// The series gallery `gid` is in: its chapters' ids and titles.
+// The series gallery `gid` is in: its chapters' ids and titles, and which are locked (by place).
 const seriesOf = (page, gid) => page.evaluate(async (gid) => {
   const s = await (await import('/app/js/api.js')).series.resolve(gid);
-  return s && { owner: String(s.ownerId), ids: s.chapters.map((c) => String(c.id)), titles: s.chapters.map((c) => c.title) };
+  return s && { owner: String(s.ownerId), ids: s.chapters.map((c) => String(c.id)), titles: s.chapters.map((c) => c.title),
+    locked: s.chapters.flatMap((c, i) => (c.locked ? [i] : [])) };
 }, gid);
 const stored = (page, gid) => page.evaluate(async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length, gid);
 // The top question's words, then its button named `label` pressed.
@@ -87,13 +89,13 @@ test('the series\' Download: asked first, then one series in the source\'s order
   const words = await answer(page, 'Download');
   assert.match(words, /Download this series\?/);
   assert.match(words, /Chapters to download: 3/, 'the three not locked');
-  // One series, in the source's order; the chapter read kept and in it; the locked one never made.
+  // One series, in the source's order; the chapter read kept and in it; the locked one listed locked, with no pages.
   const [c0, c1, c3] = [await poll(() => held(page, 0), 'chapter 1 held'), await held(page, 1), await poll(() => held(page, 3), 'chapter 4 held')].map((h) => h.gid);
   assert.equal(c1, partial);
-  const series = await poll(async () => { const s = await seriesOf(page, c0); return s?.ids.length === 3 && s; }, 'the series');
-  assert.deepEqual(series, { owner: c0, ids: [c0, c1, c3], titles: ['Chapter 1', 'Chapter 2', 'Chapter 4'] });
-  assert.equal(await held(page, 2), null);
-  for (const gid of [c0, c1, c3]) assert.equal((await page.evaluate(async (gid) => (await (await import('/app/js/api.js')).galleries.get(gid)).temp, gid)), undefined);
+  const series = await poll(async () => { const s = await seriesOf(page, c0); return s?.ids.length === 4 && s; }, 'the series');
+  const c2 = (await held(page, 2)).gid;
+  assert.deepEqual(series, { owner: c0, ids: [c0, c1, c2, c3], titles: ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4'], locked: [2] });
+  for (const gid of [c0, c1, c2, c3]) assert.equal((await page.evaluate(async (gid) => (await (await import('/app/js/api.js')).galleries.get(gid)).temp, gid)), undefined);
   // The Tasks page: a job a chapter, each under the series' title, the first running and the others waiting for it.
   await go(page, '/tasks');
   const rows = await until(page, (ids) => {
@@ -113,6 +115,7 @@ test('the series\' Download: asked first, then one series in the source\'s order
   assert.deepEqual(await asked(page, 1), [1, 2, 3, 4, 5, 6], 'the one read: its two as read, then the four it lacked, each once');
   assert.deepEqual(await asked(page, 0), [1, 2, 3, 4, 5, 6]);
   assert.deepEqual(await asked(page, 2), [], 'nothing of the locked one');
+  assert.equal(await stored(page, c2), 0);
   // The Library: one card for the series, its chapters counted.
   await go(page, '/library');
   const cards = await until(page, (ids) => {
@@ -123,41 +126,43 @@ test('the series\' Download: asked first, then one series in the source\'s order
   assert.deepEqual(cards, [[c0], '3 chapters']);
 });
 
-test('a chapter read, then downloaded from its row, leaves Recently read and joins the series at its place; a row\'s Download is its Stop while it runs; the marks follow the library', async (t) => {
+test('one chapter kept makes the whole series: a chapter read leaves Recently read and joins at its place, one not read joins empty; In library only with pages; a row\'s Download is its Stop while it runs; the marks follow the library', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const { page } = await open(t, '/tasks');
-  // Two chapters already the library's: one series.
-  const [c0, c3] = [await read(page, 0, [1]), await read(page, 3, [1])];
-  await page.evaluate(async (ids) => { const api = await import('/app/js/api.js'); for (const id of ids) await api.galleries.keep(id); }, [c0, c3]);
-  await poll(async () => (await seriesOf(page, c0))?.ids.length === 2, 'the series of two');
+  // A chapter read (temporary), then another kept: one series of all four.
   const c1 = await read(page, 1, [1]);
   await go(page, '/browse');
   await until(page, () => document.querySelectorAll('[data-row="recent"] .browse-card').length === 1, null, { what: 'Recently read' });
+  const c0 = await read(page, 0, [1]);
+  await page.evaluate(async (id) => (await import('/app/js/api.js')).galleries.keep(id), c0);
+  await poll(async () => (await seriesOf(page, c0))?.ids.length === 4, 'the series of four');
+  const [c2, c3] = [(await held(page, 2)).gid, (await held(page, 3)).gid];
+  assert.deepEqual(await seriesOf(page, c0), { owner: c0, ids: [c0, c1, c2, c3], titles: ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4'], locked: [2] }, 'the read one at its place, the others empty');
+  assert.equal(await stored(page, c3), 0);
+  await go(page, '/browse');
+  await until(page, () => !document.querySelector('[data-row="recent"]'), null, { what: 'Recently read empty: the read one kept' });
   await go(page, ITEM);
   await rowsReady(page);
   const marks = () => page.$$eval('.browse-item li', (lis) => lis.map((li) => [li.hasAttribute('data-held'), li.querySelector('.browse-chapter-download')?.getAttribute('aria-label') ?? null,
     !!li.querySelector('.browse-chapter-download.invisible')]));
   await until(page, () => document.querySelectorAll('.browse-item li[data-held]').length === 2, null, { what: 'two held' });
-  assert.deepEqual(await marks(), [[true, 'Download', false], [false, 'Download', false], [false, null, false], [true, 'Download', false]],
-    'held ones In library, with Download while they lack pages; the read one not held; the locked one none');
-  await page.click(`li[data-ref="${SERIES}#1"] .browse-chapter-download`);
-  await poll(async () => (await seriesOf(page, c0))?.ids.length === 3, 'joined');
-  assert.deepEqual((await seriesOf(page, c0)).ids, [c0, c1, c3], 'at its place');
-  await poll(async () => (await stored(page, c1)) === 6, 'downloaded');
-  await until(page, (ref) => !!document.querySelector(`li[data-ref="${ref}"][data-held] .browse-chapter-download.invisible`), `${SERIES}#1`, { what: 'held whole: no Download' });
+  assert.deepEqual(await marks(), [[true, 'Download', false], [true, 'Download', false], [false, null, false], [false, 'Download', false]],
+    'ones with pages In library, with Download while they lack pages; the empty one not marked; the locked one none');
+  await page.click(`li[data-ref="${SERIES}#3"] .browse-chapter-download`);
+  await poll(async () => (await stored(page, c3)) === 6, 'downloaded');
+  assert.deepEqual((await seriesOf(page, c0)).ids, [c0, c1, c2, c3], 'in its place still');
+  await until(page, (ref) => !!document.querySelector(`li[data-ref="${ref}"][data-held] .browse-chapter-download.invisible`), `${SERIES}#3`, { what: 'held whole: no Download' });
   // A row's Stop.
   await page.evaluate(() => globalThis.__standIn.held('alpha:page'));
-  await page.click(`li[data-ref="${SERIES}#3"] .browse-chapter-download`);
-  const stop = `li[data-ref="${SERIES}#3"] .browse-chapter-download.cancelling`;
+  await page.click(`li[data-ref="${SERIES}#1"] .browse-chapter-download`);
+  const stop = `li[data-ref="${SERIES}#1"] .browse-chapter-download.cancelling`;
   await until(page, (s) => document.querySelector(s)?.getAttribute('aria-label') === 'Stop downloading', stop, { what: 'its Stop' });
-  await until(page, (ref) => /^1 \/ 6/.test(document.querySelector(`li[data-ref="${ref}"] .browse-job`)?.textContent ?? ''), `${SERIES}#3`, { what: 'its line: how far it is' });
+  await until(page, (ref) => /^1 \/ 6/.test(document.querySelector(`li[data-ref="${ref}"] .browse-job`)?.textContent ?? ''), `${SERIES}#1`, { what: 'its line: how far it is' });
   await page.click(stop);
   await page.evaluate(() => globalThis.__standIn.release('alpha:page'));
   await until(page, (ref) => document.querySelector(`li[data-ref="${ref}"] .browse-chapter-download`)?.getAttribute('aria-label') === 'Download'
-    && /Cancelled|^$/.test(document.querySelector(`li[data-ref="${ref}"] .browse-job`)?.textContent ?? ''), `${SERIES}#3`, { what: 'stopped: Download again' });
-  assert.ok((await stored(page, c3)) < 6, 'stopped part way');
-  await go(page, '/browse');
-  await until(page, () => !document.querySelector('[data-row="recent"]'), null, { what: 'Recently read empty' });
+    && /Cancelled|^$/.test(document.querySelector(`li[data-ref="${ref}"] .browse-job`)?.textContent ?? ''), `${SERIES}#1`, { what: 'stopped: Download again' });
+  assert.ok((await stored(page, c1)) < 6, 'stopped part way');
 });
 
 test('the layout checklist on the series\' Download and the rows\' button: phone widths, its place in the row, a line coming moves nothing, nothing darker under the pointer, no eased transform, a resize final in the next frame', async (t) => {

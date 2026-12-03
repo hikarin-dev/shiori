@@ -190,13 +190,15 @@ test('the layout checklist on what reading added: phone widths, nothing darker u
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const context = await browser.createBrowserContext();
   t.after(() => context.close().catch(() => {}));
-  // One chapter read and one kept, so the front has its row and the item its mark.
+  // One chapter read and one kept (with a page), so the front has its row and the item its mark. (Of two series: a
+  // chapter kept makes its whole series the library's, a chapter read of it too.)
   const { page: seed } = await open(t, '/tasks', { context });
   await seed.evaluate(async () => {
     const api = await import('/app/js/api.js');
-    const { open } = await import('/app/js/browse-read.js');
-    await open('alpha', { ref: 'alpha-popular-0', title: 'alpha-popular-0', cover: 'standin://x/alpha/cover/alpha-popular-0' }, { ref: 'alpha-popular-0#0', title: 'Chapter 1' });
+    const { open, fetchPage } = await import('/app/js/browse-read.js');
+    await open('alpha', { ref: 'alpha-popular-1', title: 'alpha-popular-1', cover: 'standin://x/alpha/cover/alpha-popular-1' }, { ref: 'alpha-popular-1#0', title: 'Chapter 1' });
     const gid = await open('alpha', { ref: 'alpha-popular-0', title: 'alpha-popular-0', cover: null }, { ref: 'alpha-popular-0#1', title: 'Chapter 2' });
+    await fetchPage(gid, 'alpha', 'alpha-popular-0#1', 1);
     await api.galleries.keep(gid);
   });
   const views = ['/browse', '/browse?source=alpha&item=alpha-popular-0', '/browse?source=alpha&item=single-1', '/settings'];

@@ -8,14 +8,15 @@
 // it). Its buttons (./actions.ts): the heart; Edit, which turns edit mode on and off (the title
 // editable, saved as it is left, on Enter, and as edit mode ends; each tag, and the category and rating
 // among the details, opening the tag editor on it, taken off with Shift after a question; "+" to add
-// one); Archive now and Move, each off until its press is answered.
+// one); a built-in source's series its Download (the first chapter, the latest or all, asked); Archive
+// now and Move, each off until its press is answered.
 import { memo, useState, type MouseEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { InlineEdit } from '@/components/ui/inline-edit';
 import { Tag } from '@/components/ui/tag';
 import { cn } from '@/lib/utils';
 import type { Translate } from '@/lib/i18n';
-import { ArchiveIcon, DoneIcon, EditIcon, HeartIcon, MetaIconOf, MoveIcon, OpenIcon, ReadIcon } from './icons';
+import { ArchiveIcon, DoneIcon, DownloadIcon, EditIcon, HeartIcon, MetaIconOf, MoveIcon, OpenIcon, ReadIcon } from './icons';
 import { useDecoded } from './parts';
 import type { MetaItem, TagRow } from './view';
 
@@ -27,6 +28,7 @@ export type HeroView = {
   subtitle: string;
   startHref: string;        // the first member shown: where reading stands
   favorite: boolean;
+  download: boolean;        // a series of a built-in source with a chapter to download: its Download
   archive: { archived: boolean } | null;   // where the library can pack it (capabilities.archive)
   movable: boolean;          // more than one place to move it to
   source: { href: string; tip: string } | null;
@@ -37,6 +39,7 @@ export type HeroView = {
 // What the hero's buttons do (the page's ./actions.ts, one object for the page's life).
 export type HeroOn = {
   favorite: () => void;
+  download: () => Promise<void>;
   edit: () => void;
   saveTitle: (isSeries: boolean, text: string) => void;
   archive: () => Promise<void>;
@@ -109,6 +112,7 @@ function useBusy() {
 export const Hero = memo(function Hero({ t, view, cover, editing, on }: { t: Translate; view: HeroView; cover: string | null; editing: boolean; on: HeroOn }) {
   const [archiving, archive] = useBusy();
   const [moving, moveTo] = useBusy();
+  const [asking, download] = useBusy();
   return (
     <section className="ov-hero">
       <HeroCover url={cover} href={view.startHref} />
@@ -128,6 +132,11 @@ export const Hero = memo(function Hero({ t, view, cover, editing, on }: { t: Tra
             aria-pressed={view.favorite} data-tip={view.favorite ? t('card.tip_fav_remove') : undefined} onClick={on.favorite}>
             <HeartIcon /><span>{t(view.favorite ? 'ov.favorited' : 'ov.fav_add')}</span>
           </Button>
+          {view.download && (
+            <Button id="ovDownload" type="button" variant="secondary" size="md" className="ov-btn" disabled={asking} onClick={download(on.download)}>
+              <DownloadIcon /><span>{t('ov.download')}</span>
+            </Button>
+          )}
           <Button id="editToggle" variant="secondary" size="md" pressedTone="warning" className={cn('ov-btn', editing && 'active')} aria-pressed={editing} onClick={on.edit}>
             {editing ? <DoneIcon /> : <EditIcon />}<span>{t(editing ? 'ov.done_editing' : 'ov.edit')}</span>
           </Button>

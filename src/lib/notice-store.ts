@@ -10,7 +10,7 @@
 import { setNoticeHost } from '@lib/notice.js';
 
 export type Tone = 'danger' | 'error' | 'success' | 'info' | null | undefined;
-export type Choice = { value: string; label: string; detail?: string };
+export type Choice = { value: string; label: string; detail?: string; disabled?: boolean };
 export type Check = { name: string; label: string; checked?: boolean; for?: string };
 export type DialogAsk = {
   title: string; body?: string; detail?: string | [string, string?]; cover?: string | Promise<string> | null;
