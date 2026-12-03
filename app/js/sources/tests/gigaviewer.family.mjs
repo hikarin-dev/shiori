@@ -7,6 +7,7 @@ import { picture, png } from './png.mjs';
 
 const F = (name) => `../gigaviewer/${name}`;   // (the fixtures are the family's, not one site's)
 const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01];
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 // What series-weekdays.html lists under each day: [episode, title] (Thursday two).
 const BY_DAY = {
@@ -195,6 +196,13 @@ export function casesFor(id) {
       answers: { [THUMB('81001')]: { bytes: JPEG } },
       expect: { bytes: JPEG, type: 'image/jpeg' },
       requests: [{ url: THUMB('81001'), headers: {} }],
+    },
+    {
+      name: 'its icon: the site\'s own, from the address the registry gives it, kept as served',
+      call: 'icon', args: [],
+      answers: { [site.icon]: { bytes: PNG } },
+      expect: { bytes: PNG, type: 'image/png' },
+      requests: [{ url: site.icon, headers: {} }],
     },
     {
       name: 'an episode\'s own page is its ref, asked of no one',

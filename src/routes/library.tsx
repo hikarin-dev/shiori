@@ -45,8 +45,7 @@ import * as platform from '@lib/platform.js';
 import * as store from '@lib/store.js';
 import { getLang } from '@lib/i18n.js';
 import { appendSearchToken, searchQuery } from '@lib/search-field.js';
-import { canDownload, galleryLink, siteMap, siteName } from '@lib/sites.js';
-import { request as helperRequest } from '@lib/ext-bridge.js';
+import { canDownload, galleryLink, siteName } from '@lib/sites.js';
 import { GalleryCard, cardModes, type CardHandlers } from '@/components/gallery-card';
 import { Button } from '@/components/ui/button';
 import { DropOverlay } from '@/components/ui/drop-overlay';
@@ -69,7 +68,8 @@ import { attachNativeBackupOnce } from '@/lib/native-backup';
 import { readAgain } from '@/lib/library-query';
 import { SAFE_MODE_KEY, createScrambler, type Scrambler } from '@/lib/safe-mode';
 import { useShiftHeld } from '@/lib/modifiers';
-import { createIconStore, type IconStore } from '@/lib/source-icons';
+import { appIconStore } from '@/lib/app-icons';
+import type { IconStore } from '@/lib/source-icons';
 import { useTitle } from '@/lib/title';
 import { cn } from '@/lib/utils';
 import { cardActions } from './library/actions';
@@ -216,10 +216,7 @@ export default function Library() {
   }
 
   // ── The stores of the page's covers and icons, started while it shows ──
-  const [icons] = useState(() => createIconStore({
-    all: api.icons.all, get: api.icons.get, put: api.icons.put,
-    request: helperRequest as never, sources: () => Object.keys(siteMap() || {}),
-  }));
+  const [icons] = useState(appIconStore);
   const [iconsReady] = useState(() => icons.hydrate());
   const reloadRef = useRef<() => void>(() => {});
   const totalsRef = useRef<() => void>(() => {});

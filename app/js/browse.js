@@ -38,6 +38,7 @@ const IMAGE_TIMEOUT = 60_000;
 const RETRIES = 3;
 const BACKOFF = 2000;             // doubled each try
 const HOLD = 30_000;              // a throttle that names no time
+const ICON_MAX = 128 * 1024;      // a source's icon: anything larger is no icon
 const TIMED_OUT = Symbol('timed out');
 
 // The picture's type, from its first bytes (a source may label one wrongly, or answer a page in its place).
@@ -49,6 +50,7 @@ function imageType(bytes) {
   if (ascii(0, 4) === 'GIF8') return 'image/gif';
   if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
   if (ascii(4, 12) === 'ftypavif' || ascii(4, 12) === 'ftypavis') return 'image/avif';
+  if (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) return 'image/x-icon';   // (a site's icon)
   return null;
 }
 
@@ -223,6 +225,16 @@ export function createBrowse({
       const answer = await ask(id, 'cover', value);
       return theirs(id) ? pictureOf(answer) : answer;
     },
+    // A built-in source's own icon, { bytes, type } as served, through its gate; not-found where its module offers
+    // none. A picture past ICON_MAX is refused.
+    async icon(id) {
+      let calls;
+      try { calls = await open(entryOf(id)); } catch (e) { throw failure(id, 'icon', e); }
+      if (typeof calls.icon !== 'function') throw new BackendError('not-found', `${id} has no icon`);
+      const answer = await call(id, 'icon');
+      if (!(answer?.bytes?.byteLength <= ICON_MAX)) throw new BackendError('changed', `${id} icon: no picture of an icon's size`);
+      return answer;
+    },
     // The address of item or chapter `ref`'s own page at the source, or null when its module offers none.
     async link(id, ref) {
       if (theirs((await described(id)).id)) return (await ask(id, 'link', ref)) || null;
@@ -248,4 +260,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, sources, listed, pending, watch, list, search, item, pages, page, cover, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch });
+export const { builtIn, sources, listed, pending, watch, list, search, item, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch });

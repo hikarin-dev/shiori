@@ -258,6 +258,33 @@ test('a picture is typed by its bytes; something else in its place is tried agai
   assert.equal(page.log.length, 4);
 });
 
+test('a source\'s icon: its module\'s, through its gate, typed by its bytes (an .ico too); none where it offers none; one past an icon\'s size refused', async () => {
+  const ico = new Uint8Array([0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0]).buffer;
+  const served = (bytes, icon = true) => {
+    const log = [];
+    const entry = {
+      id: 'one', name: 'One', hosts: ['stand-in.test'], lists: [], search: false, signIn: false, pace: { interval: 0, jitter: 0, images: 1 },
+      load: async () => ({ default: ({ fetch }) => (icon ? { icon: () => fetch('https://stand-in.test/icon', { image: true }) } : {}) }),
+    };
+    const browse = createBrowse({ registry: [entry], now: () => 0, wait: () => new Promise(() => {}),
+      transport: async (id, request) => { log.push([id, request.url]); return ok(bytes, { 'content-type': 'text/plain' }); } });
+    return { browse, log };
+  };
+  const one = served(ico);
+  assert.deepEqual(await one.browse.icon('one'), { bytes: ico, type: 'image/x-icon' });
+  assert.deepEqual(one.log, [['one', 'https://stand-in.test/icon']]);
+  assert.deepEqual(await served(PNG).browse.icon('one'), { bytes: PNG, type: 'image/png' });
+  const none = served(PNG, false);
+  await assert.rejects(none.browse.icon('one'), codeOf('not-found'));
+  assert.deepEqual(none.log, [], 'nothing asked');
+  const big = new Uint8Array(128 * 1024 + 1);
+  big.set(new Uint8Array(PNG));
+  await assert.rejects(served(big.buffer).browse.icon('one'), codeOf('changed'));
+  const atMost = new Uint8Array(128 * 1024);
+  atMost.set(new Uint8Array(PNG));
+  assert.equal((await served(atMost.buffer).browse.icon('one')).type, 'image/png', 'one of 128 KB at most kept');
+});
+
 test('a module is handed the picture helper, and its registry entry\'s `site`', async () => {
   const handed = [];
   const picture = async (served, arrange) => ({ bytes: served.bytes, type: 'image/webp', moves: arrange(4, 2) });

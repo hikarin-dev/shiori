@@ -9,6 +9,8 @@ const EPISODES = 'https://m.webtoons.com/api/v1/webtoon/101/episodes?pageSize=99
 const VIEWER = `${SITE}/en/fantasy/the-lantern-keeper/episode-1/viewer?title_no=101&episode_no=1`;
 const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01];
 const PICTURE_HEADERS = { referer: 'https://www.webtoons.com/' };
+const ICON = 'https://webtoons-static.pstatic.net/image/favicon/favicon.ico';
+const ICO = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00];   // a made-up icon file's header
 
 export default [
   {
@@ -115,6 +117,19 @@ export default [
     answers: { 'https://swebtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=crop540_540': { bytes: JPEG } },
     expect: { bytes: JPEG, type: 'image/jpeg' },
     requests: [{ url: 'https://swebtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=crop540_540', headers: PICTURE_HEADERS }],
+  },
+  {
+    name: 'its icon: the site\'s own, kept as served',
+    call: 'icon', args: [],
+    answers: { [ICON]: { bytes: ICO } },
+    expect: { bytes: ICO, type: 'image/x-icon' },
+    requests: [{ url: ICON, headers: PICTURE_HEADERS }],
+  },
+  {
+    name: 'a page answered in its icon\'s place is no icon',
+    call: 'icon', args: [],
+    answers: { [ICON]: 'ranking.html' },
+    expect: { error: 'changed' },
   },
   {
     name: 'an episode\'s own page is its viewer, asked of no one',

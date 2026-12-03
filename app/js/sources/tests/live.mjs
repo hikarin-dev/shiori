@@ -7,13 +7,13 @@
 // time it took.
 //
 // From desktop/, with ELECTRON_RUN_AS_NODE unset:
-//   npx electron ../app/js/sources/tests/live.mjs [id…] [--short] [--save <folder>] [--item <ref>]
+//   npx electron ../app/js/sources/tests/live.mjs [id…] [--short | --icon] [--save <folder>] [--item <ref>]
 // (--item last: npx loses what follows an address with a query in it.)
 // Only the sources named, when some are; --item reads that series in place of the list's first (one short enough
 // to list in a few requests); --save writes every answer's body there (#<n>-<source>) and each first picture as
 // the engine gave it (<source>-page1.<type>), to look at. --short checks a site with the fewest requests: its lists,
 // the first series, its first free chapter's pages and first picture (no search, no cover), and stops the site at
-// its first failure.
+// its first failure. --icon asks each site for its icon alone (one request a site).
 import { app, BrowserWindow, ipcMain, net, session } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -28,6 +28,7 @@ const args = process.argv.slice(process.argv.findIndex((a) => a.endsWith('live.m
 const saveAt = args.includes('--save') ? path.resolve(args[args.indexOf('--save') + 1]) : null;
 const given = args.includes('--item') ? args[args.indexOf('--item') + 1] : null;
 const short = args.includes('--short');
+const icons = args.includes('--icon');
 const only = args.filter((a, i) => !a.startsWith('--') && !['--save', '--item'].includes(args[i - 1]));
 if (saveAt) fs.mkdirSync(saveAt, { recursive: true });
 
@@ -51,7 +52,7 @@ const server = http.createServer((req, res) => {
 });
 
 // In the page: each source's calls, one after the other, with what each gave.
-async function walk(only, given, short) {
+async function walk(only, given, short, icons) {
   const { createBrowse } = await import('/app/js/browse.js');
   const { SOURCES } = await import('/app/js/sources/registry.js');
   const browse = createBrowse({ registry: SOURCES, transport: window.live });
@@ -69,6 +70,10 @@ async function walk(only, given, short) {
   for (const source of browse.sources().filter((s) => !only.length || only.includes(s.id))) {
     out.push(`${source.name} (${source.id})`);
     failed = false;
+    if (icons) {
+      await step('icon', () => browse.icon(source.id), (p) => `${p.type}, ${p.bytes.byteLength} bytes`);
+      continue;
+    }
     let listed;
     for (const { id: kind } of source.lists) {
       const part = await step(`list ${kind}`, () => browse.list(source.id, kind),
@@ -123,7 +128,7 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { preload } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/live.html`);
   try {
-    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short})`);
+    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short}, ${icons})`);
     console.log(`\n${text}`);
     for (const p of saveAt ? pictures : []) fs.writeFileSync(path.join(saveAt, p.name), Buffer.from(p.base64, 'base64'));
   } catch (e) { console.log(`the walk failed: ${e.message}`); }

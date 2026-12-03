@@ -15,6 +15,10 @@
 // The app states the fact ("I have no icon for this source") and takes what comes back; it never
 // makes an icon's address, picks where one comes from, or retries.
 //
+// A built-in source's icon is the app's own (builtIn: browse.js): want() reads the library's record and, with
+// none kept, asks the engine (browse.js icon) once, where this window reaches the source; where it can't (the
+// website), a kept icon still shows and nothing is asked. The helper is never asked for one, nor warm() for it.
+//
 // Its world is handed in (the page passes the app's): Node tests it as it is.
 
 type IconRecord = { source?: string; url?: string | null; dataUrl?: string; cachedAt?: number };
@@ -24,15 +28,24 @@ export type IconDeps = {
   put: (source: string, rec: IconRecord) => Promise<unknown>;
   request: (msg: Record<string, unknown>, timeout: number) => Promise<{ ok?: boolean; url?: string; dataUrl?: string } | null | undefined>;
   sources: () => string[];
+  builtIn: (source: string) => { reachable: boolean } | null;
+  icon: (source: string) => Promise<{ bytes: ArrayBuffer | Uint8Array; type: string }>;
   now?: () => number;
 };
 
 const isImage = (rec: { dataUrl?: string } | null | undefined) => /^data:image\//i.test(rec?.dataUrl || '');
+function dataUrlOf(bytes: ArrayBuffer | Uint8Array, type: string) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let text = '';
+  for (let i = 0; i < b.length; i += 0x8000) text += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return `data:${type};base64,${btoa(text)}`;
+}
 
 export function createIconStore(deps: IconDeps) {
   const cache = new Map<string, IconRecord>();
   const loading = new Set<string>();
   const pending = new Set<string>();
+  const owned = new Set<string>();   // the built-in sources wanted (each once)
   const listeners = new Set<() => void>();
   let version = 0;
   const publish = () => { version++; for (const listener of [...listeners]) listener(); };
@@ -48,6 +61,24 @@ export function createIconStore(deps: IconDeps) {
       })
       .catch(() => {})
       .finally(() => { loading.delete(key); });
+  }
+
+  // A built-in source's: the library's record, else the engine's answer where this window reaches it.
+  function own(key: string, reachable: boolean) {
+    if (owned.has(key)) return;
+    owned.add(key);
+    deps.get(key).catch(() => null)
+      .then(async (kept) => {
+        if (kept && isImage(kept)) { cache.set(key, kept); publish(); return; }
+        if (!reachable) return;
+        const { bytes, type } = await deps.icon(key);
+        const rec = { source: key, url: null, dataUrl: dataUrlOf(bytes, type), cachedAt: (deps.now ?? Date.now)() };
+        if (!isImage(rec)) return;
+        cache.set(key, rec);
+        deps.put(key, rec).catch(() => {});
+        publish();
+      })
+      .catch(() => {});
   }
 
   function request(key: string) {
@@ -87,11 +118,13 @@ export function createIconStore(deps: IconDeps) {
     want(source: string | undefined) {
       const key = String(source || '');
       if (!key || this.get(key)) return;
+      const builtIn = deps.builtIn(key);
+      if (builtIn) return own(key, builtIn.reachable);
       load(key);
       request(key);
     },
     warm() {
-      for (const source of deps.sources()) request(source);
+      for (const source of deps.sources()) if (!deps.builtIn(source)) request(source);
     },
   };
 }

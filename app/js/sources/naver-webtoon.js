@@ -7,6 +7,7 @@ const API = (path, query) => `${SITE}api/${path}?${new URLSearchParams(query)}`;
 const SERIES = (id) => `${SITE}webtoon/list?titleId=${id}`;
 const EPISODE = (id, no) => `${SITE}webtoon/detail?titleId=${id}&no=${no}`;
 const PICTURE = { image: true, headers: { referer: SITE } };
+const ICON = 'https://shared-comic.pstatic.net/favicon/favicon_96x96.ico';   // the icon its pages link
 
 // A series as the API lists it.
 const card = (t) => ({ ref: SERIES(t.titleId), title: t.titleName, cover: t.thumbnailUrl || null });
@@ -75,5 +76,6 @@ export default function open({ fetch, html }) {
 
     page: (value) => fetch(value, PICTURE),
     cover: (value) => fetch(value, PICTURE),
+    icon: () => fetch(ICON, PICTURE),
   };
 }

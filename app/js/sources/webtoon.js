@@ -6,6 +6,7 @@
 const SITE = 'https://www.webtoons.com/';
 const EPISODES = (title) => `https://m.webtoons.com/api/v1/webtoon/${encodeURIComponent(title)}/episodes?pageSize=99999`;
 const PICTURE = { image: true, headers: { referer: SITE } };
+const ICON = 'https://webtoons-static.pstatic.net/image/favicon/favicon.ico';   // the site's icon (its root has none)
 
 export default function open({ fetch, html }) {
   const page = async (url) => html((await fetch(url)).text);
@@ -78,5 +79,6 @@ export default function open({ fetch, html }) {
 
     page: (value) => fetch(value, PICTURE),
     cover: (value) => fetch(value, PICTURE),
+    icon: () => fetch(ICON, PICTURE),
   };
 }

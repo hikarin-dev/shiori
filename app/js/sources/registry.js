@@ -7,11 +7,28 @@
 // pictures at once); its module, loaded only when first used; and, for a module that serves several sites, the
 // `site` it is opened with. Imports nothing: the desktop's main process reads it for the hosts, where there is no
 // page to run a module in.
+// Each GigaViewer site's icon: the apple-touch icon its pages link from a lasting address, else (where they link one
+// whose name changes as the site is rebuilt) the one at its root, where phones ask for it (its favicon there is a
+// 290 KB file of many sizes). Each asked once, live, on 2026-12-03.
+const FAMILY_ICONS = {
+  'shonen-jump-plus': 'https://cdn-ak.shonenjumpplus.com/images/apple-touch-icon.png',
+  'tonarinoyj': 'https://cdn.tonarinoyj.jp/images/apple-touch-icon.png',
+  'comic-days': 'https://cdn.comic-days.com/images/apple-touch-icon.png',
+  'sunday-webry': 'https://cdn.www.sunday-webry.com/images/apple-touch-icon.png',
+  'comic-action': 'https://comic-action.com/apple-touch-icon.png',
+  'comic-zenon': 'https://cdn.comic-zenon.com/images/apple-touch-icon.png',
+  'magcomi': 'https://magcomi.com/apple-touch-icon.png',
+  'kuragebunch': 'https://cdn.kuragebunch.com/images/apple-touch-icon.png',
+  'comic-gardo': 'https://comic-gardo.com/images/apple-touch-icon.png',
+  'comic-earthstar': 'https://comic-earthstar.com/apple-touch-icon.png',
+  'comic-trail': 'https://cdn.comic-trail.com/images/apple-touch-icon.png',
+};
+
 export const SOURCES = [
   {
     id: 'webtoon',
     name: 'WEBTOON',
-    hosts: ['www.webtoons.com', 'm.webtoons.com', 'webtoon-phinf.pstatic.net', 'swebtoon-phinf.pstatic.net'],
+    hosts: ['www.webtoons.com', 'm.webtoons.com', 'webtoon-phinf.pstatic.net', 'swebtoon-phinf.pstatic.net', 'webtoons-static.pstatic.net'],
     lists: ['popular'],
     search: true,
     signIn: false,
@@ -24,7 +41,7 @@ export const SOURCES = [
     id: 'naver-webtoon',
     name: 'Naver Webtoon',
     names: { ko: '네이버 웹툰' },
-    hosts: ['comic.naver.com', 'image-comic.pstatic.net'],
+    hosts: ['comic.naver.com', 'image-comic.pstatic.net', 'shared-comic.pstatic.net'],
     lists: ['popular'],
     search: true,
     signIn: true,
@@ -33,9 +50,9 @@ export const SOURCES = [
     load: () => import('./naver-webtoon.js'),
   },
   // The sites on GigaViewer, one module (gigaviewer.js) with what differs as each one's `site`. Their hosts: the
-  // site, its picture host (`cdn-img.` before the site's own, `cdn-ak-img.` for the first) and the image scaler its
-  // cards' thumbnails come from. Each checked live (2026-12-03): its series list, its first series, that series'
-  // first free episode's pages and first picture; none but the first has a weekday list.
+  // site, its picture host (`cdn-img.` before the site's own, `cdn-ak-img.` for the first), the image scaler its
+  // cards' thumbnails come from, and its icon's (FAMILY_ICONS). Each checked live (2026-12-03): its series list, its
+  // first series, that series' first free episode's pages and first picture; none but the first has a weekday list.
   ...[
     ['shonen-jump-plus', 'Shonen Jump+', '少年ジャンプ＋', 'shonenjumpplus.com', { weekdays: true, cdn: ['cdn-ak-img'] }],
     ['tonarinoyj', 'Tonari no Young Jump', 'となりのヤングジャンプ', 'tonarinoyj.jp', { signIn: false }],
@@ -51,13 +68,13 @@ export const SOURCES = [
   ].map(([id, name, ja, host, { weekdays = false, signIn = true, list = 'series', cdn = ['cdn-img'] } = {}]) => ({
     id, name,
     names: { ja },
-    hosts: [host, ...cdn.map((prefix) => `${prefix}.${host}`), 'cdn-scissors.gigaviewer.com'],
+    hosts: [...new Set([host, ...cdn.map((prefix) => `${prefix}.${host}`), 'cdn-scissors.gigaviewer.com', new URL(FAMILY_ICONS[id]).hostname])],
     lists: weekdays ? ['latest', 'ongoing'] : ['ongoing'],
     search: true,
     signIn,
     // No published limit, and Mihon's readers for these sites set none: the first source's one page load a second.
     pace: { interval: 1000, jitter: 250, images: 3 },
-    site: { root: `https://${host}/`, list, weekdays },
+    site: { root: `https://${host}/`, list, weekdays, icon: FAMILY_ICONS[id] },
     load: () => import('./gigaviewer.js'),
   })),
 ];

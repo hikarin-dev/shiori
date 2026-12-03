@@ -31,6 +31,7 @@ export default function open({ fetch, html, picture }, site) → {
   pages(ref)          → [value…]   (one per page)
   page(value)         → { bytes, type }
   cover(value)        → { bytes, type }
+  icon()              → { bytes, type }   the site's own icon (optional)
   link(ref)           → the address of the item's or chapter's own page at the source   (optional)
   reads(address)      → the ref of the item whose page `address` is, or null   (optional)
 }
@@ -46,6 +47,11 @@ per item gives none). Everything that identifies the item uses it: the item's vi
 a chapter read or downloaded keeps it as its series' (`seriesSourceId`), by which its library series is found and
 settled. Chapters' refs are one per chapter and are never replaced. `link` of a lasting ref answers an address a
 person can open, or nothing.
+
+`icon` asks for the site's own icon, one picture at an address the module knows (where the site links one from a
+lasting address; never a page loaded to find it). The engine refuses one past 128 KB; an icon file (`.ico`) is a
+picture as much as a PNG. The app keeps the first it gets in the library, as every source's icon is kept, and never
+asks again while it has one (`src/lib/source-icons.ts`).
 
 `link` makes no request: a gallery read from the source keeps the address as its `sourceUrl`, the link its
 library card opens. A source without it has no such link.
@@ -79,7 +85,7 @@ The rules:
 - **No other way out.** Never the global `fetch`, no storage of any kind, no state beyond what it is
   handed: the engine owns pacing, retries and the five-minute list cache.
 - **Refs, cursors and values are its own**, strings or plain JSON, opaque to everything else.
-- **Pictures as served.** `page` and `cover` hand back the bytes the source sent, never re-encoded;
+- **Pictures as served.** `page`, `cover` and `icon` hand back the bytes the source sent, never re-encoded;
   ask for the source's own full-quality file where it serves a reduced one too. A source whose pages
   are scrambled hands back the unscrambled picture encoded without loss.
 - **Locked chapters** (paid, not readable by the person) are listed `locked: true` and never fetched.

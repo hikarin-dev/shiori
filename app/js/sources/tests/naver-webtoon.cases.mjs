@@ -9,6 +9,7 @@ const COVER = 'https://image-comic.pstatic.net/webtoon/700004/thumbnail/thumbnai
 const PAGE = 'https://image-comic.pstatic.net/webtoon/700004/1/20261105_made_up_IMAG01_1.jpg';
 const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01];
 const PICTURE_HEADERS = { referer: 'https://comic.naver.com/' };
+const ICO = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00];   // a made-up icon file's header
 
 export default [
   {
@@ -121,6 +122,13 @@ export default [
     answers: { [COVER]: { bytes: JPEG } },
     expect: { bytes: JPEG, type: 'image/jpeg' },
     requests: [{ url: COVER, headers: PICTURE_HEADERS }],
+  },
+  {
+    name: 'its icon: the one its pages link, kept as served',
+    call: 'icon', args: [],
+    answers: { 'https://shared-comic.pstatic.net/favicon/favicon_96x96.ico': { bytes: ICO } },
+    expect: { bytes: ICO, type: 'image/x-icon' },
+    requests: [{ url: 'https://shared-comic.pstatic.net/favicon/favicon_96x96.ico', headers: PICTURE_HEADERS }],
   },
   {
     name: 'an episode\'s own page is its viewer, asked of no one',

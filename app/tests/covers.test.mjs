@@ -133,6 +133,8 @@ test('icons: read from the library first, asked for once at a time, kept when gi
     put: async (s, rec) => { puts.push([s, rec.dataUrl]); },
     request: (msg) => { asked.push(msg); return new Promise((r) => { answer = r; }); },
     sources: () => ['a', 'b'],
+    builtIn: () => null,
+    icon: async () => { throw new Error("a helper's source asked of the engine"); },
     now: () => 1,
   });
   await icons.hydrate();
@@ -150,4 +152,57 @@ test('icons: read from the library first, asked for once at a time, kept when gi
   asked.length = 0;
   icons.warm();
   assert.deepEqual(asked.map((m) => [m.source, m.have]), [['a', 'https://a.example/i'], ['b', 'u']]);
+});
+
+test("icons of the app's own sources: the library's first, else the engine asked once where this window reaches it, kept; never the helper", async () => {
+  const world = (reachable, kept = {}, fails = false) => {
+    const asked = [], engine = [], puts = [], gets = [];
+    const icons = createIconStore({
+      all: async () => Object.values(kept),
+      get: async (s) => { gets.push(s); return kept[s] ?? null; },
+      put: async (s, rec) => { puts.push([s, rec.dataUrl]); },
+      request: async (msg) => { asked.push(msg); return null; },
+      sources: () => ['own', 'theirs'],
+      builtIn: (s) => (s === 'own' || s === 'kept' ? { reachable } : null),
+      icon: async (s) => { engine.push(s); if (fails) throw new Error('unavailable'); return { bytes: new Uint8Array([137, 80, 78, 71]).buffer, type: 'image/png' }; },
+      now: () => 1,
+    });
+    return { icons, asked, engine, puts, gets };
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  const w = world(true, { kept: { source: 'kept', dataUrl: 'data:image/png;base64,K' } });
+  w.icons.want('own'); w.icons.want('own');
+  await settle();
+  assert.deepEqual(w.gets, ['own'], 'the library read first, once');
+  assert.deepEqual(w.engine, ['own'], 'then the engine, once');
+  assert.equal(w.icons.get('own'), 'data:image/png;base64,iVBORw==');
+  assert.deepEqual(w.puts, [['own', 'data:image/png;base64,iVBORw==']], 'kept in the library');
+  w.icons.want('kept');
+  await settle();
+  assert.equal(w.icons.get('kept'), 'data:image/png;base64,K');
+  assert.deepEqual(w.engine, ['own'], 'one the library keeps is not asked for');
+  w.icons.warm();
+  await settle();
+  w.icons.want('theirs');
+  await settle();
+  assert.deepEqual(w.asked.map((m) => [m.type, m.source]), [['EXT_FETCH_ICON', 'theirs'], ['EXT_FETCH_ICON', 'theirs']], 'the helper for its own sources alone');
+  assert.deepEqual(w.engine, ['own'], 'and the engine never for them');
+
+  const failing = world(true, {}, true);
+  failing.icons.want('own');
+  await settle();
+  assert.equal(failing.icons.get('own'), '');
+  failing.icons.want('own');
+  await settle();
+  assert.deepEqual(failing.engine, ['own'], 'a failure is not asked again');
+
+  const site = world(false, { kept: { source: 'kept', dataUrl: 'data:image/png;base64,K' } });
+  await site.icons.hydrate();
+  site.icons.want('own'); site.icons.want('kept');
+  site.icons.warm();
+  await settle();
+  assert.equal(site.icons.get('kept'), 'data:image/png;base64,K', "where it can't reach the source, a kept icon still shows");
+  assert.equal(site.icons.get('own'), '');
+  assert.deepEqual([site.engine, site.asked.map((m) => m.source)], [[], ['theirs']], 'and nothing is asked for it');
 });

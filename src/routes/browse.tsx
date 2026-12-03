@@ -123,7 +123,7 @@ function Whole({ t, source, list }: { t: Translate; source: string; list: string
   const held = shown < entries.length;
   return (
     <>
-      <Back t={t} title={sourceName(source)} sub={listName(t, source, list)} />
+      <Back t={t} title={sourceName(source)} sub={listName(t, source, list)} source={source} />
       {error && !data
         ? <Failure t={t} error={error} onRetry={() => refetch()} />
         : (

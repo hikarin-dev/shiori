@@ -15,6 +15,7 @@
 // window.__standIn.fail, as unavailable unless spec.codes names another code for the key; spec.delays: { <key>: ms } before a key's answer (a page's picture too: "<id>:page");
 // spec.holds (keys), or window.__standIn.held(key), holds a key's answers until window.__standIn.release(key).
 // Each source's module gives a link: "https://example.com/<id>/<ref>", and reads that address (and only that) as <ref>.
+// spec.sources[].icon: its module offers icon(), a picture asked for at "standin://x/<id>/icon/" (key "<id>:icon").
 export const STAND_IN = 'globalThis.__standIn.wiring';
 
 export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
@@ -43,7 +44,7 @@ function install(spec) {
     const key = what === 'list' ? `${id}:list:${arg}` : `${id}:${what}`;
     if (state.delays[key]) await new Promise((r) => setTimeout(r, state.delays[key]));
     if (holds.has(key)) await holds.get(key).promise;
-    if (what === 'cover' || what === 'page') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(what === 'cover' && arg.includes('wide')) };
+    if (what === 'cover' || what === 'page' || what === 'icon') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(what === 'cover' && arg.includes('wide')) };
     if (state.fail.has(key)) return json(url, { fail: state.codes[key] || 'unavailable' });
     const cover = (ref) => `standin://x/${id}/cover/${encodeURIComponent(ref)}`;
     if (what === 'list') {
@@ -87,6 +88,7 @@ function install(spec) {
       page: (value) => fetch(value, { image: true }),
       cover: (value) => fetch(value, { image: true }),
       link: (ref) => `https://example.com/${id}/${encodeURIComponent(ref)}`,
+      ...(spec.sources.find((s) => s.id === id).icon ? { icon: () => fetch(`standin://x/${id}/icon/`, { image: true }) } : {}),
       reads: (address) => {
         const url = new URL(address), [, own, ref, ...rest] = url.pathname.split('/');
         return url.hostname === 'example.com' && own === id && ref && !rest.length ? decodeURIComponent(ref) : null;

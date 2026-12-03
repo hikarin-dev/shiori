@@ -16,8 +16,12 @@
     color: var(--foreground); font-size: var(--text-14); font-weight: 600; line-height: 1.4;
   }
   .browse-row-sub { color: var(--muted-foreground); font-weight: 400; }
-  /* The source's name, then the Select of its lists: the name gives way first. */
+  /* The source's icon and name, then the Select of its lists: the name gives way first. */
   .browse-row-name { display: flex; min-width: 0; align-items: center; gap: 8px; }
+  /* A source's icon, the library card's 16px, its box there from the first frame: a quiet ground until it comes. */
+  .browse-source-icon { flex: none; width: 16px; height: 16px; border-radius: 4px; }
+  .browse-source-icon:empty { background: var(--muted); }
+  .browse-source-icon > img { display: block; width: 100%; height: 100%; object-fit: contain; }
   .browse-row-name > .browse-list-pick, .browse-row-name > [data-slot="select"] { flex: none; }
   /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). */
   .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; }

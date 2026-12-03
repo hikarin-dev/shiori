@@ -1,7 +1,7 @@
 // gigaviewer.js — the sites on GigaViewer, Hatena's manga viewer, which many Japanese publishers run (README.md:
 // the module interface); each site its own entry in the registry, with what differs as its `site`:
 //   { root (ending in a slash), list (its series list, from the root), weekdays (whether that list groups the
-//     serials by the weekday they update on, which makes its 'latest') }.
+//     serials by the weekday they update on, which makes its 'latest'), icon (the address of the site's icon) }.
 // A series' cards from its series list and its search; a series' title, cover and reading direction from the data
 // one of its episode's pages carries, its episodes from the list the viewer pages through; an episode's pages from
 // that data, each shuffled on a grid where the episode says so, put back as the viewer does (unshuffle). Follows
@@ -170,5 +170,6 @@ export default function open({ fetch, html, picture }, site) {
       return shuffled ? picture(served, unshuffle) : served;
     },
     cover: (value) => fetch(value, { image: true }),
+    icon: () => fetch(site.icon, { image: true }),
   };
 }

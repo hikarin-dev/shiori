@@ -1,10 +1,12 @@
 // The Browse page's pieces: the back arrow, a source's card (the library card's frame, cover box and title: gallery-card.css),
 // its quiet stand-in while a list loads, a row (a heading, See all, and a run of cards that scrolls sideways; a list's row
 // shows at most RUN_CARDS of it), the grid of a whole list, and the line a failure shows. Layout and sizes: ./browse.css.
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { appIconStore } from '@/lib/app-icons';
+import type { IconStore } from '@/lib/source-icons';
 import type { Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
@@ -25,6 +27,21 @@ export function useNear(target: RefObject<Element | null>, root: RefObject<Eleme
     return () => watch.disconnect();
   }, [near, on, margin]);   // eslint-disable-line react-hooks/exhaustive-deps
   return near;
+}
+
+// The sources' icons, as the library's cards have them (one store while the app runs, its kept icons read once).
+let icons: IconStore | null = null;
+const iconStore = () => {
+  if (!icons) { icons = appIconStore(); icons.hydrate(); }
+  return icons;
+};
+
+// A source's icon at the library card's 16px, in a box held from the first frame (a quiet ground until one is kept).
+export function SourceIcon({ source }: { source: string }) {
+  const store = iconStore();
+  const src = useSyncExternalStore(store.subscribe, () => store.get(source));
+  useEffect(() => { if (!src) store.want(source); }, [source, src, store]);
+  return <span className="browse-source-icon" aria-hidden="true">{src && <img alt="" draggable={false} src={src} />}</span>;
 }
 
 // A source's cover in the card's portrait box (CoverFrame).
@@ -124,7 +141,7 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, onRet
   return (
     <section ref={self} className="browse-row" data-row={rowId} aria-label={sub ? `${heading} · ${sub}` : heading}>
       <div className="browse-row-head">
-        {pick ? <div className="browse-row-name">{title}{pick}</div> : title}
+        <div className="browse-row-name"><SourceIcon source={source} />{title}{pick}</div>
         {more && (
           <Button variant="ghost" size="compact" coarse="40" href={more} className="browse-see-all gap-[2px] pr-[6px] font-semibold">
             {t('browse.see_all')}<ChevronRight className="size-[14px]" />
@@ -149,8 +166,8 @@ export function Grid({ source, entries, loading, children }: { source: string; e
   );
 }
 
-// The back arrow and the view's name, over a list or an item.
-export function Back({ t, title, sub }: { t: Translate; title?: string; sub?: string }) {
+// The back arrow and the view's name, over a list (after its source's icon) or an item.
+export function Back({ t, title, sub, source }: { t: Translate; title?: string; sub?: string; source?: string }) {
   const navigate = useNavigate();
   // Back where this document has been somewhere before (the router's place in its history, which an address replaced
   // in place keeps); else to the front.
@@ -160,6 +177,7 @@ export function Back({ t, title, sub }: { t: Translate; title?: string; sub?: st
       <Button id="browseBack" variant="ghost" size="icon" coarse="40" aria-label={t('browse.back')} data-tip={t('browse.back')} onClick={back}>
         <ArrowLeft className="size-[16px]" />
       </Button>
+      {source && <SourceIcon source={source} />}
       {title && <h1 className="browse-row-title">{title}{sub && <span className="browse-row-sub"> · {sub}</span>}</h1>}
     </div>
   );
