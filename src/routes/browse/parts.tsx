@@ -108,13 +108,15 @@ export function CoverFrame({ shown, className }: { shown: Shown | null; classNam
 }
 
 // A source's item as a card: the cover, and two lines of its title (its whole title in its tip). It opens the
-// item's view. `wanted`: whether its cover may be asked for (the card is on or near the screen).
-function SourceCard({ source, entry, wanted }: { source: string; entry: Entry; wanted: boolean }) {
+// item's view. `wanted`: whether its cover may be asked for (the card is on or near the screen). `tile`: a front row's
+// (browse.css .browse-tile): no frame, the cover alone with its corners rounded, the title under it on the page's ground.
+function SourceCard({ source, entry, wanted, tile = false }: { source: string; entry: Entry; wanted: boolean; tile?: boolean }) {
+  const title = <span className="card-title">{entry.title}</span>;
   return (
-    <a className="card browse-card no-underline" href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
+    <a className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card')} href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
       data-ref={entry.ref} data-tip={entry.title}>
       <CoverBox source={source} value={entry.cover} wanted={wanted} />
-      <span className="card-body"><span className="card-title">{entry.title}</span></span>
+      {tile ? title : <span className="card-body">{title}</span>}
     </a>
   );
 }
@@ -123,7 +125,7 @@ function SourceCard({ source, entry, wanted }: { source: string; entry: Entry; w
 function RunCard({ source, entry, run, rowNear }: { source: string; entry: Entry; run: RefObject<HTMLDivElement | null>; rowNear: boolean }) {
   const self = useRef<HTMLDivElement>(null);
   const near = useNear(self, run, '0px 50%', rowNear);
-  return <div ref={self} className="browse-run-cell"><SourceCard source={source} entry={entry} wanted={rowNear && near} /></div>;
+  return <div ref={self} className="browse-run-cell"><SourceCard source={source} entry={entry} wanted={rowNear && near} tile /></div>;
 }
 
 // A card of a grid: wanted once it is near the window.
@@ -133,12 +135,13 @@ function GridCard({ source, entry }: { source: string; entry: Entry }) {
   return <div ref={self} className="browse-grid-cell"><SourceCard source={source} entry={entry} wanted={near} /></div>;
 }
 
-// The stand-in for a card whose list is still loading: its frame and empty cover box, nothing to press.
-export function Placeholder({ hidden = false }: { hidden?: boolean }) {
+// The stand-in for a card whose list is still loading: its frame (a front row's: none) and empty cover box, nothing
+// to press.
+export function Placeholder({ hidden = false, tile = false }: { hidden?: boolean; tile?: boolean }) {
   return (
-    <div className={cn('card browse-card browse-placeholder', hidden && 'invisible')} aria-hidden="true">
+    <div className={cn('browse-card browse-placeholder', tile ? 'browse-tile' : 'card', hidden && 'invisible')} aria-hidden="true">
       <span className="card-thumb-wrap" />
-      <span className="card-body"><span className="card-title" /></span>
+      {tile ? <span className="card-title" /> : <span className="card-body"><span className="card-title" /></span>}
     </div>
   );
 }
@@ -175,12 +178,12 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, link,
   if (error) {
     body = (
       <div className="browse-run browse-run-failed">
-        <div className="browse-run-cell"><Placeholder hidden /></div>
+        <div className="browse-run-cell"><Placeholder hidden tile /></div>
         <Failure t={t} error={error} onRetry={() => onRetry?.()} className="absolute inset-0 justify-center px-[12px]" />
       </div>
     );
   } else if (!entries) {
-    body = <div className="browse-run">{Array.from({ length: RUN_PLACEHOLDERS }, (_, i) => <div key={i} className="browse-run-cell"><Placeholder /></div>)}</div>;
+    body = <div className="browse-run">{Array.from({ length: RUN_PLACEHOLDERS }, (_, i) => <div key={i} className="browse-run-cell"><Placeholder tile /></div>)}</div>;
   } else {
     body = <div ref={run} key={rowId} className="browse-run">{entries.map((e, i) => <RunCard key={`${i}:${e.ref}`} source={source} entry={e} run={run} rowNear={near} />)}</div>;
   }

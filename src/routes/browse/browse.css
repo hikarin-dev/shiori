@@ -49,6 +49,14 @@
     .browse-run:not(:hover, :active, .dragging) { --scrollbar-inner-thumb: transparent; --scrollbar-thumb: transparent; }
   }
   .browse-run-cell { flex: none; width: 160px; }
+  /* A front row's card (a tile): no frame, the cover alone with its corners rounded, its title under it on the page's
+     ground, two lines held whatever the title (the card's own .card-title), so a row's cards are all as tall and
+     nothing moves as titles or covers come. Under the pointer the title comes to its full colour (nothing dims);
+     keyboard focus rings the whole. */
+  .browse-tile { display: flex; min-width: 0; flex-direction: column; border-radius: var(--radius-8); color: inherit; }
+  .browse-tile .card-thumb-wrap { border-radius: var(--radius-8); }
+  .browse-tile .card-title { margin-top: 6px; }
+  .browse-tile:is(:hover, [data-force~="hover"]) .card-title { opacity: 1; }
 
   .browse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-items: start; gap: 16px; }
   .browse-more { min-height: 1px; padding-top: 20px; }

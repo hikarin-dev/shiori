@@ -138,6 +138,34 @@ test('a row shows at most twenty cards, See all where the list has more; a whole
   assert.deepEqual((await listAsks(page))['sc:ongoing'], 1, 'the list asked for once, by its row');
 });
 
+test('a row\'s cards: the cover alone, rounded, with no frame; the title under it on the page\'s ground in two lines held, the stand-ins as tall; the whole a link, ringed for the keyboard', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  // Source A's titles take one line, J's two; J's list held, its stand-ins showing.
+  const page = await open(t, '/browse', { sources: [MANY[0], MANY[9]], holds: ['sj:list:ongoing'] });
+  await until(page, () => document.querySelectorAll('[data-row="sa:popular"] a.browse-card img.card-thumb[src]').length >= 5, null, { what: 'A\'s cards' });
+  const look = (row) => page.$eval(`[data-row="${row}"] .browse-run-cell:first-child > *`, (card) => {
+    const cover = card.querySelector('.card-thumb-wrap'), title = card.querySelector('.card-title'), s = getComputedStyle(card), c = getComputedStyle(cover);
+    const b = card.getBoundingClientRect(), cb = cover.getBoundingClientRect(), tb = title.getBoundingClientRect();
+    return { frame: [s.borderTopWidth, s.backgroundColor], radius: c.borderTopLeftRadius === c.borderBottomRightRadius && c.borderBottomLeftRadius === c.borderTopLeftRadius && parseFloat(c.borderTopLeftRadius) > 0,
+      under: tb.top >= cb.bottom && tb.left === cb.left, height: b.height, cover: cb.height, title: tb.height, lines: (() => { const r = document.createRange(); r.selectNodeContents(title); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; })() };
+  });
+  const stand = await look('sj:ongoing');
+  await page.evaluate(() => globalThis.__standIn.release('sj:list:ongoing'));
+  await until(page, () => document.querySelectorAll('[data-row="sj:ongoing"] a.browse-card').length === 20, null, { what: 'J\'s cards' });
+  const [a, j] = [await look('sa:popular'), await look('sj:ongoing')];
+  for (const [name, card] of [['a stand-in', stand], ['one line', a], ['two lines', j]]) {
+    assert.deepEqual([card.frame, card.radius, card.under], [['0px', 'rgba(0, 0, 0, 0)'], true, true], `${name}: no frame, the cover rounded, the title under it`);
+    assert.deepEqual([card.height, card.cover, card.title], [stand.height, stand.cover, stand.title], `${name}: as tall as the stand-in, the title's two lines held`);
+  }
+  assert.deepEqual([a.lines, j.lines >= 2], [1, true], 'one title of a line, one of more (cut to two)');
+  // The whole card is the link; a key after a click rings nothing, Tab rings the card.
+  assert.equal(await page.$eval('[data-row="sa:popular"] .browse-run-cell:first-child > *', (c) => c.localName === 'a' && !!c.querySelector('.card-thumb-wrap') && !!c.querySelector('.card-title')), true);
+  await page.focus('[data-row="sa:popular"] .browse-run-cell:first-child a.browse-card');
+  await page.keyboard.press('Tab');
+  await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift');
+  assert.deepEqual(await page.evaluate(() => { const a = document.activeElement; return [a.matches('a.browse-tile:focus-visible'), getComputedStyle(a).outlineStyle]; }), [true, 'solid'], 'the keyboard\'s ring');
+});
+
 test('a row is dragged sideways by the mouse, following it in every frame; the click it ends in opens nothing; a press that stays opens the card', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
