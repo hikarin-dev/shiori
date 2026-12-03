@@ -1107,4 +1107,11 @@ export default {
   'dlg.browse_clear_title': '¿Vaciar las páginas leídas en Explorar?',
   'dlg.browse_clear_body': 'Se eliminan las páginas leídas que no están en la biblioteca. No se puede deshacer.',
   'set.browse_cleared': 'Vaciado.',
+  'set.browse_accounts': 'Cuentas de Explorar',
+  'browse.sign_in': 'Iniciar sesión',
+  'browse.sign_out': 'Cerrar sesión',
+  'browse.signed_in': 'Sesión iniciada',
+  'browse.signed_in_as': 'Sesión iniciada como {name}',
+  'browse.sign_in_to': 'Iniciar sesión en {source}',
+  'browse.sign_out_of': 'Cerrar sesión en {source}',
 };

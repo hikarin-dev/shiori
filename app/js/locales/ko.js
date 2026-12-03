@@ -1107,4 +1107,11 @@ export default {
   'dlg.browse_clear_title': '둘러보기에서 읽은 페이지를 비울까요?',
   'dlg.browse_clear_body': '라이브러리에 없는 읽은 페이지가 삭제됩니다. 되돌릴 수 없습니다.',
   'set.browse_cleared': '비웠습니다.',
+  'set.browse_accounts': '둘러보기 계정',
+  'browse.sign_in': '로그인',
+  'browse.sign_out': '로그아웃',
+  'browse.signed_in': '로그인됨',
+  'browse.signed_in_as': '{name}(으)로 로그인됨',
+  'browse.sign_in_to': '{source}에 로그인',
+  'browse.sign_out_of': '{source}에서 로그아웃',
 };

@@ -31,7 +31,7 @@ for (let row = 0; row < 4; row++) {
 }
 
 export function casesFor(id) {
-  const { site, lists } = SOURCES.find((s) => s.id === id);
+  const { site, lists, signIn } = SOURCES.find((s) => s.id === id);
   const root = site.root, origin = new URL(root).origin;
   const EPISODE = `${origin}/episode/81001`;
   const LIST = new URL(site.list, root).href;
@@ -224,5 +224,34 @@ export function casesFor(id) {
       expect: null,
       requests: [],
     })),
+    // Who is signed in: a site with accounts says so in my.json (an empty object for a visitor), naming no one; a site
+    // without is asked nothing.
+    ...(signIn ? [
+      {
+        name: 'someone signed in: my.json says so, and names no one',
+        call: 'account', args: [],
+        answers: { [`${root}my.json`]: F('my-in.json') },
+        expect: { name: '' },
+        requests: [{ url: `${root}my.json`, headers: {} }],
+      },
+      {
+        name: 'no one signed in: my.json is empty',
+        call: 'account', args: [],
+        answers: { [`${root}my.json`]: F('my-out.json') },
+        expect: null,
+      },
+      {
+        name: 'a my.json that is no longer the status is a changed page',
+        call: 'account', args: [],
+        answers: { [`${root}my.json`]: F('my-changed.html') },
+        expect: { error: 'changed' },
+      },
+    ] : [{
+      name: 'no accounts: who is signed in is no one, asked of no one',
+      call: 'account', args: [],
+      answers: {},
+      expect: null,
+      requests: [],
+    }]),
   ];
 }

@@ -3,7 +3,8 @@
 // requests to the desktop app (Settings → System, backups: `shell(action, ...args)`), says where on
 // disk a file dropped or picked in the page is (`pathOf`: '' for one that isn't a file there), and
 // tells the main process which language the app is in, so its dialogs, tray and title bar speak it too. And it
-// carries the requests of the app's built-in sources (`sourceFetch(sourceId, request)`: source-fetch.js).
+// carries the requests of the app's built-in sources (`sourceFetch(sourceId, request)`: source-fetch.js), and their
+// sign-ins (`sourceSignIn(sourceId)`, answered once its window is closed; `sourceSignOut(sourceId)`: source-sign-in.js).
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const config = ipcRenderer.sendSync('shiori:config');
@@ -13,6 +14,8 @@ if (config) {
     shell: (action, ...args) => ipcRenderer.invoke('shiori:shell', action, args),
     pathOf: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
     sourceFetch: (sourceId, request) => ipcRenderer.invoke('shiori:source-fetch', sourceId, request),
+    sourceSignIn: (sourceId) => ipcRenderer.invoke('shiori:source-sign-in', sourceId),
+    sourceSignOut: (sourceId) => ipcRenderer.invoke('shiori:source-sign-out', sourceId),
   });
   // The language chosen in Settings (i18n.js keeps it in localStorage), else the one the app picked
   // and set on <html lang> once its page loaded; reported again whenever it changes.

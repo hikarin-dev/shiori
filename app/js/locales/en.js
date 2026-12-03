@@ -1107,4 +1107,11 @@ export default {
   'dlg.browse_clear_title': 'Clear pages read from Browse?',
   'dlg.browse_clear_body': 'Pages read from Browse that aren’t in the library are deleted. This can’t be undone.',
   'set.browse_cleared': 'Cleared.',
+  'set.browse_accounts': 'Browse accounts',
+  'browse.sign_in': 'Sign in',
+  'browse.sign_out': 'Sign out',
+  'browse.signed_in': 'Signed in',
+  'browse.signed_in_as': 'Signed in as {name}',
+  'browse.sign_in_to': 'Sign in to {source}',
+  'browse.sign_out_of': 'Sign out of {source}',
 };

@@ -174,6 +174,15 @@ export function createBrowse({
       const answer = await call(id, 'item', ref);
       return { ...answer, ref: String(answer.ref ?? ref) };
     },
+    // Who is signed in to the source's site, as its module asks the site: { name } (name '' where the site doesn't
+    // say), or null when no one is. Null without asking for a source with no sign-in (its registry entry's), or whose
+    // module can't tell.
+    async account(id) {
+      const entry = entryOf(id);
+      if (!entry.signIn || typeof (await open(entry)).account !== 'function') return null;
+      const who = await call(id, 'account');
+      return who ? { name: String(who.name ?? '') } : null;
+    },
     pages: (id, ref) => call(id, 'pages', ref),
     page: (id, value) => call(id, 'page', value),
     cover: (id, value) => call(id, 'cover', value),
@@ -198,4 +207,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, sources, list, search, item, pages, page, cover, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch });
+export const { builtIn, sources, list, search, item, account, pages, page, cover, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch });

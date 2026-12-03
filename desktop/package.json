@@ -35,6 +35,7 @@
       "main.js",
       "preload.cjs",
       "source-fetch.js",
+      "source-sign-in.js",
       "i18n.js",
       "titlebar.html",
       "titlebar.js",

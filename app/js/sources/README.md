@@ -15,7 +15,7 @@ reads it):
 | `names` | Its name in the languages that write it otherwise (`{ ja: '…' }`, by the app's language codes): shown in place of `name` while the app is in that language (`browse.js`). |
 | `hosts` | Every host its requests reach. Only these, over https, are fetched for it (`desktop/source-fetch.js`); a redirect elsewhere is refused. |
 | `lists`, `search` | The lists it has (`'popular'`, `'latest'`, …) and whether it searches. |
-| `signIn` | Whether the site has accounts to sign in with. No sign-in is built yet: the page offers none, and an answer that wants one shows the engine's `sign-in` line. |
+| `signIn` | `{ page, cookies }` for a site with accounts, none for one without: `page` the site's own sign-in page, opened in a window of Shiori Desktop on the session its requests use (`desktop/source-sign-in.js`), `cookies` the domains whose cookies signing out removes. The engine's `sources()` says only whether there is one. |
 | `pace` | `{ interval, jitter, images }`: page loads one at a time, `interval` ms apart plus up to `jitter`; `images` pictures at once. From the source's published limits, else what established readers use; say which beside the numbers. |
 | `load` | `() => import('./x.js')`, its module, loaded only when first used. |
 | `site` | For a module that serves several sites (a family on one platform): what differs between them, as plain data, handed to the module as it is opened. Each site is its own entry. |
@@ -33,6 +33,7 @@ export default function open({ fetch, html, picture }, site) → {
   cover(value)        → { bytes, type }
   link(ref)           → the address of the item's or chapter's own page at the source   (optional)
   reads(address)      → the ref of the item whose page `address` is, or null   (optional)
+  account()           → { name } of who is signed in, or null   (only with `signIn`; optional)
 }
 ```
 
@@ -56,6 +57,11 @@ ref, as `item(ref)` takes it and as its lists give it where it can (the item's v
 `ref`, if it answers another). The page's search box opens that item's view (`browse.js reads(address)` →
 `{ source, ref }`, the first module that reads it); anything no source reads is searched as text. A source whose items
 can't be told from their addresses alone leaves it out.
+
+`account` asks the site who is signed in, through the same gate (the session's cookies go with every request):
+`{ name }` (`''` where the site doesn't say), or `null` for no one. The engine's `account(id)` answers `null` for a source
+without `signIn` or `account`. The app asks it when a sign-in window closes, and again for the sources it keeps as signed
+in when Settings shows them (`browse-accounts.js`); it never signs in itself, and the page enters nothing.
 
 What it is handed:
 
@@ -98,13 +104,15 @@ real sites once, by hand only. The `tests/` folder is not part of the built site
 
 ## The sources
 
-| Source | Lists | `locked` | `reads` | Checked live |
-|---|---|---|---|---|
-| WEBTOON (`webtoon.js`) | popular (the ranking) | never (the episode list holds only the free ones) | a series' page or an episode's viewer (English originals) | 2026-12-03 |
-| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | paid (`charge`), and the newest paid ahead of their free date | a series' episode list or an episode's viewer | 2026-12-03 |
-| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | an episode's page | 2026-12-03, all eleven |
+| Source | Lists | `locked` | `reads` | Sign-in (`account`) | Checked live |
+|---|---|---|---|---|---|
+| WEBTOON (`webtoon.js`) | popular (the ranking) | never (the episode list holds only the free ones) | a series' page or an episode's viewer (English originals) | none | 2026-12-03 |
+| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | paid (`charge`), and the newest paid ahead of their free date | a series' episode list or an episode's viewer | the site's login page (back to the comics' front); `api/login/status`, no name; cookies of `naver.com` | 2026-12-03 (sign-in page and `account`: 2026-12-03) |
+| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | an episode's page | where the site has accounts (eight of the eleven), its front page, whose header signs in; `my.json` (`logged_in`), no name; cookies of its own host | 2026-12-03, all eleven (sign-in page and `account` of the eight: 2026-12-03) |
 
-An adult Naver series answers a visitor 401: it is the engine's `sign-in`. WEBTOON's and Naver's series refs are one
+An adult Naver series answers a visitor 401: it is the engine's `sign-in`; signed in, the same request answers (the
+session's cookies). Naver's `charge` marks an episode paid whether or not the account bought it, so a bought episode is
+still listed locked; a GigaViewer episode's `can_read` is the site's answer for whoever is signed in. WEBTOON's and Naver's series refs are one
 per series already (the series' own page, in one form, from a card, a search or a pasted address): their `item` gives
 no `ref`. A GigaViewer series is reached by one of its episodes, which differ (a card links mostly its first, not always;
 a pasted address any): its `item` answers `series:<id>`, the id the episode's data gives its series, by which the

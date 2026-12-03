@@ -145,4 +145,11 @@ export default [
     expect: null,
     requests: [],
   })),
+  {
+    name: 'no accounts: who is signed in is no one, asked of no one',
+    call: 'account', args: [],
+    answers: {},
+    expect: null,
+    requests: [],
+  },
 ];

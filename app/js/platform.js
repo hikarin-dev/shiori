@@ -48,6 +48,12 @@ export const runner = (() => {
 // → { status, url, headers, body }, carried out by the desktop app's main process. Null anywhere but a window of the
 // desktop app (a page the app serves, opened in a browser, asks over its library connection instead: api.js sourceFetch).
 export const sourceFetch = typeof globalThis.shioriDesktop?.sourceFetch === 'function' ? globalThis.shioriDesktop.sourceFetch : null;
+// A built-in source's sign-in, where this context can offer one: a window of the desktop app, which opens the
+// source's own sign-in page in a window of its own on the session its requests use. `signIn(sourceId)` resolves once
+// that window is closed (signed in or not); `signOut(sourceId)` removes the site's cookies. Null anywhere else (a page
+// the app serves, opened in a browser, fetches on that session too, so a sign-in made in the app holds there).
+export const sourceSignIn = typeof globalThis.shioriDesktop?.sourceSignIn === 'function'
+  ? { signIn: globalThis.shioriDesktop.sourceSignIn, signOut: globalThis.shioriDesktop.sourceSignOut } : null;
 
 // ── Change feed ──────────────────────────────────────────────────────────────────────────
 // One beacon `{ gid, context, n, at }` per gallery mutation, delivered to every same-origin context so

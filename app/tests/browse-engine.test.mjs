@@ -3,7 +3,8 @@
 // the time it names; retries with back-off for timeouts, network failures and 5xx, none for another 4xx; page loads
 // of one address asked while one is out sharing it, pictures never; lists kept five minutes; an item carrying its
 // ref (the module's own, else the one asked by); every failure a BackendError with its code (a 401: wanting a sign-in); a module handed the
-// picture helper and its entry's site; a pasted address read by the first module that knows it, asking nothing; and
+// picture helper and its entry's site; a pasted address read by the first module that knows it, asking nothing; who is
+// signed in, asked through the gate of a source with a sign-in only; and
 // no built-in source where this context can't fetch for one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -326,4 +327,52 @@ test('a pasted address is the item of the first source whose module reads it, as
   assert.deepEqual(asked, []);
   const nowhere = createBrowse({ registry: [{ ...one.entry, id: 'one' }], transport: null });
   assert.equal(await nowhere.reads('https://one.test/item/42'), null, 'nothing read where no source can be reached');
+});
+
+test('who is signed in: the module asks through the gate, for a source with a sign-in only; the page sees whether it has one', async () => {
+  const SIGN_IN = { page: 'https://stand-in.test/sign-in', cookies: ['stand-in.test'] };
+  let answer = { name: 'reader' };
+  const calls = { account: async function account() { return answer; } };
+  const asking = (signIn, own = calls) => {
+    const clock = virtualClock(), log = [];
+    const { entry } = standIn({ ...own, account: own.account && (async () => { log.push('account'); return own.account(); }) });
+    const browse = createBrowse({ registry: [{ ...entry, ...(signIn ? { signIn } : { signIn: undefined }) }], now: clock.now, wait: clock.wait, random: () => 0,
+      transport: async () => ok(text('')) });
+    return { browse, clock, log };
+  };
+  const { browse, log } = asking(SIGN_IN);
+  assert.equal(browse.sources()[0].signIn, true, 'the page sees a boolean');
+  assert.deepEqual(await browse.account('stand-in'), { name: 'reader' });
+  answer = { name: '' };
+  assert.deepEqual(await browse.account('stand-in'), { name: '' }, 'a site that names no one');
+  answer = {};
+  assert.deepEqual(await browse.account('stand-in'), { name: '' });
+  answer = null;
+  assert.equal(await browse.account('stand-in'), null, 'no one signed in');
+  assert.equal(log.length, 4, 'asked each time: nothing kept');
+  const none = asking(null);
+  assert.equal(none.browse.sources()[0].signIn, false);
+  assert.equal(await none.browse.account('stand-in'), null, 'a source with no sign-in is not asked');
+  assert.deepEqual(none.log, []);
+  assert.equal(await asking(SIGN_IN, {}).browse.account('stand-in'), null, 'a module that can\'t tell');
+  await assert.rejects(browse.account('three'), codeOf('not-found'));
+  const failing = asking(SIGN_IN, { account: async () => { throw new Error('the status page changed'); } });
+  await assert.rejects(failing.browse.account('stand-in'), codeOf('changed'));
+
+  // Through the gate: the module's request waits its turn after a page load, at the source's pace.
+  const clock2 = virtualClock(), requests = [];
+  const { entry: gatedEntry } = standIn();
+  const base = (await gatedEntry.load()).default;
+  const gated = createBrowse({
+    registry: [{ ...gatedEntry, signIn: SIGN_IN, load: async () => ({ default: (tools) => ({
+      ...base(tools),
+      account: async () => (JSON.parse((await tools.fetch('https://stand-in.test/me')).text).in ? { name: '' } : null),
+    }) }) }],
+    html: (s) => s, now: clock2.now, wait: clock2.wait, random: () => 0,
+    transport: async (id, request) => { requests.push({ t: clock2.now(), url: request.url }); return ok(text(request.url.endsWith('/me') ? '{"in":true}' : 'page')); },
+  });
+  const both = Promise.all([gated.pages('stand-in', 'https://stand-in.test/a'), gated.account('stand-in')]);
+  const [, who] = await clock2.run(both);
+  assert.deepEqual(who, { name: '' });
+  assert.deepEqual(requests, [{ t: 0, url: 'https://stand-in.test/a' }, { t: 1000, url: 'https://stand-in.test/me' }]);
 });

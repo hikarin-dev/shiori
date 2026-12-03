@@ -13,7 +13,9 @@
 // to list in a few requests); --save writes every answer's body there (#<n>-<source>) and each first picture as
 // the engine gave it (<source>-page1.<type>), to look at. --short checks a site with the fewest requests: its lists,
 // the first series, its first free chapter's pages and first picture (no search, no cover), and stops the site at
-// its first failure.
+// its first failure. --sign-in checks only the sources with accounts, two requests each and one site after another:
+// its sign-in page answers (asked as the sign-in window asks it, redirects followed), and its account() answers no one
+// signed in (the session has no cookies). It never signs in.
 import { app, BrowserWindow, ipcMain, net, session } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -24,10 +26,12 @@ import { fileURLToPath } from 'node:url';
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const { SOURCES } = await import('../registry.js');
 const { sourceFetcher, netSend } = await import('../../../../desktop/source-fetch.js');
+const { prepareSession } = await import('../../../../desktop/source-sign-in.js');
 const args = process.argv.slice(process.argv.findIndex((a) => a.endsWith('live.mjs')) + 1);
 const saveAt = args.includes('--save') ? path.resolve(args[args.indexOf('--save') + 1]) : null;
 const given = args.includes('--item') ? args[args.indexOf('--item') + 1] : null;
 const short = args.includes('--short');
+const signIns = args.includes('--sign-in');
 const only = args.filter((a, i) => !a.startsWith('--') && !['--save', '--item'].includes(args[i - 1]));
 if (saveAt) fs.mkdirSync(saveAt, { recursive: true });
 
@@ -38,7 +42,9 @@ process.on('unhandledRejection', (e) => { console.error(`live.mjs failed: ${e?.s
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'shiori-live-'));
 app.setPath('userData', scratch);
 const preload = path.join(scratch, 'preload.cjs');
-fs.writeFileSync(preload, "require('electron').contextBridge.exposeInMainWorld('live', (id, request) => require('electron').ipcRenderer.invoke('live:fetch', id, request));");
+fs.writeFileSync(preload, "const { contextBridge, ipcRenderer } = require('electron');"
+  + "contextBridge.exposeInMainWorld('live', (id, request) => ipcRenderer.invoke('live:fetch', id, request));"
+  + "contextBridge.exposeInMainWorld('liveSignInPage', (id) => ipcRenderer.invoke('live:sign-in-page', id));");
 
 // The app's folder, for the page to load the engine and the modules from.
 const TYPES = { '.js': 'text/javascript', '.html': 'text/html' };
@@ -51,11 +57,20 @@ const server = http.createServer((req, res) => {
 });
 
 // In the page: each source's calls, one after the other, with what each gave.
-async function walk(only, given, short) {
+async function walk(only, given, short, signIns) {
   const { createBrowse } = await import('/app/js/browse.js');
   const { SOURCES } = await import('/app/js/sources/registry.js');
   const browse = createBrowse({ registry: SOURCES, transport: window.live });
   const out = [], pictures = [];
+  if (signIns) {
+    for (const source of browse.sources().filter((s) => s.signIn && (!only.length || only.includes(s.id)))) {
+      out.push(`${source.name} (${source.id})`);
+      try { out.push(`  sign-in page: ${await window.liveSignInPage(source.id)}`); } catch (e) { out.push(`  sign-in page: FAILED ${e.message}`); }
+      try { out.push(`  account: ${JSON.stringify(await browse.account(source.id))}`); } catch (e) { out.push(`  account: FAILED ${e.code} ${e.message}`); }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    return { text: out.join('\n'), pictures };
+  }
   let failed = false;   // (--short: the site's first failure ends its check)
   const step = async (what, run, show) => {
     if (failed) return null;
@@ -105,7 +120,28 @@ async function walk(only, given, short) {
 
 app.whenReady().then(async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const fetchFor = sourceFetcher({ sources: SOURCES, send: netSend(net, session.fromPartition('sources-live')) });
+  // The sources' session as Shiori Desktop prepares it (its user agent), kept in memory only.
+  const ses = session.fromPartition('sources-live');
+  prepareSession(ses);
+  const fetchFor = sourceFetcher({ sources: SOURCES, send: netSend(net, ses) });
+  // A sign-in page, asked as its window would ask it (redirects followed): its status and where it ended.
+  ipcMain.handle('live:sign-in-page', (_event, id) => new Promise((resolve, reject) => {
+    const page = SOURCES.find((s) => s.id === id)?.signIn?.page;
+    if (!page) { reject(new Error(`no sign-in for ${id}`)); return; }
+    const request = net.request({ url: page, session: ses, useSessionCookies: true });
+    let at = page;
+    request.on('redirect', (_status, _method, next) => { at = next; request.followRedirect(); });
+    request.on('response', (response) => {
+      let bytes = 0;
+      response.on('data', (chunk) => { bytes += chunk.length; });
+      response.on('end', () => {
+        console.log(`#${++n} ${((Date.now() - started) / 1000).toFixed(1)}s ${page} → ${response.statusCode} ${at === page ? '' : `(at ${at}) `}${bytes} bytes`);
+        resolve(`${response.statusCode}${at === page ? '' : ` at ${at}`}, ${bytes} bytes`);
+      });
+    });
+    request.on('error', reject);
+    request.end();
+  }));
   let n = 0;
   const started = Date.now();
   ipcMain.handle('live:fetch', async (_event, id, request) => {
@@ -123,7 +159,7 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { preload } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/live.html`);
   try {
-    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short})`);
+    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short}, ${signIns})`);
     console.log(`\n${text}`);
     for (const p of saveAt ? pictures : []) fs.writeFileSync(path.join(saveAt, p.name), Buffer.from(p.base64, 'base64'));
   } catch (e) { console.log(`the walk failed: ${e.message}`); }

@@ -2,7 +2,7 @@
 // archiving card), the library's backup (Export… asks which, Import…, Check…), the library upgrades
 // (the stored layout; category and rating, only while something answers the bridge), how long pages read
 // from Browse are kept, with the space they take and Clear (where there is something to browse, or such
-// pages are kept), the total disk writes with its Reset, and the danger zone (Clear All, Factory Reset: each
+// pages are kept), the sources' sign-ins (in the desktop app's window: ./accounts.tsx), the total disk writes with its Reset, and the danger zone (Clear All, Factory Reset: each
 // asked twice, never while a backup runs in any window). A library kept by the desktop app has no upgrades,
 // and seen from a site no stats either.
 //
@@ -34,6 +34,7 @@ import { Select } from '@/components/ui/select';
 import { Stat } from '@/components/ui/stat';
 import { useT } from '@/lib/i18n';
 import { attachNativeBackupOnce } from '@/lib/native-backup';
+import { AccountsSection } from './accounts';
 import { ArchiveSection, FoldersSection } from './folders';
 import { Section, SectionStatus, useStatus } from './parts';
 
@@ -50,6 +51,7 @@ export function StoragePanel() {
       <BackupSection />
       <UpgradesSection shown={sections.upgrades} />
       <BrowseSection />
+      <AccountsSection />
       <StatsSection shown={sections.stats} />
       <DangerSection />
     </>

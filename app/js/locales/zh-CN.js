@@ -1107,4 +1107,11 @@ export default {
   'dlg.browse_clear_title': '清除在“浏览”中阅读的页面？',
   'dlg.browse_clear_body': '不在书库中的已读页面将被删除。此操作无法撤销。',
   'set.browse_cleared': '已清除。',
+  'set.browse_accounts': '“浏览”的账号',
+  'browse.sign_in': '登录',
+  'browse.sign_out': '退出登录',
+  'browse.signed_in': '已登录',
+  'browse.signed_in_as': '已登录为 {name}',
+  'browse.sign_in_to': '登录 {source}',
+  'browse.sign_out_of': '退出 {source}',
 };

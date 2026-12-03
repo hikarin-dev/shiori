@@ -1107,4 +1107,11 @@ export default {
   'dlg.browse_clear_title': '清除在「瀏覽」中閱讀的頁面？',
   'dlg.browse_clear_body': '不在書庫中的已讀頁面將被刪除。此操作無法復原。',
   'set.browse_cleared': '已清除。',
+  'set.browse_accounts': '「瀏覽」的帳號',
+  'browse.sign_in': '登入',
+  'browse.sign_out': '登出',
+  'browse.signed_in': '已登入',
+  'browse.signed_in_as': '已登入為 {name}',
+  'browse.sign_in_to': '登入 {source}',
+  'browse.sign_out_of': '登出 {source}',
 };

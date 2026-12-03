@@ -150,4 +150,23 @@ export default [
     expect: null,
     requests: [],
   })),
+  {
+    name: 'someone signed in: the site says so, as its pages ask, and names no one',
+    call: 'account', args: [],
+    answers: { [`${API}/login/status`]: 'login-in.json' },
+    expect: { name: '' },
+    requests: [{ url: `${API}/login/status`, headers: {} }],
+  },
+  {
+    name: 'no one signed in',
+    call: 'account', args: [],
+    answers: { [`${API}/login/status`]: 'login-out.json' },
+    expect: null,
+  },
+  {
+    name: 'a sign-in status that no longer says whether anyone is signed in is a changed page',
+    call: 'account', args: [],
+    answers: { [`${API}/login/status`]: 'login-changed.json' },
+    expect: { error: 'changed' },
+  },
 ];
