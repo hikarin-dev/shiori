@@ -22,6 +22,9 @@ export type JobNews = {
   error?: string; errorKey?: string; errorArgs?: Record<string, string | number>;
   done?: number; total?: number; pct?: number;
   downloaded?: number; pages?: number;
+  // A download's pages come out of a file fetched first (its 'downloading' and 'extracting' words): they are the
+  // bar's last 15%. Without it the pages are the whole download, and the whole bar.
+  unpacking?: boolean;
   skipped?: number; stale?: number; failed?: number; costNote?: string;
   // A library folder's check (folder-scan.js).
   found?: number; foundKey?: string; doneKey?: string; updated?: number; problems?: number; left?: number;
@@ -52,6 +55,12 @@ const folderCounts = (job: JobNews, { t, count }: JobFormat) => ([['lf.task_upda
   .filter(([, n]) => (n ?? 0) > 0).map(([key, n]) => t(key, { n: count(n!) })).join(' · ');
 
 const errorLabel = (job: JobNews, { t }: JobFormat) => `${t('prog.error')}: ${(job.errorKey ? t(job.errorKey, job.errorArgs) : job.error) || 'unknown'}`;
+
+// How far a download's pages are, on the bar: from nothing, or from the 85% a file fetched first took (`unpacking`).
+function pagesPct(job: JobNews, done: number, total: number) {
+  const from = job.unpacking ? 85 : 0;
+  return total > 0 ? Math.round(from + (done / total) * (100 - from)) : from;
+}
 
 export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'task'): JobView | null {
   const { t, count, bytes } = f;
@@ -96,7 +105,7 @@ export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'ta
   if (card) {
     const pct = job.kind === 'translate' ? (typeof job.pct === 'number' ? job.pct : total > 0 ? Math.round((done / total) * 100) : 0)
       : job.kind === 'upload' || job.kind === 'sync' ? (total > 0 ? Math.round((done / total) * 100) : 0)
-      : total > 0 ? Math.round(85 + (done / total) * 15) : 85;
+      : pagesPct(job, done, total);
     if (job.kind === 'translate') {
       return view(pct, isDone
         ? `${t('prog.translated')} ${tally}${job.failed ? ` (${count(job.failed)} failed)` : ''}${(job.stale ?? 0) > 0 ? ` · ${t('prog.stale_pages', { n: count(job.stale!) })}` : ''}${job.costNote ? ` · ${job.costNote}` : ''}`
@@ -109,7 +118,7 @@ export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'ta
 
   const shortTally = total ? `${count(done)} / ${count(total)}` : '';
   const pct = job.kind === 'translate' ? (typeof job.pct === 'number' ? job.pct : total ? Math.round((done / total) * 100) : 0)
-    : job.kind === 'download' ? (total ? Math.round(85 + (done / total) * 15) : 85)
+    : job.kind === 'download' ? pagesPct(job, done, total)
     : total ? Math.round((done / total) * 100) : 0;
   if (isDone) {
     return view(100, job.kind === 'translate'

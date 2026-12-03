@@ -732,7 +732,8 @@
         "status": "progress",
         "done": 5,
         "total": 12,
-        "labelKey": "prog.saving"
+        "labelKey": "prog.saving",
+        "unpacking": true
       },
       "row": {
         "id": "<S2>",

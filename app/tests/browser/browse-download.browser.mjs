@@ -106,7 +106,7 @@ test('the library card\'s Download, stopped: it ends after the page under way an
 
 test('a download waiting to be resumed is carried on; a single work\'s Download puts it in the library', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
-  const page = await open(t, '/tasks');
+  const page = await open(t, '/tasks', { delay: 120 });
   const ref = 'alpha-popular-2#1';
   const gid = await read(page, ref, [1]);
   // As left by a runner that went: its replay entry, the gallery still temporary.
@@ -122,7 +122,16 @@ test('a download waiting to be resumed is carried on; a single work\'s Download 
   await go(page, '/browse?source=alpha&item=single-9');
   await until(page, () => !!document.getElementById('browseDownload'), null, { what: 'Download' });
   await page.click('#browseDownload');
+  // Its download's state beside its buttons: a bar as far as its pages are (the whole bar is theirs), over its line;
+  // Download is its Stop meanwhile.
+  const under = await until(page, () => {
+    const bar = document.querySelector('.browse-item-job'), n = Number((bar?.querySelector('.browse-job')?.textContent ?? '').match(/^(\d+) \/ 12/)?.[1]);
+    return n > 0 && n < 12 && { n, now: Number(bar.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')),
+      stop: document.getElementById('browseDownload').classList.contains('cancelling') };
+  }, null, { what: 'its bar under way' });
+  assert.deepEqual([under.now, under.stop], [Math.round((under.n / 12) * 100), true]);
   await until(page, () => !!document.querySelector('.browse-held'), null, { what: 'In library' });
+  await until(page, () => !document.getElementById('browseDownload').classList.contains('cancelling'), null, { what: 'Download again once it ended' });
   const one = await until(page, async () => {
     const api = await import('/app/js/api.js');
     const [found] = await api.galleries.findSource(['single-9'], 'alpha');

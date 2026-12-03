@@ -70,7 +70,7 @@ const DOWNLOAD = [
   { job: { kind: 'download', status: 'downloading', downloaded: 0, total: 0 } },
   { job: { kind: 'download', status: 'downloading', downloaded: 2_000_000, total: 8_000_000, pages: 12 } },
   { job: { kind: 'download', status: 'extracting' } },
-  { job: { kind: 'download', status: 'progress', done: 5, total: 12, labelKey: 'prog.saving' } },
+  { job: { kind: 'download', status: 'progress', done: 5, total: 12, labelKey: 'prog.saving', unpacking: true } },
   { job: { kind: 'translate', status: 'progress', done: 1, total: 2 }, gid: 'S3' },
   { job: { kind: 'download', status: 'done', done: 12, total: 12, skipped: 2 } },
   { wait: 4500 },

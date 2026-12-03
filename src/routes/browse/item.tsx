@@ -18,8 +18,10 @@
 // A series' Download (First chapter, Latest chapter or All chapters, as the overview's asks) and a chapter row's own Download (an icon at the row's
 // end) make those chapters the library's, joined in its series, and start the app's own download job for each that
 // lacks pages (@lib/browse-series.js download). A row follows its chapter's job as the overview's rows do (their store,
-// ../overview/jobs.ts): its line while it runs or has just ended, its Download a Stop meanwhile; a chapter the library
-// holds whole has no Download (its place kept, so the rows' ends line up).
+// ../overview/jobs.ts): its bar over its line (JobBar: the overview rows' own) while it runs or has just ended, its
+// Download a Stop meanwhile; a chapter the library holds whole has no Download (its place kept, so the rows' ends line
+// up). A single work's download shows the same bar beside its buttons, its Download its Stop meanwhile (as wide either
+// way, so nothing beside it moves).
 //
 // Where the source answers that it wants the person signed in (the item, a chapter, a download) and this window can
 // sign in to it (the desktop app's), Sign in stands beside the line: the source's sign-in window; once it is closed,
@@ -37,11 +39,12 @@ import { StopIcon } from '@/components/stop-icon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
 import { Eyebrow } from '@/components/ui/text';
 import { askSeriesDownload, intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
-import { jobView } from '@/lib/job-view';
+import { jobView, type JobNews, type JobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
 import { MetaLine, TagTable } from '../overview/details';
@@ -54,7 +57,8 @@ import { Back, CoverBox, Failure } from './parts';
 import { Thumbs } from './thumbs';
 
 type Act = 'read' | 'download';
-type Opening = { ref: string | null; what?: Act; failed: { ref: string; what: Act; chapter?: Chapter; error: unknown } | null };
+// (`made`: the gallery a download was started for, by its ref, known here before the library's lookup has it.)
+type Opening = { ref: string | null; what?: Act; failed: { ref: string; what: Act; chapter?: Chapter; error: unknown } | null; made: Record<string, string> };
 const opener = open as unknown as (source: string, item: Item, chapter?: Chapter) => Promise<string>;
 const downloader = downloadChapters as unknown as (source: string, item: Item, chapters?: Chapter[]) => Promise<number>;
 
@@ -62,22 +66,25 @@ const downloader = downloadChapters as unknown as (source: string, item: Item, c
 // the work, a chapter or the whole series (its own ref), one at a time.
 function useOpen(source: string, item: Item | undefined, held: Map<string, Held> | undefined) {
   const navigate = useNavigate();
-  const [state, setState] = useState<Opening>({ ref: null, failed: null });
+  const [state, setState] = useState<Opening>({ ref: null, failed: null, made: {} });
   const act = (what: Act) => async (ref: string, chapter?: Chapter, page?: number) => {
     if (!item || state.ref != null) return;
-    setState({ ref, what, failed: null });
+    setState((was) => ({ ...was, ref, what, failed: null }));
     try {
       if (what === 'download' && item.chapters) await downloader(source, item, chapter ? [chapter] : undefined);
       else {
         const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter);
         if (what === 'read') goTo(navigate, `reader?g=${encodeURIComponent(gid)}${page ? `&page=${page}` : ''}`);
-        else await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source });
+        else {
+          setState((was) => ({ ...was, made: { ...was.made, [ref]: gid } }));
+          await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source });
+        }
       }
     } catch (error) {
-      setState({ ref: null, failed: { ref, what, chapter, error } });
+      setState((was) => ({ ...was, ref: null, what: undefined, failed: { ref, what, chapter, error } }));
       return;
     }
-    setState({ ref: null, failed: null });
+    setState((was) => ({ ...was, ref: null, what: undefined, failed: null }));
   };
   const read = act('read'), download = act('download');
   // What failed, tried again (once a sign-in window has closed).
@@ -119,6 +126,22 @@ function useJob(jobs: ChapterJobs, gid: string | undefined) {
   return useSyncExternalStore(follow, () => (gid ? jobs.get(gid) : null));
 }
 const formats = (t: Translate) => ({ t, count: (n: number) => formatCount(n), bytes: (n: number) => formatBytes(n) });
+// A gallery's download as it is shown: its latest news while it runs or has just ended (the store's 4 s), and whether it runs.
+function downloadOf(t: Translate, job: JobNews | null | undefined): { view: JobView | null; running: boolean } {
+  const shown = job?.kind === 'download' ? job : null;
+  return { view: shown ? jobView(shown, formats(t)) : null, running: !!shown && !isEnded(shown) };
+}
+// A job's state as the overview's rows show one: its bar (no figure yet: the travelling block; the success colour once
+// done) over its line (browse.css .browse-job-bar: a width of its own, so the line's words changing move nothing).
+function JobBar({ view, className }: { view: JobView; className?: string }) {
+  return (
+    <span className={cn('browse-job-bar', className)}>
+      <Progress value={view.pct ?? null} done={view.done} aria-label={view.label || undefined} className="prog-track"
+        indicatorClassName={cn('prog-fill', view.done && 'done')} />
+      <span className="browse-job tabular-nums">{view.label}</span>
+    </span>
+  );
+}
 
 // The item's tags in the library's terms: its details', else its tags as plain tags.
 const tagsOf = (item: Item): Tagged[] => item.details?.tags ?? (item.tags ?? []).map((name) => ({ type: 'tag', name }));
@@ -162,10 +185,7 @@ function ChapterRow({ t, source, chapter, held, jobs, busy, downloading, idle, f
   onRead: () => void; onDownload: () => void; onRetry: () => void;
 }) {
   const owned = !!held && !held.temp && held.pages;
-  const job = useJob(jobs, held?.gid);
-  const shown = job?.kind === 'download' ? job : null;
-  const running = !!shown && !isEnded(shown);
-  const line = shown ? jobView(shown, formats(t))?.label : null;
+  const { view, running } = downloadOf(t, useJob(jobs, held?.gid));
   const words = <span className="min-w-0 flex-1 truncate text-13 leading-[1.25]">{chapter.title}</span>;
   if (chapter.locked) {
     return (
@@ -184,7 +204,7 @@ function ChapterRow({ t, source, chapter, held, jobs, busy, downloading, idle, f
         <button type="button" className="browse-chapter flex min-h-[38px] min-w-0 flex-1 items-center pointer-coarse:min-h-[44px] gap-[10px] py-[8px] pl-[12px] pr-[6px]"
           disabled={busy || downloading} aria-busy={busy || undefined} onClick={onRead}>
           {words}
-          {line && <span className="browse-job shrink-0 text-12 text-muted-foreground tabular-nums">{line}</span>}
+          {view && <JobBar view={view} />}
           {failed != null && <span className="browse-failure shrink-0 text-12 text-muted-foreground" role="status">{failureLine(t, failed)}</span>}
           {owned && <InLibrary t={t} />}
           {busy && <Spinner size="sm" className="shrink-0" />}
@@ -212,6 +232,9 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const { data: held } = useHeld(source, refs);
   const opening = useOpen(source, item, held);
   const jobs = useChapterJobs();
+  // A single work's own download (its gallery: the library's, else the one Download just made).
+  const single = item && !item.chapters ? held?.get(item.ref)?.gid ?? opening.made[item.ref] : undefined;
+  const { view: singleJob, running: singleRuns } = downloadOf(t, useJob(jobs, single));
   const failedOf = (ref: string) => (opening.failed?.ref === ref ? opening.failed.error : null);
   // A series' Download, asked as the overview's (askSeriesDownload): its first chapter not locked, its latest, or all
   // (every chapter not locked that the library doesn't hold whole); First and Latest as that row's Download.
@@ -265,13 +288,20 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                       {t('browse.read')}
                       {opening.what === 'read' && <Spinner size="sm" />}
                     </Button>
-                    <Button id="browseDownload" variant="secondary" size="md" coarse="44" disabled={opening.ref != null} aria-busy={opening.what === 'download' || undefined}
-                      onClick={() => opening.download(item.ref)}>
-                      <Download />
-                      {t('browse.download')}
-                      {opening.what === 'download' && <Spinner size="sm" />}
+                    {/* Download, its Stop while its download runs: both faces in one place, the button as wide as the wider. */}
+                    <Button id="browseDownload" variant="secondary" size="md" coarse="44" className={cn(singleRuns && 'cancelling')}
+                      disabled={!singleRuns && opening.ref != null} aria-busy={opening.what === 'download' || undefined}
+                      data-tip={singleRuns ? t('card.tip_stop_dl') : undefined}
+                      onClick={() => (singleRuns ? intent.stopDownload(single!).catch(() => {}) : opening.download(item.ref))}>
+                      <span className="browse-faces">
+                        <span className={cn(singleRuns && 'invisible')} aria-hidden={singleRuns || undefined}>
+                          <Download />{t('browse.download')}{opening.what === 'download' && <Spinner size="sm" />}
+                        </span>
+                        <span className={cn(!singleRuns && 'invisible')} aria-hidden={!singleRuns || undefined}><StopIcon className="size-[13px]" />{t('tasks.stop')}</span>
+                      </span>
                     </Button>
                     <SourceLink t={t} source={source} itemRef={item.ref} />
+                    {singleJob && <JobBar view={singleJob} className="browse-item-job" />}
                     {held?.get(item.ref) && !held.get(item.ref)!.temp && held.get(item.ref)!.pages && <InLibrary t={t} />}
                     {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
                     {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}

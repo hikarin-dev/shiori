@@ -63,8 +63,11 @@ test('a task row: progress and done, by kind', () => {
   assert.deepEqual(task({ kind: 'translate', status: 'progress' }), v(0, 'prog.translating '));
   assert.deepEqual(task({ kind: 'translate', status: 'done', done: 3, total: 3, stale: 1, failed: 2, costNote: 'x' }), v(100, 'prog.translated #3/#3 · prog.stale_pages{n:#1}', true));
   assert.deepEqual(task({ kind: 'translate', status: 'done' }), v(100, 'prog.translated #0/#0', true));
-  assert.deepEqual(task({ kind: 'download', status: 'progress', done: 1, total: 4 }), v(89, '#1 / #4'));
-  assert.deepEqual(task({ kind: 'download', status: 'progress' }), v(85, 'prog.starting'));
+  // A download's pages are its whole bar; coming out of a file fetched first (unpacking), the bar's last 15%.
+  assert.deepEqual(task({ kind: 'download', status: 'progress', done: 1, total: 4 }), v(25, '#1 / #4'));
+  assert.deepEqual(task({ kind: 'download', status: 'progress' }), v(0, 'prog.starting'));
+  assert.deepEqual(task({ kind: 'download', status: 'progress', done: 1, total: 4, unpacking: true }), v(89, '#1 / #4'));
+  assert.deepEqual(task({ kind: 'download', status: 'progress', unpacking: true }), v(85, 'prog.starting'));
   assert.deepEqual(task({ kind: 'download', status: 'done', done: 4, total: 4, skipped: 1 }), v(100, 'prog.done — #4/#4 (prog.already_cached{n:#1})', true));
   assert.deepEqual(task({ kind: 'upload', status: 'progress', done: 1, total: 3, labelKey: 'prog.importing' }), v(33, 'prog.importing · #1 / #3'));
   assert.deepEqual(task({ kind: 'upload', status: 'progress', done: 1, total: 3, skipped: 2 }), v(33, '#1 / #3 (prog.already_cached{n:#2})'));
@@ -82,9 +85,10 @@ test('a library card: progress and done, by kind', () => {
   assert.deepEqual(card({ kind: 'translate', status: 'done', done: 3, total: 3, failed: 2, stale: 1, costNote: '$0.01' }),
     v(100, 'prog.translated #3/#3 (#2 failed) · prog.stale_pages{n:#1} · $0.01', true));
   assert.deepEqual(card({ kind: 'translate', status: 'done', done: 3, total: 3, pct: 100 }), v(100, 'prog.translated #3/#3', true));
-  assert.deepEqual(card({ kind: 'download', status: 'progress', done: 1, total: 4 }), v(89, '#1 / #4'));
-  assert.deepEqual(card({ kind: 'download', status: 'progress' }), v(85, '#0 / #0'));
-  assert.deepEqual(card({ kind: 'download', status: 'progress', done: 1, total: 4, labelKey: 'k', skipped: 1 }), v(89, 'k · #1/#4 (prog.already_cached{n:#1})'));
+  assert.deepEqual(card({ kind: 'download', status: 'progress', done: 1, total: 4 }), v(25, '#1 / #4'));
+  assert.deepEqual(card({ kind: 'download', status: 'progress' }), v(0, '#0 / #0'));
+  assert.deepEqual(card({ kind: 'download', status: 'progress', done: 1, total: 4, unpacking: true }), v(89, '#1 / #4'));
+  assert.deepEqual(card({ kind: 'download', status: 'progress', done: 1, total: 4, labelKey: 'k', skipped: 1 }), v(25, 'k · #1/#4 (prog.already_cached{n:#1})'));
   assert.deepEqual(card({ kind: 'download', status: 'done', done: 4, total: 4 }), v(100, 'prog.done — #4/#4', true));
   assert.deepEqual(card({ kind: 'upload', status: 'progress', done: 1, total: 3 }), v(33, '#1 / #3'));
   assert.deepEqual(card({ kind: 'upload', status: 'progress' }), v(0, '#0 / #0'));

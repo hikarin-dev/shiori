@@ -73,15 +73,17 @@ async function watching(page, gid) {
 }
 const states = (page) => page.evaluate(() => window.__states);
 
-// Each job's news, in order, some said twice; then its last word's while.
+// Each job's news, in order, some said twice; then its last word's while. The download is one whose pages come out
+// of a file fetched first (`unpacking`): they are the end of the bar its bytes began. A download page by page (the
+// tables below) has the whole bar for its pages.
 const NEWS = {
   download: (gid) => [
     { gid, kind: 'download', status: 'started', labelKey: 'prog.contacting_helper' },
     { gid, kind: 'download', status: 'downloading', downloaded: 300000 },
     { gid, kind: 'download', status: 'downloading', downloaded: 600000, total: 2400000, pages: 4 },
     { gid, kind: 'download', status: 'extracting' },
-    { gid, kind: 'download', status: 'progress', done: 1, total: 4, skipped: 1 },
-    { gid, kind: 'download', status: 'progress', done: 3, total: 4, label: 'Storing', skipped: 1 },
+    { gid, kind: 'download', status: 'progress', done: 1, total: 4, skipped: 1, unpacking: true },
+    { gid, kind: 'download', status: 'progress', done: 3, total: 4, label: 'Storing', skipped: 1, unpacking: true },
     { gid, kind: 'download', status: 'done', done: 4, total: 4, skipped: 1 },
     { gid, kind: 'download', status: 'done', done: 4, total: 4, skipped: 1 },
   ],

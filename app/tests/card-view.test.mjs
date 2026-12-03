@@ -440,7 +440,8 @@ test('a job on a card: its place, its bar, the button it holds, its last word', 
   assert.deepEqual(pick({ kind: 'download', status: 'downloading', downloaded: 10 }), [true, null, false, 'download', 'cancel', false]);
   assert.deepEqual(pick({ kind: 'download', status: 'downloading', downloaded: 10, total: 20, pages: 4 }), [true, 43, false, 'download', 'cancel', false]);
   assert.deepEqual(pick({ kind: 'download', status: 'extracting' }), [true, 85, false, 'download', 'cancel', false]);
-  assert.deepEqual(pick({ kind: 'download', status: 'progress', done: 1, total: 4 }), [true, 89, false, 'download', 'cancel', false]);
+  assert.deepEqual(pick({ kind: 'download', status: 'progress', done: 1, total: 4 }), [true, 25, false, 'download', 'cancel', false]);
+  assert.deepEqual(pick({ kind: 'download', status: 'progress', done: 1, total: 4, unpacking: true }), [true, 89, false, 'download', 'cancel', false]);
   assert.deepEqual(pick({ kind: 'translate', status: 'progress', pct: 40 }), [true, 40, false, 'translate', 'cancel', false]);
   assert.deepEqual(pick({ kind: 'upload', status: 'progress', done: 1, total: 4 }), [true, 25, false, 'download', 'busy', false]);
   assert.deepEqual(pick({ kind: 'sync', status: 'progress', done: 1, total: 4 }), [true, 25, false, null, 'busy', false]);
