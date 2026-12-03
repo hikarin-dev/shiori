@@ -32,7 +32,7 @@ export const TAG_ROWS: [string, string[]][] = [
   ['addtag.cat_tag', ['tag:female', 'tag:male', 'tag']],
 ];
 export const TAG_MARK: Record<string, string> = { 'tag:female': ' ♀', 'tag:male': ' ♂' };
-export type TagChip = { type: string; name: string; text: string; href: string; count: string | null; key: string };
+export type TagChip = { type: string; name: string; text: string; href?: string; count: string | null; key: string };
 export type TagRow = { label: string; chips: TagChip[] };
 
 // The owner's tags the table shows (the kinds it has rows for).

@@ -17,6 +17,8 @@
 //                      a front row)
 //         item(ref)    → as a built-in module's (sources/README.md), and the page count of what is read: a single
 //                        work's `length`, or each chapter's
+//         thumbs(ref, next) → a single work's page thumbnails, as a built-in module's (sources/README.md: only
+//                        where its item() says `thumbs: true`; asked a part at a time as the grid nears the window)
 //         cover(value) → { dataUrl }  (the picture as served)
 //         link(ref)    → the address of its page at the source, or null
 //         reads(address), with no `source` → { source, ref } of one of its sources, or null

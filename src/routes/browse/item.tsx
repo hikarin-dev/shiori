@@ -1,6 +1,10 @@
 // An item of a source (browse?source=…&item=…), as the engine's item() gives it: its cover, title, the
-// source's name, its tags, and its chapters in the source's order, a locked one marked. A single work (no
-// chapters) shows the same less the list, with Read and Download. Laid out as the overview's hero (./browse.css).
+// source's name, its details as the overview shows a gallery's (its title in Japanese under it; the details line: the
+// category, rating, pages and when it was posted; the tags as a table: ../overview/details.tsx, from its `details` in
+// the library's terms, or its tags as plain tags), and its chapters in the source's order, a locked one marked. A
+// single work (no chapters) shows the same less the list, with Read and Download, and its pages' thumbnails where its
+// source gives them (./thumbs.tsx: a tile pressed reads from that page). Source, beside its buttons, opens its page at
+// the source in a new tab, as the overview's does. Laid out as the overview's hero (./browse.css).
 // The item is known by its own ref from then on: answered under another than the address's, the address takes it in
 // place (no new entry; its view drawn from the same answer, ./data.ts useItem).
 //
@@ -28,41 +32,45 @@ import * as platform from '@lib/platform.js';
 import { open } from '@lib/browse-read.js';
 import { download as downloadChapters } from '@lib/browse-series.js';
 import { formatBytes, formatCount } from '@lib/format.js';
+import { getLang } from '@lib/i18n.js';
 import { StopIcon } from '@/components/stop-icon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
-import { Tag } from '@/components/ui/tag';
 import { Eyebrow } from '@/components/ui/text';
 import { askSeriesDownload, intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
 import { jobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
+import { MetaLine, TagTable } from '../overview/details';
+import { OpenIcon } from '../overview/icons';
 import { createChapterJobs, isEnded, type ChapterJobs } from '../overview/jobs';
+import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
 import { accounts, useSignedChange } from '@/lib/source-accounts';
-import { addressOf, codeOf, failureLine, sourceName, sources, useHeld, useItem, type Chapter, type Held, type Item } from './data';
+import { addressOf, codeOf, failureLine, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
 import { Back, CoverBox, Failure } from './parts';
+import { Thumbs } from './thumbs';
 
 type Act = 'read' | 'download';
 type Opening = { ref: string | null; what?: Act; failed: { ref: string; what: Act; chapter?: Chapter; error: unknown } | null };
 const opener = open as unknown as (source: string, item: Item, chapter?: Chapter) => Promise<string>;
 const downloader = downloadChapters as unknown as (source: string, item: Item, chapters?: Chapter[]) => Promise<number>;
 
-// Opening a chapter (or the work itself: its own ref) in the reader, or downloading the work, a chapter or the whole
-// series (its own ref), one at a time.
+// Opening a chapter (or the work itself: its own ref) in the reader (at page `page`, where one is said), or downloading
+// the work, a chapter or the whole series (its own ref), one at a time.
 function useOpen(source: string, item: Item | undefined, held: Map<string, Held> | undefined) {
   const navigate = useNavigate();
   const [state, setState] = useState<Opening>({ ref: null, failed: null });
-  const act = (what: Act) => async (ref: string, chapter?: Chapter) => {
+  const act = (what: Act) => async (ref: string, chapter?: Chapter, page?: number) => {
     if (!item || state.ref != null) return;
     setState({ ref, what, failed: null });
     try {
       if (what === 'download' && item.chapters) await downloader(source, item, chapter ? [chapter] : undefined);
       else {
         const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter);
-        if (what === 'read') goTo(navigate, `reader?g=${encodeURIComponent(gid)}`);
+        if (what === 'read') goTo(navigate, `reader?g=${encodeURIComponent(gid)}${page ? `&page=${page}` : ''}`);
         else await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source });
       }
     } catch (error) {
@@ -111,6 +119,39 @@ function useJob(jobs: ChapterJobs, gid: string | undefined) {
   return useSyncExternalStore(follow, () => (gid ? jobs.get(gid) : null));
 }
 const formats = (t: Translate) => ({ t, count: (n: number) => formatCount(n), bytes: (n: number) => formatBytes(n) });
+
+// The item's tags in the library's terms: its details', else its tags as plain tags.
+const tagsOf = (item: Item): Tagged[] => item.details?.tags ?? (item.tags ?? []).map((name) => ({ type: 'tag', name }));
+// The details line as the overview's (../overview/view.ts heroMeta, the same items, words and tips): the category and
+// rating, the page count; when it was posted on a line of its own. Nothing to edit or press.
+function detailsLine(t: Translate, item: Item, tags: Tagged[]): MetaItem[][] {
+  const names = (type: string) => tags.filter((tg) => tg.type === type).map((tg) => tg.name).join(', ');
+  const line: MetaItem[] = [];
+  if (names('category')) line.push({ icon: 'category', text: names('category'), tip: t('filter.category'), cls: 'cap' });
+  if (names('rating')) line.push({ icon: 'rating', text: names('rating'), tip: t('filter.rating'), cls: 'cap' });
+  const pages = item.chapters ? 0 : Number(item.details?.numPages ?? item.length) || 0;
+  if (pages) line.push({ icon: 'pages', text: `${formatCount(pages)} ${t('card.pages')}` });
+  const posted = Number(item.details?.posted) || 0;
+  const dates: MetaItem[] = posted ? [{ icon: 'posted', text: stampOf(posted * 1000), tip: `${t('ov.posted')} · ${relTime(posted, getLang(), Date.now())}` }] : [];
+  return [line, dates].filter((l) => l.length);
+}
+// The tags as the overview's table: a row per kind it shows, no chip a link (the library's search is not this page's).
+const tableOf = (t: Translate, tags: Tagged[]) => {
+  const rows = tagRows(tags, new Map(), () => '', { t, compact: (n: number) => formatCount(n) }).map((row) => ({ ...row, chips: row.chips.map((c) => ({ ...c, href: undefined })) }));
+  return rows.length ? rows : null;
+};
+
+// Source: the item's own page at its source in a new tab (in the desktop app, the person's browser), as the overview's
+// Source button for a gallery (its icon, words and tip); none where the source gives no link.
+function SourceLink({ t, source, itemRef }: { t: Translate; source: string; itemRef: string }) {
+  const { data: href } = useLink(source, itemRef);
+  if (!href) return null;
+  return (
+    <Button id="browseSource" variant="secondary" size="md" coarse="44" href={href} target="_blank" rel="noopener noreferrer" data-tip={`${sourceName(source)}: ${href}`}>
+      <OpenIcon /><span>{t('page.source')}</span>
+    </Button>
+  );
+}
 
 function InLibrary({ t }: { t: Translate }) {
   return <Badge variant="quiet" size="xs" className="browse-held">{t('browse.in_library')}</Badge>;
@@ -198,10 +239,12 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
           ) : item && (
               <>
                 <h1 className="m-0 text-20 leading-[1.2] font-bold [overflow-wrap:anywhere] text-foreground">{item.title}</h1>
+                {altTitle({ japanese: item.details?.japanese }, item.title, getLang()) && <div className="ov-subtitle">{item.details!.japanese}</div>}
                 <div className="text-12 text-muted-foreground">{sourceName(source)}</div>
-                {!!item.tags?.length && (
-                  <div className="flex flex-wrap gap-[5px]">{item.tags.map((tag) => <Tag key={tag} size="md">{tag}</Tag>)}</div>
+                {detailsLine(t, item, tagsOf(item)).length > 0 && (
+                  <div className="ov-meta">{detailsLine(t, item, tagsOf(item)).map((line, i) => <MetaLine key={i} items={line} />)}</div>
                 )}
+                {tableOf(t, tagsOf(item)) && <TagTable t={t} rows={tableOf(t, tagsOf(item))} />}
                 {item.chapters && (
                   <div className="flex flex-wrap items-center gap-[10px]">
                     <Button id="browseDownload" variant="secondary" size="md" coarse="44" disabled={opening.ref != null || !wanted.length}
@@ -210,6 +253,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                       {t('browse.download')}
                       {opening.ref === item.ref && <Spinner size="sm" />}
                     </Button>
+                    <SourceLink t={t} source={source} itemRef={item.ref} />
                     {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
                     {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
                   </div>
@@ -227,6 +271,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                       {t('browse.download')}
                       {opening.what === 'download' && <Spinner size="sm" />}
                     </Button>
+                    <SourceLink t={t} source={source} itemRef={item.ref} />
                     {held?.get(item.ref) && !held.get(item.ref)!.temp && held.get(item.ref)!.pages && <InLibrary t={t} />}
                     {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
                     {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
@@ -236,6 +281,10 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
             )}
         </div>
       </section>
+      {item && !item.chapters && item.thumbs && (
+        <Thumbs t={t} source={source} itemRef={item.ref} count={Number(item.details?.numPages ?? item.length) || 0}
+          onRead={(page) => opening.read(item.ref, undefined, page)} />
+      )}
       {item?.chapters && (
         <>
           <Eyebrow as="h2" size="md" className="m-0 mb-[12px] flex items-baseline gap-[8px]">

@@ -17,17 +17,23 @@
 // Each source's module gives a link: "https://example.com/<id>/<ref>", and reads that address (and only that) as <ref>.
 // spec.sources[].icon: its module offers icon(), a picture asked for at "standin://x/<id>/icon/" (key "<id>:icon").
 // spec.sources[].details: its lists' and searches' items at an even place carry details (a page count of 20 + i;
-// the tags japanese (a language), Manga (a category), "artist <i>" and action), the odd ones none.
+// the tags japanese (a language), Manga (a category), "artist <i>" and action), the odd ones none; its single works'
+// item carries details too (its page count, those tags of 0 with a rating, a Japanese title, a time posted).
+// spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
+// (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
+// sheet of four (".../sheet/<ref>/<sheet>").
 export const STAND_IN = 'globalThis.__standIn.wiring';
 
 export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
 
 function install(spec) {
   const covers = new Map();
+  const SIZES = { true: [320, 180], false: [200, 283], thumb: [50, 71], sheet: [200, 71] };
   const picture = (wide) => {
     if (!covers.has(wide)) {
-      const c = new OffscreenCanvas(wide ? 320 : 200, wide ? 180 : 283), x = c.getContext('2d');
-      x.fillStyle = wide ? '#2a6' : '#a62'; x.fillRect(0, 0, c.width, c.height);
+      const [w, h] = SIZES[wide], c = new OffscreenCanvas(w, h), x = c.getContext('2d');
+      x.fillStyle = wide === true ? '#2a6' : '#a62'; x.fillRect(0, 0, c.width, c.height);
+      if (wide === 'sheet') for (let k = 0; k < 4; k++) { x.fillStyle = ['#36a', '#a36', '#3a6', '#aa3'][k]; x.fillRect(k * 50, 0, 50, 71); }
       covers.set(wide, c.convertToBlob({ type: 'image/png' }).then((b) => b.arrayBuffer()));
     }
     return covers.get(wide);
@@ -50,7 +56,9 @@ function install(spec) {
     const key = what === 'list' ? `${id}:list:${arg}` : `${id}:${what}`;
     if (state.delays[key]) await new Promise((r) => setTimeout(r, state.delays[key]));
     if (holds.has(key)) await holds.get(key).promise;
-    if (what === 'cover' || what === 'page' || what === 'icon') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(what === 'cover' && arg.includes('wide')) };
+    if (what === 'cover' || what === 'page' || what === 'icon' || what === 'thumb' || what === 'sheet') {
+      return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(what === 'thumb' || what === 'sheet' ? what : what === 'cover' && arg.includes('wide')) };
+    }
     if (state.fail.has(key)) return json(url, { fail: state.codes[key] || 'unavailable' });
     const cover = (ref) => `standin://x/${id}/cover/${encodeURIComponent(ref)}`;
     if (what === 'list') {
@@ -69,10 +77,25 @@ function install(spec) {
     if (what === 'pages') {
       return json(url, { values: Array.from({ length: source.pages ?? 12 }, (_, i) => `standin://x/${id}/page/${encodeURIComponent(arg)}/${i + 1}`) });
     }
+    if (what === 'thumbs') {
+      const size = source.thumbs.part, total = source.pages ?? 12, from = part * size, to = Math.min(total, from + size);
+      const at = (kind, n) => `standin://x/${id}/${kind}/${encodeURIComponent(arg)}/${n}`;
+      return json(url, {
+        items: Array.from({ length: Math.max(0, to - from) }, (_, k) => {
+          const n = from + k + 1;
+          return { page: n, picture: n % 2 ? at('thumb', n) : { picture: at('sheet', Math.ceil(n / 4)), x: ((n - 1) % 4) * 50, y: 0, w: 50, h: 71 } };
+        }),
+        next: to < total ? part + 1 : null,
+      });
+    }
     if (what === 'item') {
       const own = arg.split('~')[0], single = own.startsWith('single');
       return json(url, {
         ...(own !== arg ? { ref: own } : {}), title: own, cover: cover(own), tags: ['Action', 'Drama'],
+        ...(single ? { length: source.pages ?? 12 } : {}),
+        ...(single && source.thumbs ? { thumbs: true } : {}),
+        ...(single && source.details ? { details: { ...DETAILS(0), numPages: source.pages ?? 12, tags: [...DETAILS(0).tags, { type: 'rating', name: '4.5' }, { type: 'tag:female', name: 'glasses' }],
+          japanese: `${own}の題`, posted: 1700000000 } } : {}),
         ...(single ? {} : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${own}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i) })) }),
       });
     }
@@ -90,10 +113,11 @@ function install(spec) {
       list: (kind, next) => read(at('list', kind, next)),
       search: (query, next) => read(at('search', query, next)),
       item: (ref) => read(at('item', ref)),
+      ...(spec.sources.find((s) => s.id === id).thumbs ? { thumbs: (ref, next) => read(at('thumbs', ref, next)) } : {}),
       pages: async (ref) => (await read(at('pages', ref))).values,
       page: (value) => fetch(value, { image: true }),
       cover: (value) => fetch(value, { image: true }),
-      link: (ref) => `https://example.com/${id}/${encodeURIComponent(ref)}`,
+      link: (ref) => (spec.sources.find((s) => s.id === id).link === false ? null : `https://example.com/${id}/${encodeURIComponent(ref)}`),
       ...(spec.sources.find((s) => s.id === id).icon ? { icon: () => fetch(`standin://x/${id}/icon/`, { image: true }) } : {}),
       reads: (address) => {
         const url = new URL(address), [, own, ref, ...rest] = url.pathname.split('/');

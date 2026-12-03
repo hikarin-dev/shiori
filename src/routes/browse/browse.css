@@ -70,6 +70,14 @@
   .browse-cover { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--card); }
   .browse-cover .card-thumb-wrap { border-radius: 0; }
   .browse-info { display: flex; min-width: 0; flex-direction: column; gap: 10px; }
+  /* Its title in Japanese right under the title, as the overview's (whose column's gap is 14px). */
+  .browse-info .ov-subtitle { margin-top: -6px; }
+  /* A single work's pages (./thumbs.tsx): the overview's tiles (../overview/gallery.css), each a button, its picture
+     drawn whole in its box as the overview's are; the part not answered yet holds what asks for the next. */
+  .browse-thumbs { margin-bottom: 8px; }
+  .browse-thumb { width: 100%; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+  .browse-thumb canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .browse-thumb-next { position: absolute; inset: 0; pointer-events: none; }
   /* A chapter's row is a button filling its card (the card's frame answers the pointer). */
   .browse-chapter {
     margin: 0; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;

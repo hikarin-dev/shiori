@@ -1,0 +1,47 @@
+/* gallery.css — what the overview draws of a gallery that Browse's item view (src/routes/browse/item.tsx) draws the
+   same: its title in the other script, its details line, its tags as a table (./details.tsx) and its pages' grid
+   (the overview's tiles made by src/lib/page-thumbs.ts; Browse's by its thumbnails). Moved as they were from
+   overview.css. */
+@layer components {
+  /* The title in the other script, right under the heading. */
+  .ov-subtitle { margin-top: -10px; color: var(--muted-foreground); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+
+  /* The details: icon and value pairs, each explained under the pointer; the dates on a line of their own. */
+  .ov-meta { display: flex; flex-direction: column; gap: 7px; color: var(--muted-foreground); font-size: 12px; }
+  .ov-meta-line { display: flex; flex-wrap: wrap; gap: 7px 18px; }
+  .ov-meta-item { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; cursor: default; }
+  .ov-meta-item svg { flex: none; width: 14px; height: 14px; color: var(--muted-dim); }
+  .ov-meta-item.cap > span { text-transform: capitalize; }
+  .ov-meta-item.done { color: var(--success); }
+  .ov-meta-item.done svg { color: currentColor; }
+
+  /* The tags: a label column, then the tags of that kind; each searches the library for itself. */
+  .ov-tag-table { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 16px; font-size: 12px; }
+  .ov-tag-row { display: contents; }
+  .ov-tag-label { padding-top: 3px; color: var(--muted-foreground); white-space: nowrap; }
+  .ov-tag-chips { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+  .ov-tag-add-only { grid-column: 1 / -1; }
+
+  /* ── Page grids (a standalone gallery inline, a chapter's under its row): tiles made by
+     src/lib/page-thumbs.ts ── */
+  .ov-pages {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 10px; margin-top: 4px;
+  }
+  .ov-page {
+    position: relative; display: block; aspect-ratio: 1 / sqrt(2);
+    background: var(--background); border: 1px solid var(--border); border-radius: 6px;
+    overflow: hidden; text-decoration: none;
+  }
+  .ov-page:hover { border-color: var(--primary); }
+  .ov-page img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  /* A tile whose copy isn't made yet (or was let go far from view) shows its own ground, never the
+     browser's broken-image glyph: a sized <img> without a source draws one, even with alt="". */
+  .ov-page img:not([src]) { visibility: hidden; }
+  .ov-page-num {
+    position: absolute; left: 4px; bottom: 4px; z-index: 1;
+    font-size: 10px; line-height: 1; padding: 2px 5px; border-radius: 4px;
+    background: var(--overlay-black); color: #fff; font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .ov-pages-empty { grid-column: 1 / -1; color: var(--muted-foreground); font-size: 12px; text-align: center; padding: 24px 0; }
+}

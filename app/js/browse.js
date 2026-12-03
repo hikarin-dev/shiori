@@ -253,6 +253,13 @@ export function createBrowse({
       const answer = await ask(id, 'item', ref);
       return { ...answer, ref: String(answer?.ref ?? ref) };
     },
+    // A single work's pages' thumbnails, a part at a time (`next` from the part before; null: the first), kept as a list
+    // is: { items: [{ page, picture }], next }, a picture a cover's value or { picture, x, y, w, h }, the part of a sheet.
+    // Not found where the source gives none.
+    async thumbs(id, ref, next = null) {
+      if (!theirs((await described(id)).id) && typeof (await open(entryOf(id))).thumbs !== 'function') throw new BackendError('not-found', `${id} has no thumbnails`);
+      return remembered(JSON.stringify([id, 'thumbs', ref, next]), () => ask(id, 'thumbs', ref, next));
+    },
     // Who is signed in to the source's site, as its module asks the site: { name } (name '' where the site doesn't
     // say), or null when no one is. Null without asking for a source with no sign-in (its registry entry's), or whose
     // module can't tell.
@@ -303,4 +310,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, sources, all, listed, pending, watch, list, search, item, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });
+export const { builtIn, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });

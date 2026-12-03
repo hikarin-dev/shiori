@@ -26,8 +26,9 @@ reads it):
 export default function open({ fetch, html, picture }, site) → {
   list(kind, next)    → { items: [{ ref, title, cover, details? }], next }   (next: a cursor of its own, or null)
   search(query, next) → { items, next }
-  item(ref)           → { ref?, title, cover, tags?, direction?, chapters: [{ ref, title, locked }] }
-                        or, a single work, { ref?, title, cover, tags?, direction?, pages? }
+  item(ref)           → { ref?, title, cover, tags?, details?, direction?, chapters: [{ ref, title, locked }] }
+                        or, a single work, { ref?, title, cover, tags?, details?, direction?, length?, thumbs? }
+  thumbs(ref, next)   → { items: [{ page, picture }], next }   a single work's page thumbnails, a part at a time (optional)
   pages(ref)          → [value…]   (one per page)
   page(value)         → { bytes, type }
   cover(value)        → { bytes, type }
@@ -47,6 +48,19 @@ never a request more for them. The page shows them on a grid alone (a list's, or
 the language's flag, the category, the artists and tags), never on the front's rows; a card with none is a plain card.
 A helper's source is told when the page shows them (browse-helper.js), and may spend one request a part on them.
 
+**An item's details.** `item(ref)` may carry `details: { numPages?, tags?, japanese?, posted? }`, the same terms
+with its title in Japanese and when it was posted (seconds since 1970). The item's view shows them as the overview
+shows a gallery's (its title in Japanese, the details line, the tags as a table by kind), and the gallery that Read or
+Download makes of the item carries the same, so the two match. Plain `tags` (words) are shown as plain tags where there
+are no details. The app parses nothing: a source that knows a tag's kind says it.
+
+**Thumbnails.** A single work whose `item` says `thumbs: true` (and whose module has `thumbs`) shows its pages as
+small thumbnails, the overview's page grid, a tile for each page from the first frame (`details.numPages` or
+`length`). `thumbs(ref, next)` answers a part of them, `next` its own cursor (null at the end); a `picture` is a value
+`cover()` takes, or a part of one, `{ picture, x, y, w, h }` (a sheet holding several pages' thumbnails: fetched once,
+each part cut out of it). The page asks for the first part once the grid is near the window and each next as its
+first tile comes near, so a part should be what one request of the site gives. A tile pressed reads from its page.
+
 **One item, one ref.** An item may be reached by several refs (a card, a search hit and a pasted address may each give
 another). `item(ref)` then answers a `ref` of its own: the item's one lasting reference, whatever ref it was asked by,
 and `item()` must answer when asked by that ref too, at no more requests than by another. The engine hands every item
@@ -54,7 +68,7 @@ on with its `ref` (`browse.js item`): the module's own, else the one it was aske
 per item gives none). Everything that identifies the item uses it: the item's view takes it as its address, in place;
 a chapter read or downloaded keeps it as its series' (`seriesSourceId`), by which its library series is found and
 settled. Chapters' refs are one per chapter and are never replaced. `link` of a lasting ref answers an address a
-person can open, or nothing.
+person can open, or nothing; the item's view shows it as Source (a new tab), as the overview does a gallery's.
 
 `icon` asks for the site's own icon, one picture at an address the module knows (where the site links one from a
 lasting address; never a page loaded to find it). The engine refuses one past 128 KB; an icon file (`.ico`) is a

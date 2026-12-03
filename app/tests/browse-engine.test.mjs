@@ -360,6 +360,18 @@ test('a list\'s and a search\'s answers are kept five minutes, by source, list o
   assert.deepEqual(await failing.browse.list('stand-in', 'popular'), { items: [], next: null });
 });
 
+test('a single work\'s page thumbnails: a part kept as a list\'s is, by item and cursor; not found where the module gives none', async () => {
+  let asked = 0;
+  const { browse } = engine({ calls: { thumbs: async (ref, next) => ({ items: [{ page: 1, picture: `${ref}:${next}` }], next: ++asked } ) } });
+  const first = await browse.thumbs('stand-in', 'a');
+  assert.deepEqual(first, { items: [{ page: 1, picture: 'a:null' }], next: 1 });
+  assert.equal(await browse.thumbs('stand-in', 'a'), first, 'the same answer, not asked again');
+  await browse.thumbs('stand-in', 'a', 1);
+  await browse.thumbs('stand-in', 'b');
+  assert.equal(asked, 3, 'another cursor or item is another answer');
+  await assert.rejects(engine().browse.thumbs('stand-in', 'a'), codeOf('not-found'));
+});
+
 test('every failure leaves as a BackendError with a code the page can say a line for', async () => {
   const { browse, made } = engine({ calls: { pages: async () => { throw new TypeError('x is undefined'); } } });
   await assert.rejects(browse.pages('stand-in', 'r'), codeOf('changed'), 'a module that no longer understands the page');

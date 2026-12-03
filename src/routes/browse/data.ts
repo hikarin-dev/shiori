@@ -19,13 +19,19 @@ import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
 
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean };
-// `details`: what a list's or a search's answer says of an item beyond its title (app/js/sources/README.md), in the
-// library's terms; shown on a grid alone.
+// `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
+// page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
+// grid; an item's on its view, as the overview shows a gallery's.
 export type Tagged = { type: string; name: string };
-export type Entry = { ref: string; title: string; cover?: string | null; details?: { numPages?: number; tags?: Tagged[] } };
+export type Details = { numPages?: number; tags?: Tagged[]; japanese?: string; posted?: number };
+export type Entry = { ref: string; title: string; cover?: string | null; details?: Details };
 export type Part = { items: Entry[]; next: unknown };
 export type Chapter = { ref: string; title: string; locked?: boolean };
-export type Item = { ref: string; title: string; cover?: string | null; tags?: string[]; direction?: string; chapters?: Chapter[] };
+// `thumbs`: the source gives its pages' thumbnails (a single work: its thumbs(ref, next)).
+export type Item = { ref: string; title: string; cover?: string | null; tags?: string[]; details?: Details; length?: number; thumbs?: boolean;
+  direction?: string; chapters?: Chapter[] };
+// A page's thumbnail: its picture (a cover's value), or the part of a larger one (a sheet of several) it is.
+export type Thumb = { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } };
 
 // The engine's calls as its contract gives them (app/js/sources/README.md; browse.js, a plain module, says no types).
 export const engine = browse as unknown as {
@@ -34,7 +40,9 @@ export const engine = browse as unknown as {
   list(id: string, kind: string, next?: unknown, details?: boolean): Promise<Part>;
   search(id: string, query: string, next?: unknown, details?: boolean): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
+  thumbs(id: string, ref: string, next?: unknown): Promise<{ items: Thumb[]; next: unknown }>;
   cover(id: string, value: string): Promise<{ bytes: ArrayBuffer; type: string }>;
+  link(id: string, ref: string): Promise<string | null>;
   reads(address: string): Promise<{ source: string; ref: string } | null>;
 };
 
@@ -142,6 +150,14 @@ export const useItem = (source: string, ref: string) => {
     staleTime: KEPT, gcTime: KEPT,
   });
 };
+
+// The address of an item's own page at its source (engine.link), or null where the source gives none.
+export const useLink = (source: string, ref: string | undefined) =>
+  useQuery<string | null>({
+    queryKey: ['browse', 'link', source, ref],
+    queryFn: () => engine.link(source, ref!).catch(() => null),
+    enabled: !!ref, staleTime: KEPT, gcTime: KEPT,
+  });
 
 // Which of a source's refs the library already has a gallery for (its own, or a temporary one: `temp`), whether it
 // holds any page (`pages`: a series' empty chapters are the library's with none) and every page (`whole`): the library's answer, read again whenever a view shows it and on any change of the

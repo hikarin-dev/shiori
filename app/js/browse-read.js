@@ -48,7 +48,7 @@ const AT_ONCE = 3;
 // Page values kept longer than this are asked for again when a page isn't found with them.
 const FRESH = 5 * 60_000;
 
-const titleOf = (english) => ({ english: String(english ?? ''), japanese: '', pretty: '' });
+const titleOf = (english, japanese = '') => ({ english: String(english ?? ''), japanese: String(japanese ?? ''), pretty: '' });
 const keyOf = (source, ref) => JSON.stringify([String(source), String(ref)]);
 // A source's reference (one that looks like a gallery's id would be taken for one: api.galleries.resolveSource).
 function refOf(ref) {
@@ -102,12 +102,16 @@ export function createReading({ engine, library = api, signal = (event) => platf
     return gid;
   }
 
-  // The metadata a gallery read from a source carries (its page count apart).
+  // The metadata a gallery read from a source carries (its page count apart): its tags, title in Japanese and when it
+  // was posted as the item's details give them in the library's terms, else its tags as plain tags.
   const metaOf = (source, ref, link, item, chapter) => ({
     isStub: false,   // (the placeholder resolveSource made is the gallery now)
     source, sourceId: ref, ...(link ? { sourceUrl: String(link) } : {}),
-    title: titleOf(chapter ? `${item.title} - ${chapter.title}` : item.title),
-    tags: (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
+    title: titleOf(chapter ? `${item.title} - ${chapter.title}` : item.title, chapter ? '' : item.details?.japanese),
+    tags: Array.isArray(item.details?.tags)
+      ? item.details.tags.filter((tg) => tg?.type && tg?.name).map((tg) => ({ type: String(tg.type), name: String(tg.name) }))
+      : (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
+    ...(!chapter && Number(item.details?.posted) > 0 ? { uploadDate: Number(item.details.posted) } : {}),
     ...(chapter ? { seriesSourceId: String(item.ref), seriesTitle: titleOf(item.title), seriesSourceCover: item.cover ?? null, joinsSeries: true } : {}),
   });
   const made = async (gid) => {
