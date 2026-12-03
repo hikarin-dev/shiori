@@ -27,7 +27,7 @@ const PNG = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d
 // A store with localStorage's shape.
 function memoryStore(init = {}) {
   const map = new Map(Object.entries(init));
-  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), map };
+  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k), map };
 }
 
 // A stand-in helper: `announce` its sources (null: no answer), `answers[call]` what each call answers ({ ok, answer } or
@@ -101,11 +101,11 @@ test('the helper\'s word: kept for the next page and shown at once; a later answ
   assert.equal(next.helper.pending(), false);
   await next.helper.heard();
   assert.deepEqual(next.helper.sources().map((x) => x.id), ['other']);
-  // A page with no helper answering: none, kept as none.
+  // A page with no helper answering: none, and nothing kept.
   const gone = standIn({ store, announce: null });
   gone.helper.sources();
   await gone.helper.heard();
-  assert.deepEqual([gone.helper.sources(), store.map.get('shiori-helper-sources')], [[], '[]']);
+  assert.deepEqual([gone.helper.sources(), store.map.has('shiori-helper-sources')], [[], false]);
 });
 
 test('asked again when the bridge says it is ready; an earlier ask\'s late "no answer" counts for nothing', async () => {

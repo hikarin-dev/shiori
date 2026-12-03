@@ -7,7 +7,8 @@
 //       What it offers now: `lists` as the built-in sources' registry gives them (a kind the page has a word for,
 //       'popular', 'latest', 'ongoing', or { id, name } shown as given), `search` whether it searches. Asked the first
 //       time the page lists sources and again whenever the bridge says it is ready; the last answer is kept in this
-//       browser (`shiori-helper-sources`) so the next page load shows the same at once, and replaced by the next.
+//       browser (`shiori-helper-sources`) so the next page load shows the same at once, and replaced by the next
+//       (an answer of none is not kept: where no helper answers, nothing is written).
 //   EXT_BROWSE { source, call, args }   → { ok: true, answer } | { ok: false, code }
 //       One call of the page's, the person's own action forwarded as it is (a search's text as typed):
 //         list(kind, next) / search(query, next)  → { items: [{ ref, title, cover }], next }
@@ -47,13 +48,13 @@ const sourcesOf = (list) => {
 // `request(msg, timeoutMs)` → the answer or null (ext-bridge.js's); `onReady(cb)`: told whenever the bridge says it is
 // ready; `store`: where the last answer is kept (localStorage's shape), or null.
 export function createHelper({ request, onReady, store = null }) {
-  let known = [];
+  let known = [], keptText = null;
   let seeded = false, started = false, waiting = false;
   let asks = 0, heard = Promise.resolve();
   const watchers = new Set();
   try {
-    const kept = store?.getItem(KEY);
-    if (kept != null) { known = sourcesOf(JSON.parse(kept)); seeded = true; }
+    keptText = store?.getItem(KEY) ?? null;
+    if (keptText != null) { known = sourcesOf(JSON.parse(keptText)); seeded = true; }
   } catch { /* nothing kept */ }
 
   const tell = () => { for (const cb of [...watchers]) { try { cb(); } catch { /* its own */ } } };
@@ -66,7 +67,11 @@ export function createHelper({ request, onReady, store = null }) {
       const next = sourcesOf(answer?.sources);
       const changed = JSON.stringify(next) !== JSON.stringify(known) || waiting;
       known = next; seeded = true; waiting = false;
-      try { store?.setItem(KEY, JSON.stringify(next)); } catch { /* not kept */ }
+      const text = next.length ? JSON.stringify(next) : null;
+      try {
+        if (text === null) { if (keptText !== null) store?.removeItem(KEY); } else if (text !== keptText) store?.setItem(KEY, text);
+        keptText = text;
+      } catch { /* not kept */ }
       if (changed) tell();
     });
     if (waiting !== before) tell();
