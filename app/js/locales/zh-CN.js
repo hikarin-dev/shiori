@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': '其库文件夹正被其他应用使用。',
   'dlg.del_refused_permission': '请允许访问其库文件夹，然后重试。',
   'nav.browse': '浏览',
-  'browse.search_ph': '搜索',
+  'browse.search_ph': '搜索或粘贴链接',
   'browse.empty': '没有可浏览的内容。',
   'browse.no_results': '没有结果。',
   'browse.see_all': '查看全部',

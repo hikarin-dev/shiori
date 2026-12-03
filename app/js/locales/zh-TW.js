@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': '其資料庫資料夾正由其他應用程式使用。',
   'dlg.del_refused_permission': '請允許存取其資料庫資料夾，然後再試一次。',
   'nav.browse': '瀏覽',
-  'browse.search_ph': '搜尋',
+  'browse.search_ph': '搜尋或貼上連結',
   'browse.empty': '沒有可瀏覽的內容。',
   'browse.no_results': '沒有結果。',
   'browse.see_all': '查看全部',

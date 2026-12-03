@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'Der Bibliotheksordner wird von einer anderen App verwendet.',
   'dlg.del_refused_permission': 'Erlaube den Zugriff auf den Bibliotheksordner und versuche es erneut.',
   'nav.browse': 'Entdecken',
-  'browse.search_ph': 'Suchen',
+  'browse.search_ph': 'Suchen oder Link einfügen',
   'browse.empty': 'Nichts zum Entdecken.',
   'browse.no_results': 'Keine Ergebnisse.',
   'browse.see_all': 'Alle anzeigen',

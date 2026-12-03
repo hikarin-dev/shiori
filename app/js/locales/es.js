@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'Otra aplicación está usando su carpeta de biblioteca.',
   'dlg.del_refused_permission': 'Permite el acceso a su carpeta de biblioteca y vuelve a intentarlo.',
   'nav.browse': 'Explorar',
-  'browse.search_ph': 'Buscar',
+  'browse.search_ph': 'Buscar o pegar un enlace',
   'browse.empty': 'No hay nada que explorar.',
   'browse.no_results': 'Sin resultados.',
   'browse.see_all': 'Ver todo',

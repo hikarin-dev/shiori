@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'Son dossier de bibliothèque est utilisé par une autre application.',
   'dlg.del_refused_permission': 'Autorisez l’accès à son dossier de bibliothèque, puis réessayez.',
   'nav.browse': 'Parcourir',
-  'browse.search_ph': 'Rechercher',
+  'browse.search_ph': 'Rechercher ou coller un lien',
   'browse.empty': 'Rien à parcourir.',
   'browse.no_results': 'Aucun résultat.',
   'browse.see_all': 'Tout voir',

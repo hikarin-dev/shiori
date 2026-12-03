@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'Outro app está usando a pasta da biblioteca.',
   'dlg.del_refused_permission': 'Permita o acesso à pasta da biblioteca e tente de novo.',
   'nav.browse': 'Explorar',
-  'browse.search_ph': 'Pesquisar',
+  'browse.search_ph': 'Pesquisar ou colar um link',
   'browse.empty': 'Nada para explorar.',
   'browse.no_results': 'Nenhum resultado.',
   'browse.see_all': 'Ver tudo',

@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': '라이브러리 폴더를 다른 앱에서 사용 중입니다.',
   'dlg.del_refused_permission': '라이브러리 폴더에 대한 접근을 허용한 뒤 다시 시도하세요.',
   'nav.browse': '둘러보기',
-  'browse.search_ph': '검색',
+  'browse.search_ph': '검색 또는 링크 붙여넣기',
   'browse.empty': '둘러볼 항목이 없습니다.',
   'browse.no_results': '결과가 없습니다.',
   'browse.see_all': '모두 보기',

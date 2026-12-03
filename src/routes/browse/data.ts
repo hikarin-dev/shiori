@@ -27,6 +27,7 @@ export const engine = browse as unknown as {
   search(id: string, query: string, next?: unknown): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
   cover(id: string, value: string): Promise<{ bytes: ArrayBuffer; type: string }>;
+  reads(address: string): Promise<{ source: string; ref: string } | null>;
 };
 
 export type View =

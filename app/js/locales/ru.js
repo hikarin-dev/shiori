@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'Папку библиотеки использует другое приложение.',
   'dlg.del_refused_permission': 'Разрешите доступ к папке библиотеки и повторите попытку.',
   'nav.browse': 'Обзор',
-  'browse.search_ph': 'Поиск',
+  'browse.search_ph': 'Найти или вставить ссылку',
   'browse.empty': 'Здесь пока ничего нет.',
   'browse.no_results': 'Ничего не найдено.',
   'browse.see_all': 'Показать все',

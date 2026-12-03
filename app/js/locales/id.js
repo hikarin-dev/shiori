@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'Folder pustakanya sedang digunakan oleh aplikasi lain.',
   'dlg.del_refused_permission': 'Izinkan akses ke folder pustakanya, lalu coba lagi.',
   'nav.browse': 'Jelajahi',
-  'browse.search_ph': 'Cari',
+  'browse.search_ph': 'Cari atau tempel tautan',
   'browse.empty': 'Tidak ada yang bisa dijelajahi.',
   'browse.no_results': 'Tidak ada hasil.',
   'browse.see_all': 'Lihat semua',

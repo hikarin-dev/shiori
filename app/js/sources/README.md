@@ -14,7 +14,7 @@ reads it):
 | `id`, `name` | Its key, and the name the page shows. |
 | `hosts` | Every host its requests reach. Only these, over https, are fetched for it (`desktop/source-fetch.js`); a redirect elsewhere is refused. |
 | `lists`, `search` | The lists it has (`'popular'`, `'latest'`, …) and whether it searches. |
-| `signIn` | Whether it has a sign-in. |
+| `signIn` | Whether the site has accounts to sign in with. No sign-in is built yet: the page offers none, and an answer that wants one shows the engine's `sign-in` line. |
 | `pace` | `{ interval, jitter, images }`: page loads one at a time, `interval` ms apart plus up to `jitter`; `images` pictures at once. From the source's published limits, else what established readers use; say which beside the numbers. |
 | `load` | `() => import('./x.js')`, its module, loaded only when first used. |
 | `site` | For a module that serves several sites (a family on one platform): what differs between them, as plain data, handed to the module as it is opened. Each site is its own entry. |
@@ -31,12 +31,19 @@ export default function open({ fetch, html, picture }, site) → {
   page(value)         → { bytes, type }
   cover(value)        → { bytes, type }
   link(ref)           → the address of the item's or chapter's own page at the source   (optional)
+  reads(address)      → the ref of the item whose page `address` is, or null   (optional)
 }
 ```
 
 `list` and `search` are needed only as the registry says. `direction` is `'rtl'`, `'ltr'` or `'vertical'`.
 `link` makes no request: a gallery read from the source keeps the address as its `sourceUrl`, the link its
 library card opens. A source without it has no such link.
+
+`reads` makes no request either: given an absolute address someone pasted (the engine hands it only those), it
+says whether it is a page of one of the source's items (a series', or one of its chapters') and, if so, the item's
+ref, as `item(ref)` takes it and as its lists give it where it can. The page's search box opens that item's view
+(`browse.js reads(address)` → `{ source, ref }`, the first module that reads it); anything no source reads is searched as
+text. A source whose items can't be told from their addresses alone leaves it out.
 
 What it is handed:
 
@@ -78,11 +85,12 @@ real sites once, by hand only. The `tests/` folder is not part of the built site
 
 ## The sources
 
-| Source | Lists | `locked` | Checked live |
-|---|---|---|---|
-| WEBTOON (`webtoon.js`) | popular (the ranking) | never (the episode list holds only the free ones) | 2026-12-03 |
-| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | paid (`charge`), and the newest paid ahead of their free date | 2026-12-03 |
-| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | 2026-12-03: 少年ジャンプ＋ and となりのヤングジャンプ; the other nine not yet |
+| Source | Lists | `locked` | `reads` | Checked live |
+|---|---|---|---|---|
+| WEBTOON (`webtoon.js`) | popular (the ranking) | never (the episode list holds only the free ones) | a series' page or an episode's viewer (English originals) | 2026-12-03 |
+| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | paid (`charge`), and the newest paid ahead of their free date | a series' episode list or an episode's viewer | 2026-12-03 |
+| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | an episode's page | 2026-12-03, all eleven |
 
 An adult Naver series answers a visitor 401: it is the engine's `sign-in`. A GigaViewer series is known by one of its
-episodes (the sites' cards and search link its first).
+episodes: the one its card links (mostly its first, not always), so a series opened from another of its
+episodes' addresses is the same series under another ref.

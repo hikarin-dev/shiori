@@ -10,10 +10,10 @@
 // single work (no chapters), one holding "wide" has a landscape cover. Every item has the tags "Action" and
 // "Drama"; its chapters are "Chapter <i + 1>" (ref "<item ref>#<i>"). A chapter or a single work has `pages`
 // pages (12 unless said), each a picture asked for at ".../page/<ref>/<n>".
-// spec.fail: keys ("<id>:list:<kind>", "<id>:search", "<id>:item") that fail as unavailable while listed in
-// window.__standIn.fail; spec.delays: { <key>: ms } before a key's answer (a page's picture too: "<id>:page");
+// spec.fail: keys ("<id>:list:<kind>", "<id>:search", "<id>:item", "<id>:pages") that fail while listed in
+// window.__standIn.fail, as unavailable unless spec.codes names another code for the key; spec.delays: { <key>: ms } before a key's answer (a page's picture too: "<id>:page");
 // spec.holds (keys), or window.__standIn.held(key), holds a key's answers until window.__standIn.release(key).
-// Each source's module gives a link: "https://example.com/<id>/<ref>".
+// Each source's module gives a link: "https://example.com/<id>/<ref>", and reads that address (and only that) as <ref>.
 export const STAND_IN = 'globalThis.__standIn.wiring';
 
 export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
@@ -30,7 +30,7 @@ function install(spec) {
   };
   const holds = new Map();
   const state = {
-    requests: [], fail: new Set(spec.fail || []), delays: spec.delays || {},
+    requests: [], fail: new Set(spec.fail || []), codes: spec.codes || {}, delays: spec.delays || {},
     held: (key) => { let release; holds.set(key, { promise: new Promise((r) => { release = r; }), release: () => release() }); },
     release: (key) => { holds.get(key)?.release(); holds.delete(key); },
   };
@@ -43,7 +43,7 @@ function install(spec) {
     if (state.delays[key]) await new Promise((r) => setTimeout(r, state.delays[key]));
     if (holds.has(key)) await holds.get(key).promise;
     if (what === 'cover' || what === 'page') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(what === 'cover' && arg.includes('wide')) };
-    if (state.fail.has(key)) return json(url, { fail: 'unavailable' });
+    if (state.fail.has(key)) return json(url, { fail: state.codes[key] || 'unavailable' });
     const cover = (ref) => `standin://x/${id}/cover/${encodeURIComponent(ref)}`;
     if (what === 'list') {
       const { total, part: size } = source.lists[arg];
@@ -86,6 +86,10 @@ function install(spec) {
       page: (value) => fetch(value, { image: true }),
       cover: (value) => fetch(value, { image: true }),
       link: (ref) => `https://example.com/${id}/${encodeURIComponent(ref)}`,
+      reads: (address) => {
+        const url = new URL(address), [, own, ref, ...rest] = url.pathname.split('/');
+        return url.hostname === 'example.com' && own === id && ref && !rest.length ? decodeURIComponent(ref) : null;
+      },
     };
   };
   state.wiring = {

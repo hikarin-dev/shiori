@@ -2,7 +2,8 @@
 // spaced by the source's pace, pictures sharing its slots; a throttle holding every request to the source until
 // the time it names; retries with back-off for timeouts, network failures and 5xx, none for another 4xx; lists
 // kept five minutes; every failure a BackendError with its code (a 401: wanting a sign-in); a module handed the
-// picture helper and its entry's site; and no built-in source where this context can't fetch for one.
+// picture helper and its entry's site; a pasted address read by the first module that knows it, asking nothing; and
+// no built-in source where this context can't fetch for one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -241,4 +242,25 @@ test('every failure leaves as a BackendError with a code the page can say a line
   const { entry } = standIn();
   const quiet = createBrowse({ registry: [{ ...entry, search: false }], transport: async () => ok(text('')) });
   await assert.rejects(quiet.search('stand-in', 'q'), codeOf('not-found'));
+});
+
+test('a pasted address is the item of the first source whose module reads it, asking no source anything; else no one\'s', async () => {
+  const reader = (prefix) => ({ reads: (address) => (address.startsWith(prefix) ? address.slice(prefix.length) : null) });
+  const one = standIn(reader('https://one.test/item/'));
+  const two = standIn({ ...reader('https://two.test/'), reads: async (address) => (address.startsWith('https://two.test/') ? `two:${address.slice(17)}` : null) });
+  const none = standIn({ reads: undefined });
+  const broken = standIn({ reads: () => { throw new Error('a module that fails on a stranger\'s address'); } });
+  const asked = [];
+  const browse = createBrowse({
+    registry: [{ ...none.entry, id: 'none' }, { ...broken.entry, id: 'broken' }, { ...one.entry, id: 'one' }, { ...two.entry, id: 'two' }],
+    transport: async (id, request) => { asked.push(request.url); return ok(text('')); },
+  });
+  assert.deepEqual(await browse.reads('https://one.test/item/42'), { source: 'one', ref: '42' });
+  assert.deepEqual(await browse.reads('  https://two.test/x  '), { source: 'two', ref: 'two:x' }, 'trimmed; a module may answer late');
+  assert.equal(await browse.reads('https://elsewhere.test/item/42'), null);
+  assert.equal(await browse.reads('one.test/item/42'), null, 'no absolute address: no module is asked');
+  assert.equal(await browse.reads('cats'), null);
+  assert.deepEqual(asked, []);
+  const nowhere = createBrowse({ registry: [{ ...one.entry, id: 'one' }], transport: null });
+  assert.equal(await nowhere.reads('https://one.test/item/42'), null, 'nothing read where no source can be reached');
 });

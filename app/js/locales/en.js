@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'Another app is using its library folder.',
   'dlg.del_refused_permission': 'Allow access to its library folder, then try again.',
   'nav.browse': 'Browse',
-  'browse.search_ph': 'Search',
+  'browse.search_ph': 'Search or paste a link',
   'browse.empty': 'Nothing to browse.',
   'browse.no_results': 'No results.',
   'browse.see_all': 'See all',

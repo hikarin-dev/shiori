@@ -1,8 +1,9 @@
 // browse.tsx — the Browse page (/browse): the sources the app can read (app/js/browse.js), looked through
 // without storing anything. Under the common header as "/ Browse". Its state is its address
-// (./browse/data.ts): the front (a search box, then a row per source and list, each with See all), a search
-// (a row per source that found something, each shown as its answer comes, in the order they came), one list
-// as a grid that loads its next part as its end comes near, and an item (./browse/item.tsx). Back, Forward
+// (./browse/data.ts): the front (a search box, then a row per source and list, each asking for its list only as it
+// comes near the window, with See all where the list has more than the row shows), a search (a row per source that
+// found something, each shown as its answer comes, in the order they came; a pasted address of a source's item opens
+// that item), one list as a grid that shows more as its end comes near, and an item (./browse/item.tsx). Back, Forward
 // and a reload go between them; a card, See all and a search push an entry, the back arrow goes back.
 // Where nothing can be browsed (no source this window can reach) it says so and nothing more.
 //
@@ -21,21 +22,25 @@ import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useTitle } from '@/lib/title';
-import { addressOf, listName, sourceName, sources, useListAll, useListPart, useSearches, viewOf, type View } from './browse/data';
+import { addressOf, engine, listName, sourceName, sources, useListAll, useListPart, useSearches, viewOf, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
-import { Back, Failure, Grid, Row, useNear } from './browse/parts';
+import { Back, Failure, Grid, Row, RUN_CARDS, useNear } from './browse/parts';
 
-// The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front.
+// The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front. A
+// pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
+// which asks no source anything); anything else is searched as text.
 function SearchBox({ t, q }: { t: Translate; q: string }) {
   const navigate = useNavigate();
   const [text, setText] = useState(q);
   const [was, setWas] = useState(q);
   if (was !== q) { setWas(q); setText(q); }
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     const query = text.trim();
-    if (query !== q) goTo(navigate, addressOf(query ? { kind: 'search', q: query } : { kind: 'front' }));
+    if (query === q) return;
+    const read = query ? await engine.reads(query) : null;
+    goTo(navigate, addressOf(read ? { kind: 'item', source: read.source, ref: read.ref } : query ? { kind: 'search', q: query } : { kind: 'front' }));
   };
   return (
     <form role="search" className="browse-search" onSubmit={submit}>
@@ -45,12 +50,15 @@ function SearchBox({ t, q }: { t: Translate; q: string }) {
   );
 }
 
-// A row of the front page: a list's first part.
+// A row of the front page: a list's first part, asked for once the row comes near the window (one already read is
+// shown at once), at most RUN_CARDS of it; See all where the list has more than that, by a cursor or whole.
 function ListRow({ t, source, name, list }: { t: Translate; source: string; name: string; list: string }) {
-  const { data, error, refetch } = useListPart(source, list);
+  const [near, setNear] = useState(false);
+  const { data, error, refetch } = useListPart(source, list, near);
+  const more = !!data && (data.next != null || data.items.length > RUN_CARDS);
   return (
-    <Row t={t} source={source} heading={name} sub={listName(t, list)} rowId={`${source}:${list}`} entries={data?.items ?? null} error={error}
-      onRetry={() => refetch()} more={data?.next != null ? addressOf({ kind: 'list', source, list }) : undefined} />
+    <Row t={t} source={source} heading={name} sub={listName(t, list)} rowId={`${source}:${list}`} entries={data?.items.slice(0, RUN_CARDS) ?? null} error={error}
+      onRetry={() => refetch()} onNear={() => setNear(true)} more={more ? addressOf({ kind: 'list', source, list }) : undefined} />
   );
 }
 
@@ -93,22 +101,26 @@ function Ahead({ onNear }: { onNear: () => void }) {
   return <div ref={self} />;
 }
 
-// One list, whole: its parts one after another, the next asked for as the end comes near.
+// One list, whole: GRID_STEP cards more each time its end comes near, of what was read, then the next part asked for
+// (a list that came whole is shown in steps, asking nothing more).
+const GRID_STEP = 60;
 function Whole({ t, source, list }: { t: Translate; source: string; list: string }) {
   const { data, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isPending } = useListAll(source, list);
+  const [shown, setShown] = useState(GRID_STEP);
   const parts = data?.pages.length ?? 0;
   const entries = data?.pages.flatMap((p) => p.items) ?? [];
+  const held = shown < entries.length;
   return (
     <>
       <Back t={t} title={sourceName(source)} sub={listName(t, list)} />
       {error && !data
         ? <Failure t={t} error={error} onRetry={() => refetch()} />
         : (
-          <Grid source={source} entries={entries} loading={isPending}>
+          <Grid source={source} entries={entries.slice(0, shown)} loading={isPending}>
             <div className="browse-more">
               {isFetchingNextPage ? <div className="flex justify-center"><Spinner size="sm" /></div>
                 : error ? <Failure t={t} error={error} onRetry={() => fetchNextPage()} className="justify-center" />
-                : hasNextPage && <Ahead key={parts} onNear={() => fetchNextPage()} />}
+                : (held || hasNextPage) && <Ahead key={`${parts}:${shown}`} onNear={() => (held ? setShown((n) => n + GRID_STEP) : fetchNextPage())} />}
             </div>
           </Grid>
         )}

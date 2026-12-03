@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'Thư mục thư viện đang được ứng dụng khác dùng.',
   'dlg.del_refused_permission': 'Hãy cho phép truy cập thư mục thư viện rồi thử lại.',
   'nav.browse': 'Khám phá',
-  'browse.search_ph': 'Tìm kiếm',
+  'browse.search_ph': 'Tìm kiếm hoặc dán liên kết',
   'browse.empty': 'Không có gì để khám phá.',
   'browse.no_results': 'Không có kết quả.',
   'browse.see_all': 'Xem tất cả',

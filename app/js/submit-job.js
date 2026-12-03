@@ -47,16 +47,38 @@ async function _runInTab(kind, payload, existingKey = null) {
   if (_tabRunning.has(key)) return;
   _tabRunning.add(key);
   try {
-    await platform.jobsPending.add({ key, kind, payload });
-    await run(payload);
+    await _onePlace(kind, key, async () => {
+      try {
+        await platform.jobsPending.add({ key, kind, payload });
+        await run(payload);
+      } finally {
+        const resume = kind === 'translate'
+          ? await platform.translateResume.get(String(payload && payload.galleryId))
+          : null;
+        // A failed/interrupted start that still owns an upload claim must remain replayable.
+        if (!resume || resume.phase !== 'uploading') await platform.jobsPending.remove(key);
+      }
+    });
   } finally {
     _tabRunning.delete(key);
-    const resume = kind === 'translate'
-      ? await platform.translateResume.get(String(payload && payload.galleryId))
-      : null;
-    // A failed/interrupted start that still owns an upload claim must remain replayable.
-    if (!resume || resume.phase !== 'uploading') await platform.jobsPending.remove(key);
   }
+}
+
+// A download runs in one place at a time across this library's contexts (a window that ran one itself, the desktop's
+// runner not opening, and the runner resuming it as it opens later): `fn` runs while this context holds a Web Lock named
+// after the job, taken only if free; held elsewhere, the job is left to run there, its replay entry untouched. Nothing
+// ever waits for that lock, so it is held beside the job, not around it: the library's own locks the job takes are
+// waited for under none of it.
+async function _onePlace(kind, key, fn) {
+  const locks = kind === 'download' ? globalThis.navigator?.locks : null;
+  if (!locks) return fn();
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const taken = await new Promise((answer) => {
+    locks.request(`shiori-job:${key}`, { ifAvailable: true }, (lock) => { answer(!!lock); return lock && held; }).catch(() => answer(false));
+  });
+  if (!taken) return null;
+  try { return await fn(); } finally { release(); }
 }
 
 // Resolves where it went: 'desktop', 'sw' or 'tab' — or 'busy' when the desktop app is translating

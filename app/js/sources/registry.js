@@ -1,6 +1,7 @@
 // registry.js — the app's built-in sources for the Browse page, as data (README.md: the module interface).
 // Each: its id and name; the hosts its requests may reach (https only: Shiori Desktop's main process
-// refuses any other, desktop/source-fetch.js); its lists and whether it searches; whether it has a sign-in;
+// refuses any other, desktop/source-fetch.js); its lists and whether it searches; whether the site has accounts
+// to sign in with (no sign-in is built yet, and the page offers none);
 // its pace (browse.js's gate: page loads one at a time `interval` ms apart plus up to `jitter`, `images`
 // pictures at once); its module, loaded only when first used; and, for a module that serves several sites, the
 // `site` it is opened with. Imports nothing: the desktop's main process reads it for the hosts, where there is no
@@ -30,11 +31,12 @@ export const SOURCES = [
     load: () => import('./naver-webtoon.js'),
   },
   // The sites on GigaViewer, one module (gigaviewer.js) with what differs as each one's `site`. Their hosts: the
-  // site, its picture host and the image scaler its cards' thumbnails come from. Checked live (2026-12-03): the
-  // first two; the others' picture host is named after theirs in both forms the first two use, not yet checked.
+  // site, its picture host (`cdn-img.` before the site's own, `cdn-ak-img.` for the first) and the image scaler its
+  // cards' thumbnails come from. Each checked live (2026-12-03): its series list, its first series, that series'
+  // first free episode's pages and first picture; none but the first has a weekday list.
   ...[
     ['shonen-jump-plus', '少年ジャンプ＋', 'shonenjumpplus.com', { weekdays: true, cdn: ['cdn-ak-img'] }],
-    ['tonarinoyj', 'となりのヤングジャンプ', 'tonarinoyj.jp', { signIn: false, cdn: ['cdn-img'] }],
+    ['tonarinoyj', 'となりのヤングジャンプ', 'tonarinoyj.jp', { signIn: false }],
     ['comic-days', 'コミックDAYS', 'comic-days.com'],
     ['sunday-webry', 'サンデーうぇぶり', 'www.sunday-webry.com', { signIn: false }],
     ['comic-action', 'webアクション', 'comic-action.com'],
@@ -44,7 +46,7 @@ export const SOURCES = [
     ['comic-gardo', 'コミックガルド', 'comic-gardo.com'],
     ['comic-earthstar', 'コミック アース・スター', 'comic-earthstar.com'],
     ['comic-trail', 'コミックトレイル', 'comic-trail.com', { signIn: false }],
-  ].map(([id, name, host, { weekdays = false, signIn = true, list = 'series', cdn = ['cdn-img', 'cdn-ak-img'] } = {}]) => ({
+  ].map(([id, name, host, { weekdays = false, signIn = true, list = 'series', cdn = ['cdn-img'] } = {}]) => ({
     id, name,
     hosts: [host, ...cdn.map((prefix) => `${prefix}.${host}`), 'cdn-scissors.gigaviewer.com'],
     lists: weekdays ? ['latest', 'ongoing'] : ['ongoing'],

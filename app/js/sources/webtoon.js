@@ -66,6 +66,16 @@ export default function open({ fetch, html }) {
     // A series' or an episode's own page: its ref is that address.
     link: (ref) => ref,
 
+    // A series' page, or one of its episodes' viewers, on the site or its mobile site: the series' page. (An English
+    // original's: a page of another language or of its creators' section is no item of this source's.)
+    reads(address) {
+      const url = new URL(address), title = url.searchParams.get('title_no') ?? '';
+      const path = url.pathname.split('/').filter(Boolean);   // en, the genre, the series, then `list` or an episode and `viewer`
+      if (!['www.webtoons.com', 'm.webtoons.com'].includes(url.hostname) || !/^\d+$/.test(title) || path[0] !== 'en' || path[1] === 'canvas') return null;
+      if (!(path.length === 4 && path[3] === 'list') && !(path.length === 5 && path[4] === 'viewer')) return null;
+      return `${SITE}${path.slice(0, 3).join('/')}/list?title_no=${title}`;
+    },
+
     page: (value) => fetch(value, PICTURE),
     cover: (value) => fetch(value, PICTURE),
   };

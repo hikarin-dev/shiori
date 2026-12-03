@@ -7,11 +7,13 @@
 // time it took.
 //
 // From desktop/, with ELECTRON_RUN_AS_NODE unset:
-//   npx electron ../app/js/sources/tests/live.mjs [id…] [--save <folder>] [--item <ref>]
+//   npx electron ../app/js/sources/tests/live.mjs [id…] [--short] [--save <folder>] [--item <ref>]
 // (--item last: npx loses what follows an address with a query in it.)
 // Only the sources named, when some are; --item reads that series in place of the list's first (one short enough
 // to list in a few requests); --save writes every answer's body there (#<n>-<source>) and each first picture as
-// the engine gave it (<source>-page1.<type>), to look at.
+// the engine gave it (<source>-page1.<type>), to look at. --short checks a site with the fewest requests: its lists,
+// the first series, its first free chapter's pages and first picture (no search, no cover), and stops the site at
+// its first failure.
 import { app, BrowserWindow, ipcMain, net, session } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -25,6 +27,7 @@ const { sourceFetcher, netSend } = await import('../../../../desktop/source-fetc
 const args = process.argv.slice(process.argv.findIndex((a) => a.endsWith('live.mjs')) + 1);
 const saveAt = args.includes('--save') ? path.resolve(args[args.indexOf('--save') + 1]) : null;
 const given = args.includes('--item') ? args[args.indexOf('--item') + 1] : null;
+const short = args.includes('--short');
 const only = args.filter((a, i) => !a.startsWith('--') && !['--save', '--item'].includes(args[i - 1]));
 if (saveAt) fs.mkdirSync(saveAt, { recursive: true });
 
@@ -48,21 +51,24 @@ const server = http.createServer((req, res) => {
 });
 
 // In the page: each source's calls, one after the other, with what each gave.
-async function walk(only, given) {
+async function walk(only, given, short) {
   const { createBrowse } = await import('/app/js/browse.js');
   const { SOURCES } = await import('/app/js/sources/registry.js');
   const browse = createBrowse({ registry: SOURCES, transport: window.live });
   const out = [], pictures = [];
+  let failed = false;   // (--short: the site's first failure ends its check)
   const step = async (what, run, show) => {
+    if (failed) return null;
     const started = performance.now();
     try {
       const value = await run();
       out.push(`  ${what} (${Math.round(performance.now() - started)} ms): ${show(value)}`);
       return value;
-    } catch (e) { out.push(`  ${what}: FAILED ${e.code} ${e.message}`); return null; }
+    } catch (e) { out.push(`  ${what}: FAILED ${e.code} ${e.message}`); failed = short; return null; }
   };
   for (const source of browse.sources().filter((s) => !only.length || only.includes(s.id))) {
     out.push(`${source.name} (${source.id})`);
+    failed = false;
     let listed;
     for (const kind of source.lists) {
       const part = await step(`list ${kind}`, () => browse.list(source.id, kind),
@@ -70,14 +76,14 @@ async function walk(only, given) {
       listed ??= part?.items.length ? part.items : null;
     }
     const first = listed?.[0];
-    if (source.search && first) {
+    if (source.search && first && !short) {
       const word = first.title.split(/\s+/).find((w) => w.length > 3) || first.title;
       await step(`search "${word}"`, () => browse.search(source.id, word), (l) => `${l.items.length} items, next ${l.next}; first: ${l.items[0]?.title}`);
     }
     if (!first && !given) continue;
     // The series given, else the first anyone may read (one that wants a sign-in, the next: at most three).
     let item = null;
-    for (const entry of given ? [{ title: 'given', ref: given }] : listed.slice(0, 3)) {
+    for (const entry of given ? [{ title: 'given', ref: given }] : listed.slice(0, short ? 1 : 3)) {
       let refused = false;
       item = await step(`item ${entry.title}`, () => browse.item(source.id, entry.ref).catch((e) => { refused = e.code === 'sign-in'; throw e; }),
         (i) => `${i.title}, ${i.direction}, cover ${i.cover}, ${i.chapters?.length ?? 0} chapters (${i.chapters?.filter((c) => c.locked).length ?? 0} locked); first: ${JSON.stringify(i.chapters?.[0])}, last: ${JSON.stringify(i.chapters?.at(-1))}`);
@@ -92,7 +98,7 @@ async function walk(only, given) {
       for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
       pictures.push({ name: `${source.id}-page1.${picture.type.split('/')[1]}`, base64: btoa(text) });
     }
-    if (item?.cover) await step('cover', () => browse.cover(source.id, item.cover), (p) => `${p.type}, ${p.bytes.byteLength} bytes`);
+    if (item?.cover && !short) await step('cover', () => browse.cover(source.id, item.cover), (p) => `${p.type}, ${p.bytes.byteLength} bytes`);
   }
   return { text: out.join('\n'), pictures };
 }
@@ -117,7 +123,7 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { preload } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/live.html`);
   try {
-    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)})`);
+    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short})`);
     console.log(`\n${text}`);
     for (const p of saveAt ? pictures : []) fs.writeFileSync(path.join(saveAt, p.name), Buffer.from(p.base64, 'base64'));
   } catch (e) { console.log(`the walk failed: ${e.message}`); }

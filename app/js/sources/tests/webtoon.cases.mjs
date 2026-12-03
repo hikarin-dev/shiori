@@ -122,4 +122,26 @@ export default [
     expect: VIEWER,
     requests: [],
   },
+  {
+    name: 'a pasted series\' page is that series',
+    call: 'reads', args: [`${SERIES}&page=2`],
+    answers: {},
+    expect: { source: 'webtoon', ref: SERIES },
+    requests: [],
+  },
+  {
+    name: 'a pasted episode\'s viewer, on the mobile site too, is its series',
+    call: 'reads', args: ['https://m.webtoons.com/en/fantasy/the-lantern-keeper/episode-1/viewer?title_no=101&episode_no=1'],
+    answers: {},
+    expect: { source: 'webtoon', ref: SERIES },
+    requests: [],
+  },
+  ...['https://www.webtoons.com/fr/fantasy/the-lantern-keeper/list?title_no=101', 'https://www.webtoons.com/en/canvas/a-sketch/list?title_no=909',
+    'https://www.webtoons.com/en/ranking/popular', 'https://www.webtoons.com/en/fantasy/the-lantern-keeper/list'].map((address) => ({
+    name: `an address that is none of its items' pages is no one's: ${address}`,
+    call: 'reads', args: [address],
+    answers: {},
+    expect: null,
+    requests: [],
+  })),
 ];

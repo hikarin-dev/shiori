@@ -173,5 +173,19 @@ export function casesFor(id) {
       expect: EPISODE,
       requests: [],
     },
+    {
+      name: 'a pasted episode\'s page is its series, known by that episode',
+      call: 'reads', args: [`${origin}/episode/81002?from=top`],
+      answers: {},
+      expect: { source: id, ref: `${origin}/episode/81002` },
+      requests: [],
+    },
+    ...[`${origin}/series/81`, `${origin}/episode/81002/comments`, 'https://example.com/episode/81002'].map((address) => ({
+      name: `an address that is none of its episodes' pages is no one's: ${address}`,
+      call: 'reads', args: [address],
+      answers: {},
+      expect: null,
+      requests: [],
+    })),
   ];
 }

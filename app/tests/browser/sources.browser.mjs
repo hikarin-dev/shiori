@@ -4,7 +4,8 @@
 // fixtures, which the built site doesn't carry). Pacing and back-off take no time here; nothing leaves the
 // test server. A fixture's `{origin}` is the origin of the address it answers (one page shared by the sites of a
 // family). A case expecting { picture: { type, width, height, like } } wants a picture of that type and size whose
-// pixels are those of `like` (a lossless picture's bytes), as the page decodes both.
+// pixels are those of `like` (a lossless picture's bytes), as the page decodes both. A case of `reads` asks the engine
+// whose an address is, over every source (browse.js reads(address) → { source, ref } | null).
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -78,7 +79,7 @@ for (const { id } of SOURCES) {
           return { width: bitmap.width, height: bitmap.height, pixels: canvas.getContext('2d').getImageData(0, 0, bitmap.width, bitmap.height).data };
         };
         try {
-          const result = await browse[call](id, ...args);
+          const result = await (call === 'reads' ? browse.reads(...args) : browse[call](id, ...args));
           if (like) {
             const [got, want] = await Promise.all([decoded(result.bytes, result.type), decoded(new Uint8Array(like), 'image/png')]);
             const at = got.pixels.length === want.pixels.length ? got.pixels.findIndex((v, i) => v !== want.pixels[i]) : 0;

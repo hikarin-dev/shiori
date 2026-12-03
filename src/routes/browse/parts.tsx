@@ -1,6 +1,6 @@
 // The Browse page's pieces: the back arrow, a source's card (the library card's frame, cover box and title: gallery-card.css),
-// its quiet stand-in while a list loads, a row (a heading, See all, and a run of cards that scrolls sideways),
-// the grid of a whole list, and the line a failure shows. Layout and sizes: ./browse.css.
+// its quiet stand-in while a list loads, a row (a heading, See all, and a run of cards that scrolls sideways; a list's row
+// shows at most RUN_CARDS of it), the grid of a whole list, and the line a failure shows. Layout and sizes: ./browse.css.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
@@ -91,16 +91,21 @@ export function Failure({ t, error, onRetry, className }: { t: Translate; error:
 }
 
 const RUN_PLACEHOLDERS = 10;
+// The most cards a list's row shows; the rest are See all's.
+export const RUN_CARDS = 20;
 
 // A row: its heading (the source's name, and the list's), See all where there is more, and a run of cards
 // that scrolls sideways. While its part loads, quiet stand-ins in the cards' places; failed, its line over a
-// run as tall as the cards (nothing below moves when it comes).
-export function Row({ t, source, heading, sub, entries, error, more, onRetry, rowId }: {
-  t: Translate; source: string; heading: string; sub?: string; entries: Entry[] | null; error?: unknown; more?: string; onRetry?: () => void; rowId?: string;
+// run as tall as the cards (nothing below moves when it comes). `onNear`: told once the row comes within 400px of
+// the window (a list's row asks for its part only then).
+export function Row({ t, source, heading, sub, entries, error, more, onRetry, onNear, rowId }: {
+  t: Translate; source: string; heading: string; sub?: string; entries: Entry[] | null; error?: unknown; more?: string; onRetry?: () => void;
+  onNear?: () => void; rowId?: string;
 }) {
   const self = useRef<HTMLElement>(null);
   const run = useRef<HTMLDivElement>(null);
   const near = useNear(self, null, '400px 0px');
+  useEffect(() => { if (near) onNear?.(); }, [near]);   // eslint-disable-line react-hooks/exhaustive-deps
   let body: ReactNode;
   if (error) {
     body = (

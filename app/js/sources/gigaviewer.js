@@ -140,6 +140,13 @@ export default function open({ fetch, html, picture }, site) {
     // An episode's own page: its ref is that address.
     link: (ref) => ref,
 
+    // One of the site's episodes' pages: its series, known by that episode. (A card may link another of its episodes:
+    // the series is the same, by another ref.)
+    reads(address) {
+      const url = new URL(address), episode = url.pathname.match(/^\/episode\/(\d+)$/)?.[1];
+      return url.hostname === new URL(site.root).hostname && episode ? new URL(`episode/${episode}`, site.root).href : null;
+    },
+
     // A page shuffled on the grid put back, encoded without loss; one served whole, as served.
     async page({ src, shuffled }) {
       const served = await fetch(src, { image: true });

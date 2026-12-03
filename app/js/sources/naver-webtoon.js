@@ -66,6 +66,13 @@ export default function open({ fetch, html }) {
     // A series' episode list or an episode's viewer: its ref is that address.
     link: (ref) => ref,
 
+    // A series' episode list, or one of its episodes' viewers, on the site or its mobile site: the series' list.
+    reads(address) {
+      const url = new URL(address), id = url.searchParams.get('titleId') ?? '';
+      const ours = ['comic.naver.com', 'm.comic.naver.com'].includes(url.hostname) && ['/webtoon/list', '/webtoon/detail'].includes(url.pathname);
+      return ours && /^\d+$/.test(id) ? SERIES(id) : null;
+    },
+
     page: (value) => fetch(value, PICTURE),
     cover: (value) => fetch(value, PICTURE),
   };

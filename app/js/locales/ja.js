@@ -1072,7 +1072,7 @@ export default {
   'dlg.del_refused_taken': 'ライブラリフォルダーは別のアプリが使用中です。',
   'dlg.del_refused_permission': 'ライブラリフォルダーへのアクセスを許可してから、もう一度お試しください。',
   'nav.browse': '探す',
-  'browse.search_ph': '検索',
+  'browse.search_ph': '検索、またはリンクを貼り付け',
   'browse.empty': '表示できるものはありません。',
   'browse.no_results': '結果はありません。',
   'browse.see_all': 'すべて表示',

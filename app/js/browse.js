@@ -165,7 +165,21 @@ export function createBrowse({
     async link(id, ref) {
       return typeof (await open(entryOf(id))).link === 'function' ? (await call(id, 'link', ref)) || null : null;
     },
+    // Whose item `address` (a page of it at its source's site) is: { source, ref }, from the first module that reads it
+    // as one of its own; null when none does, or `address` is no absolute address. Asks no source anything.
+    async reads(address) {
+      const text = String(address ?? '').trim();
+      if (!transport || !URL.canParse(text)) return null;
+      for (const entry of registry) {
+        try {
+          const calls = await open(entry);
+          const ref = typeof calls.reads === 'function' ? await calls.reads(text) : null;
+          if (ref) return { source: entry.id, ref: String(ref) };
+        } catch { /* a module that can't read it: not its own */ }
+      }
+      return null;
+    },
   };
 }
 
-export const { builtIn, sources, list, search, item, pages, page, cover, link } = createBrowse({ registry: SOURCES, transport: sourceFetch });
+export const { builtIn, sources, list, search, item, pages, page, cover, link, reads } = createBrowse({ registry: SOURCES, transport: sourceFetch });

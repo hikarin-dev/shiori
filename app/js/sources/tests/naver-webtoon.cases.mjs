@@ -128,4 +128,25 @@ export default [
     expect: VIEWER,
     requests: [],
   },
+  {
+    name: 'a pasted series\' list is that series',
+    call: 'reads', args: [`${SERIES}&tab=thu`],
+    answers: {},
+    expect: { source: 'naver-webtoon', ref: SERIES },
+    requests: [],
+  },
+  {
+    name: 'a pasted episode\'s viewer, on the mobile site too, is its series',
+    call: 'reads', args: ['https://m.comic.naver.com/webtoon/detail?titleId=700004&no=3'],
+    answers: {},
+    expect: { source: 'naver-webtoon', ref: SERIES },
+    requests: [],
+  },
+  ...[`${SITE}/bestChallenge/list?titleId=700004`, `${SITE}/webtoon/list`, `${SITE}/webtoon/list?titleId=x7`].map((address) => ({
+    name: `an address that is none of its items' pages is no one's: ${address}`,
+    call: 'reads', args: [address],
+    answers: {},
+    expect: null,
+    requests: [],
+  })),
 ];

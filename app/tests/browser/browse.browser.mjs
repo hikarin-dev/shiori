@@ -306,8 +306,9 @@ test('covers: asked for only for cards on or near the screen, kept when the view
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const MORE = ['delta', 'epsilon'].map((id) => ({ id, name: id, lists: { popular: { total: 20, part: 20 } }, search: false }));
   const page = await open(t, '/browse', { sources: [ALPHA, BETA, ...MORE] });
-  await cardsShown(page, 20 + 8 + 20 * 3);
+  await cardsShown(page, 20 + 8 + 20 * 2);
   await sleep(800);
+  assert.deepEqual(await requests(page, 'epsilon/list'), [], 'the fifth row, far below, not asked for yet');
   const covers = async () => {
     const asked = await requests(page, '/cover/');
     return Object.fromEntries(['alpha-popular', 'alpha-latest', 'beta', 'delta', 'epsilon'].map((k) => [k, asked.filter((u) => u.includes(`/cover/${k}`)).length]));
