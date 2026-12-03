@@ -11,13 +11,13 @@
 // page's, which keeps them. The menu button opens and closes its list of totals (1.3's #collapsibleGroup
 // and its class `open`); a press anywhere else closes it, as 1.3's did (not Escape: 1.3 had no key for
 // it), and it is closed again whenever the page shows.
-import { useEffect, useState, type SVGProps } from 'react';
+import { useEffect, useState, useSyncExternalStore, type SVGProps } from 'react';
 import { Menu, Settings, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { TIERS, describePage } from '@lib/page-size.js';
 import { formatBytes, formatCount } from '@lib/format.js';
 import { getLang } from '@lib/i18n.js';
-import { browsable } from '@lib/browsable.js';
+import { browsable, watchBrowsable } from '@lib/browsable.js';
 import { HeaderSlot } from '@/components/header-slot';
 import { Button } from '@/components/ui/button';
 import { PageMenu } from '@/components/ui/page-menu';
@@ -102,6 +102,7 @@ type Props = {
 
 export function LibraryHeader({ t, query, onQueryChange, totals, showTotals, onImport, pinned, onPin, safe, onSafe }: Props) {
   const navigate = useNavigate();
+  const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
   const avg = totals && totals.stats.totalImages > 0 ? Math.round(totals.stats.totalSize / totals.stats.totalImages) : 0;
   // The folded totals' list: closed by a press anywhere but on it and its button (1.3's listener on the
   // document's clicks).
@@ -128,7 +129,7 @@ export function LibraryHeader({ t, query, onQueryChange, totals, showTotals, onI
         </Button>
         {/* Browse: a link of its word alone at every width, in the page menu's size, no frame, a fill under the
             pointer; 28 tall (40 under a finger). */}
-        {browsable() && (
+        {canBrowse && (
           <Button id="browseBtn" variant="ghost" size="compact" coarse="40" href="browse" className="btn-browse text-13 font-semibold">
             {t('nav.browse')}
           </Button>

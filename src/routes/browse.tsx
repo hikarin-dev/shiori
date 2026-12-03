@@ -5,15 +5,16 @@
 // found something, each shown as its answer comes, in the order they came; a pasted address of a source's item opens
 // that item), one list as a grid that shows more as its end comes near, and an item (./browse/item.tsx). Back, Forward
 // and a reload go between them; a card, See all and a search push an entry, the back arrow goes back.
-// Where nothing can be browsed (no source this window can reach) it says so and nothing more.
+// Where nothing can be browsed (no source this window can reach, none a helper adds) it says so and nothing more;
+// while a helper's first word is awaited with nothing known, it shows nothing yet.
 //
 // Above the front's rows, what was read from a source and not kept (./browse/recent.tsx); an item's chapters open
 // in the reader (./browse/item.tsx). Opening the page asks the library once, silently, to sweep the temporary
 // galleries that have expired; the front's rows wait for that and the row's first read, so nothing moves under them.
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import * as api from '@lib/api.js';
-import { browsable } from '@lib/browsable.js';
+import { browsable, watchBrowsable } from '@lib/browsable.js';
 import { HeaderSlot } from '@/components/header-slot';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
@@ -23,7 +24,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useTitle } from '@/lib/title';
-import { addressOf, chooseList, chosenList, engine, listName, sourceName, sources, useListAll, useListPart, useSearches, viewOf, type Source, type View } from './browse/data';
+import { addressOf, chooseList, chosenList, engine, listName, sourceName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Back, Failure, Grid, Row, RUN_CARDS, useNear } from './browse/parts';
@@ -156,11 +157,13 @@ export default function Browse() {
   const view = viewOf(search);
   const [swept] = useState(() => (api.temporary.sweep() as Promise<unknown>).catch(() => null));
   useLibraryChanges();
+  const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
+  useSourcesSeen();
   return (
     <>
       <HeaderSlot side="left"><span className="brand-sep">/</span><PageMenu page="browse" /></HeaderSlot>
       <main className="browse-page" data-view={view.kind}>
-        {browsable() ? <Shown t={t} view={view} swept={swept} /> : <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
+        {canBrowse ? <Shown t={t} view={view} swept={swept} /> : canBrowse === false && <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
       </main>
     </>
   );

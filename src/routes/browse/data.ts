@@ -10,6 +10,7 @@
 //   browse?source=…&item=…         an item: its title, cover, tags and chapters
 // (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address; an item's
 // address takes the item's own ref, in place, where the engine answers another than it was asked by: ./item.tsx).
+import { useSyncExternalStore } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from '@lib/api.js';
 import * as browse from '@lib/browse.js';
@@ -23,7 +24,8 @@ export type Item = { ref: string; title: string; cover?: string | null; tags?: s
 
 // The engine's calls as its contract gives them (app/js/sources/README.md; browse.js, a plain module, says no types).
 export const engine = browse as unknown as {
-  sources(): Source[];
+  listed(): Source[];
+  watch(cb: () => void): () => void;
   list(id: string, kind: string, next?: unknown): Promise<Part>;
   search(id: string, query: string, next?: unknown): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
@@ -55,7 +57,10 @@ export function addressOf(view: View): string {
   return query ? `browse?${new URLSearchParams(query)}` : 'browse';
 }
 
-export const sources = (): Source[] => engine.sources();
+// Every source the page lists (the app's own, then a helper's: the engine's listed()); a view drawn with
+// useSourcesSeen is drawn again whenever they change (a helper's word coming in, or another).
+export const sources = (): Source[] => engine.listed();
+export const useSourcesSeen = () => useSyncExternalStore(engine.watch, () => JSON.stringify(sources()));
 export const sourceName = (id: string) => sources().find((s) => s.id === id)?.name ?? '';
 
 // A source's list's name: the one the source gives it, else the page's own word for its kind, else the kind itself.

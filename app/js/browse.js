@@ -13,6 +13,11 @@
 // serves at its own address, opened in a browser (api.js sourceFetch); elsewhere there is none. A source is named
 // in the app's language where its registry entry has a name for it (`names`), else by its `name`.
 //
+// The page lists these and, after them, the sources a helper adds at run time (browse-helper.js: listed()), anywhere a
+// helper answers. A helper's source is asked through the helper alone, with the same calls, answers, codes and
+// five-minute memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in
+// sources' alone).
+//
 // Everything fails with a BackendError whose code the page says a line for:
 //   unavailable  the source can't be reached now (or not from here)
 //   throttled    the source kept asking for slower requests
@@ -24,6 +29,7 @@ import { rearrange } from './picture.js';
 import { sourceFetch as windowFetch } from './platform.js';
 import { sourceFetch as servedFetch } from './api.js';
 import { SOURCES } from './sources/registry.js';
+import { helper as sideHelper } from './browse-helper.js';
 
 const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'changed']);
 const KEPT = 5 * 60_000;          // a list's or a search's answer
@@ -106,12 +112,22 @@ function createGate(id, { interval, jitter, images }, { transport, now, wait, ra
   };
 }
 
-// The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere). `lang()`:
-// the app's language now (the one its page says: i18n.js; where there is no page, none).
+// A picture a helper gave as a data: address, as { bytes, type }.
+function pictureOf(answer) {
+  const [, b64] = /^data:[^,;]*;base64,(.*)$/s.exec(String(answer?.dataUrl ?? '')) ?? [];
+  const bytes = b64 == null ? null : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer;
+  const type = bytes && imageType(bytes);
+  if (!type) throw new BackendError('changed', 'the helper sent something that is not a picture');
+  return { bytes, type };
+}
+
+// The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere), and over
+// `helper`'s sources (browse-helper.js; null: none). `lang()`: the app's language now (the one its page says: i18n.js;
+// where there is no page, none).
 export function createBrowse({
   registry, transport, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
   now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
-  lang = () => globalThis.document?.documentElement.lang || '',
+  lang = () => globalThis.document?.documentElement.lang || '', helper = sideHelper,
 }) {
   const opened = new Map();   // source id → its module's calls (a promise)
   const kept = new Map();     // list or search key → { at, answer }
@@ -134,15 +150,33 @@ export function createBrowse({
     }
     return opened.get(entry.id);
   };
-  // A call of the source's module; whatever it throws leaves as a BackendError.
+  // A call of the source's module (`id` null: of the helper itself); whatever it throws leaves as a BackendError.
   async function call(id, name, ...args) {
-    const entry = entryOf(id);
     try {
-      return await (await open(entry))[name](...args);
+      return await (await open(entryOf(id)))[name](...args);
     } catch (e) {
-      if (e instanceof BackendError) throw e;
-      throw new BackendError(CODES.has(e?.code) ? e.code : 'changed', `${id} ${name}: ${e?.message || e}`);
+      throw failure(id, name, e);
     }
+  }
+  const failure = (id, name, e) => (e instanceof BackendError ? e
+    : new BackendError(CODES.has(e?.code) ? e.code : 'changed', `${id} ${name}: ${e?.message || e}`));
+  // A call for source `id`: of its module, or of the helper for one of its sources.
+  async function ask(id, name, ...args) {
+    if (!theirs((await described(id)).id)) return call(id, name, ...args);
+    try {
+      return await helper.call(id, name, args);
+    } catch (e) {
+      throw failure(id, name, e);
+    }
+  }
+  const reached = () => (transport ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn })) : []);
+  // The helper's sources the page lists (none named as a built-in one is), and whether `id` is one of them.
+  const helped = () => (helper ? helper.sources().filter((s) => !registry.some((e) => e.id === s.id)) : []);
+  const theirs = (id) => helped().some((s) => s.id === id);
+  // Source `id`'s entry or the helper's word for it, once the helper's first word is in where it is neither (yet).
+  async function described(id) {
+    if (helper && !registry.some((e) => e.id === id) && !theirs(id)) await helper.heard();
+    return helped().find((s) => s.id === id) ?? entryOf(id);
   }
   // A list's or a search's answer, kept KEPT.
   async function remembered(key, ask) {
@@ -162,42 +196,56 @@ export function createBrowse({
       const entry = registry.find((s) => s.id === String(source ?? ''));
       return entry ? { id: entry.id, name: nameOf(entry), reachable: !!transport } : null;
     },
-    sources: () => (transport ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn })) : []),
+    // The built-in sources this window reaches (what the app's own reading and downloading work on).
+    sources: reached,
+    // Every source the page lists: those, then the helper's.
+    listed: () => [...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false }))],
+    // Whether the helper's first word is still awaited (none kept from before); `cb()` on every change of listed() or
+    // pending(), until the returned stop.
+    pending: () => !!helper?.pending(),
+    watch: (cb) => (helper ? helper.watch(cb) : () => {}),
     async list(id, kind, next = null) {
-      if (!listsOf(entryOf(id)).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
-      return remembered(JSON.stringify([id, 'list', kind, next]), () => call(id, 'list', kind, next));
+      if (!listsOf(await described(id)).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
+      return remembered(JSON.stringify([id, 'list', kind, next]), () => ask(id, 'list', kind, next));
     },
     async search(id, query, next = null) {
-      if (!entryOf(id).search) throw new BackendError('not-found', `${id} has no search`);
-      return remembered(JSON.stringify([id, 'search', query, next]), () => call(id, 'search', query, next));
+      if (!(await described(id)).search) throw new BackendError('not-found', `${id} has no search`);
+      return remembered(JSON.stringify([id, 'search', query, next]), () => ask(id, 'search', query, next));
     },
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
     async item(id, ref) {
-      const answer = await call(id, 'item', ref);
-      return { ...answer, ref: String(answer.ref ?? ref) };
+      const answer = await ask(id, 'item', ref);
+      return { ...answer, ref: String(answer?.ref ?? ref) };
     },
     pages: (id, ref) => call(id, 'pages', ref),
     page: (id, value) => call(id, 'page', value),
-    cover: (id, value) => call(id, 'cover', value),
+    async cover(id, value) {
+      const answer = await ask(id, 'cover', value);
+      return theirs(id) ? pictureOf(answer) : answer;
+    },
     // The address of item or chapter `ref`'s own page at the source, or null when its module offers none.
     async link(id, ref) {
+      if (theirs((await described(id)).id)) return (await ask(id, 'link', ref)) || null;
       return typeof (await open(entryOf(id))).link === 'function' ? (await call(id, 'link', ref)) || null : null;
     },
     // Whose item `address` (a page of it at its source's site) is: { source, ref }, from the first module that reads it
-    // as one of its own; null when none does, or `address` is no absolute address. Asks no source anything.
+    // as one of its own, else the helper's word for one of its sources; null when none does, or `address` is no
+    // absolute address. Asks no source anything.
     async reads(address) {
       const text = String(address ?? '').trim();
-      if (!transport || !URL.canParse(text)) return null;
-      for (const entry of registry) {
+      if (!URL.canParse(text)) return null;
+      for (const entry of transport ? registry : []) {
         try {
           const calls = await open(entry);
           const ref = typeof calls.reads === 'function' ? await calls.reads(text) : null;
           if (ref) return { source: entry.id, ref: String(ref) };
         } catch { /* a module that can't read it: not its own */ }
       }
-      return null;
+      if (!helped().length) return null;
+      const read = await helper.call(null, 'reads', [text]).catch(() => null);
+      return read?.ref != null && theirs(String(read.source)) ? { source: String(read.source), ref: String(read.ref) } : null;
     },
   };
 }
 
-export const { builtIn, sources, list, search, item, pages, page, cover, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch });
+export const { builtIn, sources, listed, pending, watch, list, search, item, pages, page, cover, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch });

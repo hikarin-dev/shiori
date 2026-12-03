@@ -16,12 +16,14 @@ let _seq = 0;
 const _pending = new Map();
 let _lastSent = null;
 const _observers = new Set();
+const _readies = new Set();
 
 window.addEventListener('message', (e) => {
   if (e.source !== window || !e.data || e.data.__shiori !== 'from-ext') return;
   const d = e.data;
   if (d.ready === true) {
     if (_lastSent) window.postMessage({ __shiori: 'to-ext', msg: _lastSent }, location.origin);
+    for (const ready of _readies) { try { ready(); } catch {} }
     return;
   }
   if (d.replyTo != null && _pending.has(d.replyTo)) {
@@ -54,6 +56,12 @@ export function send(msg) {
 export function onSent(observe) {
   _observers.add(observe);
   return () => _observers.delete(observe);
+}
+
+// `ready()` whenever the relay says it is ready (injected, or come back): what was asked before it may not have arrived.
+export function onReady(ready) {
+  _readies.add(ready);
+  return () => _readies.delete(ready);
 }
 
 // Is the extension actually alive behind the relay? Round-trips to its service worker, so a

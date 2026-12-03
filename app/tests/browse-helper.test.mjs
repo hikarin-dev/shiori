@@ -1,0 +1,220 @@
+// browse-helper.test.mjs — the sources a helper adds to the Browse page (browse-helper.js), through the engine
+// (browse.js) over a stand-in helper answering as the bridge would: listed after the app's own, a helper's source named
+// as a built-in one left out, what it said last kept for the next page and shown at once, a later answer replacing it,
+// no answer meaning none; still awaited only while nothing is known; every page call forwarded as it is asked, with
+// the same answers, codes and five-minute memory; a call before the first word waiting for it; nothing of a helper's
+// source fetched here (pages, pictures) and nothing of a built-in one asked of the helper. Reading a helper's item
+// makes its gallery from what item() said, asking for no page; its Download forwards the intent.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import 'fake-indexeddb/auto';
+
+globalThis.BroadcastChannel = class { postMessage() {} close() {} };
+globalThis.window ??= { addEventListener() {}, removeEventListener() {}, postMessage() {} };
+globalThis.location ??= new URL('http://localhost:5500/browse');
+
+const api = await import('../js/api.js');
+const { createBrowse } = await import('../js/browse.js');
+const { createHelper } = await import('../js/browse-helper.js');
+const { createReading } = await import('../js/browse-read.js');
+const { createSeries } = await import('../js/browse-series.js');
+const { BackendError } = await import('../js/backend-error.js');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const codeOf = (code) => (e) => e instanceof BackendError && e.code === code;
+const PNG = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64');
+
+// A store with localStorage's shape.
+function memoryStore(init = {}) {
+  const map = new Map(Object.entries(init));
+  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), map };
+}
+
+// A stand-in helper: `announce` its sources (null: no answer), `answers[call]` what each call answers ({ ok, answer } or
+// { ok: false, code }, or a function of the message); every message asked kept in `asked`. `ready()` as the bridge says it.
+function standIn({ announce = [{ id: 'side', name: 'Side', lists: ['latest', { id: 'top', name: 'Top' }], search: true }], answers = {}, store = memoryStore(), gate = null } = {}) {
+  const asked = [];
+  let readies = [];
+  const request = async (msg) => {
+    asked.push(msg);
+    if (gate) await gate;
+    if (msg.type === 'EXT_BROWSE_SOURCES') return announce == null ? null : { sources: announce };
+    const a = answers[msg.call];
+    return typeof a === 'function' ? a(msg) : a ?? null;
+  };
+  const helper = createHelper({ request, onReady: (cb) => readies.push(cb), store });
+  return { helper, asked, store, ready: () => readies.forEach((cb) => cb()), set: (next) => { announce = next; } };
+}
+
+// A built-in stand-in source, its requests kept in `fetched`.
+function builtIn() {
+  const fetched = [];
+  return {
+    fetched,
+    entry: {
+      id: 'own', name: 'Own', hosts: ['own.test'], lists: ['popular'], search: true, signIn: false, pace: { interval: 0, jitter: 0, images: 2 },
+      load: async () => ({ default: ({ fetch }) => ({
+        list: async () => { await fetch('https://own.test/list'); return { items: [{ ref: 'o1', title: 'O1' }], next: null }; },
+        search: async (q) => { await fetch(`https://own.test/search?q=${q}`); return { items: [], next: null }; },
+        reads: (a) => (a.startsWith('https://own.test/') ? 'o1' : null),
+      }) }),
+    },
+  };
+}
+const transportOf = (fetched) => async (id, { url }) => { fetched.push(url); return { status: 200, url, headers: {}, body: new TextEncoder().encode('x').buffer }; };
+
+test('listed: the app\'s own sources, then the helper\'s; one named as a built-in left out; sources() the built-in ones alone', async () => {
+  const own = builtIn();
+  const s = standIn({ announce: [{ id: 'side', name: 'Side', lists: ['latest'], search: false }, { id: 'own', name: 'Imposter', lists: [], search: true }, { name: 'no id' }] });
+  const browse = createBrowse({ registry: [own.entry], transport: transportOf(own.fetched), helper: s.helper });
+  assert.deepEqual(browse.listed().map((x) => x.id), ['own'], 'nothing of the helper\'s before its word');
+  await s.helper.heard();
+  assert.deepEqual(browse.listed(), [
+    { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false },
+    { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false },
+  ]);
+  assert.deepEqual(browse.sources().map((x) => x.id), ['own']);
+  // Where the app reaches no source of its own (a browser's page): the helper's alone.
+  const site = createBrowse({ registry: [own.entry], transport: null, helper: standIn().helper });
+  site.listed();
+  await sleep(0);
+  assert.deepEqual(site.listed().map((x) => x.id), ['side']);
+  assert.deepEqual(site.sources(), []);
+  assert.equal(site.builtIn('side'), null, 'never one of the app\'s own');
+});
+
+test('the helper\'s word: kept for the next page and shown at once; a later answer replaces it; no answer means none; awaited only with nothing known', async () => {
+  const store = memoryStore();
+  const first = standIn({ store, gate: sleep(20) });
+  const told = [];
+  first.helper.watch(() => told.push(first.helper.pending()));
+  assert.deepEqual(first.helper.sources(), [], 'nothing known yet');
+  assert.equal(first.helper.pending(), true, 'its first word awaited');
+  await first.helper.heard();
+  assert.equal(first.helper.pending(), false);
+  assert.deepEqual(first.helper.sources().map((x) => x.id), ['side']);
+  assert.deepEqual(told, [true, false], 'told as it was awaited, then as it came');
+  assert.deepEqual(JSON.parse(store.map.get('shiori-helper-sources')).map((x) => x.id), ['side']);
+  // The next page: the kept word at once, not awaited; asked again, the answer replacing it.
+  const next = standIn({ store, announce: [{ id: 'other', name: 'Other', lists: ['popular'], search: false }], gate: sleep(20) });
+  assert.deepEqual(next.helper.sources().map((x) => x.id), ['side']);
+  assert.equal(next.helper.pending(), false);
+  await next.helper.heard();
+  assert.deepEqual(next.helper.sources().map((x) => x.id), ['other']);
+  // A page with no helper answering: none, kept as none.
+  const gone = standIn({ store, announce: null });
+  gone.helper.sources();
+  await gone.helper.heard();
+  assert.deepEqual([gone.helper.sources(), store.map.get('shiori-helper-sources')], [[], '[]']);
+});
+
+test('asked again when the bridge says it is ready; an earlier ask\'s late "no answer" counts for nothing', async () => {
+  let release;
+  const lost = new Promise((r) => { release = r; });
+  let n = 0;
+  const helper = createHelper({
+    request: async (msg) => (++n === 1 ? (await lost, null) : { sources: [{ id: 'side', name: 'Side', lists: ['latest'], search: false }] }),
+    onReady: (cb) => { setTimeout(cb, 5); }, store: null,
+  });
+  helper.sources();
+  await sleep(20);
+  assert.deepEqual(helper.sources().map((x) => x.id), ['side'], 'the answer to the ask made on ready');
+  release();
+  await helper.heard();
+  await sleep(0);
+  assert.deepEqual(helper.sources().map((x) => x.id), ['side'], 'the first ask\'s "no answer" ignored');
+});
+
+test('every page call forwarded as asked: lists and searches kept five minutes, an item with its ref, a cover as served, a link, a pasted address; codes as the engine\'s', async () => {
+  let at = 0;
+  const s = standIn({
+    answers: {
+      list: (m) => ({ ok: true, answer: { items: [{ ref: `r-${m.args[0]}`, title: 'T', cover: 'c1' }], next: m.args[1] ?? 'p2' } }),
+      search: (m) => ({ ok: true, answer: { items: [{ ref: 'found', title: m.args[0] }], next: null } }),
+      item: (m) => (m.args[0] === 'locked' ? { ok: false, code: 'sign-in' } : m.args[0] === 'odd' ? { ok: false, code: 'weird' } : { ok: true, answer: { title: 'Work', cover: 'c1', length: 3 } }),
+      cover: () => ({ ok: true, answer: { dataUrl: PNG } }),
+      link: (m) => ({ ok: true, answer: `https://side.test/w/${m.args[0]}` }),
+      reads: (m) => ({ ok: true, answer: m.args[0].includes('side.test') ? { source: 'side', ref: 'w1' } : m.args[0].includes('elsewhere') ? { source: 'unknown', ref: 'x' } : null }),
+    },
+  });
+  const own = builtIn();
+  const browse = createBrowse({ registry: [own.entry], transport: transportOf(own.fetched), helper: s.helper, now: () => at });
+  const calls = () => s.asked.filter((m) => m.type === 'EXT_BROWSE');
+  // Asked straight away (an address opened at a helper's list): waits for its word, then asks.
+  assert.deepEqual(await browse.list('side', 'top'), { items: [{ ref: 'r-top', title: 'T', cover: 'c1' }], next: 'p2' });
+  await browse.list('side', 'top');
+  at += 5 * 60_000 - 1;
+  await browse.list('side', 'top');
+  assert.equal(calls().length, 1, 'kept five minutes');
+  at += 1;
+  await browse.list('side', 'top');
+  await browse.list('side', 'top', 'p2');
+  await browse.search('side', ' Cat  ears ');
+  assert.deepEqual(calls().map(({ source, call, args }) => [source, call, args]), [
+    ['side', 'list', ['top', null]], ['side', 'list', ['top', null]], ['side', 'list', ['top', 'p2']], ['side', 'search', [' Cat  ears ', null]],
+  ], 'the search text as typed');
+  await assert.rejects(browse.list('side', 'popular'), codeOf('not-found'), 'a list it didn\'t announce');
+  assert.deepEqual(await browse.item('side', 'w1'), { title: 'Work', cover: 'c1', length: 3, ref: 'w1' });
+  await assert.rejects(browse.item('side', 'locked'), codeOf('sign-in'));
+  await assert.rejects(browse.item('side', 'odd'), codeOf('changed'));
+  const cover = await browse.cover('side', 'c1');
+  assert.equal(cover.type, 'image/png');
+  assert.equal(cover.bytes.byteLength, 12);
+  assert.equal(await browse.link('side', 'w1'), 'https://side.test/w/w1');
+  assert.deepEqual(await browse.reads('https://side.test/w/w1'), { source: 'side', ref: 'w1' });
+  assert.deepEqual(await browse.reads('https://own.test/x'), { source: 'own', ref: 'o1' }, 'a built-in module reads first');
+  assert.equal(await browse.reads('https://elsewhere.test/x'), null, 'a source it didn\'t announce');
+  assert.equal(await browse.reads('not an address'), null);
+  assert.equal(calls().filter((m) => m.call === 'reads').length, 2, 'asked only for absolute addresses no module of the app reads');
+  assert.equal(calls().find((m) => m.call === 'reads').source, undefined, 'asked of the helper itself');
+  // Its pages are never asked for here, nor fetched.
+  const before = calls().length;
+  await assert.rejects(browse.pages('side', 'w1'), codeOf('not-found'));
+  await assert.rejects(browse.page('side', 'v'), codeOf('not-found'));
+  assert.equal(calls().length, before);
+  assert.deepEqual(own.fetched, [], 'nothing of the helper\'s fetched by the app');
+  // A built-in source's calls never reach the helper.
+  await browse.list('own', 'popular');
+  await browse.search('own', 'cat');
+  assert.equal(calls().length, before);
+  assert.deepEqual(own.fetched, ['https://own.test/list', 'https://own.test/search?q=cat']);
+});
+
+test('no answer is unavailable; a cover that is no picture is changed; a source it doesn\'t name is not found', async () => {
+  const s = standIn({ answers: { cover: () => ({ ok: true, answer: { dataUrl: 'data:text/html;base64,PGh0bWw+' } }) } });
+  const browse = createBrowse({ registry: [], transport: null, helper: s.helper });
+  await assert.rejects(browse.list('side', 'latest'), codeOf('unavailable'));
+  await assert.rejects(browse.cover('side', 'c'), codeOf('changed'));
+  await assert.rejects(browse.item('nobody', 'x'), codeOf('unavailable'), 'as a source unreachable from here');
+  const desktop = createBrowse({ registry: [builtIn().entry], transport: async () => ({}), helper: s.helper });
+  await assert.rejects(desktop.item('nobody', 'x'), codeOf('not-found'));
+});
+
+test('reading a helper\'s item: its gallery made from what item() said, its cover and link the helper\'s, no page asked for; its Download the intent forwarded', async () => {
+  const s = standIn({
+    answers: {
+      cover: () => ({ ok: true, answer: { dataUrl: PNG } }),
+      link: (m) => ({ ok: true, answer: `https://side.test/w/${m.args[0]}` }),
+    },
+  });
+  const browse = createBrowse({ registry: [], transport: null, helper: s.helper });
+  await s.helper.heard();
+  const reading = createReading({ engine: browse, signal: () => {}, observe: () => () => {} });
+  const work = { ref: 'hw-1', title: 'A work', cover: 'c1', tags: ['Tag'], length: 7 };
+  const gid = await reading.open('side', work);
+  assert.equal(await reading.open('side', work), gid, 'the same gallery again');
+  const meta = await api.meta.get(gid);
+  assert.deepEqual({ source: meta.source, sourceId: meta.sourceId, sourceUrl: meta.sourceUrl, numPages: meta.numPages, title: meta.title.english, temp: (await api.galleries.get(gid)).temp },
+    { source: 'side', sourceId: 'hw-1', sourceUrl: 'https://side.test/w/hw-1', numPages: 7, title: 'A work', temp: true });
+  assert.ok(await api.covers.get(gid), 'the cover as the helper gave it');
+  assert.deepEqual((await api.pages.list(gid)).length, 0, 'no page fetched');
+  assert.deepEqual(s.asked.filter((m) => m.type === 'EXT_BROWSE').map((m) => m.call).sort(), ['cover', 'link']);
+  await assert.rejects(reading.open('side', { ref: 'hw-2', title: 'No count' }), codeOf('changed'), 'no page count: nothing made');
+  // A helper's chapters downloaded: each made as Read makes it, the intent forwarded, nothing started here.
+  const forwarded = [], started = [];
+  const series = createSeries({ engine: browse, reading, forward: async (g, source) => { forwarded.push([g, source]); return { ok: true }; }, start: async (g) => { started.push(g); return 'job'; } });
+  const item = { ref: 'hs', title: 'Series', chapters: [{ ref: 'hs#1', title: 'One', length: 4 }, { ref: 'hs#2', title: 'Two', length: 5 }] };
+  assert.equal(await series.download('side', item), 2);
+  assert.deepEqual([forwarded.map(([, source]) => source), started], [['side', 'side'], []]);
+  assert.deepEqual(await Promise.all(forwarded.map(async ([g]) => (await api.meta.get(g)).numPages)), [4, 5]);
+});

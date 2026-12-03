@@ -8,11 +8,12 @@
 // wide as the page's name), 5px into the "/"'s gap (styles/frame.css: the header's forms place it). With a pointer its list is the app's; under a
 // coarse pointer the system's picker (T15). It shows the page it stands for whatever was chosen
 // (the address decides), so a page left by the back/forward cache comes back showing its own name.
+import { useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Select } from './select';
 import { goTo } from '@/lib/links';
 import { useT } from '@/lib/i18n';
-import { browsable } from '@lib/browsable.js';
+import { browsable, watchBrowsable } from '@lib/browsable.js';
 
 export type Page = 'library' | 'overview' | 'reader' | 'settings' | 'tasks' | 'browse';
 
@@ -33,7 +34,8 @@ function PageMenu({ page, id = 'pageNav', ...data }: Props) {
   const navigate = useNavigate();
   const { search } = useLocation();
   const query = new URLSearchParams(search);
-  const offered = PAGES.filter((p) => p.id === page || (p.id === 'overview' ? !!query.get('g') : p.id === 'browse' ? browsable() : p.id !== 'reader'));
+  const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
+  const offered = PAGES.filter((p) => p.id === page || (p.id === 'overview' ? !!query.get('g') : p.id === 'browse' ? canBrowse : p.id !== 'reader'));
   return (
     <Select
       variant="ghost"

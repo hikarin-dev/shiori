@@ -26,10 +26,12 @@
 // download(source, item, chapters?) — chapters of `item` (every one not locked, unless given) made the library's
 // (browse-read.js hold: those not read yet made as library galleries, temporary ones kept), its series settled, and
 // the app's own download job started for each that lacks pages, in the source's order (they run one at a time per
-// source, browse-download.js). Resolves how many were started.
+// source, browse-download.js). Resolves how many were started. A helper's chapters are each made as Read makes them and
+// their download's intent forwarded (CACHE_ALL_PAGES), nothing settled or run here.
 import * as api from './api.js';
 import * as browse from './browse.js';
-import { hold } from './browse-read.js';
+import { hold, open } from './browse-read.js';
+import * as platform from './platform.js';
 import { submitJob } from './submit-job.js';
 
 // How long an item's chapters, once asked, are taken as the source's (as the engine keeps a list's answer).
@@ -42,7 +44,8 @@ const owns = (meta) => Array.isArray(meta?.chapters) && meta.chapters.length > 1
 // A gallery with every page it should have.
 const whole = (g) => Number(g?.numPages) > 0 && (Number(g?.count) || 0) >= Number(g.numPages);
 
-export function createSeries({ engine, reading, library = api, start = (gid, source) => submitJob('download', { galleryId: gid, source }), now = Date.now }) {
+export function createSeries({ engine, reading, library = api, start = (gid, source) => submitJob('download', { galleryId: gid, source }),
+  forward = (gid, source) => platform.rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source }), now = Date.now }) {
   const known = new Map();   // keyOf(source, ref) → { at, item }
   const lines = new Map();   // keyOf(source, ref) → the end of its settles (a promise)
 
@@ -135,6 +138,13 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
 
   async function download(source, item, chapters = (item.chapters || []).filter((c) => !c.locked)) {
     source = _id(source);
+    // A helper's source: each chapter's gallery made as Read makes it, and the download's intent forwarded, as any
+    // download of a gallery not of the app's own sources is (services.js CACHE_ALL_PAGES).
+    if (!engine.sources().some((s) => s.id === source)) {
+      let forwarded = 0;
+      for (const chapter of chapters) if ((await forward(await reading.open(source, item, chapter), source))?.ok) forwarded++;
+      return forwarded;
+    }
     remember(source, _id(item.ref), item);
     const gids = [];
     for (const chapter of chapters) gids.push(await reading.hold(source, item, chapter));
@@ -151,4 +161,4 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
   return { settle, join, download };
 }
 
-export const { settle, join, download } = createSeries({ engine: browse, reading: { hold } });
+export const { settle, join, download } = createSeries({ engine: browse, reading: { hold, open } });

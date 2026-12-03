@@ -11,7 +11,9 @@
 // (source, sourceId: the ref, sourceUrl: its own page when the source's module gives one, numPages, title, tags; a
 // chapter also what its series is at the source: seriesSourceId, seriesTitle, seriesSourceCover, and `joinsSeries`,
 // the mark of a chapter still to join its series in the library: browse-series.js) and the item's cover as served.
-// `item` is the engine's item() with its `ref`.
+// `item` is the engine's item() with its `ref`. A helper's item (browse-helper.js) is made the same way, its page count
+// the one it gives (`length`: the work's, or the chapter's) and nothing fetched here: its pages are the helper's to
+// supply, as for any gallery of a source that isn't the app's.
 //
 // hold(source, item, chapter) → the id of the library's own gallery for a chapter being downloaded: the one the library
 // has (a temporary one kept), else one made now as a library gallery, never temporary, with the same metadata less its
@@ -86,13 +88,15 @@ export function createReading({ engine, library = api, signal = (event) => platf
   async function make(source, ref, item, chapter) {
     const [found] = await library.galleries.findSource([ref], source);
     if (found) return found.gid;
-    if (!chapter && Array.isArray(item.pages) && !kept.has(keyOf(source, ref))) kept.set(keyOf(source, ref), { at: now(), values: Promise.resolve(item.pages) });
-    const [values, cover, link] = await Promise.all([valuesOf(source, ref).values, item.cover ? engine.cover(source, item.cover).catch(() => null) : null,
-      engine.link(source, ref).catch(() => null)]);
-    if (!values.length) throw new BackendError('changed', `${source} ${ref}: no pages`);
+    // A helper's item (a source the engine lists that isn't the app's own) gives its page count; its pages are the helper's.
+    const own = engine.sources().some((s) => s.id === source);
+    if (own && !chapter && Array.isArray(item.pages) && !kept.has(keyOf(source, ref))) kept.set(keyOf(source, ref), { at: now(), values: Promise.resolve(item.pages) });
+    const [count, cover, link] = await Promise.all([own ? valuesOf(source, ref).values.then((v) => v.length) : Number((chapter ?? item).length) || 0,
+      item.cover ? engine.cover(source, item.cover).catch(() => null) : null, engine.link(source, ref).catch(() => null)]);
+    if (!count) throw new BackendError('changed', `${source} ${ref}: no pages`);
     const gid = await library.galleries.resolveSource(ref, source);
     if (await made(gid)) return gid;   // made meanwhile, in another window
-    await library.galleries.create(gid, { ...metaOf(source, ref, link, item, chapter), numPages: values.length }, { temp: true });
+    await library.galleries.create(gid, { ...metaOf(source, ref, link, item, chapter), numPages: count }, { temp: true });
     if (cover) await library.covers.put(gid, new Blob([cover.bytes], { type: cover.type }), { role: 'gallery' }).catch(() => {});
     return gid;
   }
