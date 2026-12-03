@@ -23,9 +23,9 @@
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
 // sheet of four (".../sheet/<ref>/<sheet>").
-// spec.sources[].filters, .sorts: its search's, declared as a registry entry does (app/js/sources/README.md); a search
-// asked with some ({ filters?, sort? }) has them at the end of each title, as "[<JSON>]" (the query may be empty: its
-// count is search['']).
+// spec.sources[].filters, .sorts: its search's and its lists' (a filter's `on`), declared as a registry entry does
+// (app/js/sources/README.md); a search or a list asked with some ({ filters?, sort? }) has them at the end of each
+// title, as "[<JSON>]" (a search's query may be empty: its count is search['']).
 export const STAND_IN = 'globalThis.__standIn.wiring';
 
 export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
@@ -72,10 +72,10 @@ function install(spec) {
     const cover = (ref) => `standin://x/${id}/cover/${encodeURIComponent(ref)}`;
     if (what === 'list') {
       const { total, part: size } = source.lists[arg];
-      const from = part * size, to = Math.min(total, from + size);
+      const from = part * size, to = Math.min(total, from + size), how = new URL(url).searchParams.get('how');
       const items = Array.from({ length: Math.max(0, to - from) }, (_, k) => {
         const i = from + k, ref = `${id}-${arg}-${i}`;
-        return { ref, title: `${source.name} ${arg} ${i}`, cover: cover(ref), ...detailed(source, i) };
+        return { ref, title: `${source.name} ${arg} ${i}${how ? ` [${how}]` : ''}`, cover: cover(ref), ...detailed(source, i) };
       });
       return json(url, { items, next: to < total ? part + 1 : null });
     }
@@ -119,7 +119,7 @@ function install(spec) {
     };
     const at = (what, arg, part) => `standin://x/${id}/${what}/${encodeURIComponent(arg)}${part ? `?part=${part}` : ''}`;
     return {
-      list: (kind, next) => read(at('list', kind, next)),
+      list: (kind, next, how) => read(`${at('list', kind, next)}${how ? `${next ? '&' : '?'}how=${encodeURIComponent(JSON.stringify(how))}` : ''}`),
       search: (query, next, how) => read(`${at('search', query, next)}${how ? `${next ? '&' : '?'}how=${encodeURIComponent(JSON.stringify(how))}` : ''}`),
       item: (ref) => read(at('item', ref)),
       ...(spec.sources.find((s) => s.id === id).thumbs ? { thumbs: (ref, next) => read(at('thumbs', ref, next)) } : {}),

@@ -7,14 +7,16 @@
 // time it took.
 //
 // From desktop/, with ELECTRON_RUN_AS_NODE unset:
-//   npx electron ../app/js/sources/tests/live.mjs [id…] [--short | --icon] [--save <folder>] [--item <ref>]
+//   npx electron ../app/js/sources/tests/live.mjs [id…] [--short | --icon | --list | --filter | --sign-in] [--save <folder>] [--item <ref>]
 // (--item last: npx loses what follows an address with a query in it.)
 // Only the sources named, when some are; --item reads that series in place of the list's first (one short enough
 // to list in a few requests); --save writes every answer's body there (#<n>-<source>) and each first picture as
 // the engine gave it (<source>-page1.<type>), to look at. --short checks a site with the fewest requests: its lists,
 // the first series, its first free chapter's pages and first picture (no search, no cover), and stops the site at
 // its first failure. --icon asks each site for its icon alone (one request a site). --list asks each site for its
-// first list alone (one request a site) and says what details its items carry.
+// first list alone (one request a site) and says what details its items carry. --filter asks each site for its first
+// list that has filters, with its first filter's second option alone (a genre's, a weekday's: one request a site), else
+// for its first list as --list does.
 // --sign-in checks only the sources with accounts, two requests each and one site after another:
 // its sign-in page answers (asked as the sign-in window asks it, redirects followed), and its account() answers no one
 // signed in (the session has no cookies). It never signs in.
@@ -35,6 +37,7 @@ const given = args.includes('--item') ? args[args.indexOf('--item') + 1] : null;
 const short = args.includes('--short');
 const icons = args.includes('--icon');
 const lists = args.includes('--list');
+const filtered = args.includes('--filter');
 const signIns = args.includes('--sign-in');
 const only = args.filter((a, i) => !a.startsWith('--') && !['--save', '--item'].includes(args[i - 1]));
 if (saveAt) fs.mkdirSync(saveAt, { recursive: true });
@@ -61,7 +64,7 @@ const server = http.createServer((req, res) => {
 });
 
 // In the page: each source's calls, one after the other, with what each gave.
-async function walk(only, given, short, icons, signIns, lists) {
+async function walk(only, given, short, icons, signIns, lists, filtered) {
   const { createBrowse } = await import('/app/js/browse.js');
   const { SOURCES } = await import('/app/js/sources/registry.js');
   const browse = createBrowse({ registry: SOURCES, transport: window.live });
@@ -90,6 +93,14 @@ async function walk(only, given, short, icons, signIns, lists) {
     failed = false;
     if (icons) {
       await step('icon', () => browse.icon(source.id), (p) => `${p.type}, ${p.bytes.byteLength} bytes`);
+      continue;
+    }
+    if (filtered) {
+      const f = source.filters.find((x) => x.on.some((on) => on !== 'search') && x.options?.length > 1);
+      const kind = f ? f.on.find((on) => on !== 'search') : source.lists[0].id;
+      const how = f ? { filters: { [f.id]: [f.options[1].id] } } : {};
+      await step(`list ${kind} ${JSON.stringify(how)}`, () => browse.list(source.id, kind, null, false, how),
+        (l) => `${l.items.length} items, ${l.items.filter((i) => i.details).length} with details; first: ${l.items.slice(0, 3).map((i) => `${i.title} <${i.ref}>`).join(' | ')}`);
       continue;
     }
     if (lists) {
@@ -172,7 +183,7 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { preload } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/live.html`);
   try {
-    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short}, ${icons}, ${signIns}, ${lists})`);
+    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short}, ${icons}, ${signIns}, ${lists}, ${filtered})`);
     console.log(`\n${text}`);
     for (const p of saveAt ? pictures : []) fs.writeFileSync(path.join(saveAt, p.name), Buffer.from(p.base64, 'base64'));
   } catch (e) { console.log(`the walk failed: ${e.message}`); }

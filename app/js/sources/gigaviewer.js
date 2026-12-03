@@ -1,7 +1,9 @@
 // gigaviewer.js — the sites on GigaViewer, Hatena's manga viewer, which many Japanese publishers run (README.md:
 // the module interface); each site its own entry in the registry, with what differs as its `site`:
 //   { root (ending in a slash), list (its series list, from the root), weekdays (whether that list groups the
-//     serials by the weekday they update on, which makes its 'latest'), icon (the address of the site's icon) }.
+//     serials by the weekday they update on, which makes its 'latest' and its 'ongoing''s `weekday` filter), label (where
+//     its cards name the magazine a series runs in: that element in a card, which makes its 'ongoing''s `magazine`
+//     filter), icon (the address of the site's icon) }.
 // A series' cards from its series list and its search; a series' title, cover and reading direction from the data
 // one of its episode's pages carries, its episodes from the list the viewer pages through; an episode's pages from
 // that data, each shuffled on a grid where the episode says so, put back as the viewer does (unshuffle); whether
@@ -14,6 +16,7 @@ const PER_PART = 50;          // episodes the viewer's list gives at once
 const SERIES = 'series:';     // a series' lasting ref, before its id
 const THUMBNAIL = '528';      // a thumbnail template's size when its picture gives none
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const DAYS = { sun: 'sunday', mon: 'monday', tue: 'tuesday', wed: 'wednesday', thu: 'thursday', fri: 'friday', sat: 'saturday' };   // the `weekday` filter's
 
 // The viewer's puzzle: a page's 4 × 4 grid of cells, each a multiple of 8 pixels, transposed; what is right of and
 // below the grid stays where it is. The moves that put a `width` × `height` page back, as picture() takes them.
@@ -81,16 +84,22 @@ export default function open({ fetch, html, picture }, site) {
     return names.length ? { details: { tags: names.map((name) => ({ type: 'artist', name })) } } : {};
   };
 
+  // The magazines a card names (several, '/' between them).
+  const runsIn = (card) => (site.label ? [...card.querySelectorAll(site.label)] : [])
+    .flatMap((el) => el.textContent.split('/').map((m) => m.trim()).filter(Boolean));
+
   // The series cards of a series list: each a list item, or an element of class `series-item` or a `…-series-item`,
   // holding a link to one of its episodes, its thumbnail, and its title (in a data attribute, a heading, or the
-  // thumbnail's alt text). A series listed several times (under several weekdays) is kept where it is first.
-  function cards(doc) {
+  // thumbnail's alt text). A series listed several times (under several weekdays) is kept where it is first. With
+  // magazines chosen (a site whose cards name theirs: its `label`), the cards of those alone.
+  function cards(doc, magazines = []) {
     const seen = new Set(), titles = new Set(), items = [];
     for (const link of doc.querySelectorAll('a[href*="/episode/"]')) {
       let card = link.parentElement;
       while (card && card.localName !== 'li' && ![...card.classList].some((c) => c === 'series-item' || c.endsWith('-series-item'))) card = card.parentElement;
       if (!card || seen.has(card)) continue;
       seen.add(card);
+      if (magazines.length && !runsIn(card).some((m) => magazines.includes(m))) continue;
       const thumbnail = card.querySelector('a[href*="/episode/"] img') || card.querySelector('img');
       const naming = '[data-series-title], [data-series-name]';
       const named = card.matches(naming) ? card : card.querySelector(naming);
@@ -103,21 +112,29 @@ export default function open({ fetch, html, picture }, site) {
     return items;
   }
 
+  // A weekday's serials, of a series list that groups them by weekday.
+  const serials = (doc, day) => [...doc.querySelectorAll(`h2.series-list-date-week.${day} + ul.series-list > li.series-list-item > a`)].flatMap((a) => {
+    const title = a.querySelector('.series-list-title')?.textContent.trim();
+    return title ? [{ ref: absolute(a.getAttribute('href')), title, cover: a.querySelector('.series-list-thumb img')?.getAttribute('data-src') || null, ...authored(a.querySelector('.series-list-author')) }] : [];
+  });
+
   return {
-    // 'ongoing': the series list, whole. 'latest' (a site whose list groups by weekday): today's in Japan.
-    async list(kind) {
+    // 'ongoing': the series list, whole; with weekdays chosen (a site whose list groups by weekday), the serials of
+    // those, a day after another (a serial of several, once); with magazines chosen, theirs. 'latest' (a site whose list
+    // groups by weekday): today's in Japan.
+    async list(kind, next, how) {
       const doc = await page(absolute(site.list));
-      if (kind === 'latest') {
-        const day = WEEKDAYS[new Date(Date.now() + 9 * 3600_000).getUTCDay()];
-        const items = [...doc.querySelectorAll(`h2.series-list-date-week.${day} + ul.series-list > li.series-list-item > a`)].flatMap((a) => {
-          const title = a.querySelector('.series-list-title')?.textContent.trim();
-          return title ? [{ ref: absolute(a.getAttribute('href')), title, cover: a.querySelector('.series-list-thumb img')?.getAttribute('data-src') || null, ...authored(a.querySelector('.series-list-author')) }] : [];
-        });
-        if (!items.length) throw new Error(`the series list shows nothing for ${day}`);
+      const days = kind === 'latest' ? [WEEKDAYS[new Date(Date.now() + 9 * 3600_000).getUTCDay()]]
+        : site.weekdays ? (how?.filters?.weekday ?? []).map((d) => DAYS[d]).filter(Boolean) : [];
+      if (days.length) {
+        const seen = new Set();
+        const items = days.flatMap((day) => serials(doc, day)).filter((i) => !seen.has(i.ref) && seen.add(i.ref));
+        if (!items.length) throw new Error(`the series list shows nothing for ${days.join(', ')}`);
         return { items, next: null };
       }
-      const items = cards(doc);
-      if (!items.length) throw new Error('the series list shows no series');
+      const magazines = site.label ? how?.filters?.magazine ?? [] : [];
+      const items = cards(doc, magazines);
+      if (!items.length && !magazines.length) throw new Error('the series list shows no series');
       return { items, next: null };
     },
 

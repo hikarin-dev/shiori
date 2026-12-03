@@ -18,8 +18,8 @@
 // helper answers. A helper's source is asked through the helper alone, with the same calls, answers, codes and
 // five-minute memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in
 // sources' alone). A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
-// the page says it shows them. A source that searches may declare filters and its search's orders (filtersOf,
-// sortsOf); the page asks a search with those it chose, and each set is kept as its own answer.
+// the page says it shows them. A source may declare filters, of its search or of its lists, and its search's orders
+// (filtersOf, sortsOf); the page asks a search or a list with those it chose, and each set is kept as its own answer.
 //
 // Every source is listed in the order Settings keeps (source-settings.js: those placed first, in that order, then the
 // rest in the engine's own: the built-in ones, then the helper's), the same everywhere the page and Settings list them.
@@ -53,8 +53,10 @@ const TIMED_OUT = Symbol('timed out');
 
 // A source's filters and its search's orders (sources/README.md), as the page may show them: what its registry entry
 // (or its helper) declares, each filter one of KINDS with what that kind needs, anything else left out. A filter:
-// { id, name, kind, options? ([{ id, name }]: a one-of's or a many-of's), default } (a one-of's an option, its first
+// { id, name, kind, on, options? ([{ id, name }]: a one-of's or a many-of's), default } (a one-of's an option, its first
 // unless it names one; a many-of's some of them, none unless it names some; a toggle's false unless true; a text's '').
+// `on`: where it applies, 'search' (the source's search) and the ids of the source's lists it filters; one that says
+// none applies to the search. A name null (a filter's, an option's): one the page has a word for, as a list's.
 const KINDS = new Set(['one', 'many', 'toggle', 'text']);
 const named = (o) => (typeof o === 'string' && o ? { id: o, name: null }
   : o && typeof o === 'object' && o.id != null && o.id !== '' ? { id: String(o.id), name: o.name == null ? null : String(o.name) } : null);
@@ -62,9 +64,10 @@ export function filtersOf(declared) {
   const out = [];
   for (const f of Array.isArray(declared) ? declared : []) {
     if (!f || typeof f !== 'object' || f.id == null || f.id === '' || !KINDS.has(f.kind) || out.some((o) => o.id === String(f.id))) continue;
-    const filter = { id: String(f.id), name: String(f.name ?? f.id), kind: f.kind };
+    const on = Array.isArray(f.on) ? [...new Set(f.on.map(String))] : ['search'];
+    const filter = { id: String(f.id), name: f.name == null ? null : String(f.name), kind: f.kind, on };
     if (f.kind === 'one' || f.kind === 'many') {
-      const options = (Array.isArray(f.options) ? f.options : []).map(named).filter(Boolean).map((o) => ({ id: o.id, name: o.name ?? o.id }));
+      const options = (Array.isArray(f.options) ? f.options : []).map(named).filter(Boolean);
       const ids = options.map((o) => o.id);
       if (!options.length || new Set(ids).size !== ids.length) continue;
       filter.options = options;
@@ -232,8 +235,29 @@ export function createBrowse({
       throw failure(id, name, e);
     }
   }
-  // What a search of it may be asked with: its filters and its search's orders (none where it doesn't search).
-  const asking = (entry) => (entry.search ? { filters: filtersOf(entry.filters), sorts: sortsOf(entry.sorts) } : { filters: [], sorts: [] });
+  // What its lists and its search may be asked with: its filters, each `on` only where it can apply (its search, where
+  // it searches; its own lists), and its search's orders (none where it doesn't search).
+  const asking = (entry) => {
+    const where = new Set([...(entry.search ? ['search'] : []), ...listsOf(entry).map((l) => l.id)]);
+    const filters = filtersOf(entry.filters).map((f) => ({ ...f, on: f.on.filter((w) => where.has(w)) })).filter((f) => f.on.length);
+    return { filters, sorts: entry.search ? sortsOf(entry.sorts) : [] };
+  };
+  // What a list or the search (`where`) is asked with of `how`: the values of those of `filters` that apply there,
+  // where they are not their defaults, and an order of `sorts` but the first; { filters?, sort? }.
+  const chosen = (filters, sorts, how, where) => {
+    const values = valuesOf(filters.filter((f) => f.on.includes(where)), how?.filters);
+    const sort = sorts.slice(1).some((o) => o.id === how?.sort) ? how.sort : null;
+    return { ...(Object.keys(values).length ? { filters: values } : {}), ...(sort ? { sort } : {}) };
+  };
+  // A list's or a search's answer (`name` 'list' or 'search', `first` its kind or its query): a built-in module's
+  // (first, next, asked?), a helper's (first, next, details?, asked?: details told where the page shows them), each
+  // set of them kept as an answer of its own.
+  const answered = (source, name, first, next, details, asked) => {
+    const told = details && theirs(source.id) ? [true] : [];
+    const args = !Object.keys(asked).length ? told : theirs(source.id) ? [!!told.length, asked] : [asked];
+    return remembered(JSON.stringify([source.id, name, first, next, ...told, ...(args.length > told.length ? [asked] : [])]),
+      () => ask(source.id, name, first, next, ...args));
+  };
   const reached = () => (here() ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn, ...asking(entry) })) : []);
   // The helper's sources the page lists (none named as a built-in one is), and whether `id` is one of them.
   const helped = () => (helper ? helper.sources().filter((s) => !registry.some((e) => e.id === s.id)) : []);
@@ -285,26 +309,23 @@ export function createBrowse({
     },
     // `details`: the page shows its items' details (a list's or a search's grid). A helper is told so, and may spend one
     // request a part on them; a built-in module gives what its answer carries whether or not, so it is never asked twice.
-    async list(id, kind, next = null, details = false) {
+    // `how`: { filters } the page chose (values as valuesOf takes them), handed on as { filters } where they are the
+    // list's own (`on` it) and not their defaults: a built-in module's list(kind, next, how), a helper's
+    // list(kind, next, details, how).
+    async list(id, kind, next = null, details = false, how = {}) {
       const source = isOff(id) ? null : await described(id);
       if (!source || !listsOf(source).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
-      const told = details && theirs(source.id) ? [true] : [];
-      return remembered(JSON.stringify([id, 'list', kind, next, ...told]), () => ask(id, 'list', kind, next, ...told));
+      return answered(source, 'list', kind, next, details, chosen(asking(source).filters, [], how, kind));
     },
     // `how`: { filters, sort } the page chose (filters' values as valuesOf takes them; sort one of the search's
-    // orders), handed on as { filters?, sort? } where they are the source's and not its defaults: a built-in module's
+    // orders), handed on as { filters?, sort? } where they are the search's and not its defaults: a built-in module's
     // search(query, next, how), a helper's search(query, next, details, how). The query may be empty where they are not
-    // (a filtered browse). Each set of them kept as an answer of its own.
+    // (a filtered browse).
     async search(id, query, next = null, details = false, how = {}) {
       const source = isOff(id) ? null : await described(id);
       if (!source?.search) throw new BackendError('not-found', `${id} has no search`);
-      const { filters: declared, sorts } = asking(source);
-      const filters = valuesOf(declared, how?.filters);
-      const sort = sorts.slice(1).some((o) => o.id === how?.sort) ? how.sort : null;
-      const asked = { ...(Object.keys(filters).length ? { filters } : {}), ...(sort ? { sort } : {}) };
-      const told = details && theirs(source.id) ? [true] : [];
-      const args = !Object.keys(asked).length ? told : theirs(source.id) ? [!!told.length, asked] : [asked];
-      return remembered(JSON.stringify([id, 'search', query, next, ...told, ...(args.length > told.length ? [asked] : [])]), () => ask(id, 'search', query, next, ...args));
+      const { filters, sorts } = asking(source);
+      return answered(source, 'search', query, next, details, chosen(filters, sorts, how, 'search'));
     },
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
     async item(id, ref) {

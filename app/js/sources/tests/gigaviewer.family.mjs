@@ -15,6 +15,19 @@ const BY_DAY = {
   thursday: [['91004', '木漏れ日食堂'], ['92001', '二度目の木曜']], friday: [['91005', '金魚の夜']], saturday: [['91006', '土の器']],
   sunday: [['91007', '日向の猫']],
 };
+// What a site whose cards name their magazines (its `label`) lists in its own series list (series-<id>.html): for
+// each set of magazines chosen, the cards kept, [episode, title]; and whether its cards name their authors.
+const BY_MAGAZINE = {
+  'sunday-webry': { authors: true, cases: [
+    [['サンデーうぇぶり'], [['84001', '春の灯'], ['84002', '夏の灯']]],
+    [['てれびくん', '少年サンデー'], [['84002', '夏の灯'], ['84004', '冬の灯']]],
+    [['ちゃおプラス'], []],
+  ] },
+  'comic-zenon': { authors: false, cases: [
+    [['ぜにょん'], [['85001', '星の灯'], ['85003', '雪の灯']]],
+    [['タタン', 'ゼノン'], [['85002', '月の灯'], ['85004', '雨の灯']]],
+  ] },
+};
 const AUTHOR = { details: { tags: [{ type: 'artist', name: '架空の作者' }] } };   // the author the list's cards name
 const THUMB = (id) => `https://cdn-scissors.gigaviewer.com/image/scale/made-up-${id}/enlarge=0;height=216;quality=90;width=216/https%3A%2F%2Fcdn-img.example%2Fpublic%2Fseries-thumbnail%2F${id}-made-up`;
 
@@ -66,6 +79,20 @@ export function casesFor(id) {
       answers: { [LIST]: F('series-empty.html') },
       expect: { error: 'changed' },
     },
+    ...(site.weekdays ? [{
+      name: 'the ongoing list with weekdays chosen is the serials the series list puts under those, a day after another',
+      call: 'list', args: ['ongoing', null, false, { filters: { weekday: ['thu', 'mon'] } }],
+      answers: { [LIST]: F('series-weekdays.html') },
+      expect: { items: [...BY_DAY.monday, ...BY_DAY.thursday].map(([n, title]) => ({ ref: `${origin}/episode/${n}`, title, cover: THUMB(n), ...AUTHOR })), next: null },
+      requests: [{ url: LIST, headers: {} }],
+    }] : []),
+    ...(site.label ? BY_MAGAZINE[id].cases.map(([magazines, kept]) => ({
+      name: `the ongoing list with ${magazines.join(' and ')} chosen is the cards naming ${magazines.length > 1 ? 'either' : 'it'}${kept.length ? '' : ': none, and no changed page'}`,
+      call: 'list', args: ['ongoing', null, false, { filters: { magazine: magazines } }],
+      answers: { [LIST]: F(`series-${id}.html`) },
+      expect: { items: kept.map(([n, title]) => ({ ref: `${origin}/episode/${n}`, title, cover: `https://cdn-img.example/public/series-thumbnail/${n}-made-up`,
+        ...(BY_MAGAZINE[id].authors ? AUTHOR : {}) })), next: null },
+    })) : []),
     ...(lists.includes('latest') ? [
       {
         name: 'the latest list is the serials the series list puts under today in Japan',

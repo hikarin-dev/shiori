@@ -4,7 +4,9 @@
 // a filtered browse: its search of nothing), in the address, the button saying how many are set, the list menu naming
 // the view; the search's order while it is a search (the source's own first; another in the address); both kept as
 // the words change, dropped as the source does; Reset and Escape; each set of them asked once; a phone's heading
-// wrapping them to a line of their own.
+// wrapping them to a line of their own. A list's own filters (`on` it): offered on that list (named by the page where
+// the source names them not, a weekday in the app's language), the list asked with them, kept on another list only
+// where they apply there, and not offered while it searches.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -28,6 +30,14 @@ const FILTERS = [
 const SPEC = { sources: [
   { id: 'alpha', name: 'Alpha', lists: { popular: { total: 8, part: 8 } }, search: { cat: 3, '': 5 }, filters: FILTERS, sorts: ['latest', 'popular', { id: 'rated', name: 'Top rated' }] },
   { id: 'beta', name: 'Beta', lists: { popular: { total: 4, part: 4 } }, search: { cat: 2 } },
+  { id: 'gamma', name: 'Gamma', lists: { popular: { total: 6, part: 6 }, latest: { total: 4, part: 4 } }, search: { cat: 2 }, filters: [
+    { id: 'genre', kind: 'one', on: ['popular'], options: ['all', { id: 'drama', name: 'Drama' }, { id: 'sf', name: 'Sci-fi' }] },
+    { id: 'weekday', kind: 'many', on: ['popular', 'latest'], options: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
+    { id: 'lang', name: 'Language', kind: 'one', options: [{ id: 'any', name: 'Any' }, { id: 'en', name: 'English' }] },
+  ] },
+  { id: 'delta', name: 'Delta', lists: { popular: { total: 3, part: 3 } }, search: { cat: 2 }, filters: [
+    { id: 'weekday', kind: 'many', on: ['popular'], options: ['mon', 'tue'] },
+  ] },
 ] };
 
 async function open(t, path, viewport = { width: 1280, height: 900 }) {
@@ -155,4 +165,44 @@ test('a phone: the heading wraps its order and Filters to a line of their own; t
   assert.deepEqual(fit, { inside: true, below: true, wide: true, targets: [true, true] });
   await openDialog(page);
   assert.ok(await page.$eval('#browseFiltersDialog', (d) => { const r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
+});
+
+test('a list\'s own filters: offered on it, named by the page where the source doesn\'t; the list asked with them; kept on another list where they apply; not offered while it searches', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=gamma&list=popular');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list' });
+  await openDialog(page);
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog .browse-filter', (fs) => fs.map((f) => [f.dataset.filter, f.dataset.kind, f.textContent])), [
+    ['genre', 'one', 'GenreAll'], ['weekday', 'many', 'WeekdayMondayTuesdayWednesdayThursdayFridaySaturdaySunday'],
+  ], 'the list\'s own, not the search\'s');
+  await choose(page, '#browseFilter-genre', 'Drama');
+  await page.click('.browse-filter-option[data-value="tue"]');
+  await page.click('#browseFiltersApply');
+  await until(page, () => location.search.includes('f.'), null, { what: 'the filters in the address' });
+  assert.deepEqual(await params(page), ['source=gamma', 'list=popular', 'f.genre=drama', 'f.weekday=tue']);
+  await until(page, () => document.querySelector('.browse-grid .card-title')?.textContent.includes('['), null, { what: 'the filtered list' });
+  assert.equal((await titles(page))[0], 'Gamma popular 0 [{"filters":{"genre":"drama","weekday":["tue"]}}]', 'the list, asked with them');
+  assert.equal(await label(page, '#browseListPick'), 'Popular', 'still the list');
+  assert.equal(await page.$('#browseSort'), null, 'no order on a list');
+  assert.deepEqual(await button(page), ['Filters2', 'true', 'Filters: 2 on']);
+  // Another list: what applies there kept.
+  await choose(page, '#browseListPick', 'Latest');
+  await until(page, () => location.search.includes('list=latest'), null, { what: 'the other list' });
+  assert.deepEqual(await params(page), ['source=gamma', 'list=latest', 'f.weekday=tue']);
+  await until(page, () => document.querySelector('.browse-grid .card-title')?.textContent === 'Gamma latest 0 [{"filters":{"weekday":["tue"]}}]', null, { what: 'that list filtered' });
+  // Words: the list's filters dropped; the search's offered.
+  await page.type('#browseSearch', 'cat');
+  await page.keyboard.press('Enter');
+  await until(page, () => location.search.includes('q=cat'), null, { what: 'the search' });
+  assert.deepEqual(await params(page), ['source=gamma', 'list=latest', 'q=cat']);
+  await openDialog(page);
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog .browse-filter', (fs) => fs.map((f) => f.dataset.filter)), ['lang']);
+  await page.keyboard.press('Escape');
+  // A source whose search takes none: no button while it searches.
+  await page.goto(`${origin}/browse?source=delta&list=popular&q=cat`, { waitUntil: 'load' });
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 2, null, { what: 'Delta\'s search' });
+  assert.equal(await page.$('#browseFilters'), null);
+  await page.goto(`${origin}/browse?source=delta&list=popular`, { waitUntil: 'load' });
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 3, null, { what: 'Delta\'s list' });
+  assert.ok(await page.$('#browseFilters'));
 });

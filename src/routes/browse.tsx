@@ -30,7 +30,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useTitle } from '@/lib/title';
-import { addressOf, chooseList, choosing, chosenList, engine, listName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
+import { addressOf, chooseList, chosenList, engine, kept, whereOf, listName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Back, Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
@@ -41,8 +41,9 @@ import { prefs, usePref } from './browse/prefs';
 // pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
 // which asks no source anything); anything else is searched as text. Over a grid (`scope`: its source and the list it
 // shows or returns to) it searches that source alone, as a grid of its own, and an empty box goes back to the list; a
-// source that doesn't search has the box, disabled, saying so. The filters and order chosen (`scope.how`) are kept:
-// an empty box with them is the source's filtered browse.
+// source that doesn't search has the box, disabled, saying so. The filters and order chosen (`scope.how`) are kept
+// where they apply (./browse/data.ts kept: words, the search's; none, the list's own, else the search's: an empty box
+// with them is the source's filtered browse).
 function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: { source: string; list: string; how?: How } }) {
   const navigate = useNavigate();
   const [text, setText] = useState(q);
@@ -56,8 +57,9 @@ function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: { source:
     const query = text.trim();
     if (off || query === q) return;
     const read = query ? await engine.reads(query) : null;
+    const how = scope && kept(scope.source, whereOf(scope.source, scope.list, query), scope.how);
     goTo(navigate, addressOf(read ? { kind: 'item', source: read.source, ref: read.ref }
-      : scope ? { kind: 'list', source: scope.source, list: scope.list, ...(query ? { q: query } : {}), ...(choosing(scope.how) ? { how: scope.how } : {}) }
+      : scope ? { kind: 'list', source: scope.source, list: scope.list, ...(query ? { q: query } : {}), ...(how ? { how } : {}) }
       : query ? { kind: 'search', q: query } : { kind: 'front' }));
   };
   return (

@@ -24,6 +24,33 @@ export default [
     requests: [{ url: RANKING, headers: {} }],
   },
   {
+    name: 'the popular list with a genre chosen is that genre\'s page, most read first, its cards\' authors as artists',
+    call: 'list', args: ['popular', null, false, { filters: { genre: 'romance' } }],
+    answers: { [`${SITE}/en/genres/romance?sortOrder=MANA`]: 'genre.html' },
+    expect: { items: [
+      { ref: `${SITE}/en/romance/tea-for-two-moons/list?title_no=202`, title: 'Tea for Two Moons', cover: 'https://webtoon-phinf.pstatic.net/20260102_2/moons_JPEG/Thumb_Poster_202.jpg?type=q90',
+        details: { tags: [{ type: 'artist', name: 'A. Writer' }, { type: 'artist', name: 'B. Artist' }] } },
+      { ref: SERIES, title: 'The Lantern Keeper', cover: 'https://webtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=q90', details: { tags: [{ type: 'artist', name: 'C. Maker' }] } },
+    ], next: null },
+    requests: [{ url: `${SITE}/en/genres/romance?sortOrder=MANA`, headers: {} }],
+  },
+  {
+    name: 'every genre (the filter\'s default) is the ranking',
+    call: 'list', args: ['popular', null, false, { filters: { genre: 'all' } }],
+    answers: { [RANKING]: 'ranking.html' },
+    expect: { items: [
+      { ref: SERIES, title: 'The Lantern Keeper', cover: 'https://webtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=q90', details: { tags: [{ type: 'tag', name: 'Fantasy' }] } },
+      { ref: `${SITE}/en/romance/tea-for-two-moons/list?title_no=202`, title: 'Tea for Two Moons', cover: 'https://webtoon-phinf.pstatic.net/20260102_2/moons_JPEG/Thumb_Poster_202.jpg?type=q90' },
+    ], next: null },
+    requests: [{ url: RANKING, headers: {} }],
+  },
+  {
+    name: 'a genre\'s page with no series on it is a changed page',
+    call: 'list', args: ['popular', null, false, { filters: { genre: 'drama' } }],
+    answers: { [`${SITE}/en/genres/drama?sortOrder=MANA`]: 'ranking-changed.html' },
+    expect: { error: 'changed' },
+  },
+  {
     name: 'a ranking with no series on it is a changed page',
     call: 'list', args: ['popular'],
     answers: { [RANKING]: 'ranking-changed.html' },

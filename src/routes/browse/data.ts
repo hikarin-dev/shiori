@@ -9,7 +9,8 @@
 //   browse?source=…&list=…         one list, as a grid that loads its next parts
 //   browse?source=…&list=…&q=…     a search of that source alone, as a grid the same (the list the one it returns to)
 //     …&f.<id>=…&sort=…            that search with the source's filters (a many-of's each its own f.<id>) and an order
-//                                  of its search chosen; with no q, a filtered browse (its search of nothing)
+//                                  of its search chosen; with no q, the list with its own filters, or, a list with none,
+//                                  a filtered browse (its search of nothing): whereOf
 //     …&page=n                     either grid's page n, where the grid is in pages (none: its first)
 //   browse?source=…&item=…         an item: its title, cover, tags and chapters
 // (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address; an item's
@@ -20,8 +21,10 @@ import * as api from '@lib/api.js';
 import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
 
-// A search's filter and order as the source declares them (app/js/browse.js filtersOf and sortsOf).
-export type Filter = { id: string; name: string; kind: 'one' | 'many' | 'toggle' | 'text'; options?: { id: string; name: string }[]; default: string | string[] | boolean };
+// A filter (of the search, `on` 'search', or of the lists `on` names) and the search's order as the source declares
+// them (app/js/browse.js filtersOf and sortsOf); a name null, the page's own word for it (./filters.tsx).
+export type Filter = { id: string; name: string | null; kind: 'one' | 'many' | 'toggle' | 'text'; on: string[];
+  options?: { id: string; name: string | null }[]; default: string | string[] | boolean };
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean;
   filters: Filter[]; sorts: { id: string; name: string | null }[] };
 // `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
@@ -42,7 +45,7 @@ export type Thumb = { page: number; picture: string | { picture: string; x: numb
 export const engine = browse as unknown as {
   listed(): Source[];
   watch(cb: () => void): () => void;
-  list(id: string, kind: string, next?: unknown, details?: boolean): Promise<Part>;
+  list(id: string, kind: string, next?: unknown, details?: boolean, how?: How): Promise<Part>;
   search(id: string, query: string, next?: unknown, details?: boolean, how?: How): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
   thumbs(id: string, ref: string, next?: unknown): Promise<{ items: Thumb[]; next: unknown }>;
@@ -55,6 +58,24 @@ export const engine = browse as unknown as {
 // strings), and the order's id. Empty where none is chosen.
 export type How = { filters?: Record<string, string[]>; sort?: string };
 export const choosing = (how?: How) => !!how && (Object.keys(how.filters ?? {}).length > 0 || !!how.sort);
+
+// Where a list's grid's filters apply: the source's search while the grid has words, or where its list has no filters
+// of its own (chosen, a filtered browse: the search of nothing); else that list. The filters it offers: those that
+// apply there.
+const sourceOf = (id: string) => sources().find((s) => s.id === id);
+export const whereOf = (source: string, list: string, q?: string) =>
+  (q || !sourceOf(source)?.filters.some((f) => f.on.includes(list)) ? 'search' : list);
+export const offered = (source: string, where: string) => (sourceOf(source)?.filters ?? []).filter((f) => f.on.includes(where));
+// Whether the grid is the source's search: its words, or filters or an order chosen that are the search's.
+export const isSearch = (source: string, list: string, q?: string, how?: How) => !!q || (choosing(how) && whereOf(source, list) === 'search');
+// What stays of `how` where it is taken (`where`, as whereOf says): the filters that apply there, the order where that
+// is the search; undefined where nothing does.
+export function kept(source: string, where: string, how?: How): How | undefined {
+  const filters = offered(source, where);
+  const values = Object.entries(how?.filters ?? {}).filter(([id]) => filters.some((f) => f.id === id));
+  const out: How = { ...(values.length ? { filters: Object.fromEntries(values) } : {}), ...(how?.sort && where === 'search' ? { sort: how.sort } : {}) };
+  return choosing(out) ? out : undefined;
+}
 
 export type View =
   | { kind: 'front' }
@@ -137,15 +158,18 @@ export const useListPart = (source: string, list: string, enabled = true) =>
 // A whole list, part after part (See all), with the details its grid shows: a built-in source's first part is the one
 // the engine already keeps for the row (its details are in every answer); a helper's is asked again, told they show.
 // With `q`, the source's search for it, the same way (its first part the one a search of every source showed); with
-// filters or an order chosen (`how`), that search with them, of nothing where there is no `q`.
-export const useListAll = (source: string, list: string, q?: string, how?: How) =>
-  useInfiniteQuery({
-    queryKey: choosing(how) ? ['browse', 'found', source, q ?? '', how] : q ? ['browse', 'found', source, q] : ['browse', 'all', source, list],
-    queryFn: ({ pageParam }) => (q || choosing(how) ? engine.search(source, q ?? '', pageParam, true, how) : engine.list(source, list, pageParam, true)),
+// filters or an order chosen (`how`), that search with them, of nothing where there is no `q`; with filters of the
+// list's own chosen, the list with them (isSearch).
+export const useListAll = (source: string, list: string, q?: string, how?: How) => {
+  const searching = isSearch(source, list, q, how), chosen = choosing(how) ? [how] : [];
+  return useInfiniteQuery({
+    queryKey: searching ? ['browse', 'found', source, q ?? '', ...chosen] : ['browse', 'all', source, list, ...chosen],
+    queryFn: ({ pageParam }) => (searching ? engine.search(source, q ?? '', pageParam, true, how) : engine.list(source, list, pageParam, true, how)),
     initialPageParam: null as unknown,
     getNextPageParam: (last: Part) => last.next ?? undefined,
     staleTime: KEPT, gcTime: KEPT,
   });
+};
 
 // The first part of every searching source's answer to `q`, each as it comes.
 export const useSearches = (q: string) => {

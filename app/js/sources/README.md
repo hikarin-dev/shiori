@@ -15,7 +15,7 @@ reads it):
 | `names` | Its name in the languages that write it otherwise (`{ ja: '…' }`, by the app's language codes): shown in place of `name` while the app is in that language (`browse.js`). |
 | `hosts` | Every host its requests reach. Only these, over https, are fetched for it (`desktop/source-fetch.js`); a redirect elsewhere is refused. |
 | `lists`, `search` | The lists it has and whether it searches. A list is a kind the page has a word for (`'popular'`, `'latest'`, `'ongoing'`), or `{ id, name }`, one the source names itself (a site's own sort), shown by that name as given; `list(kind)` is asked by the kind or the `id`. The front shows a source's lists in one row, the first chosen until the person picks another. |
-| `filters`, `sorts` | For a source that searches: its search's filters and orders, where the site's search takes them in the same one request (below, **Filters and orders**). None: no control. |
+| `filters`, `sorts` | Its filters, each of its search or of some of its lists (`on`), and its search's orders: where the site serves the filtered answer in the same one request, or the answer it already fetches carries what filters it (below, **Filters and orders**). None: no control. |
 | `signIn` | `{ page, cookies }` for a site with accounts, none for one without: `page` the site's own sign-in page, opened in a window of Shiori Desktop on the session its requests use (`desktop/source-sign-in.js`), `cookies` the domains whose cookies signing out removes. The engine's `sources()` says only whether there is one. |
 | `pace` | `{ interval, jitter, images }`: page loads one at a time, `interval` ms apart plus up to `jitter`; `images` pictures at once. From the source's published limits, else what established readers use; say which beside the numbers. |
 | `load` | `() => import('./x.js')`, its module, loaded only when first used. |
@@ -25,7 +25,7 @@ reads it):
 
 ```
 export default function open({ fetch, html, picture }, site) → {
-  list(kind, next)    → { items: [{ ref, title, cover, details? }], next }   (next: a cursor of its own, or null)
+  list(kind, next, how?) → { items: [{ ref, title, cover, details? }], next }   (next: a cursor of its own, or null; how: { filters }, the list's own the person chose)
   search(query, next, how?) → { items, next }   (how: { filters?, sort? }, where the person chose some)
   item(ref)           → { ref?, title, cover, tags?, details?, direction?, chapters: [{ ref, title, locked }] }
                         or, a single work, { ref?, title, cover, tags?, details?, direction?, length?, thumbs? }
@@ -49,10 +49,11 @@ never a request more for them. The page shows them on a grid alone (a list's, or
 the language's flag, the category, the artists and tags), never on the front's rows; a card with none is a plain card.
 A helper's source is told when the page shows them (browse-helper.js), and may spend one request a part on them.
 
-**Filters and orders.** A source that searches may declare, in its registry entry, the filters its search takes and
-the orders it sorts its results in, only where the site does both in the same single request as the search itself
-(never a request more, never filtering what came back). A filter is `{ id, name, kind, options?, default? }` of one
-of four kinds:
+**Filters and orders.** A source may declare, in its registry entry, filters of its search or of its lists, and the
+orders its search sorts its results in: only where the site serves the filtered answer in the same single request as
+the search or the list itself, or where the answer it already fetches for that list carries what it filters by (then
+filtering what came back costs nothing; never a request more). A filter is `{ id, name, kind, on?, options?, default? }`
+of one of four kinds:
 
 | `kind` | The control | Its value | Its default |
 |---|---|---|---|
@@ -61,15 +62,22 @@ of four kinds:
 | `'toggle'` | on or off (a switch) | `true` or `false` | `false`, unless `default: true` |
 | `'text'` | words (a field), in the site's own terms | the words, trimmed | `''` |
 
-An option is `{ id, name }`, or a string that is both. `sorts` lists the search's orders as `lists` does (a kind the
-page has a word for, or `{ id, name }`), the first the one the site's search keeps by itself. The engine keeps only
-what it can use (`browse.js filtersOf`, `sortsOf`). The page shows Filters beside a source's grid where it declares
-some, and the order while the grid is a search; both are in the page's address, kept as the words change and dropped
-as the source does. `search(query, next, how)` gets `how: { filters?, sort? }` only where the person chose some that are
-not their defaults (each filter's value as the table says, `sort` one of `sorts` but the first), and may then get an
-empty `query`: the site's list with those filters (a filtered browse). The engine keeps each set's answer apart, as it
-keeps a search's. None of the built-in sources declares any yet: their sites' searches take the words alone
-(`plans/browse-sources.md` tracks each).
+`on` says where a filter applies: `'search'` (the search) and the ids of the lists it filters (no list may be named
+`search`); a filter that says none is the search's. A `name` left out, a filter's or an option's (an option a string),
+is one the page has a word for: a filter's `genre`, `weekday` or `magazine`, an option's `all`, a weekday's `mon` …
+`sun` (in the app's language); else the page shows the id. A site's own words (its genres, its magazines) are given
+as `name`s, in the site's words. `sorts` lists the search's orders as `lists` does (a kind the page has a word for, or
+`{ id, name }`), the first the one the site's search keeps by itself. The engine keeps only what it can use
+(`browse.js filtersOf`, `sortsOf`, and a filter only where it can apply: its search where it searches, its own
+lists). The page shows Filters beside a grid where the source has filters that apply there: while it searches, the
+search's; on a list, the list's own, else the search's (a filtered browse); and the order while the grid is a search.
+Both are in the page's address; the words changed, the search's kept; another list chosen, those that apply to it
+kept; another source, all dropped. `search(query, next, how)` gets `how: { filters?, sort? }` only where the person
+chose some of the search's that are not their defaults (each filter's value as the table says, `sort` one of `sorts`
+but the first), and may then get an empty `query`: the site's list with those filters (a filtered browse);
+`list(kind, next, how)` gets `how: { filters }` only where some of the list's own are chosen, not at their defaults.
+The engine keeps each set's answer apart, as it keeps a search's. No built-in search takes a filter; the built-in
+lists' filters are in the table below (`plans/browse-sources.md` tracks each source).
 
 **An item's details.** `item(ref)` may carry `details: { numPages?, tags?, japanese?, posted? }`, the same terms
 with its title in Japanese and when it was posted (seconds since 1970). The item's view shows them as the overview
@@ -155,7 +163,7 @@ source's row below) where it doesn't. A case is one of the source's `tests/<id>.
 | 2 | Its pace, from its published limits or what established readers use, said beside the numbers | required | review; the gate's own tests (`browse-engine.test.mjs`) |
 | 3 | Lists (`lists`, `list(kind, next)`): at least one, its parts by `next` | required | a `list` case; `--list` |
 | 4 | Search (`search`, `search(query, next)`) | where the site has one | a `search` case; a whole run of `live.mjs` |
-| 5 | Filters and orders (`filters`, `sorts`, `how`) | where the site's search takes them in its one request | a `search` case with `how`; `browse-filters.browser.mjs` for the page |
+| 5 | Filters and orders (`filters` with `on`, `sorts`, `how`) | where the site's search or list takes them in its one request, or the list's answer already carries what they filter by | a `search` or `list` case with `how`; `--filter`; `browse-filters.browser.mjs` for the page |
 | 6 | Details on its lists' and searches' items (`details`) | where their answer already carries them | a `list` or `search` case expecting them; `--list` says what they carry |
 | 7 | The item (`item`: chapters or a single work, `direction`; one lasting `ref`), and its `details` in the library's terms | required; `details` where its answer already carries them | `item` cases (by each ref it is reached by); `browse-item.browser.mjs` for the page |
 | 8 | A single work's page thumbnails (`thumbs: true`, `thumbs(ref, next)`) | where the site serves them, a part a request | a `thumbs` case; `browse-item.browser.mjs` |
@@ -187,11 +195,11 @@ real sites once, by hand only. The `tests/` folder is not part of the built site
 
 ## The sources
 
-| Source | Lists | `locked` | `reads` | Sign-in (`account`) | Checked live |
-|---|---|---|---|---|---|
-| WEBTOON (`webtoon.js`) | popular (the ranking) | never (the episode list holds only the free ones) | a series' page or an episode's viewer (English originals) | none | 2026-12-03 |
-| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | paid (`charge`), and the newest paid ahead of their free date | a series' episode list or an episode's viewer | the site's login page (back to the comics' front); `api/login/status`, no name; cookies of `naver.com` | 2026-12-03 (sign-in page and `account`: 2026-12-03) |
-| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | an episode's page | where the site has accounts (eight of the eleven), its front page, whose header signs in; `my.json` (`logged_in`), no name; cookies of its own host | 2026-12-03, all eleven (sign-in page and `account` of the eight: 2026-12-03) |
+| Source | Lists | Filters (`on`) | `locked` | `reads` | Sign-in (`account`) | Checked live |
+|---|---|---|---|---|---|---|
+| WEBTOON (`webtoon.js`) | popular (the ranking) | genre (popular: the genre's page, most read first; its search takes none) | never (the episode list holds only the free ones) | a series' page or an episode's viewer (English originals) | none | 2026-12-03 (`--filter`: 2026-12-04) |
+| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | weekday (popular: the same answer holds every day's) | paid (`charge`), and the newest paid ahead of their free date | a series' episode list or an episode's viewer | the site's login page (back to the comics' front); `api/login/status`, no name; cookies of `naver.com` | 2026-12-03 (sign-in page and `account`: 2026-12-03; `--filter`: 2026-12-04) |
+| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | weekday (ongoing, where the list groups by weekday: the same answer); magazine (ongoing, where its cards name it: `site.label`) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | an episode's page | where the site has accounts (eight of the eleven), its front page, whose header signs in; `my.json` (`logged_in`), no name; cookies of its own host | 2026-12-03, all eleven (sign-in page and `account` of the eight: 2026-12-03; `--filter`: 2026-12-04) |
 
 An adult Naver series answers a visitor 401: it is the engine's `sign-in`; signed in, the same request answers (the
 session's cookies). Naver's `charge` marks an episode paid whether or not the account bought it, so a bought episode is

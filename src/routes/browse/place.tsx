@@ -3,15 +3,16 @@
 // The source's menu lists every source the front lists (its icon and name) and goes to that source's grid at the list
 // kept for its row (data.ts chosenList), else its first; the list's goes to that list and keeps it for the row. A
 // source with one list names it, with no menu. Each choice is a new entry in the history, as See all is. A search of the
-// source (`q`, or its filters or order chosen: `how`, ./filters.tsx) is the list's menu's first choice, chosen (named
-// by its words, else as filtered); the source's menu keeps the words, at a source that searches (else that source's
-// list), its filters and order dropped; a list chosen goes back to the list. Above the cards, after them, the source's
-// search's order while it is a search, and its Filters (./filters.tsx).
+// source (`q`, or its search's filters or order chosen: `how`, ./filters.tsx; data.ts isSearch) is the list's menu's
+// first choice, chosen (named by its words, else as filtered); the source's menu keeps the words, at a source that
+// searches (else that source's list), its filters and order dropped; a list chosen goes back to the list, keeping the
+// filters chosen that apply to that list (its own: data.ts kept). Above the cards, after them, the source's search's
+// order while it is a search, and its Filters (./filters.tsx).
 import { useNavigate } from 'react-router';
 import { Select, type SelectOption } from '@/components/ui/select';
 import type { Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
-import { addressOf, choosing, chooseList, chosenList, listName, sourceName, sources, type How } from './data';
+import { addressOf, chooseList, chosenList, isSearch, kept, listName, sourceName, sources, type How } from './data';
 import { FiltersButton, SortPick } from './filters';
 import { SourceIcon } from './parts';
 
@@ -25,7 +26,7 @@ function usePlace(t: Translate, source: string, list: string, q?: string, how?: 
   const navigate = useNavigate();
   const listing = sources().filter((s) => s.lists.length);
   const own = listing.find((s) => s.id === source);
-  const searching = !!q || choosing(how);
+  const searching = isSearch(source, list, q, how);
   const found = q ? t('browse.found', { q }) : searching ? t('browse.filtered') : '';
   return {
     sources: listing.map((s) => ({ value: s.id, label: s.name, icon: <SourceIcon source={s.id} /> })),
@@ -39,7 +40,8 @@ function usePlace(t: Translate, source: string, list: string, q?: string, how?: 
     toList: (id) => {
       if (id === FOUND || (id === list && !searching)) return;
       chooseList(source, id);
-      goTo(navigate, addressOf({ kind: 'list', source, list: id }));
+      const stays = kept(source, id, how);
+      goTo(navigate, addressOf({ kind: 'list', source, list: id, ...(stays ? { how: stays } : {}) }));
     },
   };
 }
@@ -73,7 +75,7 @@ export function Heading({ t, source, list, q, how }: { t: Translate; source: str
           options={place.lists} value={place.value} onValueChange={place.toList} />
         : <span className="browse-row-sub browse-place-text">{place.listed}</span>}
       <span className="browse-heading-tools">
-        {(q || choosing(how)) && <SortPick t={t} place={{ source, list, q, how }} />}
+        {isSearch(source, list, q, how) && <SortPick t={t} place={{ source, list, q, how }} />}
         <FiltersButton t={t} place={{ source, list, q, how }} />
       </span>
     </>

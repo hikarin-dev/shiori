@@ -15,6 +15,8 @@ const card = (t) => {
   return { ref: SERIES(t.titleId), title: t.titleName, cover: t.thumbnailUrl || null,
     ...(artists.length ? { details: { tags: artists.map((name) => ({ type: 'artist', name })) } } : {}) };
 };
+// The weekdays as the registry's `weekday` filter names them, and as the API does.
+const DAYS = { mon: 'MONDAY', tue: 'TUESDAY', wed: 'WEDNESDAY', thu: 'THURSDAY', fri: 'FRIDAY', sat: 'SATURDAY', sun: 'SUNDAY' };
 // The part after `info`'s, while there is one.
 const after = (info) => (info.page < info.totalPages ? String(info.page + 1) : null);
 
@@ -28,11 +30,17 @@ export default function open({ fetch, html }) {
 
   return {
     // Its one list, 'popular': the serials of the day (the site's own, in Korea), most read first, as its front
-    // shows them.
-    async list() {
+    // shows them; with weekdays chosen, those days' instead, a day after another (a serial of several, once). The
+    // answer holds every day's.
+    async list(kind, next, how) {
       const { titleListMap, dayOfWeek } = await api('webtoon/titlelist/weekday', { order: 'user' });
-      if (!Array.isArray(titleListMap?.[dayOfWeek])) throw new Error(`the weekday list has no ${dayOfWeek}`);
-      return { items: titleListMap[dayOfWeek].map(card), next: null };
+      const days = how?.filters?.weekday?.map((d) => DAYS[d]).filter(Boolean) ?? [];
+      const items = new Map();
+      for (const day of days.length ? days : [dayOfWeek]) {
+        if (!Array.isArray(titleListMap?.[day])) throw new Error(`the weekday list has no ${day}`);
+        for (const t of titleListMap[day]) if (!items.has(t.titleId)) items.set(t.titleId, card(t));
+      }
+      return { items: [...items.values()], next: null };
     },
 
     async search(query, next) {

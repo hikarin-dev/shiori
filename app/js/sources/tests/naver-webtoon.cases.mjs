@@ -24,6 +24,23 @@ export default [
     requests: [{ url: `${API}/webtoon/titlelist/weekday?order=user`, headers: {} }],
   },
   {
+    name: 'the popular list with weekdays chosen is those days\' serials from the same answer, a day after another, a serial of several once',
+    call: 'list', args: ['popular', null, false, { filters: { weekday: ['sun', 'thu', 'mon'] } }],
+    answers: { [`${API}/webtoon/titlelist/weekday?order=user`]: 'weekday.json' },
+    expect: { items: [
+      { ref: `${SITE}/webtoon/list?titleId=700001`, title: '월요일의 등대', cover: 'https://image-comic.pstatic.net/webtoon/700001/thumbnail/thumbnail_IMAG21_monday.jpg', ...BY('가상 작가') },
+      { ref: `${SITE}/webtoon/list?titleId=700014`, title: '달빛 우체국', cover: 'https://image-comic.pstatic.net/webtoon/700014/thumbnail/thumbnail_IMAG21_post.jpg', ...BY('다른 작가', '그림 작가') },
+      { ref: SERIES, title: '목요일의 찻집', cover: COVER, ...BY('가상 작가') },
+    ], next: null },
+    requests: [{ url: `${API}/webtoon/titlelist/weekday?order=user`, headers: {} }],
+  },
+  {
+    name: 'a weekday chosen that the answer lacks is a changed page',
+    call: 'list', args: ['popular', null, false, { filters: { weekday: ['tue'] } }],
+    answers: { [`${API}/webtoon/titlelist/weekday?order=user`]: 'weekday.json' },
+    expect: { error: 'changed' },
+  },
+  {
     name: 'a weekday list without the day it names is a changed page',
     call: 'list', args: ['popular'],
     answers: { [`${API}/webtoon/titlelist/weekday?order=user`]: 'weekday-changed.json' },

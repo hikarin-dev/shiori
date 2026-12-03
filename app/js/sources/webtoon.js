@@ -1,5 +1,6 @@
 // webtoon.js — WEBTOON's English originals, free episodes (README.md: the module interface). Its
-// popularity ranking and its search from the site's pages; a series' title and cover from its page, its
+// popularity ranking, a genre's originals most read first (the registry's `genre` filter: the genre's page, by its id
+// as the site's addresses have it) and its search from the site's pages; a series' title and cover from its page, its
 // episodes from the list the mobile site reads; an episode's pictures from its viewer. The image host
 // serves only requests with the site as the Referer. A ref is the address of a series' page or of an
 // episode's viewer; a page value or a cover the picture's address.
@@ -25,10 +26,11 @@ export default function open({ fetch, html }) {
   });
 
   return {
-    // Its one list, 'popular': the ranking, one page.
-    async list() {
-      const items = cards(await page(new URL('en/ranking/popular', SITE).href));
-      if (!items.length) throw new Error('the ranking shows no series');
+    // Its one list, 'popular': the ranking, one page; with a genre chosen, that genre's page, most read first.
+    async list(kind, next, how) {
+      const genre = how?.filters?.genre;
+      const items = cards(await page(new URL(genre ? `en/genres/${encodeURIComponent(genre)}?sortOrder=MANA` : 'en/ranking/popular', SITE).href));
+      if (!items.length) throw new Error(genre ? `the genre ${genre} shows no series` : 'the ranking shows no series');
       return { items, next: null };
     },
 

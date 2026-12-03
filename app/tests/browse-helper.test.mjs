@@ -220,11 +220,11 @@ test('a search\'s filters and order: declared by the source (a built-in entry\'s
   await s.helper.heard();
   const side = browse.all().find((x) => x.id === 'side');
   assert.deepEqual(side.filters, [
-    { id: 'cat', name: 'Category', kind: 'many', options: [{ id: 'a', name: 'A' }, { id: 'b', name: 'b' }, { id: 'c', name: 'C' }], default: [] },
-    { id: 'lang', name: 'Language', kind: 'one', options: [{ id: 'any', name: 'any' }, { id: 'en', name: 'en' }], default: 'any' },
-    { id: 'gone', name: 'Removed', kind: 'toggle', default: false },
-    { id: 'not', name: 'Leave out', kind: 'text', default: '' },
-  ], 'what no kind or no options make usable left out, an id once');
+    { id: 'cat', name: 'Category', kind: 'many', on: ['search'], options: [{ id: 'a', name: 'A' }, { id: 'b', name: null }, { id: 'c', name: 'C' }], default: [] },
+    { id: 'lang', name: 'Language', kind: 'one', on: ['search'], options: [{ id: 'any', name: null }, { id: 'en', name: null }], default: 'any' },
+    { id: 'gone', name: 'Removed', kind: 'toggle', on: ['search'], default: false },
+    { id: 'not', name: 'Leave out', kind: 'text', on: ['search'], default: '' },
+  ], 'what no kind or no options make usable left out, an id once; a string option named by the page (null); the search where none says');
   assert.deepEqual(side.sorts, [{ id: 'latest', name: null }, { id: 'top', name: 'Top' }]);
   assert.deepEqual(browse.all().find((x) => x.id === 'own').sorts, [{ id: 'popular', name: null }, { id: 'latest', name: null }]);
   // A helper's search: (query, next, details, how) where some are chosen; the defaults, unknown ids and values dropped.
@@ -243,6 +243,41 @@ test('a search\'s filters and order: declared by the source (a built-in entry\'s
   assert.deepEqual(handed, ['', null, { filters: { kind: 'new' }, sort: 'latest' }]);
   await browse.search('own', 'w', null, false, { filters: { kind: ['all'] }, sort: 'popular' });
   assert.deepEqual(handed, ['w', null, undefined], 'no how: a plain search');
+});
+
+test('a list\'s filters: a filter says where it applies (`on`), kept only where it can; a list handed those chosen that are its own, a search only the search\'s, each set its own answer', async () => {
+  const s = standIn({ announce: [{ id: 'side', name: 'Side', lists: ['latest', 'top'], search: false, filters: [
+    { id: 'day', kind: 'many', on: ['latest', 'search', 'gone'], options: ['mon', 'tue'] },
+    { id: 'nowhere', kind: 'toggle', on: ['search'] },
+  ] }], answers: { list: (m) => ({ ok: true, answer: { items: [], next: `${m.args.length}` } }) } });
+  const own = builtIn();
+  const handed = [];
+  own.entry.filters = [
+    { id: 'genre', kind: 'one', on: ['popular'], options: ['all', 'drama'] },
+    { id: 'kind', kind: 'many', options: ['a', 'b'] },
+  ];
+  const load = own.entry.load;
+  own.entry.load = async () => { const m = await load(); return { default: (...a) => ({ ...m.default(...a),
+    list: async (...args) => { handed.push(args); return { items: [], next: null }; },
+    search: async (...args) => { handed.push(['search', ...args]); return { items: [], next: null }; } }) }; };
+  const browse = createBrowse({ registry: [own.entry], transport: transportOf(own.fetched), helper: s.helper });
+  browse.listed();
+  await s.helper.heard();
+  assert.deepEqual(browse.all().find((x) => x.id === 'side').filters.map((f) => [f.id, f.on]), [['day', ['latest']]],
+    'a source that doesn\'t search: no filter of its search; no list it lacks');
+  assert.deepEqual(browse.all().find((x) => x.id === 'own').filters.map((f) => [f.id, f.on]), [['genre', ['popular']], ['kind', ['search']]]);
+  // A built-in module's list(kind, next, how): the list's own filters alone; the search's own alone.
+  await browse.list('own', 'popular', null, true, { filters: { genre: ['drama'], kind: ['a'] } });
+  await browse.list('own', 'popular', null, false, { filters: { genre: ['drama'] } });
+  await browse.list('own', 'popular', null, false, { filters: { genre: ['all'] } });
+  await browse.search('own', '', null, false, { filters: { genre: ['drama'], kind: ['b'] } });
+  assert.deepEqual(handed, [['popular', null, { filters: { genre: 'drama' } }], ['popular', null], ['search', '', null, { filters: { kind: ['b'] } }]],
+    'the same set asked once; the default: the plain list');
+  // A helper's list(kind, next, details, how).
+  await browse.list('side', 'latest', null, true, { filters: { day: ['tue'], nowhere: ['1'] } });
+  await browse.list('side', 'top', null, true, { filters: { day: ['tue'] } });
+  const calls = s.asked.filter((m) => m.type === 'EXT_BROWSE' && m.call === 'list').map((m) => m.args);
+  assert.deepEqual(calls, [['latest', null, true, { filters: { day: ['tue'] } }], ['top', null, true]], 'a filter not of that list: the list as it is');
 });
 
 test('no answer is unavailable; a cover that is no picture is changed; a source it doesn\'t name is not found', async () => {
