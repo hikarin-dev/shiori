@@ -218,3 +218,81 @@ test('reading a helper\'s item: its gallery made from what item() said, its cove
   assert.deepEqual([forwarded.map(([, source]) => source), started], [['side', 'side'], []]);
   assert.deepEqual(await Promise.all(forwarded.map(async ([g]) => (await api.meta.get(g)).numPages)), [4, 5]);
 });
+
+// A store with platform.kv's shape over a Map; `other(key, value)` is another window's change.
+function kvStore() {
+  const map = new Map(), heard = new Set();
+  return {
+    map,
+    get: async (keys) => Object.fromEntries(keys.filter((k) => map.has(k)).map((k) => [k, JSON.parse(map.get(k))])),
+    set: (values) => { for (const [k, v] of Object.entries(values)) map.set(k, JSON.stringify(v)); },
+    watch: (cb) => { heard.add(cb); return () => heard.delete(cb); },
+    other: (key, value) => { if (value === undefined) map.delete(key); else map.set(key, JSON.stringify(value)); for (const cb of heard) cb(key); },
+  };
+}
+
+test('sources turned off: kept as a list of ids, read again on another window\'s change, a change told once', async () => {
+  const { createSourcesOff } = await import('../js/sources-off.js');
+  const kv = kvStore();
+  kv.other('browseSourcesOff', ['side', 'side', 7, '']);
+  const off = createSourcesOff(kv);
+  const told = [];
+  off.watch(() => told.push(off.ids()));
+  await sleep(0);
+  assert.deepEqual(off.ids(), ['side'], 'what is not an id left out');
+  off.set('own', true);
+  off.set('own', true);
+  assert.deepEqual([off.ids(), JSON.parse(kv.map.get('browseSourcesOff'))], [['side', 'own'], ['side', 'own']], 'kept at once');
+  off.set('side', false);
+  kv.other('browseSourcesOff', undefined);
+  await sleep(0);
+  assert.deepEqual(told, [['side'], ['side', 'own'], ['own'], []], 'told of each change once; another window\'s too');
+  // A read that started before a write never lands over it.
+  kv.other('browseSourcesOff', ['side']);
+  off.set('own', true);
+  await sleep(0);
+  assert.deepEqual(off.ids(), ['own']);
+});
+
+test('a source turned off: not listed (a built-in one, a helper\'s), its lists and searches refused and nothing asked, a pasted address of it read as no one\'s; the library\'s calls answered as before; a change told to watchers', async () => {
+  const own = builtIn();
+  const s = standIn({
+    answers: {
+      list: () => ({ ok: true, answer: { items: [], next: null } }),
+      item: () => ({ ok: true, answer: { title: 'Work', length: 3 } }),
+      reads: (m) => ({ ok: true, answer: m.args[0].includes('side.test') ? { source: 'side', ref: 'w1' } : null }),
+    },
+  });
+  let ids = [];
+  const heard = new Set();
+  const off = { ids: () => ids, watch: (cb) => { heard.add(cb); return () => heard.delete(cb); } };
+  const turn = (next) => { ids = next; for (const cb of heard) cb(); };
+  const browse = createBrowse({ registry: [own.entry], transport: transportOf(own.fetched), helper: s.helper, off });
+  await s.helper.heard();
+  const told = [];
+  const stop = browse.watch(() => told.push(browse.listed().map((x) => x.id)));
+  const calls = () => s.asked.filter((m) => m.type === 'EXT_BROWSE');
+
+  turn(['own', 'side']);
+  assert.deepEqual([browse.listed(), browse.all().map((x) => x.id)], [[], ['own', 'side']], 'listed: none; all: both still');
+  await assert.rejects(browse.list('own', 'popular'), codeOf('not-found'));
+  await assert.rejects(browse.search('own', 'cat'), codeOf('not-found'));
+  await assert.rejects(browse.list('side', 'latest'), codeOf('not-found'));
+  await assert.rejects(browse.search('side', 'cat'), codeOf('not-found'));
+  assert.equal(await browse.reads('https://own.test/x'), null);
+  assert.equal(await browse.reads('https://side.test/w/w1'), null);
+  assert.deepEqual([own.fetched, calls()], [[], []], 'nothing asked of either');
+  // What the library's own galleries of them ask is answered as before.
+  assert.deepEqual(await browse.item('side', 'w1'), { title: 'Work', length: 3, ref: 'w1' });
+  assert.deepEqual(browse.sources().map((x) => x.id), ['own'], 'the app\'s reading and downloading still reach its own');
+
+  turn(['own']);
+  assert.deepEqual(browse.listed().map((x) => x.id), ['side']);
+  assert.deepEqual(await browse.reads('https://side.test/w/w1'), { source: 'side', ref: 'w1' });
+  assert.deepEqual(await browse.list('side', 'latest'), { items: [], next: null });
+  turn([]);
+  assert.deepEqual(await browse.reads('https://own.test/x'), { source: 'own', ref: 'o1' });
+  stop();
+  turn(['side']);
+  assert.deepEqual(told, [[], ['side'], ['own', 'side']], 'each change told, until stopped');
+});

@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': 'Les pages lues qui ne sont pas dans la bibliothèque sont supprimées. Action irréversible.',
   'set.browse_cleared': 'Vidé.',
   'set.browse_accounts': 'Comptes de Parcourir',
+  'set.browse_sources': 'Sources',
   'browse.sign_in': 'Se connecter',
   'browse.sign_out': 'Se déconnecter',
   'browse.signed_in': 'Connecté',

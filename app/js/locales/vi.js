@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': 'Các trang đã đọc không có trong thư viện sẽ bị xóa. Không thể hoàn tác.',
   'set.browse_cleared': 'Đã xóa sạch.',
   'set.browse_accounts': 'Tài khoản Khám phá',
+  'set.browse_sources': 'Nguồn',
   'browse.sign_in': 'Đăng nhập',
   'browse.sign_out': 'Đăng xuất',
   'browse.signed_in': 'Đã đăng nhập',

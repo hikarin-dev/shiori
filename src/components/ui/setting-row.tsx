@@ -4,7 +4,7 @@
 //   kind  field   a box to type or choose in (a select, a text box, a segmented choice): the name
 //                 and description in the first column, the control in a second of 190–260px,
 //                 centred across both lines; a `status` (a status pill) goes under the control;
-//         switch  as field, the switch at the row's end;
+//         switch  as field, the switch at the row's end (a name with no description on its middle);
 //         action  a button that does something now (Export…, Check…): the name and description, then
 //                 the button at the row's end;
 //         footer  the row of buttons under a section's rows, at its end (min 58px);
@@ -84,6 +84,8 @@ function SettingRow({ kind = 'field', label, description, control, status, sub, 
   }
 
   const isSwitch = kind === 'switch';
+  // (A name alone across both lines, and the switch's box no taller than the switch.)
+  const alone = isSwitch && description == null;
   return (
     <div data-slot="setting-row" data-kind={kind} className={cn(base, RULE[kind],
       'grid auto-rows-min grid-cols-[minmax(0,1fr)_minmax(190px,260px)] items-center gap-x-[28px] gap-y-[5px] px-[20px] py-[17px]',
@@ -92,11 +94,12 @@ function SettingRow({ kind = 'field', label, description, control, status, sub, 
         ? '@max-[560.02px]/settings-panel:grid-cols-[minmax(0,1fr)_auto] @max-[560.02px]/settings-panel:gap-x-[14px]'
         : '@max-[560.02px]/settings-panel:grid-cols-[minmax(0,1fr)] @max-[560.02px]/settings-panel:gap-[6px]',
       sub && 'pl-[40px] [[data-kind=field]+&,[data-kind=switch]+&]:border-t-0 [[data-kind=field]+&,[data-kind=switch]+&]:pt-0',
+      alone && 'gap-y-0',
       className)} {...props}>
-      {label != null && <div id={labelId} className={cn(NAME, 'col-start-1 row-start-1')}>{label}</div>}
+      {label != null && <div id={labelId} className={cn(NAME, 'col-start-1 row-start-1', alone && 'row-span-2')}>{label}</div>}
       {description != null && <div id={descId} className={cn(DESC, 'col-start-1 row-start-2')}>{description}</div>}
       <div data-slot="setting-control" className={cn('min-w-0',
-        isSwitch ? 'col-start-2 row-span-2 row-start-1 justify-self-end'
+        isSwitch ? cn('col-start-2 row-span-2 row-start-1 justify-self-end', alone && 'flex')
           : cn('col-start-2 row-start-1 self-center', status == null && 'row-span-2',
             '@max-[560.02px]/settings-panel:col-start-1 @max-[560.02px]/settings-panel:row-span-1 @max-[560.02px]/settings-panel:row-start-3 @max-[560.02px]/settings-panel:mt-[5px] @max-[560.02px]/settings-panel:w-full'),
         label == null && description == null && !isSwitch && '@max-[560.02px]/settings-panel:row-start-1 @max-[560.02px]/settings-panel:mt-0')}>

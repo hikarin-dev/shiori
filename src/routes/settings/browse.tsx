@@ -1,18 +1,34 @@
-// Settings → Browse: how long pages read from Browse are kept, with the space they take and Clear, and the sources'
-// sign-ins (in the desktop app's window: ./accounts.tsx). The panel is offered where there is something to browse, or
-// such pages are kept (useBrowseOffered); elsewhere its nav entry is not there.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+// Settings → Browse: the sources the Browse page could list, each with a switch (off: not listed there, nor asked
+// anything by it: app/js/sources-off.js, which the engine follows), by the names and icons the page shows them by;
+// how long pages read from Browse are kept, with the space they take and Clear; and the sources' sign-ins (in the
+// desktop app's window: ./accounts.tsx). The panel is offered where there is a source to list (turned off or not), or
+// such pages are kept (useBrowseOffered); elsewhere its nav entry is not there, as System's is outside the desktop
+// app's window.
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as api from '@lib/api.js';
-import { browsable, watchBrowsable } from '@lib/browsable.js';
+import { all, watch } from '@lib/browse.js';
 import { formatBytes } from '@lib/format.js';
 import { confirmDialog } from '@lib/notice.js';
+import { sourcesOff } from '@lib/sources-off.js';
 import { StatusText } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/ui/setting-row';
 import { Select } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { appIconStore } from '@/lib/app-icons';
 import { useT } from '@/lib/i18n';
+import type { IconStore } from '@/lib/source-icons';
 import { AccountsSection } from './accounts';
-import { Section, useStatus } from './parts';
+import { Section, SectionStatus, useStatus } from './parts';
+
+// Every source the page could list ({ id, name }: the engine's all()), drawn again whenever they change.
+type Listed = { id: string; name: string };
+const allSeen = () => JSON.stringify((all as () => Listed[])().map(({ id, name }) => ({ id, name })));
+function useAllSources(): Listed[] {
+  const seen = useSyncExternalStore(watch, allSeen);
+  return useMemo(() => JSON.parse(seen) as Listed[], [seen]);
+}
+const useOff = () => useSyncExternalStore(sourcesOff.watch, sourcesOff.ids) as string[];
 
 // How long they are kept after they were last read (api.temporary.keepFor), the choices.
 const DAY = 86_400_000;
@@ -34,19 +50,59 @@ function useKept() {
   return any;
 }
 
-// Whether Settings offers the panel: something to browse, or pages read from Browse kept.
+// Whether Settings offers the panel: a source to list, or pages read from Browse kept.
 export function useBrowseOffered() {
-  const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
+  const sources = useAllSources();
   const kept = useKept();
-  return canBrowse === true || kept;
+  return sources.length > 0 || kept;
 }
 
 export function BrowsePanel() {
   return (
     <>
+      <SourcesSection />
       <BrowseSection />
       <AccountsSection />
     </>
+  );
+}
+
+// ── Sources ────────────────────────────────────────────────────────────────────────────────────
+
+// The sources' icons, as the Browse page shows them (one store while the app runs, its kept icons read once).
+let icons: IconStore | null = null;
+const iconStore = () => {
+  if (!icons) { icons = appIconStore(); icons.hydrate(); }
+  return icons;
+};
+
+// A source's icon at the Browse page's 16px, in a box held from the first frame (a quiet ground until one is kept).
+function SourceIcon({ source }: { source: string }) {
+  const store = iconStore();
+  const src = useSyncExternalStore(store.subscribe, () => store.get(source));
+  useEffect(() => { if (!src) store.want(source); }, [source, src, store]);
+  return (
+    <span data-slot="source-icon" className="size-[16px] flex-none rounded-4 empty:bg-muted" aria-hidden="true">
+      {src && <img alt="" draggable={false} src={src} className="block size-full object-contain" />}
+    </span>
+  );
+}
+
+// A switch for each source, on unless turned off.
+function SourcesSection() {
+  const t = useT();
+  const sources = useAllSources();
+  const off = useOff();
+  const [status, show] = useStatus();
+  if (!sources.length) return null;
+  return (
+    <Section id="browseSources" title={t('set.browse_sources')}>
+      {sources.map(({ id, name }) => (
+        <SettingRow key={id} kind="switch" data-source={id} label={<span className="flex min-w-0 items-center gap-[8px]"><SourceIcon source={id} />{name}</span>}
+          control={<Switch checked={!off.includes(id)} onCheckedChange={(on) => { sourcesOff.set(id, !on); show(t('common.saved')); }} />} />
+      ))}
+      <SectionStatus id="browseSourcesStatus" status={status} />
+    </Section>
   );
 }
 
@@ -71,7 +127,7 @@ function BrowseSection() {
   if (!state) return null;
   const options = KEEP_FOR.map(([key, ms]) => ({ value: String(ms), label: t(`set.browse_keep_${key}`) }));
   return (
-    <Section id="browseSection" title={t('nav.browse')}>
+    <Section id="browseSection" title={t('set.nav_storage')}>
       <SettingRow label={t('set.browse_keep')} description={<span id="browseSize">{t('set.browse_size', { size: formatBytes(state.size) })}</span>}
         control={(
           <Select id="browseKeepFor" data-value={String(state.keepFor)} options={options} value={String(state.keepFor)}

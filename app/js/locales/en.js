@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': 'Pages read from Browse that aren’t in the library are deleted. This can’t be undone.',
   'set.browse_cleared': 'Cleared.',
   'set.browse_accounts': 'Browse accounts',
+  'set.browse_sources': 'Sources',
   'browse.sign_in': 'Sign in',
   'browse.sign_out': 'Sign out',
   'browse.signed_in': 'Signed in',

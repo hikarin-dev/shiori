@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': 'Halaman yang dibaca dan tidak ada di pustaka akan dihapus. Tindakan ini tidak dapat dibatalkan.',
   'set.browse_cleared': 'Dikosongkan.',
   'set.browse_accounts': 'Akun Jelajahi',
+  'set.browse_sources': 'Sumber',
   'browse.sign_in': 'Masuk',
   'browse.sign_out': 'Keluar',
   'browse.signed_in': 'Sudah masuk',

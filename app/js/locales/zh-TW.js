@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': '不在書庫中的已讀頁面將被刪除。此操作無法復原。',
   'set.browse_cleared': '已清除。',
   'set.browse_accounts': '「瀏覽」的帳號',
+  'set.browse_sources': '來源',
   'browse.sign_in': '登入',
   'browse.sign_out': '登出',
   'browse.signed_in': '已登入',

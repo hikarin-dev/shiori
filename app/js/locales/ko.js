@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': '라이브러리에 없는 읽은 페이지가 삭제됩니다. 되돌릴 수 없습니다.',
   'set.browse_cleared': '비웠습니다.',
   'set.browse_accounts': '둘러보기 계정',
+  'set.browse_sources': '소스',
   'browse.sign_in': '로그인',
   'browse.sign_out': '로그아웃',
   'browse.signed_in': '로그인됨',

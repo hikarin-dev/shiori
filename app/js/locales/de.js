@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': 'Gelesene Seiten, die nicht in der Bibliothek sind, werden gelöscht. Das kann nicht rückgängig gemacht werden.',
   'set.browse_cleared': 'Geleert.',
   'set.browse_accounts': 'Konten für „Entdecken“',
+  'set.browse_sources': 'Quellen',
   'browse.sign_in': 'Anmelden',
   'browse.sign_out': 'Abmelden',
   'browse.signed_in': 'Angemeldet',

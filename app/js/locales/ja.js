@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': 'ライブラリにない読んだページが削除されます。元に戻せません。',
   'set.browse_cleared': '消去しました。',
   'set.browse_accounts': '「探す」のアカウント',
+  'set.browse_sources': 'ソース',
   'browse.sign_in': 'ログイン',
   'browse.sign_out': 'ログアウト',
   'browse.signed_in': 'ログイン済み',

@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': 'As páginas lidas que não estão na biblioteca são excluídas. Não é possível desfazer.',
   'set.browse_cleared': 'Limpo.',
   'set.browse_accounts': 'Contas do Explorar',
+  'set.browse_sources': 'Fontes',
   'browse.sign_in': 'Entrar',
   'browse.sign_out': 'Sair',
   'browse.signed_in': 'Conectado',

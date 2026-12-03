@@ -133,7 +133,7 @@ test('Settings → Storage: how long they are kept changes the expiry shown; Cle
   await browsePanel(page);
   await until(page, () => !!document.getElementById('browseKeepFor'), null, { what: 'the row' });
   assert.deepEqual(await page.evaluate(() => [document.getElementById('browseKeepFor').dataset.value, document.querySelector('#browseSection [data-slot="card-header"]').textContent,
-    /^Space used: /.test(document.getElementById('browseSize').textContent)]), ['86400000', 'Browse', true]);
+    /^Space used: /.test(document.getElementById('browseSize').textContent)]), ['86400000', 'Storage', true]);
   const box = await page.evaluate(() => {
     const el = document.getElementById('browseKeepFor');
     el.scrollIntoView({ block: 'center' });

@@ -19,6 +19,10 @@
 // five-minute memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in
 // sources' alone).
 //
+// A source turned off in Settings (sources-off.js) is not listed, nor are its lists or searches asked for, nor is a
+// pasted address read as its item; whatever else is asked of it (the library's own galleries of it: reading, Download)
+// is answered as before.
+//
 // Everything fails with a BackendError whose code the page says a line for:
 //   unavailable  the source can't be reached now (or not from here)
 //   throttled    the source kept asking for slower requests
@@ -31,6 +35,7 @@ import { sourceFetch as windowFetch } from './platform.js';
 import { sourceFetch as servedFetch, sourceFetching } from './api.js';
 import { SOURCES } from './sources/registry.js';
 import { helper as sideHelper } from './browse-helper.js';
+import { sourcesOff } from './sources-off.js';
 
 const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'changed']);
 const KEPT = 5 * 60_000;          // a list's or a search's answer
@@ -128,11 +133,11 @@ function pictureOf(answer) {
 // `helper`'s sources (browse-helper.js; null: none). `fetching`, where whether `transport` carries requests for this
 // page is learnt later: { offered() → true, false, or null while still asked, watch(cb) → its stop } (api.js
 // sourceFetching); null: it does. `lang()`: the app's language now (the one its page says: i18n.js; where there is
-// no page, none).
+// no page, none). `off`: the sources turned off (sources-off.js's: ids() and watch(cb); null: none).
 export function createBrowse({
   registry, transport, fetching = null, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
   now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
-  lang = () => globalThis.document?.documentElement.lang || '', helper = sideHelper,
+  lang = () => globalThis.document?.documentElement.lang || '', helper = sideHelper, off = sourcesOff,
 }) {
   const opened = new Map();   // source id → its module's calls (a promise)
   const kept = new Map();     // list or search key → { at, answer }
@@ -180,6 +185,8 @@ export function createBrowse({
   // The helper's sources the page lists (none named as a built-in one is), and whether `id` is one of them.
   const helped = () => (helper ? helper.sources().filter((s) => !registry.some((e) => e.id === s.id)) : []);
   const theirs = (id) => helped().some((s) => s.id === id);
+  const isOff = (id) => !!off?.ids().includes(id);
+  const all = () => [...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false }))];
   // Source `id`'s entry or the helper's word for it, once the helper's first word is in where it is neither (yet).
   async function described(id) {
     if (helper && !registry.some((e) => e.id === id) && !theirs(id)) await helper.heard();
@@ -205,21 +212,23 @@ export function createBrowse({
     },
     // The built-in sources this window reaches (what the app's own reading and downloading work on).
     sources: reached,
-    // Every source the page lists: those, then the helper's.
-    listed: () => [...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false }))],
+    // Every source the page could list, turned off or not: those, then the helper's (what Settings lists).
+    all,
+    // Every source the page lists: those not turned off.
+    listed: () => all().filter((s) => !isOff(s.id)),
     // Whether the helper's first word is still awaited (none kept from before), or whether the built-in sources are
-    // reached from here; `cb()` on every change of listed() or pending(), until the returned stop.
+    // reached from here; `cb()` on every change of all(), listed() or pending(), until the returned stop.
     pending: () => !!helper?.pending() || (!!transport && !!fetching && fetching.offered() === null),
     watch: (cb) => {
-      const offs = [helper?.watch(cb), fetching?.watch(cb)];
-      return () => { for (const off of offs) off?.(); };
+      const offs = [helper?.watch(cb), fetching?.watch(cb), off?.watch(cb)];
+      return () => { for (const stop of offs) stop?.(); };
     },
     async list(id, kind, next = null) {
-      if (!listsOf(await described(id)).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
+      if (isOff(id) || !listsOf(await described(id)).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
       return remembered(JSON.stringify([id, 'list', kind, next]), () => ask(id, 'list', kind, next));
     },
     async search(id, query, next = null) {
-      if (!(await described(id)).search) throw new BackendError('not-found', `${id} has no search`);
+      if (isOff(id) || !(await described(id)).search) throw new BackendError('not-found', `${id} has no search`);
       return remembered(JSON.stringify([id, 'search', query, next]), () => ask(id, 'search', query, next));
     },
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
@@ -258,23 +267,23 @@ export function createBrowse({
       return typeof (await open(entryOf(id))).link === 'function' ? (await call(id, 'link', ref)) || null : null;
     },
     // Whose item `address` (a page of it at its source's site) is: { source, ref }, from the first module that reads it
-    // as one of its own, else the helper's word for one of its sources; null when none does, or `address` is no
-    // absolute address. Asks no source anything.
+    // as one of its own, else the helper's word for one of its sources; null when none does, the one that does is
+    // turned off, or `address` is no absolute address. Asks no source anything.
     async reads(address) {
       const text = String(address ?? '').trim();
       if (!URL.canParse(text)) return null;
-      for (const entry of here() ? registry : []) {
+      for (const entry of here() ? registry.filter((e) => !isOff(e.id)) : []) {
         try {
           const calls = await open(entry);
           const ref = typeof calls.reads === 'function' ? await calls.reads(text) : null;
           if (ref) return { source: entry.id, ref: String(ref) };
         } catch { /* a module that can't read it: not its own */ }
       }
-      if (!helped().length) return null;
+      if (!helped().some((s) => !isOff(s.id))) return null;
       const read = await helper.call(null, 'reads', [text]).catch(() => null);
-      return read?.ref != null && theirs(String(read.source)) ? { source: String(read.source), ref: String(read.ref) } : null;
+      return read?.ref != null && theirs(String(read.source)) && !isOff(String(read.source)) ? { source: String(read.source), ref: String(read.ref) } : null;
     },
   };
 }
 
-export const { builtIn, sources, listed, pending, watch, list, search, item, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });
+export const { builtIn, sources, all, listed, pending, watch, list, search, item, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });

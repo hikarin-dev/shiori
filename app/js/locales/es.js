@@ -1117,6 +1117,7 @@ export default {
   'dlg.browse_clear_body': 'Se eliminan las páginas leídas que no están en la biblioteca. No se puede deshacer.',
   'set.browse_cleared': 'Vaciado.',
   'set.browse_accounts': 'Cuentas de Explorar',
+  'set.browse_sources': 'Fuentes',
   'browse.sign_in': 'Iniciar sesión',
   'browse.sign_out': 'Cerrar sesión',
   'browse.signed_in': 'Sesión iniciada',
