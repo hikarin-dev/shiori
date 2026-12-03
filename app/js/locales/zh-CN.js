@@ -1082,6 +1082,7 @@ export default {
   'browse.locked': '已锁定',
   'browse.list.popular': '热门',
   'browse.list.latest': '最新',
+  'browse.list.ongoing': '连载中',
   'browse.err.unavailable': '暂时无法连接此来源。',
   'browse.err.throttled': '此来源繁忙，请稍后重试。',
   'browse.err.not-found': '未找到。',

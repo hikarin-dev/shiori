@@ -14,7 +14,7 @@ reads it):
 | `id`, `name` | Its key, and the name the page shows: in Latin letters, readable in every language. |
 | `names` | Its name in the languages that write it otherwise (`{ ja: '…' }`, by the app's language codes): shown in place of `name` while the app is in that language (`browse.js`). |
 | `hosts` | Every host its requests reach. Only these, over https, are fetched for it (`desktop/source-fetch.js`); a redirect elsewhere is refused. |
-| `lists`, `search` | The lists it has (`'popular'`, `'latest'`, …) and whether it searches. |
+| `lists`, `search` | The lists it has and whether it searches. A list is a kind the page has a word for (`'popular'`, `'latest'`, `'ongoing'`), or `{ id, name }`, one the source names itself (a site's own sort), shown by that name as given; `list(kind)` is asked by the kind or the `id`. The front shows a source's lists in one row, the first chosen until the person picks another. |
 | `signIn` | Whether the site has accounts to sign in with. No sign-in is built yet: the page offers none, and an answer that wants one shows the engine's `sign-in` line. |
 | `pace` | `{ interval, jitter, images }`: page loads one at a time, `interval` ms apart plus up to `jitter`; `images` pictures at once. From the source's published limits, else what established readers use; say which beside the numbers. |
 | `load` | `() => import('./x.js')`, its module, loaded only when first used. |

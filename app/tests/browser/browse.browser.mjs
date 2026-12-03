@@ -2,7 +2,7 @@
 // the app's own engine (stand-in-sources.mjs: browse.js wired to them by the harness, nothing else of the app
 // told it runs in the desktop app). Where there is nothing to browse: no Browse button, no menu entry, one line
 // on /browse. Where there is: the button right after the pin (the header's other parts where they stand
-// without it, at every width), the menu's entry on every page, the rows, See all reading part after part until
+// without it, at every width), the menu's entry on every page, the rows (a source's lists chosen in its row, the choice kept), See all reading part after part until
 // there is no more, a search's rows as each source answers, an item with a locked chapter, Back and Forward
 // through them with nothing asked again, an item's address taking its own ref in place, a failing list's line and Try again, covers asked for only near the
 // screen and kept, shown as they stay, with nothing moving as they come. And the layout checklist on the page:
@@ -38,7 +38,11 @@ async function open(t, path, spec = SPEC, viewport = { width: 1280, height: 900 
   return page;
 }
 const requests = (page, part) => page.evaluate((part) => globalThis.__standIn.requests.filter((u) => u.includes(part)), part);
-const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => `${r.querySelector('.browse-row-title').textContent}${r.querySelector('.browse-see-all') ? ' >' : ''}: ${r.querySelectorAll('a.browse-card').length}`));
+// Each row: its heading, the list its Select shows in brackets (where it has one), ' >' with See all, and its cards.
+const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => {
+  const pick = r.querySelector('select')?.selectedOptions[0]?.textContent ?? r.querySelector('[data-slot="select-trigger"] [aria-hidden="false"]')?.textContent;
+  return `${r.querySelector('.browse-row-title').textContent}${pick ? ` [${pick}]` : ''}${r.querySelector('.browse-see-all') ? ' >' : ''}: ${r.querySelectorAll('a.browse-card').length}`;
+}));
 const cardsShown = (page, n) => until(page, (n) => document.querySelectorAll('.browse-row a.browse-card, .browse-grid a.browse-card').length >= n, n, { what: `${n} cards` });
 // A change of route as a link in the app makes it (no load).
 const go = (page, path) => page.evaluate((path) => { const a = document.createElement('a'); a.href = path; document.body.append(a); a.click(); a.remove(); }, path);
@@ -79,7 +83,7 @@ test('a source to browse: the button right after the pin, Browse in every page\'
   assert.equal(await page.$eval('#pageNav', (m) => getComputedStyle(m).fontSize), '13px', 'the size of the page menu');
   assert.deepEqual(await menu(page), ['Library*', 'Settings', 'Tasks', 'Browse']);
   await page.click('#browseBtn');
-  await until(page, () => location.pathname === '/browse' && document.querySelectorAll('.browse-row').length === 3, null, { what: 'Browse' });
+  await until(page, () => location.pathname === '/browse' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'Browse' });
   for (const [path, name] of [['/tasks', 'Tasks'], ['/settings', 'Settings']]) {
     await go(page, path);
     await until(page, (path) => location.pathname === path && document.querySelector('#pageNav')?.dataset.page === path.slice(1), path, { what: path });
@@ -94,7 +98,7 @@ test('a source to browse: the button right after the pin, Browse in every page\'
   await page.waitForSelector('[data-slot="select-list"] [data-slot="select-option"]');
   await sleep(300);
   await page.click('[data-slot="select-list"] [data-slot="select-option"]:nth-child(4)');
-  await until(page, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 3, null, { what: 'the front' });
+  await until(page, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the front' });
   assert.equal(await page.evaluate(() => window.__stayed), true, 'no page load');
 });
 
@@ -157,10 +161,26 @@ test('the library\'s header with the button: every other part where it stands wi
   }
 });
 
-test('the front: a row for each source and list, in order, See all where there is more; quiet stand-ins while a list loads, nothing moving when it comes', async (t) => {
+// Alpha's Select of lists opened and `label` chosen from it.
+async function choose(page, label) {
+  await page.click('[data-row^="alpha:"] [data-slot="select-trigger"]');
+  await page.waitForSelector('[data-slot="select-list"] [data-slot="select-option"]');
+  await sleep(300);
+  const at = await page.$$eval('[data-slot="select-list"] [data-slot="select-option"]', (os, label) => os.findIndex((o) => o.textContent === label), label);
+  await (await page.$$('[data-slot="select-list"] [data-slot="select-option"]'))[at].click();
+}
+
+test('the front: a row for each source, in order, See all where there is more; quiet stand-ins while a list loads, nothing moving when it comes', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse', { ...SPEC, holds: ['beta:list:popular'] });
-  await until(page, () => document.querySelectorAll('.browse-row').length === 3 && document.querySelectorAll('[data-row="alpha:latest"] a.browse-card').length === 8, null, { what: 'the rows' });
+  // (The choice is kept for the browser's other pages too: forgotten again whatever happens here.)
+  t.after(async () => {
+    const keep = await browser.newPage();
+    await keep.goto(`${origin}/`).catch(() => {});
+    await keep.evaluate(() => localStorage.removeItem('shiori-browse-lists')).catch(() => {});
+    await keep.close();
+  });
+  await until(page, () => document.querySelectorAll('.browse-row').length === 2 && document.querySelectorAll('[data-row="alpha:popular"] a.browse-card').length === 20, null, { what: 'the rows' });
   const before = await page.evaluate(() => {
     const beta = document.querySelector('[data-row="beta:popular"]');
     return { stand: beta.querySelectorAll('.browse-placeholder').length, pressable: beta.querySelectorAll('a, button').length, top: beta.getBoundingClientRect().top,
@@ -168,11 +188,44 @@ test('the front: a row for each source and list, in order, See all where there i
   });
   assert.deepEqual([before.stand, before.pressable, before.height], [10, 0, before.alpha], 'stand-ins in the cards\' places, as tall, nothing to press');
   await page.evaluate(() => globalThis.__standIn.release('beta:list:popular'));
-  await cardsShown(page, 20 + 8 + 20);
-  assert.deepEqual(await rows(page), ['Alpha · Popular >: 20', 'Alpha · Latest: 8', 'Beta Comics · Popular: 20']);
+  await cardsShown(page, 20 + 20);
+  assert.deepEqual(await rows(page), ['Alpha [Popular] >: 20', 'Beta Comics · Popular: 20'], 'one row a source: its lists in a Select where it has more than one, else the list named');
   assert.deepEqual(await page.evaluate(() => { const b = document.querySelector('[data-row="beta:popular"]'); return [b.getBoundingClientRect().top, b.querySelector('.browse-run').getBoundingClientRect().height]; }),
     [before.top, before.alpha], 'the row where it stood, as tall');
   assert.equal(await page.$eval('[data-row="alpha:popular"] .browse-see-all', (a) => new URL(a.href).search), '?source=alpha&list=popular');
+  assert.deepEqual(await page.$$eval('.browse-row-head', (hs) => hs.map((h) => h.getBoundingClientRect().height)), [28, 28], 'the heads as tall with the Select as without it');
+
+  // Another list chosen: its stand-ins where the cards were, as tall, nothing below moving; then its cards.
+  await page.evaluate(() => globalThis.__standIn.held('alpha:list:latest'));
+  await choose(page, 'Latest');
+  await until(page, () => !!document.querySelector('[data-row="alpha:latest"] .browse-placeholder'), null, { what: 'the list asked for' });
+  assert.deepEqual(await page.evaluate(() => [document.querySelector('[data-row="alpha:latest"] .browse-run').getBoundingClientRect().height, document.querySelector('[data-row="beta:popular"]').getBoundingClientRect().top]),
+    [before.alpha, before.top], 'the run as tall while it loads; the row below where it stood');
+  await page.evaluate(() => globalThis.__standIn.release('alpha:list:latest'));
+  await until(page, () => document.querySelectorAll('[data-row="alpha:latest"] a.browse-card').length === 8, null, { what: 'the other list' });
+  assert.deepEqual(await rows(page), ['Alpha [Latest]: 8', 'Beta Comics · Popular: 20']);
+  assert.equal(await page.$eval('[data-row="beta:popular"]', (b) => b.getBoundingClientRect().top), before.top, 'the row below where it stood');
+  assert.deepEqual(await requests(page, 'alpha/list/'), ['standin://x/alpha/list/popular', 'standin://x/alpha/list/latest'], 'each list asked once');
+  // The choice kept: Back from an item, and a reload.
+  await page.click('[data-row="alpha:latest"] a.browse-card');
+  await until(page, () => document.querySelectorAll('.browse-item li').length === 6, null, { what: 'the item' });
+  await page.goBack();
+  await until(page, () => document.querySelectorAll('[data-row="alpha:latest"] a.browse-card').length === 8, null, { what: 'Back' });
+  await page.reload({ waitUntil: 'load' });
+  await page.evaluate(() => globalThis.__standIn.release('beta:list:popular'));   // (held again by the spec)
+  await until(page, () => document.querySelectorAll('[data-row="alpha:latest"] a.browse-card').length === 8 && document.querySelectorAll('[data-row="beta:popular"] a.browse-card').length === 20, null, { what: 'the reload' });
+  assert.deepEqual(await rows(page), ['Alpha [Latest]: 8', 'Beta Comics · Popular: 20']);
+  // Back to Popular; See all opens the list chosen.
+  await choose(page, 'Popular');
+  await until(page, () => !!document.querySelector('[data-row="alpha:popular"] .browse-see-all'), null, { what: 'Popular again' });
+  await page.click('[data-row="alpha:popular"] .browse-see-all');
+  await until(page, () => location.search === '?source=alpha&list=popular' && document.querySelectorAll('.browse-grid a.browse-card').length === 20, null, { what: 'See all' });
+  await page.evaluate(() => localStorage.removeItem('shiori-browse-lists'));
+  // Under a finger: the system's picker, a finger's height, the head as tall as See all's.
+  const touch = await open(t, '/browse', SPEC, { width: 390, height: 844, hasTouch: true, isMobile: true });
+  await until(touch, () => document.querySelectorAll('[data-row="alpha:popular"] a.browse-card').length === 20, null, { what: 'the rows under a finger' });
+  assert.deepEqual(await touch.$eval('[data-row="alpha:popular"] select', (s) => [s.getBoundingClientRect().height, s.closest('.browse-row-head').getBoundingClientRect().height, [...s.options].map((o) => o.textContent)]),
+    [40, 40, ['Popular', 'Latest']]);
   // A kind of list the page has no word for is named by its kind.
   const odd = await open(t, '/browse', { sources: [{ id: 'gamma', name: 'Gamma', lists: { weekly: { total: 2, part: 2 } }, search: false }] });
   await cardsShown(odd, 2);
@@ -182,7 +235,7 @@ test('the front: a row for each source and list, in order, See all where there i
 test('See all: the list as a grid, its next part read as its end comes near, until there is no more', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
-  await cardsShown(page, 48);
+  await cardsShown(page, 40);
   await page.click('[data-row="alpha:popular"] .browse-see-all');
   await until(page, () => location.search === '?source=alpha&list=popular' && document.querySelectorAll('.browse-grid a.browse-card').length === 20, null, { what: 'the grid' });
   assert.equal(await page.$eval('main h1', (h) => h.textContent), 'Alpha · Popular');
@@ -201,7 +254,7 @@ test('a search: a row for each source that finds something, as each answers; one
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const GAMMA = { id: 'gamma', name: 'Gamma', lists: {}, search: { cat: 9 } };
   const page = await open(t, '/browse', { sources: [ALPHA, BETA, GAMMA], delays: { 'alpha:search': 1200 }, fail: ['gamma:search'] });
-  await cardsShown(page, 48);
+  await cardsShown(page, 40);
   await page.type('#browseSearch', 'Cat');
   await page.keyboard.press('Enter');
   await until(page, () => location.search === '?q=Cat' && document.querySelectorAll('.browse-row').length === 1, null, { what: 'the first answer' });
@@ -219,13 +272,13 @@ test('a search: a row for each source that finds something, as each answers; one
   await page.$eval('#browseSearch', (i) => { i.focus(); i.select(); });
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
-  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row').length === 3, null, { what: 'the front' });
+  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the front' });
 });
 
 test('an item: its title, cover, source, tags and chapters in order, a locked one marked and not pressable (the others are: browse-read.browser.mjs); a single work has no list', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
-  await cardsShown(page, 48);
+  await cardsShown(page, 40);
   await page.click('[data-row="alpha:popular"] a.browse-card');
   await until(page, () => document.querySelectorAll('.browse-item li').length === 6 && !!document.querySelector('.browse-cover img.card-thumb'), null, { what: 'the item' });
   assert.equal(await page.evaluate(() => location.search), '?source=alpha&item=alpha-popular-0');
@@ -253,7 +306,7 @@ test('an item: its title, cover, source, tags and chapters in order, a locked on
 test('Back and Forward: front → search → item and back, each view as it was, nothing asked again; a reload shows the address\'s view', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
-  await cardsShown(page, 48);
+  await cardsShown(page, 40);
   await page.type('#browseSearch', 'cat');
   await page.keyboard.press('Enter');
   await until(page, () => document.querySelectorAll('.browse-row a.browse-card').length === 9, null, { what: 'the search' });
@@ -265,7 +318,7 @@ test('Back and Forward: front → search → item and back, each view as it was,
   await until(page, () => location.search === '?q=cat', null, { what: 'Back' });
   assert.deepEqual([await rows(page), await page.$eval('#browseSearch', (i) => i.value)], [found, 'cat'], 'the search as it was');
   await page.goBack();
-  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 48, null, { what: 'Back to the front' });
+  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 40, null, { what: 'Back to the front' });
   assert.equal(await page.$eval('#browseSearch', (i) => i.value), '');
   await page.goForward();
   await page.goForward();
@@ -283,13 +336,13 @@ test('Back and Forward: front → search → item and back, each view as it was,
   const opened = await open(t, '/browse?source=beta&item=beta-popular-3');
   await until(opened, () => document.querySelectorAll('.browse-item li').length === 5, null, { what: 'the item opened at its address' });
   await opened.click('#browseBack');
-  await until(opened, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 3, null, { what: 'the front' });
+  await until(opened, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the front' });
 });
 
 test('an item reached by another ref than its own: its address takes its own in place, nothing asked again, no new entry; Back goes where the person came from', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
-  await cardsShown(page, 48);
+  await cardsShown(page, 40);
   const entries = await page.evaluate(() => history.length);
   await go(page, '/browse?source=alpha&item=alpha-popular-0~3');
   await until(page, () => location.search === '?source=alpha&item=alpha-popular-0' && document.querySelectorAll('.browse-item li').length === 6, null, { what: 'the item at its own address' });
@@ -298,24 +351,24 @@ test('an item reached by another ref than its own: its address takes its own in 
     [entries + 1, 'alpha-popular-0', 'alpha-popular-0'], 'the entry it was opened with, replaced');
   assert.deepEqual(await requests(page, '/item/'), ['standin://x/alpha/item/alpha-popular-0~3'], 'asked once, by the ref it was reached by');
   await page.goBack();
-  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 48, null, { what: 'Back to the front' });
+  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 40, null, { what: 'Back to the front' });
   await page.goForward();
   await until(page, () => location.search === '?source=alpha&item=alpha-popular-0' && document.querySelectorAll('.browse-item li').length === 6, null, { what: 'Forward to the item' });
   await page.click('#browseBack');
-  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 48, null, { what: 'the back arrow' });
+  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 40, null, { what: 'the back arrow' });
   assert.equal((await requests(page, '/item/')).length, 1, 'nothing asked again');
   assert.equal(await page.evaluate(() => window.__stayed), true, 'no page load');
   // Opened at such an address, the document's first entry: its own in place, and the back arrow still to the front.
   const opened = await open(t, '/browse?source=beta&item=beta-popular-3~x');
   await until(opened, () => location.search === '?source=beta&item=beta-popular-3' && document.querySelectorAll('.browse-item li').length === 5, null, { what: 'the item at its own address' });
   await opened.click('#browseBack');
-  await until(opened, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 3, null, { what: 'the front' });
+  await until(opened, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the front' });
 });
 
 test('a list that fails says so in its row, and Try again reads it again; a missing item says so with nothing to try', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse', { ...SPEC, fail: ['beta:list:popular'] });
-  await until(page, () => !!document.querySelector('[data-row="beta:popular"] .browse-failure') && document.querySelectorAll('[data-row="alpha:latest"] a.browse-card').length === 8, null, { what: 'the failure' });
+  await until(page, () => !!document.querySelector('[data-row="beta:popular"] .browse-failure') && document.querySelectorAll('[data-row="alpha:popular"] a.browse-card').length === 20, null, { what: 'the failure' });
   const failed = await page.evaluate(() => {
     const row = document.querySelector('[data-row="beta:popular"]');
     return { line: row.querySelector('.browse-failure span').textContent, button: row.querySelector('.browse-failure button')?.textContent,
@@ -332,26 +385,25 @@ test('a list that fails says so in its row, and Try again reads it again; a miss
 
 test('covers: asked for only for cards on or near the screen, kept when the view is left and come back to', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
-  const MORE = ['delta', 'epsilon'].map((id) => ({ id, name: id, lists: { popular: { total: 20, part: 20 } }, search: false }));
+  const MORE = ['delta', 'epsilon', 'zeta'].map((id) => ({ id, name: id, lists: { popular: { total: 20, part: 20 } }, search: false }));
   const page = await open(t, '/browse', { sources: [ALPHA, BETA, ...MORE] });
-  await cardsShown(page, 20 + 8 + 20 * 2);
+  await cardsShown(page, 20 * 4);
   await sleep(800);
-  assert.deepEqual(await requests(page, 'epsilon/list'), [], 'the fifth row, far below, not asked for yet');
+  assert.deepEqual(await requests(page, 'zeta/list'), [], 'the fifth row, far below, not asked for yet');
   const covers = async () => {
     const asked = await requests(page, '/cover/');
-    return Object.fromEntries(['alpha-popular', 'alpha-latest', 'beta', 'delta', 'epsilon'].map((k) => [k, asked.filter((u) => u.includes(`/cover/${k}`)).length]));
+    return Object.fromEntries(['alpha-popular', 'beta', 'delta', 'epsilon', 'zeta'].map((k) => [k, asked.filter((u) => u.includes(`/cover/${k}`)).length]));
   };
   const first = await covers();
   // 1280 wide: seven cards a row show, half the row's width more is near; the rows below the window's bottom
   // by 400px or less are near, the fifth is not.
   assert.ok(first['alpha-popular'] >= 7 && first['alpha-popular'] < 14, `the first row's: those on and near the screen (${first['alpha-popular']} of 20)`);
-  assert.equal(first['alpha-latest'], 8);
-  assert.ok(first.delta > 0 && first.epsilon === 0, `a row near the screen, none for one far below it (${JSON.stringify(first)})`);
+  assert.ok(first.epsilon > 0 && first.zeta === 0, `a row near the screen, none for one far below it (${JSON.stringify(first)})`);
   assert.equal(await page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/cover/')).length), new Set(await requests(page, '/cover/')).size, 'each asked for once');
   await page.$eval('[data-row="alpha:popular"] .browse-run', (r) => r.scrollTo(r.scrollWidth, 0));
   await until(page, () => globalThis.__standIn.requests.filter((u) => u.includes('/cover/alpha-popular')).length === 20, null, { what: 'the row\'s end' });
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await until(page, () => globalThis.__standIn.requests.filter((u) => u.includes('/cover/epsilon')).length > 0, null, { what: 'the last row\'s' });
+  await until(page, () => globalThis.__standIn.requests.filter((u) => u.includes('/cover/zeta')).length > 0, null, { what: 'the last row\'s' });
   await until(page, () => document.querySelectorAll('a.browse-card img.card-thumb').length === new Set(globalThis.__standIn.requests.filter((u) => u.includes('/cover/'))).size, null, { what: 'the covers shown' });
   const asked = await page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/cover/')).length);
   await page.click('[data-row="beta:popular"] a.browse-card');
@@ -359,7 +411,7 @@ test('covers: asked for only for cards on or near the screen, kept when the view
   await page.goBack();
   await until(page, () => document.querySelectorAll('.browse-row').length === 5, null, { what: 'Back' });
   // Back: the cards that showed a cover show it in the first frame they are drawn in, asking nothing.
-  const blank = await page.evaluate(() => [...document.querySelectorAll('[data-row="alpha:latest"] a.browse-card')].filter((c) => !c.querySelector('img.card-thumb')).length);
+  const blank = await page.evaluate(() => [...document.querySelectorAll('[data-row="beta:popular"] a.browse-card')].slice(0, 7).filter((c) => !c.querySelector('img.card-thumb')).length);
   assert.equal(blank, 0, 'covers at once');
   await sleep(800);
   assert.equal(await page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/cover/')).length), asked, 'no cover asked for again, the item\'s included');
@@ -395,13 +447,13 @@ test('covers come with nothing moving, each shown as it stays (a landscape one w
 
 test('the layout checklist on the page: phone widths, nothing darker under the pointer, no eased transform, a resize final in the next frame', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
-  const views = [['/browse', 48], ['/browse?q=cat', 9], ['/browse?source=alpha&list=popular', 20], ['/browse?source=alpha&item=alpha-popular-0', 0]];
+  const views = [['/browse', 40], ['/browse?q=cat', 9], ['/browse?source=alpha&list=popular', 20], ['/browse?source=alpha&item=alpha-popular-0', 0]];
   for (const width of [390, 320]) {
     for (const [path, cards] of views) {
       const page = await open(t, path, SPEC, { width, height: 844, hasTouch: true, isMobile: true });
       await until(page, (cards) => document.querySelectorAll('a.browse-card').length >= cards && (cards || document.querySelectorAll('.browse-item li').length === 6), cards, { what: path });
       const phone = await page.evaluate(() => {
-        const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button)')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
+        const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button, select)')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
         const past = [...document.querySelectorAll('main *')].filter((e) => !e.closest('.browse-run') && e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className);
         return { inner: innerWidth, wide: document.documentElement.scrollWidth - innerWidth, small, past };
       });

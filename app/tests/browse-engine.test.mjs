@@ -89,7 +89,18 @@ test('no built-in source where this context can\'t fetch for one', async () => {
   await assert.rejects(nowhere.list('stand-in', 'popular'), codeOf('unavailable'));
   await assert.rejects(nowhere.item('stand-in', 'https://stand-in.test/a'), codeOf('unavailable'));
   const { browse } = engine();
-  assert.deepEqual(browse.sources(), [{ id: 'stand-in', name: 'Stand-in', lists: ['popular'], search: true, signIn: false }]);
+  assert.deepEqual(browse.sources(), [{ id: 'stand-in', name: 'Stand-in', lists: [{ id: 'popular', name: null }], search: true, signIn: false }]);
+});
+
+test('a source\'s lists: a kind the page names, or one the source names itself, asked by its id; no other', async () => {
+  const asked = [];
+  const { entry } = standIn({ list: async (kind) => { asked.push(kind); return { items: [], next: null }; } });
+  const browse = createBrowse({ registry: [{ ...entry, lists: ['latest', { id: 'top-week', name: 'Top of the week' }] }], transport: async () => ok(text('page')) });
+  assert.deepEqual(browse.sources()[0].lists, [{ id: 'latest', name: null }, { id: 'top-week', name: 'Top of the week' }]);
+  await browse.list('stand-in', 'top-week');
+  await browse.list('stand-in', 'latest');
+  await assert.rejects(browse.list('stand-in', 'popular'), codeOf('not-found'));
+  assert.deepEqual(asked, ['top-week', 'latest']);
 });
 
 test('a source is named in the app\'s language where its entry has a name for it, else by its name', () => {

@@ -70,7 +70,7 @@ async function walk(only, given, short) {
     out.push(`${source.name} (${source.id})`);
     failed = false;
     let listed;
-    for (const kind of source.lists) {
+    for (const { id: kind } of source.lists) {
       const part = await step(`list ${kind}`, () => browse.list(source.id, kind),
         (l) => `${l.items.length} items, next ${l.next}; first: ${l.items.slice(0, 3).map((i) => `${i.title} <${i.ref}> cover ${i.cover}`).join(' | ')}`);
       listed ??= part?.items.length ? part.items : null;

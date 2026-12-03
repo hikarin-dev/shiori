@@ -1082,6 +1082,7 @@ export default {
   'browse.locked': 'Terkunci',
   'browse.list.popular': 'Populer',
   'browse.list.latest': 'Terbaru',
+  'browse.list.ongoing': 'Berlangsung',
   'browse.err.unavailable': 'Sumber ini tidak dapat dijangkau saat ini.',
   'browse.err.throttled': 'Sumber ini sedang sibuk. Coba lagi sebentar lagi.',
   'browse.err.not-found': 'Tidak ditemukan.',

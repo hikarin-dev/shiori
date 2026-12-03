@@ -1082,6 +1082,7 @@ export default {
   'browse.locked': 'Verrouillé',
   'browse.list.popular': 'Populaires',
   'browse.list.latest': 'Récents',
+  'browse.list.ongoing': 'En cours',
   'browse.err.unavailable': 'Impossible de joindre cette source pour le moment.',
   'browse.err.throttled': 'Cette source est occupée. Réessayez dans un instant.',
   'browse.err.not-found': 'Introuvable.',

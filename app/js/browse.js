@@ -116,6 +116,8 @@ export function createBrowse({
   const opened = new Map();   // source id → its module's calls (a promise)
   const kept = new Map();     // list or search key → { at, answer }
   const nameOf = (entry) => entry.names?.[lang()] ?? entry.name;
+  // Its lists as { id, name }: a kind the page has a word for (name null), or a list the source names itself.
+  const listsOf = (entry) => entry.lists.map((l) => (typeof l === 'string' ? { id: l, name: null } : { id: String(l.id), name: String(l.name) }));
 
   const entryOf = (id) => {
     if (!transport) throw new BackendError('unavailable', 'no built-in source can be reached from here');
@@ -160,9 +162,9 @@ export function createBrowse({
       const entry = registry.find((s) => s.id === String(source ?? ''));
       return entry ? { id: entry.id, name: nameOf(entry), reachable: !!transport } : null;
     },
-    sources: () => (transport ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: [...entry.lists], search: !!entry.search, signIn: !!entry.signIn })) : []),
+    sources: () => (transport ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn })) : []),
     async list(id, kind, next = null) {
-      if (!entryOf(id).lists.includes(kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
+      if (!listsOf(entryOf(id)).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
       return remembered(JSON.stringify([id, 'list', kind, next]), () => call(id, 'list', kind, next));
     },
     async search(id, query, next = null) {

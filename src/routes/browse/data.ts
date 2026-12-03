@@ -4,7 +4,7 @@
 // as the engine keeps a list's or a search's; nothing is retried here (the engine retries what it should).
 //
 // The page's state is its address, one of:
-//   browse                         the search box and a row per source and list
+//   browse                         the search box and a row per source (showing the list chosen for it)
 //   browse?q=…                     a search of every source that searches
 //   browse?source=…&list=…         one list, as a grid that loads its next parts
 //   browse?source=…&item=…         an item: its title, cover, tags and chapters
@@ -15,7 +15,7 @@ import * as api from '@lib/api.js';
 import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
 
-export type Source = { id: string; name: string; lists: string[]; search: boolean; signIn: boolean };
+export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean };
 export type Entry = { ref: string; title: string; cover?: string | null };
 export type Part = { items: Entry[]; next: unknown };
 export type Chapter = { ref: string; title: string; locked?: boolean };
@@ -58,11 +58,26 @@ export function addressOf(view: View): string {
 export const sources = (): Source[] => engine.sources();
 export const sourceName = (id: string) => sources().find((s) => s.id === id)?.name ?? '';
 
-// A list's name: the page's own word for its kind, or the kind itself where it has none.
-export function listName(t: Translate, kind: string) {
+// A source's list's name: the one the source gives it, else the page's own word for its kind, else the kind itself.
+export function listName(t: Translate, source: string, kind: string) {
+  const given = sources().find((s) => s.id === source)?.lists.find((l) => l.id === kind)?.name;
+  if (given) return given;
   const key = `browse.list.${kind}`, said = t(key);
   return said !== key ? said : kind.charAt(0).toUpperCase() + kind.slice(1);
 }
+
+// The list chosen for each source's row on the front (its id by the source's), kept in this browser across visits.
+const CHOSEN_KEY = 'shiori-browse-lists';
+const chosenAll = (): Record<string, string> => {
+  try { return JSON.parse(localStorage.getItem(CHOSEN_KEY) || '{}') ?? {}; } catch { return {}; }
+};
+export const chosenList = (source: Source) => {
+  const kept = chosenAll()[source.id];
+  return source.lists.some((l) => l.id === kept) ? kept : source.lists[0]?.id ?? '';
+};
+export const chooseList = (source: string, list: string) => {
+  try { localStorage.setItem(CHOSEN_KEY, JSON.stringify({ ...chosenAll(), [source]: list })); } catch { /* not kept */ }
+};
 
 // The line a failure shows, by the engine's code; and whether trying again may help.
 const CODES = ['unavailable', 'throttled', 'not-found', 'sign-in', 'changed'];

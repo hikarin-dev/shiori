@@ -1082,6 +1082,7 @@ export default {
   'browse.locked': 'Đã khóa',
   'browse.list.popular': 'Phổ biến',
   'browse.list.latest': 'Mới nhất',
+  'browse.list.ongoing': 'Đang ra',
   'browse.err.unavailable': 'Hiện không thể kết nối nguồn này.',
   'browse.err.throttled': 'Nguồn này đang bận. Hãy thử lại sau giây lát.',
   'browse.err.not-found': 'Không tìm thấy.',

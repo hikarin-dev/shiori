@@ -1082,6 +1082,7 @@ export default {
   'browse.locked': 'Закрыто',
   'browse.list.popular': 'Популярное',
   'browse.list.latest': 'Новое',
+  'browse.list.ongoing': 'Выходит',
   'browse.err.unavailable': 'Источник сейчас недоступен.',
   'browse.err.throttled': 'Источник перегружен. Повторите попытку чуть позже.',
   'browse.err.not-found': 'Не найдено.',

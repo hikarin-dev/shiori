@@ -21,9 +21,9 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-// Thirteen sources, fourteen rows (the third has two lists), as many as the app has built in: most lists come whole
-// (one answer, no cursor), some of them long; the first pages by a cursor; the tenth's titles take two lines. Each
-// searches.
+// Thirteen sources, thirteen rows (the third has two lists, its first shown), as many as the app has built in: most
+// lists come whole (one answer, no cursor), some of them long; the first pages by a cursor; the tenth's titles take two
+// lines. Each searches.
 const LETTERS = 'abcdefghijklm';
 const MANY = [...LETTERS].map((l, i) => ({
   id: `s${l}`, name: i === 9 ? 'Source J, whose works have long titles' : `Source ${l.toUpperCase()}`,
@@ -31,7 +31,7 @@ const MANY = [...LETTERS].map((l, i) => ({
     : { ongoing: { total: [20, 21, 150][i % 3], part: 250 } },
   search: { cat: 2 },
 }));
-const ROWS = MANY.flatMap((s) => Object.keys(s.lists).map((list) => `${s.id}:${list}`));
+const ROWS = MANY.map((s) => `${s.id}:${Object.keys(s.lists)[0]}`);
 
 async function open(t, path, spec = { sources: MANY }, viewport = { width: 1280, height: 900 }) {
   const page = await openPage(browser, origin, { browse: STAND_IN });
@@ -63,7 +63,10 @@ const listAsks = (page) => page.evaluate(() => {
   }
   return out;
 });
-const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => `${r.querySelector('.browse-row-title').textContent}${r.querySelector('.browse-see-all') ? ' >' : ''}: ${r.querySelectorAll('a.browse-card').length}`));
+const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => {
+  const pick = r.querySelector('[data-slot="select-trigger"] [aria-hidden="false"]')?.textContent;
+  return `${r.querySelector('.browse-row-title').textContent}${pick ? ` [${pick}]` : ''}${r.querySelector('.browse-see-all') ? ' >' : ''}: ${r.querySelectorAll('a.browse-card').length}`;
+}));
 const go = (page, path) => page.evaluate((path) => { const a = document.createElement('a'); a.href = path; document.body.append(a); a.click(); a.remove(); }, path);
 async function submit(page, text) {
   await page.$eval('#browseSearch', (i) => { i.focus(); i.select(); });
@@ -75,14 +78,14 @@ async function submit(page, text) {
 test('opening Browse asks only for the rows near the first screen; a row scrolled to asks once; nothing moves as rows come', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
-  await until(page, () => document.querySelectorAll('.browse-row').length === 14 && document.querySelectorAll('.browse-row a.browse-card').length >= 20, null, { what: 'the first rows' });
+  await until(page, () => document.querySelectorAll('.browse-row').length === 13 && document.querySelectorAll('.browse-row a.browse-card').length >= 20, null, { what: 'the first rows' });
   await sleep(800);
   // The rows whose top is within 400px below the window's bottom: those asked for, and only those, once each.
   const near = await page.$$eval('.browse-row', (rs) => rs.filter((r) => r.getBoundingClientRect().top < innerHeight + 400).map((r) => r.dataset.row));
   assert.ok(near.length >= 3 && near.length <= 5, `a few rows near the first screen (${near})`);
   assert.deepEqual(await listAsks(page), Object.fromEntries(near.map((r) => [r, 1])), 'only those rows\' lists asked for, each once');
   const placeholders = await page.$$eval('.browse-row', (rs) => rs.filter((r) => r.querySelector('.browse-placeholder')).length);
-  assert.equal(placeholders, 14 - near.length, 'the others quiet stand-ins');
+  assert.equal(placeholders, 13 - near.length, 'the others quiet stand-ins');
   // Down the page a step at a time: each row asks once as it comes near, and stays loaded.
   for (let y = 0; y <= 6000; y += 300) { await page.evaluate((y) => window.scrollTo(0, y), y); await sleep(120); }
   await until(page, () => !document.querySelector('.browse-placeholder'), null, { what: 'every row' });
@@ -102,13 +105,21 @@ test('a row shows at most twenty cards, See all where the list has more; a whole
   assert.deepEqual(shown.slice(0, 7), [
     'Source A · Popular >: 20',     // more by a cursor
     'Source B · Ongoing >: 20',     // 21, whole
-    'Source C · Latest: 12',
-    'Source C · Ongoing >: 20',     // 250, whole
+    'Source C [Latest]: 12',
     'Source D · Ongoing: 20',       // 20, whole: nothing more
     'Source E · Ongoing >: 20',
     'Source F · Ongoing >: 20',
+    'Source G · Ongoing: 20',
   ]);
   await page.evaluate(() => window.scrollTo(0, 0));
+  // Its other list chosen: 250, whole.
+  await page.click('[data-row="sc:latest"] [data-slot="select-trigger"]');
+  await page.waitForSelector('[data-slot="select-list"] [data-slot="select-option"]');
+  await sleep(300);
+  await (await page.$$('[data-slot="select-list"] [data-slot="select-option"]'))[1].click();
+  await until(page, () => !!document.querySelector('[data-row="sc:ongoing"] .browse-see-all'), null, { what: 'the other list' });
+  assert.deepEqual((await rows(page))[2], 'Source C [Ongoing] >: 20');
+  await page.evaluate(() => localStorage.removeItem('shiori-browse-lists'));   // (the browser's other pages share it)
   await page.click('[data-row="sc:ongoing"] .browse-see-all');
   await until(page, () => location.search === '?source=sc&list=ongoing' && document.querySelectorAll('.browse-grid a.browse-card').length > 0, null, { what: 'the grid' });
   await sleep(500);
@@ -191,7 +202,7 @@ test('the layout checklist on the front with many rows: phone widths, nothing da
     for (let y = 0; y <= 8000; y += 400) { await page.evaluate((y) => window.scrollTo(0, y), y); await sleep(80); }
     await until(page, () => !document.querySelector('.browse-placeholder'), null, { what: 'every row' });
     const phone = await page.evaluate(() => {
-      const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button)')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
+      const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button, select)')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
       // (A row's heading clips what doesn't fit, ending in an ellipsis.)
       const past = [...document.querySelectorAll('main *')].filter((e) => !e.closest('.browse-run') && !e.parentElement.closest('.browse-row-title') && e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className);
       return { inner: innerWidth, wide: document.documentElement.scrollWidth - innerWidth, small, past, cells: [...new Set([...document.querySelectorAll('.browse-run-cell')].map((c) => c.getBoundingClientRect().width))] };

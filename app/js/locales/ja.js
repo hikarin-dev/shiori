@@ -1082,6 +1082,7 @@ export default {
   'browse.locked': 'ロック中',
   'browse.list.popular': '人気',
   'browse.list.latest': '新着',
+  'browse.list.ongoing': '連載中',
   'browse.err.unavailable': 'このソースに今は接続できません。',
   'browse.err.throttled': 'このソースは混み合っています。少し待ってからもう一度お試しください。',
   'browse.err.not-found': '見つかりません。',

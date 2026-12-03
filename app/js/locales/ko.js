@@ -1082,6 +1082,7 @@ export default {
   'browse.locked': '잠김',
   'browse.list.popular': '인기',
   'browse.list.latest': '최신',
+  'browse.list.ongoing': '연재 중',
   'browse.err.unavailable': '지금은 이 소스에 연결할 수 없습니다.',
   'browse.err.throttled': '이 소스가 바쁩니다. 잠시 후 다시 시도하세요.',
   'browse.err.not-found': '찾을 수 없습니다.',

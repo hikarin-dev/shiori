@@ -1,6 +1,6 @@
 // browse.tsx — the Browse page (/browse): the sources the app can read (app/js/browse.js), looked through
 // without storing anything. Under the common header as "/ Browse". Its state is its address
-// (./browse/data.ts): the front (a search box, then a row per source and list, each asking for its list only as it
+// (./browse/data.ts): the front (a search box, then a row per source showing a list of it, each asking for its list only as it
 // comes near the window, with See all where the list has more than the row shows), a search (a row per source that
 // found something, each shown as its answer comes, in the order they came; a pasted address of a source's item opens
 // that item), one list as a grid that shows more as its end comes near, and an item (./browse/item.tsx). Back, Forward
@@ -18,11 +18,12 @@ import { HeaderSlot } from '@/components/header-slot';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { PageMenu } from '@/components/ui/page-menu';
+import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useTitle } from '@/lib/title';
-import { addressOf, engine, listName, sourceName, sources, useListAll, useListPart, useSearches, viewOf, type View } from './browse/data';
+import { addressOf, chooseList, chosenList, engine, listName, sourceName, sources, useListAll, useListPart, useSearches, viewOf, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Back, Failure, Grid, Row, RUN_CARDS, useNear } from './browse/parts';
@@ -50,15 +51,24 @@ function SearchBox({ t, q }: { t: Translate; q: string }) {
   );
 }
 
-// A row of the front page: a list's first part, asked for once the row comes near the window (one already read is
-// shown at once), at most RUN_CARDS of it; See all where the list has more than that, by a cursor or whole.
-function ListRow({ t, source, name, list }: { t: Translate; source: string; name: string; list: string }) {
+// A source's row of the front page: the list chosen for it (data.ts chosenList; a source with more than one has them in
+// a Select beside its name, one with one names it), its first part asked for once the row comes near the window (one
+// already read is shown at once), at most RUN_CARDS of it; See all, opening that list, where it has more than that, by
+// a cursor or whole. Another list chosen keeps the run's height while it loads (its stand-ins).
+function SourceRow({ t, source }: { t: Translate; source: Source }) {
   const [near, setNear] = useState(false);
-  const { data, error, refetch } = useListPart(source, list, near);
+  const [list, setList] = useState(() => chosenList(source));
+  const { data, error, refetch } = useListPart(source.id, list, near);
   const more = !!data && (data.next != null || data.items.length > RUN_CARDS);
+  const pick = source.lists.length > 1 && (
+    <Select variant="toolbar" size="xs" className="browse-list-pick" aria-label={source.name} value={list}
+      options={source.lists.map((l) => ({ value: l.id, label: listName(t, source.id, l.id) }))}
+      onValueChange={(v) => { chooseList(source.id, v); setList(v); }} />
+  );
   return (
-    <Row t={t} source={source} heading={name} sub={listName(t, list)} rowId={`${source}:${list}`} entries={data?.items.slice(0, RUN_CARDS) ?? null} error={error}
-      onRetry={() => refetch()} onNear={() => setNear(true)} more={more ? addressOf({ kind: 'list', source, list }) : undefined} />
+    <Row t={t} source={source.id} heading={source.name} sub={listName(t, source.id, list)} pick={pick || undefined} rowId={`${source.id}:${list}`}
+      entries={data?.items.slice(0, RUN_CARDS) ?? null} error={error} onRetry={() => refetch()} onNear={() => setNear(true)}
+      more={more ? addressOf({ kind: 'list', source: source.id, list }) : undefined} />
   );
 }
 
@@ -68,7 +78,7 @@ function Front({ t, swept }: { t: Translate; swept: Promise<unknown> }) {
   return (
     <>
       <RecentRow t={t} list={recent.data ?? []} />
-      {sources().flatMap((s) => s.lists.map((list) => <ListRow key={`${s.id}:${list}`} t={t} source={s.id} name={s.name} list={list} />))}
+      {sources().filter((s) => s.lists.length).map((s) => <SourceRow key={s.id} t={t} source={s} />)}
     </>
   );
 }
@@ -112,7 +122,7 @@ function Whole({ t, source, list }: { t: Translate; source: string; list: string
   const held = shown < entries.length;
   return (
     <>
-      <Back t={t} title={sourceName(source)} sub={listName(t, list)} />
+      <Back t={t} title={sourceName(source)} sub={listName(t, source, list)} />
       {error && !data
         ? <Failure t={t} error={error} onRetry={() => refetch()} />
         : (

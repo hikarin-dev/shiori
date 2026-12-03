@@ -97,9 +97,10 @@ export const RUN_CARDS = 20;
 // A row: its heading (the source's name, and the list's), See all where there is more, and a run of cards
 // that scrolls sideways. While its part loads, quiet stand-ins in the cards' places; failed, its line over a
 // run as tall as the cards (nothing below moves when it comes). `onNear`: told once the row comes within 400px of
-// the window (a list's row asks for its part only then).
-export function Row({ t, source, heading, sub, entries, error, more, onRetry, onNear, rowId }: {
-  t: Translate; source: string; heading: string; sub?: string; entries: Entry[] | null; error?: unknown; more?: string; onRetry?: () => void;
+// the window (a list's row asks for its part only then). `pick`: what chooses among the source's lists, beside its name
+// in place of the list's (`sub`); the run is a new one for each `rowId`, so another list starts at its first card.
+export function Row({ t, source, heading, sub, pick, entries, error, more, onRetry, onNear, rowId }: {
+  t: Translate; source: string; heading: string; sub?: string; pick?: ReactNode; entries: Entry[] | null; error?: unknown; more?: string; onRetry?: () => void;
   onNear?: () => void; rowId?: string;
 }) {
   const self = useRef<HTMLElement>(null);
@@ -117,12 +118,13 @@ export function Row({ t, source, heading, sub, entries, error, more, onRetry, on
   } else if (!entries) {
     body = <div className="browse-run">{Array.from({ length: RUN_PLACEHOLDERS }, (_, i) => <div key={i} className="browse-run-cell"><Placeholder /></div>)}</div>;
   } else {
-    body = <div ref={run} className="browse-run">{entries.map((e, i) => <RunCard key={`${i}:${e.ref}`} source={source} entry={e} run={run} rowNear={near} />)}</div>;
+    body = <div ref={run} key={rowId} className="browse-run">{entries.map((e, i) => <RunCard key={`${i}:${e.ref}`} source={source} entry={e} run={run} rowNear={near} />)}</div>;
   }
+  const title = <h2 className="browse-row-title">{heading}{sub && !pick && <span className="browse-row-sub"> · {sub}</span>}</h2>;
   return (
     <section ref={self} className="browse-row" data-row={rowId} aria-label={sub ? `${heading} · ${sub}` : heading}>
       <div className="browse-row-head">
-        <h2 className="browse-row-title">{heading}{sub && <span className="browse-row-sub"> · {sub}</span>}</h2>
+        {pick ? <div className="browse-row-name">{title}{pick}</div> : title}
         {more && (
           <Button variant="ghost" size="compact" coarse="40" href={more} className="browse-see-all gap-[2px] pr-[6px] font-semibold">
             {t('browse.see_all')}<ChevronRight className="size-[14px]" />

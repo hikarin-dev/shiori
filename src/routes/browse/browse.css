@@ -16,6 +16,9 @@
     color: var(--foreground); font-size: var(--text-14); font-weight: 600; line-height: 1.4;
   }
   .browse-row-sub { color: var(--muted-foreground); font-weight: 400; }
+  /* The source's name, then the Select of its lists: the name gives way first. */
+  .browse-row-name { display: flex; min-width: 0; align-items: center; gap: 8px; }
+  .browse-row-name > .browse-list-pick, .browse-row-name > [data-slot="select"] { flex: none; }
   /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). */
   .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; }
   .browse-run-cell { flex: none; width: 160px; }
@@ -60,4 +63,6 @@
   .browse-card .card-body { min-height: 0; }
   .browse-card .card-title { max-height: calc(12px * 1.35 * 2); }
   .browse-placeholder { pointer-events: none; }
+  /* A row's Select of lists: the head's 28 at rest (its box 26), a finger's 40. */
+  @media (pointer: coarse) { .browse-row-name .browse-list-pick { height: 40px; } }
 }

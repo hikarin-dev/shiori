@@ -1082,6 +1082,7 @@ export default {
   'browse.locked': 'Bloqueado',
   'browse.list.popular': 'Populares',
   'browse.list.latest': 'Recientes',
+  'browse.list.ongoing': 'En curso',
   'browse.err.unavailable': 'No se puede acceder a esta fuente ahora.',
   'browse.err.throttled': 'Esta fuente está ocupada. Inténtalo de nuevo en un momento.',
   'browse.err.not-found': 'No encontrado.',
