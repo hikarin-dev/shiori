@@ -1105,8 +1105,6 @@ export default {
   'browse.expires_h': 'Hết hạn sau {n} giờ',
   'browse.expires_d': 'Hết hạn sau {n} ngày',
   'browse.download': 'Tải xuống',
-  'browse.download_series_title': 'Tải xuống bộ truyện này?',
-  'browse.download_series_body': 'Số chương sẽ tải: {n}',
   'set.browse_keep': 'Giữ trang đã đọc trong Khám phá trong',
   'set.browse_size': 'Dung lượng đã dùng: {size}',
   'set.browse_keep_1d': '1 ngày',

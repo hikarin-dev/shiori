@@ -73,6 +73,22 @@ export const askDelete = (g: ShownGallery, about: About) => confirmNotice(g.link
 export const askRemoveTag = (kind: string, name: string, title: string, cover: string) => confirmNotice({
   title: t('dlg.tag_title'), body: t('dlg.tag_body'), detail: [`${kind} · ${name}`, title], cover, ok: t('dlg.tag_ok'), danger: true,
 });
+// A series' Download (the overview's, a source's series on Browse): its first chapter, its latest or all of them
+// (`first`, `latest`: whether that one has something to download; `all`: how many All would start). A choice with
+// nothing left says so and can't be picked, the first that can is picked; All is asked once more, with how many.
+// Resolves the choice, or null.
+export async function askSeriesDownload({ first, latest, all, detail, cover }: { first: boolean; latest: boolean; all: number; detail?: string | string[]; cover?: string }) {
+  const saved = { detail: t('ov.dl_saved'), disabled: true };
+  const choices = [
+    { value: 'first', label: t('ov.dl_first'), ...(first ? {} : saved) },
+    { value: 'latest', label: t('ov.dl_latest'), ...(latest ? {} : saved) },
+    { value: 'all', label: t('ov.dl_all'), ...(all ? { detail: t('ov.dl_all_n', { n: formatCount(all) }) } : saved) },
+  ];
+  const picked = await choose({ title: t('ov.download_title'), detail, cover, choices, checks: [], value: choices.find((c) => !c.disabled)?.value, ok: t('ov.download') });
+  if (!picked) return null;
+  if (picked.value === 'all' && !(await confirmNotice({ title: t('ov.dl_all_title'), body: t('ov.dl_all_body', { n: formatCount(all) }), ok: t('ov.download') }))) return null;
+  return picked.value as 'first' | 'latest' | 'all';
+}
 
 // ── The intents ──
 export const intent = {

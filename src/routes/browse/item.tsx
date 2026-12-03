@@ -11,7 +11,7 @@
 // holds as its own with pages is marked In library (the library's lookup, @lib/api.js galleries.findSource; a series'
 // empty chapters are the library's too), and one it holds at all opens the library's copy. A locked chapter is not pressable.
 //
-// A series' Download (asked first, with how many chapters) and a chapter row's own Download (an icon at the row's
+// A series' Download (First chapter, Latest chapter or All chapters, as the overview's asks) and a chapter row's own Download (an icon at the row's
 // end) make those chapters the library's, joined in its series, and start the app's own download job for each that
 // lacks pages (@lib/browse-series.js download). A row follows its chapter's job as the overview's rows do (their store,
 // ../overview/jobs.ts): its line while it runs or has just ended, its Download a Stop meanwhile; a chapter the library
@@ -35,7 +35,7 @@ import { Card } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
 import { Tag } from '@/components/ui/tag';
 import { Eyebrow } from '@/components/ui/text';
-import { confirmNotice, intent, rpc } from '@/lib/gallery-actions';
+import { askSeriesDownload, intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
 import { jobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
@@ -172,12 +172,17 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const opening = useOpen(source, item, held);
   const jobs = useChapterJobs();
   const failedOf = (ref: string) => (opening.failed?.ref === ref ? opening.failed.error : null);
-  // A series' Download: every chapter not locked that the library doesn't hold whole, asked first.
-  const wanted = item?.chapters?.filter((c) => !c.locked && !(held?.get(c.ref) && !held.get(c.ref)!.temp && held.get(c.ref)!.whole)) ?? [];
+  // A series' Download, asked as the overview's (askSeriesDownload): its first chapter not locked, its latest, or all
+  // (every chapter not locked that the library doesn't hold whole); First and Latest as that row's Download.
+  const unlocked = item?.chapters?.filter((c) => !c.locked) ?? [];
+  const wanting = (c: Chapter | undefined) => !!c && !(held?.get(c.ref) && !held.get(c.ref)!.temp && held.get(c.ref)!.whole);
+  const wanted = unlocked.filter(wanting);
   const downloadSeries = async () => {
     if (!item || opening.ref != null || !wanted.length) return;
-    if (!(await confirmNotice({ title: t('browse.download_series_title'), body: t('browse.download_series_body', { n: formatCount(wanted.length) }), ok: t('browse.download') }))) return;
-    await opening.download(item.ref);
+    const first = unlocked[0], latest = unlocked[unlocked.length - 1];
+    const picked = await askSeriesDownload({ first: wanting(first), latest: wanting(latest), all: wanted.length, detail: item.title });
+    if (picked === 'all') await opening.download(item.ref);
+    else if (picked) { const c = picked === 'first' ? first : latest; await opening.download(c.ref, c); }
   };
   return (
     <div className="browse-item" data-item={item?.ref ?? itemRef}>

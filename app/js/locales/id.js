@@ -1105,8 +1105,6 @@ export default {
   'browse.expires_h': 'Kedaluwarsa dalam {n} j',
   'browse.expires_d': 'Kedaluwarsa dalam {n} h',
   'browse.download': 'Unduh',
-  'browse.download_series_title': 'Unduh seri ini?',
-  'browse.download_series_body': 'Bab yang akan diunduh: {n}',
   'set.browse_keep': 'Simpan halaman yang dibaca di Jelajahi selama',
   'set.browse_size': 'Ruang terpakai: {size}',
   'set.browse_keep_1d': '1 hari',

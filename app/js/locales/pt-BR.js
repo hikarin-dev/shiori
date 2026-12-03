@@ -1105,8 +1105,6 @@ export default {
   'browse.expires_h': 'Expira em {n} h',
   'browse.expires_d': 'Expira em {n} d',
   'browse.download': 'Baixar',
-  'browse.download_series_title': 'Baixar esta série?',
-  'browse.download_series_body': 'Capítulos para baixar: {n}',
   'set.browse_keep': 'Manter as páginas lidas em Explorar por',
   'set.browse_size': 'Espaço usado: {size}',
   'set.browse_keep_1d': '1 dia',

@@ -1,9 +1,10 @@
 // browse-series.browser.mjs — a series of a built-in source in the library (browse-series.js; the item view's Download
 // and its rows', src/routes/browse/item.tsx) over made-up sources run by the app's own engine (stand-in-sources.mjs).
-// The series' Download, asked first with how many chapters: every chapter the library's and one series, in the
-// source's order, the locked one listed locked and never started (its card in the Library counting the others, its
+// The series' Download, asked as the overview's (First chapter, Latest chapter, All chapters; All asked once more with
+// how many): All makes every chapter the library's and one series, in the source's order, the locked one listed locked and never started (its card in the Library counting the others, its
 // chapters' titles), the Tasks page shows a job a chapter, each under the series' title, one running and the rest
 // waiting, and only the pages the library lacked are asked of the source, each once. One chapter kept makes the whole
+// series; First and Latest start that chapter alone, one held whole unavailable. One chapter kept makes the whole
 // series: a chapter read (temporary) leaves Recently read and joins at its place, one not read joins empty; In library
 // marks only a chapter with pages; a row's Download is its Stop while it runs, and its marks follow the library. And the layout checklist
 // on the rows' new button and the series' Download: phone widths, its place in the row, a row's line coming moves
@@ -76,6 +77,15 @@ async function poll(fn, what) {
   for (let i = 0; i < 300; i++) { last = await fn(); if (last) return last; await new Promise((r) => setTimeout(r, 50)); }
   assert.fail(`timed out waiting for ${what} (last: ${JSON.stringify(last)})`);
 }
+// The choice dialog's card naming `text` picked; its choices ([words, picked, unavailable]).
+const pick = (page, text) => until(page, (text) => {
+  const card = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].find((c) => c.textContent.includes(text));
+  return !!card && (card.click(), true);
+}, text, { what: `the choice ${text}` });
+const choices = (page) => until(page, () => {
+  const cards = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')];
+  return cards.length && cards.map((c) => { const r = c.querySelector('[role="radio"]'); return [c.innerText.replace(/\s+/g, ' ').trim(), r.getAttribute('aria-checked') === 'true', r.hasAttribute('data-disabled')]; });
+}, null, { what: 'the choices' });
 const rowsReady = (page) => until(page, () => document.querySelectorAll('.browse-item li').length === 4 && !!document.getElementById('browseDownload'), null, { what: 'the chapters' });
 
 test('the series\' Download: asked first, then one series in the source\'s order, a job a chapter under its title, only the pages lacked asked', async (t) => {
@@ -86,9 +96,11 @@ test('the series\' Download: asked first, then one series in the source\'s order
   await go(page, ITEM);
   await rowsReady(page);
   await page.click('#browseDownload');
+  await pick(page, 'All chapters');
+  assert.match(await answer(page, 'Download'), /Download chapters.*All chapters.*To download: 3/, 'the three not locked');
   const words = await answer(page, 'Download');
-  assert.match(words, /Download this series\?/);
-  assert.match(words, /Chapters to download: 3/, 'the three not locked');
+  assert.match(words, /Download all chapters\?/);
+  assert.match(words, /Chapters to download: 3/);
   // One series, in the source's order; the chapter read kept and in it; the locked one listed locked, with no pages.
   const [c0, c1, c3] = [await poll(() => held(page, 0), 'chapter 1 held'), await held(page, 1), await poll(() => held(page, 3), 'chapter 4 held')].map((h) => h.gid);
   assert.equal(c1, partial);
@@ -124,6 +136,29 @@ test('the series\' Download: asked first, then one series in the source\'s order
     return badge && [shown, badge];
   }, [c0, c1, c3], { what: 'the series\' card' });
   assert.deepEqual(cards, [[c0], '3 chapters']);
+});
+
+test('the series Download on Browse asks as the overview does: one held whole unavailable, the latest started alone', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const { page } = await open(t, '/tasks');
+  const c0 = await read(page, 0, [1, 2, 3, 4, 5, 6]);
+  await page.evaluate(async (id) => (await import('/app/js/api.js')).galleries.keep(id), c0);
+  await poll(async () => (await seriesOf(page, c0))?.ids.length === 4, 'the series of four');
+  const [c1, c3] = [(await held(page, 1)).gid, (await held(page, 3)).gid];
+  await go(page, ITEM);
+  await rowsReady(page);
+  await until(page, () => !!document.querySelector('.browse-chapter-download.invisible'), null, { what: 'the first held whole' });
+  await page.click('#browseDownload');
+  assert.deepEqual(await choices(page), [
+    ['First chapter Already saved', false, true],
+    ['Latest chapter', true, false],
+    ['All chapters To download: 2', false, false],
+  ], 'the first whole: unavailable; the latest picked; the locked one in no count');
+  await answer(page, 'Download');
+  await poll(async () => (await stored(page, c3)) === 6, 'the latest downloaded');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await stored(page, c1), 0, 'nothing else');
+  assert.deepEqual(await asked(page, 2), [], 'nothing of the locked one');
 });
 
 test('one chapter kept makes the whole series: a chapter read leaves Recently read and joins at its place, one not read joins empty; In library only with pages; a row\'s Download is its Stop while it runs; the marks follow the library', async (t) => {
