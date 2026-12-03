@@ -2908,16 +2908,16 @@ function _syncSideChapter() {
   if (owner) snOverview.href = new URL(`overview?g=${encodeURIComponent(owner)}`, SITE_ROOT).href;
 }
 
-// Fit and zoom: one button switching fit width ⇄ fit height (lit while either fits); zooming turns
-// the fit off, as the keys do.
+// Fit and zoom: one button switching fit width ⇄ fit height (lit while either fits), fit height first
+// from a zoom; zooming turns the fit off, as the keys do.
 function _syncSideZoom() {
   const scale = _readerZoomScale();
   snZoomValue.textContent = `${Math.round(scale * 100)}%`;
   snZoomOut.disabled = scale <= ZOOM_MIN + .001;
   snZoomIn.disabled = scale >= (mode === 'strip' ? 1 : ZOOM_MAX) - .001;
-  snFit.innerHTML = readerFitMode === 'height' ? SN_FIT_HEIGHT : SN_FIT_WIDTH;
+  snFit.innerHTML = readerFitMode === 'width' ? SN_FIT_WIDTH : SN_FIT_HEIGHT;
   _snOn(snFit, readerFitMode !== 'off');
-  _snTip(snFit, readerFitMode === 'height' ? 'kb.fit_height' : 'kb.fit_width');
+  _snTip(snFit, readerFitMode === 'width' ? 'kb.fit_width' : 'kb.fit_height');
 }
 
 function _openChapterList() {
@@ -2961,7 +2961,7 @@ _wireSpeedDrag(autoBtn);
 snSettings.addEventListener('click', () => setReaderSettingsOpen(!_settingsOpen), { signal: _rsSignal });
 snKeys.addEventListener('click', () => setKeybindOpen(!_keysOpen), { signal: _rsSignal });
 snTop.addEventListener('click', _backToTop, { signal: _rsSignal });
-snFit.addEventListener('click', () => (readerFitMode === 'width' ? fitPageHeight() : fitPageWidth()), { signal: _rsSignal });
+snFit.addEventListener('click', () => (readerFitMode === 'height' ? fitPageWidth() : fitPageHeight()), { signal: _rsSignal });
 snZoomOut.addEventListener('click', () => adjustPageZoom(-1), { signal: _rsSignal });
 snZoomIn.addEventListener('click', () => adjustPageZoom(1), { signal: _rsSignal });
 
@@ -4102,6 +4102,28 @@ window.addEventListener('wheel', (e) => {
   const dir = _clickWheelNavDelta > 0 ? 1 : -1;
   _clickWheelNavDelta = 0;
   _clickWheelPageNav(dir);
+}, { passive: false, capture: true, signal: _rsSignal });
+
+// Single and double page fitted to the window's height have nothing to scroll: there each notch of
+// the wheel turns a page, with no wait between them. Down reads on and up goes back, whatever the
+// navigation direction. Finer input (a trackpad) travels as far as a notch for each page. Not over
+// what scrolls on its own (the thumbnails, the chapter list, the settings), a dialog, a pinch-zoom or
+// a sideways turn; a hold-click skim (above) has the wheel first. The wheel spent on a turn doesn't
+// count toward revealing an unpinned header.
+let _fitWheelDelta = 0;
+window.addEventListener('wheel', (e) => {
+  if (mode === 'strip' || readerFitMode !== 'height' || e.ctrlKey) return;
+  if (propertiesOpen() || feedbackOpen() || _keysOpen || _ownScroller(e.target)) return;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  const delta = _eventDominantWheelDelta(e);
+  if (!delta) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (Math.sign(delta) !== Math.sign(_fitWheelDelta)) _fitWheelDelta = 0;
+  _fitWheelDelta += delta;
+  if (Math.abs(_fitWheelDelta) < _clickWheelNavStep(delta)) return;
+  _fitWheelDelta = 0;
+  goTo(_flipTarget(delta > 0 ? 1 : -1));
 }, { passive: false, capture: true, signal: _rsSignal });
 
 document.addEventListener('pointerup', _endClickWheelNav, { signal: _rsSignal });
