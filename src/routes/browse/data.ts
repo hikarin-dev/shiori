@@ -17,7 +17,10 @@ import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
 
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean };
-export type Entry = { ref: string; title: string; cover?: string | null };
+// `details`: what a list's or a search's answer says of an item beyond its title (app/js/sources/README.md), in the
+// library's terms; shown on a grid alone.
+export type Tagged = { type: string; name: string };
+export type Entry = { ref: string; title: string; cover?: string | null; details?: { numPages?: number; tags?: Tagged[] } };
 export type Part = { items: Entry[]; next: unknown };
 export type Chapter = { ref: string; title: string; locked?: boolean };
 export type Item = { ref: string; title: string; cover?: string | null; tags?: string[]; direction?: string; chapters?: Chapter[] };
@@ -26,7 +29,7 @@ export type Item = { ref: string; title: string; cover?: string | null; tags?: s
 export const engine = browse as unknown as {
   listed(): Source[];
   watch(cb: () => void): () => void;
-  list(id: string, kind: string, next?: unknown): Promise<Part>;
+  list(id: string, kind: string, next?: unknown, details?: boolean): Promise<Part>;
   search(id: string, query: string, next?: unknown): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
   cover(id: string, value: string): Promise<{ bytes: ArrayBuffer; type: string }>;
@@ -99,11 +102,12 @@ const KEPT = 5 * 60_000;
 export const useListPart = (source: string, list: string, enabled = true) =>
   useQuery<Part>({ queryKey: ['browse', 'list', source, list], queryFn: () => engine.list(source, list), staleTime: KEPT, gcTime: KEPT, enabled });
 
-// A whole list, part after part (See all): its first part is the one the engine already keeps for the row.
+// A whole list, part after part (See all), with the details its grid shows: a built-in source's first part is the one
+// the engine already keeps for the row (its details are in every answer); a helper's is asked again, told they show.
 export const useListAll = (source: string, list: string) =>
   useInfiniteQuery({
     queryKey: ['browse', 'all', source, list],
-    queryFn: ({ pageParam }) => engine.list(source, list, pageParam),
+    queryFn: ({ pageParam }) => engine.list(source, list, pageParam, true),
     initialPageParam: null as unknown,
     getNextPageParam: (last: Part) => last.next ?? undefined,
     staleTime: KEPT, gcTime: KEPT,

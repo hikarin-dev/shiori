@@ -18,7 +18,7 @@ export default [
     call: 'list', args: ['popular'],
     answers: { [RANKING]: 'ranking.html' },
     expect: { items: [
-      { ref: SERIES, title: 'The Lantern Keeper', cover: 'https://webtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=q90' },
+      { ref: SERIES, title: 'The Lantern Keeper', cover: 'https://webtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=q90', details: { tags: [{ type: 'tag', name: 'Fantasy' }] } },
       { ref: `${SITE}/en/romance/tea-for-two-moons/list?title_no=202`, title: 'Tea for Two Moons', cover: 'https://webtoon-phinf.pstatic.net/20260102_2/moons_JPEG/Thumb_Poster_202.jpg?type=q90' },
     ], next: null },
     requests: [{ url: RANKING, headers: {} }],
@@ -34,7 +34,7 @@ export default [
     call: 'search', args: ['moon'],
     answers: { [`${SITE}/en/search/originals?keyword=moon&page=1`]: 'search-1.html' },
     expect: { items: [
-      { ref: `${SITE}/en/romance/tea-for-two-moons/list?title_no=202`, title: 'Tea for Two Moons', cover: 'https://webtoon-phinf.pstatic.net/20260102_2/moons_JPEG/Thumb_Poster_202.jpg?type=q90' },
+      { ref: `${SITE}/en/romance/tea-for-two-moons/list?title_no=202`, title: 'Tea for Two Moons', cover: 'https://webtoon-phinf.pstatic.net/20260102_2/moons_JPEG/Thumb_Poster_202.jpg?type=q90', details: { tags: [{ type: 'artist', name: 'A. Writer' }] } },
       { ref: `${SITE}/en/drama/moonlit-bakery/list?title_no=404`, title: 'Moonlit Bakery', cover: null },
     ], next: '2' },
   },

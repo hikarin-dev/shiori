@@ -118,7 +118,8 @@ const langBase = (code: unknown) => String(code || '').split('-')[0];
 const TAG_ORDER = ['category', 'artist', 'tag', 'tag:female', 'tag:male'] as const;
 const TAG_MARK: Record<string, string> = { 'tag:female': ' ♀', 'tag:male': ' ♂' };
 
-export function cardTags(tags: unknown, languages: unknown, env: CardEnv): CardTag[] {
+export function cardTags(tags: unknown, languages: unknown,
+  env: Pick<CardEnv, 't' | 'lang' | 'langName' | 'rules'> & { prefs: Pick<CardEnv['prefs'], 'hideAppLangFlag'> }): CardTag[] {
   const list = Array.isArray(tags) ? tags as { type: string; name: string }[] : [];
   const chips: CardTag[] = [];
   const appBase = langBase(env.lang);

@@ -17,7 +17,8 @@
 // The page lists these and, after them, the sources a helper adds at run time (browse-helper.js: listed()), anywhere a
 // helper answers. A helper's source is asked through the helper alone, with the same calls, answers, codes and
 // five-minute memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in
-// sources' alone).
+// sources' alone). A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
+// the page says it shows them.
 //
 // Everything fails with a BackendError whose code the page says a line for:
 //   unavailable  the source can't be reached now (or not from here)
@@ -214,9 +215,13 @@ export function createBrowse({
       const offs = [helper?.watch(cb), fetching?.watch(cb)];
       return () => { for (const off of offs) off?.(); };
     },
-    async list(id, kind, next = null) {
-      if (!listsOf(await described(id)).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
-      return remembered(JSON.stringify([id, 'list', kind, next]), () => ask(id, 'list', kind, next));
+    // `details`: the page shows its items' details (a list's grid). A helper is told so, and may spend one request a
+    // part on them; a built-in module gives what its answer carries whether or not, so it is never asked twice.
+    async list(id, kind, next = null, details = false) {
+      const source = await described(id);
+      if (!listsOf(source).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
+      const told = details && theirs(source.id) ? [true] : [];
+      return remembered(JSON.stringify([id, 'list', kind, next, ...told]), () => ask(id, 'list', kind, next, ...told));
     },
     async search(id, query, next = null) {
       if (!(await described(id)).search) throw new BackendError('not-found', `${id} has no search`);

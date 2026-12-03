@@ -75,6 +75,12 @@ export default function open({ fetch, html, picture }, site) {
     return real(first) ? first : null;
   }
 
+  // A card's authors ('/' between them), its details' artists.
+  const authored = (el) => {
+    const names = (el?.textContent || '').split('/').map((name) => name.trim()).filter(Boolean);
+    return names.length ? { details: { tags: names.map((name) => ({ type: 'artist', name })) } } : {};
+  };
+
   // The series cards of a series list: each a list item, or an element of class `series-item` or a `…-series-item`,
   // holding a link to one of its episodes, its thumbnail, and its title (in a data attribute, a heading, or the
   // thumbnail's alt text). A series listed several times (under several weekdays) is kept where it is first.
@@ -92,7 +98,7 @@ export default function open({ fetch, html, picture }, site) {
         ?? card.querySelector('h2, h3, h4')?.textContent.trim() ?? thumbnail?.getAttribute('alt') ?? '').trim();
       if (!title || titles.has(title)) continue;
       titles.add(title);
-      items.push({ ref: absolute(link.getAttribute('href')), title, cover: cover(card, thumbnail) });
+      items.push({ ref: absolute(link.getAttribute('href')), title, cover: cover(card, thumbnail), ...authored(card.querySelector('.author, .series-list-author')) });
     }
     return items;
   }
@@ -105,7 +111,7 @@ export default function open({ fetch, html, picture }, site) {
         const day = WEEKDAYS[new Date(Date.now() + 9 * 3600_000).getUTCDay()];
         const items = [...doc.querySelectorAll(`h2.series-list-date-week.${day} + ul.series-list > li.series-list-item > a`)].flatMap((a) => {
           const title = a.querySelector('.series-list-title')?.textContent.trim();
-          return title ? [{ ref: absolute(a.getAttribute('href')), title, cover: a.querySelector('.series-list-thumb img')?.getAttribute('data-src') || null }] : [];
+          return title ? [{ ref: absolute(a.getAttribute('href')), title, cover: a.querySelector('.series-list-thumb img')?.getAttribute('data-src') || null, ...authored(a.querySelector('.series-list-author')) }] : [];
         });
         if (!items.length) throw new Error(`the series list shows nothing for ${day}`);
         return { items, next: null };

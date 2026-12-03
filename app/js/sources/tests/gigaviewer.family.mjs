@@ -15,6 +15,7 @@ const BY_DAY = {
   thursday: [['91004', '木漏れ日食堂'], ['92001', '二度目の木曜']], friday: [['91005', '金魚の夜']], saturday: [['91006', '土の器']],
   sunday: [['91007', '日向の猫']],
 };
+const AUTHOR = { details: { tags: [{ type: 'artist', name: '架空の作者' }] } };   // the author the list's cards name
 const THUMB = (id) => `https://cdn-scissors.gigaviewer.com/image/scale/made-up-${id}/enlarge=0;height=216;quality=90;width=216/https%3A%2F%2Fcdn-img.example%2Fpublic%2Fseries-thumbnail%2F${id}-made-up`;
 
 // A 203 × 301 picture (its grid 192 × 288, so strips of 11 and 13 pixels outside it), and the same shuffled: each of
@@ -49,9 +50,10 @@ export function casesFor(id) {
       call: 'list', args: ['ongoing'],
       answers: { [LIST]: F(site.weekdays ? 'series-weekdays.html' : 'series.html') },
       expect: site.weekdays
-        ? { items: Object.values(BY_DAY).flat().map(([n, title]) => ({ ref: `${origin}/episode/${n}`, title, cover: THUMB(n) })), next: null }
+        ? { items: Object.values(BY_DAY).flat().map(([n, title]) => ({ ref: `${origin}/episode/${n}`, title, cover: THUMB(n), ...AUTHOR })), next: null }
         : { items: [
-          { ref: EPISODE, title: '灯台守の娘', cover: 'https://cdn-scissors.gigaviewer.com/image/scale/made-up-81001/enlarge=0;height=528;type=max;version=1;width=528/https%3A%2F%2Fcdn-img.example%2Fpublic%2Fseries-thumbnail%2F81001-made-up' },
+          { ref: EPISODE, title: '灯台守の娘', cover: 'https://cdn-scissors.gigaviewer.com/image/scale/made-up-81001/enlarge=0;height=528;type=max;version=1;width=528/https%3A%2F%2Fcdn-img.example%2Fpublic%2Fseries-thumbnail%2F81001-made-up',
+            details: { tags: [{ type: 'artist', name: '架空の原作' }, { type: 'artist', name: '架空の作画' }] } },
           { ref: `${origin}/episode/81002`, title: '風見鶏の約束', cover: 'https://cdn-scissors.gigaviewer.com/image/scale/made-up-81002/height=528;width=528/https%3A%2F%2Fcdn-img.example%2Fpublic%2Fseries-thumbnail%2F81002-made-up' },
           { ref: `${origin}/episode/81003`, title: '潮騒ラジオ', cover: 'https://cdn-img.example/public/series-thumbnail/81003-made-up' },
           { ref: `${origin}/episode/81004`, title: '影の図書館', cover: 'https://cdn-img.example/public/series-thumbnail/81004-made-up?w=1,2' },
@@ -69,7 +71,7 @@ export function casesFor(id) {
         name: 'the latest list is the serials the series list puts under today in Japan',
         call: 'list', args: ['latest'],
         answers: { [LIST]: F('series-weekdays.html') },
-        expect: { items: BY_DAY[today].map(([n, title]) => ({ ref: `${origin}/episode/${n}`, title, cover: THUMB(n) })), next: null },
+        expect: { items: BY_DAY[today].map(([n, title]) => ({ ref: `${origin}/episode/${n}`, title, cover: THUMB(n), ...AUTHOR })), next: null },
       },
       {
         name: 'a series list with nothing under today is a changed page',

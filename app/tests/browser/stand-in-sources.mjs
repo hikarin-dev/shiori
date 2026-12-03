@@ -16,6 +16,8 @@
 // spec.holds (keys), or window.__standIn.held(key), holds a key's answers until window.__standIn.release(key).
 // Each source's module gives a link: "https://example.com/<id>/<ref>", and reads that address (and only that) as <ref>.
 // spec.sources[].icon: its module offers icon(), a picture asked for at "standin://x/<id>/icon/" (key "<id>:icon").
+// spec.sources[].details: its lists' and searches' items at an even place carry details (a page count of 20 + i;
+// the tags japanese (a language), Manga (a category), "artist <i>" and action), the odd ones none.
 export const STAND_IN = 'globalThis.__standIn.wiring';
 
 export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
@@ -30,6 +32,10 @@ function install(spec) {
     }
     return covers.get(wide);
   };
+  const DETAILS = (i) => ({ numPages: 20 + i, tags: [
+    { type: 'language', name: 'japanese' }, { type: 'category', name: 'Manga' }, { type: 'artist', name: `artist ${i}` }, { type: 'tag', name: 'action' },
+  ] });
+  const detailed = (source, i) => (source.details && i % 2 === 0 ? { details: DETAILS(i) } : {});
   const holds = new Map();
   const state = {
     requests: [], fail: new Set(spec.fail || []), codes: spec.codes || {}, delays: spec.delays || {},
@@ -52,13 +58,13 @@ function install(spec) {
       const from = part * size, to = Math.min(total, from + size);
       const items = Array.from({ length: Math.max(0, to - from) }, (_, k) => {
         const i = from + k, ref = `${id}-${arg}-${i}`;
-        return { ref, title: `${source.name} ${arg} ${i}`, cover: cover(ref) };
+        return { ref, title: `${source.name} ${arg} ${i}`, cover: cover(ref), ...detailed(source, i) };
       });
       return json(url, { items, next: to < total ? part + 1 : null });
     }
     if (what === 'search') {
       const n = source.search[arg.toLowerCase()] ?? 0;
-      return json(url, { items: Array.from({ length: n }, (_, i) => ({ ref: `${id}-found-${i}`, title: `${source.name} ${arg} ${i}`, cover: cover(`${id}-found-${i}`) })), next: null });
+      return json(url, { items: Array.from({ length: n }, (_, i) => ({ ref: `${id}-found-${i}`, title: `${source.name} ${arg} ${i}`, cover: cover(`${id}-found-${i}`), ...detailed(source, i) })), next: null });
     }
     if (what === 'pages') {
       return json(url, { values: Array.from({ length: source.pages ?? 12 }, (_, i) => `standin://x/${id}/page/${encodeURIComponent(arg)}/${i + 1}`) });

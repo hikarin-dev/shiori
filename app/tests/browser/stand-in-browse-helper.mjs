@@ -9,7 +9,8 @@
 // search two, "<name> <query> <i>" (ref "<id>-found-<i>"); an item its ref as its title, the tag "Made-up", five pages
 // (`length`), or, a ref starting "series", two chapters of four pages; a cover a made-up 1x1 picture; a link
 // "https://helper.test/<id>/<ref>", and reads that address as <ref>. spec.fail: { "<id>:<call>": code } answered as
-// that code. PING, EXT_SITES (its sources, downloadable) and EXT_DOWNLOAD are answered as a helper that runs them;
+// that code. A list asked with its details (list(kind, next, true)) gives each item details: { numPages: 10 + i, tags:
+// [artist "helper artist"] }. PING, EXT_SITES (its sources, downloadable) and EXT_DOWNLOAD are answered as a helper that runs them;
 // anything else with nothing.
 export const helperSays = (page, spec) => page.evaluateOnNewDocument(install, spec);
 
@@ -23,7 +24,10 @@ function install(spec) {
     const code = spec.fail?.[`${source}:${call}`];
     if (code) return { ok: false, code };
     const ok = (answer) => ({ ok: true, answer });
-    if (call === 'list') return ok({ items: Array.from({ length: 6 }, (_, i) => ({ ref: `${source}-${args[0]}-${i}`, title: `${nameOf(source)} ${args[0]} ${i}`, cover: `c:${i}` })), next: null });
+    if (call === 'list') {
+      const details = (i) => (args[2] === true ? { details: { numPages: 10 + i, tags: [{ type: 'artist', name: 'helper artist' }] } } : {});
+      return ok({ items: Array.from({ length: 6 }, (_, i) => ({ ref: `${source}-${args[0]}-${i}`, title: `${nameOf(source)} ${args[0]} ${i}`, cover: `c:${i}`, ...details(i) })), next: null });
+    }
     if (call === 'search') return ok({ items: Array.from({ length: 2 }, (_, i) => ({ ref: `${source}-found-${i}`, title: `${nameOf(source)} ${args[0]} ${i}`, cover: `c:${i}` })), next: null });
     if (call === 'item') {
       const ref = String(args[0]);

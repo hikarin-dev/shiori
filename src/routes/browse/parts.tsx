@@ -4,14 +4,22 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { formatCount } from '@lib/format.js';
+import { LANG_NAME_TO_CODE } from '@lib/gallery-model.js';
+import { getLang } from '@lib/i18n.js';
 import { Button } from '@/components/ui/button';
+import { Tag } from '@/components/ui/tag';
+import { siteRoot } from '@/entry';
 import { appIconStore } from '@/lib/app-icons';
+import { CARD_FORMATS } from '@/lib/card-rules';
+import { cardTags } from '@/lib/card-view';
 import type { IconStore } from '@/lib/source-icons';
-import type { Translate } from '@/lib/i18n';
+import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
 import { useCover, type Shown } from './covers';
 import { addressOf, failureLine, retries, type Entry } from './data';
+import { usePref } from './prefs';
 import '@/components/gallery-card.css';
 import './browse.css';
 
@@ -107,16 +115,46 @@ export function CoverFrame({ shown, className }: { shown: Shown | null; classNam
   );
 }
 
+// An item's details as the library's card shows a gallery's (gallery-card.tsx): its page count on the meta line, then
+// its languages' flags and its tags on one line, in the card's order and tones (card-view.ts cardTags; the app's own
+// language's flag and the category as Settings → Library has them: ./prefs.ts, the grid's data-card-modes). Both lines
+// are held where an item has none, so a detailed grid's cards are all as tall. Nothing in them is pressed: the card is.
+const TAG_VARIANT = { category: 'category', artist: 'artist' } as const;
+function Details({ details }: { details?: Entry['details'] }) {
+  const t = useT();
+  const hideAppLangFlag = usePref<boolean>('libHideAppLangFlag');
+  const tags = details?.tags ?? [];
+  const languages = tags.filter((tg) => tg.type === 'language' && tg.name.toLowerCase() !== 'translated')
+    .map((tg) => (LANG_NAME_TO_CODE as Record<string, string>)[tg.name.toLowerCase()]).filter(Boolean);
+  const chips = cardTags(tags, [...new Set(languages)], { ...CARD_FORMATS, t, lang: getLang(), prefs: { hideAppLangFlag } });
+  return (
+    <>
+      <span className="card-meta">{details?.numPages ? `${formatCount(details.numPages)} ${t('card.pages')}` : ' '}</span>
+      <span className="card-tags">
+        {chips.map((chip, i) => (chip.kind === 'flag'
+          ? <span key={`flag:${chip.code}`} className="card-tag-flag" data-lang-code={chip.code} data-tip={chip.tip}>
+            <img className="flag-img" src={`${siteRoot}app/flags/${chip.flag}.svg`} alt={chip.code} loading="lazy" />
+          </span>
+          : chip.kind === 'tag' && (
+            <Tag key={`${i}:${chip.type}:${chip.name}`} size="xs" variant={chip.type === 'category' || chip.type === 'artist' ? TAG_VARIANT[chip.type] : 'neutral'}
+              className={cn('card-tag', chip.type === 'category' && 'category', chip.type === 'artist' && 'artist')} data-type={chip.type}>{chip.text}</Tag>
+          )))}
+      </span>
+    </>
+  );
+}
+
 // A source's item as a card: the cover, and two lines of its title (its whole title in its tip). It opens the
 // item's view. `wanted`: whether its cover may be asked for (the card is on or near the screen). `tile`: a front row's
 // (browse.css .browse-tile): no frame, the cover alone with its corners rounded, the title under it on the page's ground.
-function SourceCard({ source, entry, wanted, tile = false }: { source: string; entry: Entry; wanted: boolean; tile?: boolean }) {
+// `detailed`: a grid's card with its details' lines (Details).
+function SourceCard({ source, entry, wanted, tile = false, detailed = false }: { source: string; entry: Entry; wanted: boolean; tile?: boolean; detailed?: boolean }) {
   const title = <span className="card-title">{entry.title}</span>;
   return (
     <a className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card')} href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
       data-ref={entry.ref} data-tip={entry.title}>
       <CoverBox source={source} value={entry.cover} wanted={wanted} />
-      {tile ? title : <span className="card-body">{title}</span>}
+      {tile ? title : <span className="card-body">{title}{detailed && <Details details={entry.details} />}</span>}
     </a>
   );
 }
@@ -129,10 +167,10 @@ function RunCard({ source, entry, run, rowNear }: { source: string; entry: Entry
 }
 
 // A card of a grid: wanted once it is near the window.
-function GridCard({ source, entry }: { source: string; entry: Entry }) {
+function GridCard({ source, entry, detailed }: { source: string; entry: Entry; detailed: boolean }) {
   const self = useRef<HTMLDivElement>(null);
   const near = useNear(self, null, '400px 0px');
-  return <div ref={self} className="browse-grid-cell"><SourceCard source={source} entry={entry} wanted={near} /></div>;
+  return <div ref={self} className="browse-grid-cell"><SourceCard source={source} entry={entry} wanted={near} detailed={detailed} /></div>;
 }
 
 // The stand-in for a card whose list is still loading: its frame (a front row's: none) and empty cover box, nothing
@@ -206,12 +244,15 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, link,
   );
 }
 
-// A whole list as a grid; `children` after it (what loads the next part, or its failure).
+// A whole list as a grid; `children` after it (what loads the next part, or its failure). Where any of its items has
+// details, every card has their lines (an item without, held empty).
 export function Grid({ source, entries, loading, children }: { source: string; entries: Entry[]; loading: boolean; children?: ReactNode }) {
+  const detailed = entries.some((e) => e.details);
+  const showCategory = usePref<boolean>('libShowCategoryTag');
   return (
     <>
-      <div className="browse-grid">
-        {entries.map((e, i) => <GridCard key={`${i}:${e.ref}`} source={source} entry={e} />)}
+      <div className="browse-grid" data-card-modes={showCategory ? undefined : 'hide-category'}>
+        {entries.map((e, i) => <GridCard key={`${i}:${e.ref}`} source={source} entry={e} detailed={detailed} />)}
         {loading && Array.from({ length: 12 }, (_, i) => <div key={i} className="browse-grid-cell"><Placeholder /></div>)}
       </div>
       {children}

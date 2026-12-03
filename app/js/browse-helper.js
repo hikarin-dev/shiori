@@ -11,7 +11,9 @@
 //       (an answer of none is not kept: where no helper answers, nothing is written).
 //   EXT_BROWSE { source, call, args }   → { ok: true, answer } | { ok: false, code }
 //       One call of the page's, the person's own action forwarded as it is (a search's text as typed):
-//         list(kind, next) / search(query, next)  → { items: [{ ref, title, cover }], next }
+//         list(kind, next) / search(query, next)  → { items: [{ ref, title, cover, details? }], next }
+//                      (`details` as sources/README.md has them; asked as list(kind, next, true) where the page
+//                      shows them, a list's grid: one request a part more at most, and none for a front row)
 //         item(ref)    → as a built-in module's (sources/README.md), and the page count of what is read: a single
 //                        work's `length`, or each chapter's
 //         cover(value) → { dataUrl }  (the picture as served)

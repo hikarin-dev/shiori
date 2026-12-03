@@ -10,6 +10,7 @@ const PAGE = 'https://image-comic.pstatic.net/webtoon/700004/1/20261105_made_up_
 const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01];
 const PICTURE_HEADERS = { referer: 'https://comic.naver.com/' };
 const ICO = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00];   // a made-up icon file's header
+const BY = (...artists) => ({ details: { tags: artists.map((name) => ({ type: 'artist', name })) } });   // a card's authors
 
 export default [
   {
@@ -17,8 +18,8 @@ export default [
     call: 'list', args: ['popular'],
     answers: { [`${API}/webtoon/titlelist/weekday?order=user`]: 'weekday.json' },
     expect: { items: [
-      { ref: SERIES, title: '목요일의 찻집', cover: COVER },
-      { ref: `${SITE}/webtoon/list?titleId=700014`, title: '달빛 우체국', cover: 'https://image-comic.pstatic.net/webtoon/700014/thumbnail/thumbnail_IMAG21_post.jpg' },
+      { ref: SERIES, title: '목요일의 찻집', cover: COVER, ...BY('가상 작가') },
+      { ref: `${SITE}/webtoon/list?titleId=700014`, title: '달빛 우체국', cover: 'https://image-comic.pstatic.net/webtoon/700014/thumbnail/thumbnail_IMAG21_post.jpg', ...BY('다른 작가', '그림 작가') },
     ], next: null },
     requests: [{ url: `${API}/webtoon/titlelist/weekday?order=user`, headers: {} }],
   },
@@ -33,8 +34,8 @@ export default [
     call: 'search', args: ['찻집'],
     answers: { [`${API}/search/webtoon?keyword=%EC%B0%BB%EC%A7%91&page=1`]: 'search-1.json' },
     expect: { items: [
-      { ref: SERIES, title: '목요일의 찻집', cover: COVER },
-      { ref: `${SITE}/webtoon/list?titleId=700020`, title: '찻잔 속 태풍', cover: 'https://image-comic.pstatic.net/webtoon/700020/thumbnail/thumbnail_IMAG21_storm.jpg' },
+      { ref: SERIES, title: '목요일의 찻집', cover: COVER, ...BY('가상 작가') },
+      { ref: `${SITE}/webtoon/list?titleId=700020`, title: '찻잔 속 태풍', cover: 'https://image-comic.pstatic.net/webtoon/700020/thumbnail/thumbnail_IMAG21_storm.jpg', ...BY('다른 작가') },
     ], next: '2' },
   },
   {
@@ -42,7 +43,7 @@ export default [
     call: 'search', args: ['찻집', '2'],
     answers: { [`${API}/search/webtoon?keyword=%EC%B0%BB%EC%A7%91&page=2`]: 'search-2.json' },
     expect: { items: [
-      { ref: `${SITE}/webtoon/list?titleId=700021`, title: '찻집 고양이', cover: 'https://image-comic.pstatic.net/webtoon/700021/thumbnail/thumbnail_IMAG21_cat.jpg' },
+      { ref: `${SITE}/webtoon/list?titleId=700021`, title: '찻집 고양이', cover: 'https://image-comic.pstatic.net/webtoon/700021/thumbnail/thumbnail_IMAG21_cat.jpg', ...BY('세 번째 작가') },
     ], next: null },
   },
   {

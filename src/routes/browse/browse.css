@@ -97,6 +97,7 @@
 @layer utilities {
   .browse-card .card-body { min-height: 0; }
   .browse-card .card-title { max-height: calc(12px * 1.35 * 2); }
+  .browse-card .card-tags { max-height: 14px; }
   .browse-placeholder { pointer-events: none; }
   /* A row's Select of lists: the head's 28 at rest (its box 26), a finger's 40. */
   @media (pointer: coarse) { .browse-row-name .browse-list-pick, .browse-heading .browse-place-pick { height: 40px; } }

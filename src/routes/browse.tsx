@@ -29,6 +29,7 @@ import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Back, Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
 import { Heading, Trail } from './browse/place';
+import { prefs } from './browse/prefs';
 
 // The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front. A
 // pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
@@ -161,6 +162,8 @@ export default function Browse() {
   const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
   useSourcesSeen();
   useRunDrag();
+  // Other tabs' and Settings' changes of its preferences followed while the page shows.
+  useEffect(() => { prefs.start(); return () => prefs.stop(); }, []);
   return (
     <>
       <HeaderSlot side="left">
