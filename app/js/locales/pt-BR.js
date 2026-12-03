@@ -1108,4 +1108,11 @@ export default {
   'dlg.browse_clear_title': 'Limpar as páginas lidas em Explorar?',
   'dlg.browse_clear_body': 'As páginas lidas que não estão na biblioteca são excluídas. Não é possível desfazer.',
   'set.browse_cleared': 'Limpo.',
+  'set.browse_accounts': 'Contas do Explorar',
+  'browse.sign_in': 'Entrar',
+  'browse.sign_out': 'Sair',
+  'browse.signed_in': 'Conectado',
+  'browse.signed_in_as': 'Conectado como {name}',
+  'browse.sign_in_to': 'Entrar em {source}',
+  'browse.sign_out_of': 'Sair de {source}',
 };

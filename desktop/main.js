@@ -33,6 +33,7 @@ const { startServer, networkAddresses } = await import('./server/server.js');
 const { BackupJobs, backupName } = await import('./server/backup.js');
 const { sourceRegistry } = await import('./server/shared.js');
 const { sourceFetcher, netSend } = await import('./source-fetch.js');
+const { prepareSession, signInHandlers, signInWindows } = await import('./source-sign-in.js');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
 function hide(dir) {
@@ -329,14 +330,26 @@ ipcMain.on('shiori:lang', (event, value) => {
 
 // A built-in source's request (app/js/browse.js), for the app's own pages only — its windows here, a page at
 // its address through the local server (server.js sourceFetch): to the hosts the registry lists for that
-// source (source-fetch.js), on a session of the sources' own, whose cookies a source's sign-in will share.
+// source (source-fetch.js), on a session of the sources' own, whose cookies a source's sign-in shares.
+let sourcesSession = null;
+const sourcesSessionOf = () => {
+  if (!sourcesSession) { sourcesSession = session.fromPartition('persist:sources'); prepareSession(sourcesSession); }
+  return sourcesSession;
+};
 let sourceFetching = null;
 const fetchForSource = (sourceId, request) =>
-  (sourceFetching ??= sourceFetcher({ sources: sourceRegistry.SOURCES, send: netSend(net, session.fromPartition('persist:sources')) }))(sourceId, request);
+  (sourceFetching ??= sourceFetcher({ sources: sourceRegistry.SOURCES, send: netSend(net, sourcesSessionOf()) }))(sourceId, request);
 ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
   if (!fromApp(event)) throw new Error('not available');
   return fetchForSource(sourceId, request);
 });
+// A source's sign-in: its site's own page in a window on that session; signing out removes the site's cookies
+// from it (source-sign-in.js). For the app's windows only: a page at its address in a browser has neither.
+let signingIn = null;
+const signIns = signInHandlers({ fromApp, windows: () => (signingIn ??= signInWindows({ sources: sourceRegistry.SOURCES,
+  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png') })) });
+ipcMain.handle('shiori:source-sign-in', signIns.signIn);
+ipcMain.handle('shiori:source-sign-out', signIns.signOut);
 
 // ── Settings → System (and the library folders' card in Settings → Storage) ──
 function shellState() {

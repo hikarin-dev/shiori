@@ -1,6 +1,6 @@
 // naver-webtoon.js — Naver Webtoon's serials, free episodes (README.md: the module interface), through the API
 // its own pages read: the day's serials by popularity, its search, a series' title, cover, tags and episodes; an
-// episode's pictures from its viewer. The image host serves only requests with the site as the Referer. A ref is
+// episode's pictures from its viewer; whether anyone is signed in. The image host serves only requests with the site as the Referer. A ref is
 // the address of a series' episode list or of an episode's viewer; a page value or a cover the picture's address.
 const SITE = 'https://comic.naver.com/';
 const API = (path, query) => `${SITE}api/${path}?${new URLSearchParams(query)}`;
@@ -72,6 +72,14 @@ export default function open({ fetch, html }) {
       const url = new URL(address), id = url.searchParams.get('titleId') ?? '';
       const ours = ['comic.naver.com', 'm.comic.naver.com'].includes(url.hostname) && ['/webtoon/list', '/webtoon/detail'].includes(url.pathname);
       return ours && /^\d+$/.test(id) ? SERIES(id) : null;
+    },
+
+    // Who is signed in, as the site's own pages ask it: whether anyone is (`login`, or `naverLogin`, Naver's own); it
+    // names no one.
+    async account() {
+      const { login, naverLogin } = JSON.parse((await fetch(`${SITE}api/login/status`)).text);
+      if (typeof login !== 'boolean') throw new Error('the sign-in status says no `login`');
+      return login || naverLogin === true ? { name: '' } : null;
     },
 
     page: (value) => fetch(value, PICTURE),

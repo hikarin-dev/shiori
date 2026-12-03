@@ -1108,4 +1108,11 @@ export default {
   'dlg.browse_clear_title': 'Xóa sạch trang đã đọc trong Khám phá?',
   'dlg.browse_clear_body': 'Các trang đã đọc không có trong thư viện sẽ bị xóa. Không thể hoàn tác.',
   'set.browse_cleared': 'Đã xóa sạch.',
+  'set.browse_accounts': 'Tài khoản Khám phá',
+  'browse.sign_in': 'Đăng nhập',
+  'browse.sign_out': 'Đăng xuất',
+  'browse.signed_in': 'Đã đăng nhập',
+  'browse.signed_in_as': 'Đã đăng nhập là {name}',
+  'browse.sign_in_to': 'Đăng nhập vào {source}',
+  'browse.sign_out_of': 'Đăng xuất khỏi {source}',
 };

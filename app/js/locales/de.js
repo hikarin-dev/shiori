@@ -1108,4 +1108,11 @@ export default {
   'dlg.browse_clear_title': 'Unter „Entdecken“ gelesene Seiten löschen?',
   'dlg.browse_clear_body': 'Gelesene Seiten, die nicht in der Bibliothek sind, werden gelöscht. Das kann nicht rückgängig gemacht werden.',
   'set.browse_cleared': 'Geleert.',
+  'set.browse_accounts': 'Konten für „Entdecken“',
+  'browse.sign_in': 'Anmelden',
+  'browse.sign_out': 'Abmelden',
+  'browse.signed_in': 'Angemeldet',
+  'browse.signed_in_as': 'Angemeldet als {name}',
+  'browse.sign_in_to': 'Bei {source} anmelden',
+  'browse.sign_out_of': 'Von {source} abmelden',
 };

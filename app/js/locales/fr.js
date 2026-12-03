@@ -1108,4 +1108,11 @@ export default {
   'dlg.browse_clear_title': 'Vider les pages lues dans Parcourir ?',
   'dlg.browse_clear_body': 'Les pages lues qui ne sont pas dans la bibliothèque sont supprimées. Action irréversible.',
   'set.browse_cleared': 'Vidé.',
+  'set.browse_accounts': 'Comptes de Parcourir',
+  'browse.sign_in': 'Se connecter',
+  'browse.sign_out': 'Se déconnecter',
+  'browse.signed_in': 'Connecté',
+  'browse.signed_in_as': 'Connecté en tant que {name}',
+  'browse.sign_in_to': 'Se connecter à {source}',
+  'browse.sign_out_of': 'Se déconnecter de {source}',
 };

@@ -16,6 +16,10 @@
 // lacks pages (@lib/browse-series.js download). A row follows its chapter's job as the overview's rows do (their store,
 // ../overview/jobs.ts): its line while it runs or has just ended, its Download a Stop meanwhile; a chapter the library
 // holds whole has no Download (its place kept, so the rows' ends line up).
+//
+// Where the source answers that it wants the person signed in (the item, a chapter, a download) and this window can
+// sign in to it (the desktop app's), Sign in stands beside the line: the source's sign-in window; once it is closed,
+// the item is read again and what failed tried again.
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
@@ -37,10 +41,12 @@ import { jobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
 import { createChapterJobs, isEnded, type ChapterJobs } from '../overview/jobs';
-import { addressOf, failureLine, sourceName, useHeld, useItem, type Chapter, type Held, type Item } from './data';
+import { accounts, useSignedChange } from '@/lib/source-accounts';
+import { addressOf, codeOf, failureLine, sourceName, sources, useHeld, useItem, type Chapter, type Held, type Item } from './data';
 import { Back, CoverBox, Failure } from './parts';
 
-type Opening = { ref: string | null; what?: 'read' | 'download'; failed: { ref: string; error: unknown } | null };
+type Act = 'read' | 'download';
+type Opening = { ref: string | null; what?: Act; failed: { ref: string; what: Act; chapter?: Chapter; error: unknown } | null };
 const opener = open as unknown as (source: string, item: Item, chapter?: Chapter) => Promise<string>;
 const downloader = downloadChapters as unknown as (source: string, item: Item, chapters?: Chapter[]) => Promise<number>;
 
@@ -49,7 +55,7 @@ const downloader = downloadChapters as unknown as (source: string, item: Item, c
 function useOpen(source: string, item: Item | undefined, held: Map<string, Held> | undefined) {
   const navigate = useNavigate();
   const [state, setState] = useState<Opening>({ ref: null, failed: null });
-  const act = (what: 'read' | 'download') => async (ref: string, chapter?: Chapter) => {
+  const act = (what: Act) => async (ref: string, chapter?: Chapter) => {
     if (!item || state.ref != null) return;
     setState({ ref, what, failed: null });
     try {
@@ -60,12 +66,34 @@ function useOpen(source: string, item: Item | undefined, held: Map<string, Held>
         else await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source });
       }
     } catch (error) {
-      setState({ ref: null, failed: { ref, error } });
+      setState({ ref: null, failed: { ref, what, chapter, error } });
       return;
     }
     setState({ ref: null, failed: null });
   };
-  return { ...state, read: act('read'), download: act('download') };
+  const read = act('read'), download = act('download');
+  // What failed, tried again (once a sign-in window has closed).
+  const retry = () => { const f = state.failed; if (f) (f.what === 'read' ? read : download)(f.ref, f.chapter); };
+  return { ...state, read, download, retry };
+}
+
+// Sign in, beside a line saying the source wants it, where this window can sign in and the source's site has accounts:
+// the source's sign-in window (@/lib/source-accounts); once it is closed, what the page read of the source is read again
+// and `onClosed` (what failed, tried again).
+const signsIn = (source: string, error: unknown) => accounts.offered && codeOf(error) === 'sign-in' && !!sources().find((s) => s.id === source)?.signIn;
+function SignIn({ t, source, onClosed }: { t: Translate; source: string; onClosed?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const changed = useSignedChange();
+  return (
+    <Button variant="quiet" size="compact" coarse="40" className="browse-sign-in shrink-0" data-action="sign-in" disabled={busy} aria-busy={busy || undefined}
+      onClick={async () => {
+        setBusy(true);
+        try { await accounts.signIn(source); } catch { /* the line stays */ }
+        setBusy(false);
+        changed(source);
+        onClosed?.();
+      }}>{t('browse.sign_in')}</Button>
+  );
 }
 
 // The jobs of the item's galleries (a chapter's download), as the overview keeps its rows'; the library's marks read
@@ -88,9 +116,9 @@ function InLibrary({ t }: { t: Translate }) {
   return <Badge variant="quiet" size="xs" className="browse-held">{t('browse.in_library')}</Badge>;
 }
 
-function ChapterRow({ t, chapter, held, jobs, busy, downloading, idle, failed, onRead, onDownload }: {
-  t: Translate; chapter: Chapter; held?: Held; jobs: ChapterJobs; busy: boolean; downloading: boolean; idle: boolean; failed: unknown;
-  onRead: () => void; onDownload: () => void;
+function ChapterRow({ t, source, chapter, held, jobs, busy, downloading, idle, failed, onRead, onDownload, onRetry }: {
+  t: Translate; source: string; chapter: Chapter; held?: Held; jobs: ChapterJobs; busy: boolean; downloading: boolean; idle: boolean; failed: unknown;
+  onRead: () => void; onDownload: () => void; onRetry: () => void;
 }) {
   const owned = !!held && !held.temp;
   const job = useJob(jobs, held?.gid);
@@ -120,6 +148,7 @@ function ChapterRow({ t, chapter, held, jobs, busy, downloading, idle, failed, o
           {owned && <InLibrary t={t} />}
           {busy && <Spinner size="sm" className="shrink-0" />}
         </button>
+        {failed != null && signsIn(source, failed) && <SignIn t={t} source={source} onClosed={onRetry} />}
         {/* Its Download (its Stop while its download runs); a chapter held whole keeps the button's place. */}
         <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="44"
           className={cn('browse-chapter-download mr-[5px] shrink-0 pointer-coarse:mr-0', running && 'cancelling', !running && owned && held!.whole && 'invisible')}
@@ -156,8 +185,12 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
       <section className="browse-hero">
         <div className="browse-cover"><CoverBox source={source} value={item?.cover} wanted /></div>
         <div className="browse-info">
-          {error ? <Failure t={t} error={error} onRetry={() => refetch()} />
-            : item && (
+          {error ? (
+            <div className="flex flex-wrap items-center gap-[10px]">
+              <Failure t={t} error={error} onRetry={() => refetch()} />
+              {signsIn(source, error) && <SignIn t={t} source={source} />}
+            </div>
+          ) : item && (
               <>
                 <h1 className="m-0 text-20 leading-[1.2] font-bold [overflow-wrap:anywhere] text-foreground">{item.title}</h1>
                 <div className="text-12 text-muted-foreground">{sourceName(source)}</div>
@@ -173,6 +206,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                       {opening.ref === item.ref && <Spinner size="sm" />}
                     </Button>
                     {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
+                    {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
                   </div>
                 )}
                 {!item.chapters && (
@@ -190,6 +224,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                     </Button>
                     {held?.get(item.ref) && !held.get(item.ref)!.temp && <InLibrary t={t} />}
                     {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
+                    {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
                   </div>
                 )}
               </>
@@ -204,9 +239,9 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
           </Eyebrow>
           <ol className="m-0 flex list-none flex-col gap-[6px] p-0">
             {item.chapters.map((c, i) => (
-              <ChapterRow key={`${i}:${c.ref}`} t={t} chapter={c} held={held?.get(c.ref)} jobs={jobs} busy={opening.ref === c.ref && opening.what === 'read'}
+              <ChapterRow key={`${i}:${c.ref}`} t={t} source={source} chapter={c} held={held?.get(c.ref)} jobs={jobs} busy={opening.ref === c.ref && opening.what === 'read'}
                 downloading={opening.ref === c.ref && opening.what === 'download'} idle={opening.ref == null} failed={failedOf(c.ref)}
-                onRead={() => opening.read(c.ref, c)} onDownload={() => opening.download(c.ref, c)} />
+                onRead={() => opening.read(c.ref, c)} onDownload={() => opening.download(c.ref, c)} onRetry={opening.retry} />
             ))}
           </ol>
         </>

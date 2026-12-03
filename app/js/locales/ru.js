@@ -1108,4 +1108,11 @@ export default {
   'dlg.browse_clear_title': 'Очистить страницы, прочитанные в «Обзоре»?',
   'dlg.browse_clear_body': 'Прочитанные страницы, которых нет в библиотеке, будут удалены. Это нельзя отменить.',
   'set.browse_cleared': 'Очищено.',
+  'set.browse_accounts': 'Аккаунты «Обзора»',
+  'browse.sign_in': 'Войти',
+  'browse.sign_out': 'Выйти',
+  'browse.signed_in': 'Вход выполнен',
+  'browse.signed_in_as': 'Вход выполнен как {name}',
+  'browse.sign_in_to': 'Войти в {source}',
+  'browse.sign_out_of': 'Выйти из {source}',
 };

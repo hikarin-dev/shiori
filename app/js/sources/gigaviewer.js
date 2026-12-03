@@ -4,7 +4,8 @@
 //     serials by the weekday they update on, which makes its 'latest'), icon (the address of the site's icon) }.
 // A series' cards from its series list and its search; a series' title, cover and reading direction from the data
 // one of its episode's pages carries, its episodes from the list the viewer pages through; an episode's pages from
-// that data, each shuffled on a grid where the episode says so, put back as the viewer does (unshuffle). Follows
+// that data, each shuffled on a grid where the episode says so, put back as the viewer does (unshuffle); whether
+// anyone is signed in, from the status the site's pages ask for (a site with accounts: its registry entry). Follows
 // the viewer as read on 2026-11-23 (koharu's reading of it). A chapter's ref is the address of an episode's page; a
 // series' lasting ref is `series:<id>`, the id the site's episode data gives its series (its cards, its search and a
 // pasted address know a series by one of its episodes, each another, so item() asked by any answers this one); a page
@@ -162,6 +163,14 @@ export default function open({ fetch, html, picture }, site) {
     reads(address) {
       const url = new URL(address), episode = url.pathname.match(/^\/episode\/(\d+)$/)?.[1];
       return url.hostname === new URL(site.root).hostname && episode ? new URL(`episode/${episode}`, site.root).href : null;
+    },
+
+    // Who is signed in, as the site's own pages ask it (my.json: `logged_in`, an empty object for a visitor); it names
+    // no one.
+    async account() {
+      const me = JSON.parse((await fetch(new URL('my.json', site.root).href)).text);
+      if (!me || typeof me !== 'object' || Array.isArray(me)) throw new Error('my.json is no object');
+      return me.logged_in === true ? { name: '' } : null;
     },
 
     // A page shuffled on the grid put back, encoded without loss; one served whole, as served.

@@ -1108,4 +1108,11 @@ export default {
   'dlg.browse_clear_title': 'Kosongkan halaman yang dibaca di Jelajahi?',
   'dlg.browse_clear_body': 'Halaman yang dibaca dan tidak ada di pustaka akan dihapus. Tindakan ini tidak dapat dibatalkan.',
   'set.browse_cleared': 'Dikosongkan.',
+  'set.browse_accounts': 'Akun Jelajahi',
+  'browse.sign_in': 'Masuk',
+  'browse.sign_out': 'Keluar',
+  'browse.signed_in': 'Sudah masuk',
+  'browse.signed_in_as': 'Masuk sebagai {name}',
+  'browse.sign_in_to': 'Masuk ke {source}',
+  'browse.sign_out_of': 'Keluar dari {source}',
 };
