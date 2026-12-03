@@ -7,9 +7,8 @@ import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { formatCount } from '@lib/format.js';
 import { LANG_NAME_TO_CODE } from '@lib/gallery-model.js';
 import { getLang } from '@lib/i18n.js';
+import { CardTags } from '@/components/gallery-card';
 import { Button } from '@/components/ui/button';
-import { Tag } from '@/components/ui/tag';
-import { siteRoot } from '@/entry';
 import { appIconStore } from '@/lib/app-icons';
 import { CARD_FORMATS } from '@/lib/card-rules';
 import { cardTags } from '@/lib/card-view';
@@ -115,11 +114,11 @@ export function CoverFrame({ shown, className }: { shown: Shown | null; classNam
   );
 }
 
-// An item's details as the library's card shows a gallery's (gallery-card.tsx): its page count on the meta line, then
-// its languages' flags and its tags on one line, in the card's order and tones (card-view.ts cardTags; the app's own
-// language's flag and the category as Settings → Library has them: ./prefs.ts, the grid's data-card-modes). Both lines
-// are held where an item has none, so a detailed grid's cards are all as tall. Nothing in them is pressed: the card is.
-const TAG_VARIANT = { category: 'category', artist: 'artist' } as const;
+// An item's details as the library's card shows a gallery's: its page count on the meta line, then its languages'
+// flags and its tags on one line, the library card's own chips (gallery-card.tsx CardTags, in the order card-view.ts
+// cardTags lays them; the app's own language's flag and the category as Settings → Library has them: ./prefs.ts, the
+// grid's data-card-modes). Both lines are held where an item has none, so a detailed grid's cards are all as tall.
+// Nothing in them is pressed: the card is.
 function Details({ details }: { details?: Entry['details'] }) {
   const t = useT();
   const hideAppLangFlag = usePref<boolean>('libHideAppLangFlag');
@@ -129,35 +128,27 @@ function Details({ details }: { details?: Entry['details'] }) {
   const chips = cardTags(tags, [...new Set(languages)], { ...CARD_FORMATS, t, lang: getLang(), prefs: { hideAppLangFlag } });
   return (
     <>
-      <span className="card-meta">{details?.numPages ? `${formatCount(details.numPages)} ${t('card.pages')}` : ' '}</span>
-      <span className="card-tags">
-        {chips.map((chip, i) => (chip.kind === 'flag'
-          ? <span key={`flag:${chip.code}`} className="card-tag-flag" data-lang-code={chip.code} data-tip={chip.tip}>
-            <img className="flag-img" src={`${siteRoot}app/flags/${chip.flag}.svg`} alt={chip.code} loading="lazy" />
-          </span>
-          : chip.kind === 'tag' && (
-            <Tag key={`${i}:${chip.type}:${chip.name}`} size="xs" variant={chip.type === 'category' || chip.type === 'artist' ? TAG_VARIANT[chip.type] : 'neutral'}
-              className={cn('card-tag', chip.type === 'category' && 'category', chip.type === 'artist' && 'artist')} data-type={chip.type}>{chip.text}</Tag>
-          )))}
-      </span>
+      <div className="card-meta">{details?.numPages ? `${formatCount(details.numPages)} ${t('card.pages')}` : ' '}</div>
+      <CardTags tags={chips} />
     </>
   );
 }
 
-// A source's item as a card: the cover, and two lines of its title (its whole title in its tip). It opens the
-// item's view. `wanted`: whether its cover may be asked for (the card is on or near the screen). `tile`: a front row's
-// (browse.css .browse-tile): no frame, the cover alone with its corners rounded, the title under it on the page's ground.
-// `detailed`: a grid's card with its details' lines (Details). A grid's card is the library's (gallery-card.css): under
-// the pointer it grows to show its whole title and every tag, over the cards below, nothing around it moving.
+// A source's item as a card: the cover, and two lines of its title. It opens the item's view. `wanted`: whether its
+// cover may be asked for (the card is on or near the screen). `tile`: a front row's (browse.css .browse-tile): no
+// frame, the cover alone with its corners rounded, the title under it on the page's ground, its whole title in its tip
+// (a tile never grows). `detailed`: a grid's card with its details' lines (Details). A grid's card is the library's
+// (gallery-card.css): under the pointer it grows to show its whole title and every tag, over the cards below, nothing
+// around it moving; so it has no tip.
 function SourceCard({ source, entry, wanted, tile = false, detailed = false, ref, className }: {
   source: string; entry: Entry; wanted: boolean; tile?: boolean; detailed?: boolean; ref?: Ref<HTMLAnchorElement>; className?: string;
 }) {
   const title = <span className="card-title">{entry.title}</span>;
   return (
     <a ref={ref} className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card', className)} href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
-      data-ref={entry.ref} data-tip={entry.title}>
+      data-ref={entry.ref} data-tip={tile ? entry.title : undefined}>
       <CoverBox source={source} value={entry.cover} wanted={wanted} />
-      {tile ? title : <span className="card-body">{title}{detailed && <Details details={entry.details} />}</span>}
+      {tile ? title : <div className="card-body">{title}{detailed && <Details details={entry.details} />}</div>}
     </a>
   );
 }

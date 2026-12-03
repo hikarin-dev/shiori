@@ -30,18 +30,18 @@
     color: inherit; text-decoration: none; cursor: pointer;
   }
   @media (pointer: coarse) { .browse-row-link { min-height: 40px; } }
-  /* A grid's heading: the back arrow, then its source's and its list's Selects (or its one list named), each as wide
-     as its choice (the system's picker too, where the browser sizes it so); the source's gives way to a narrow window
-     first, its name cut short. */
+  /* A grid's heading, the library's toolbar (its Selects and its filter button, 34 tall, 12 apart): the back arrow,
+     then its source's and its list's Selects (or its one list named), each as wide as its choice (the system's picker
+     too, where the browser sizes it so); the source's gives way to a narrow window first, its name cut short. */
+  .browse-heading:has(> .browse-heading-tools) { gap: 12px; }
   .browse-heading > :is(.browse-place-pick, [data-slot="select"]:has(> .browse-place-pick)) { flex: none; }
   .browse-heading > :is(.browse-source-pick, [data-slot="select"]:has(> .browse-source-pick)) { flex: 0 1 auto; min-width: 0; }
   .browse-place-pick { field-sizing: content; }
   /* At the heading's end: the search's order and Filters (./filters.tsx); on a narrow window the heading wraps them to
      a line of their own, at its end. */
-  .browse-heading-tools { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+  .browse-heading-tools { display: flex; flex: none; align-items: center; gap: 12px; margin-left: auto; }
   .browse-heading-tools:empty { display: none; }
   @media (max-width: 600px) { .browse-heading { flex-wrap: wrap; row-gap: 8px; } }
-  .browse-filters-count { margin-left: 2px; font-weight: 600; }
   /* The Filters dialog: a many-of's options as the library's filter options (36 tall, a frame that comes to the
      muted foreground under the pointer, nothing darker), a toggle's row its name then its switch. */
   .browse-filter-option {
@@ -72,7 +72,10 @@
   .browse-tile .card-title { margin-top: 6px; }
   .browse-tile:is(:hover, [data-force~="hover"]) .card-title { opacity: 1; }
 
-  .browse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-items: start; gap: 16px; }
+  /* Its rows all as tall, as the library's grid: a card under the pointer leaves its row's height (gallery-card.css)
+     and stays out of it until it has shrunk back, so a pointer crossing a whole row would otherwise leave the row
+     nothing to be as tall as, and every row below would jump up over it. */
+  .browse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); grid-auto-rows: 1fr; align-items: start; gap: 16px; }
   .browse-more { min-height: 1px; padding-top: 20px; }
   /* A grid in pages: its buttons under it (the library's), their row held from the first frame, as tall as a button
      (a finger's 40 too), so nothing below moves as the page's cards or the buttons come. */

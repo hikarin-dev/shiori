@@ -160,31 +160,34 @@ function Faces({ rest, shift }: { rest: ReactNode; shift?: ReactNode }) {
 const ICON = 'size-[14px]';
 
 // ── The tags ──
+// (Also the Browse page's cards': src/routes/browse/parts.tsx.)
 const TAG_VARIANT = { category: 'category', artist: 'artist' } as const;
 // `shown`: Safe Mode's words, chip by chip (the view's `safe`), in place of each tag's own.
-const Tags = memo(function Tags({ id, tags, shown, on }: { id: string; tags: CardTag[]; shown?: (string | null)[]; on: CardHandlers }) {
+// `on` left out (a card that is pressed as a whole, its chips only shown: the Browse page's): no chip
+// answers a press, and there is no "+".
+export const CardTags = memo(function CardTags({ id = '', tags, shown, on }: { id?: string; tags: CardTag[]; shown?: (string | null)[]; on?: CardHandlers }) {
   return (
     <div className="card-tags">
       {tags.map((chip, i) => {
         if (chip.kind === 'flag') {
           return (
             <span key={`flag:${chip.code}`} className="card-tag-flag" data-lang-code={chip.code} data-lang-name={chip.name} data-tip={chip.tip}
-              onClick={(e) => { e.preventDefault(); if (e.shiftKey) on.removeFlag?.(id, chip.code); else on.flag?.(id, chip.code, chip.name); }}>
+              onClick={on && ((e) => { e.preventDefault(); if (e.shiftKey) on.removeFlag?.(id, chip.code); else on.flag?.(id, chip.code, chip.name); })}>
               <img className="flag-img" src={`${siteRoot}app/flags/${chip.flag}.svg`} alt={chip.code} loading="lazy" />
             </span>
           );
         }
         if (chip.kind === 'add') {
-          return <Tag key="add" size="xs" variant="add" className="card-tag card-tag-add" tabIndex={-1} data-tip={chip.tip} aria-label={chip.tip}
+          return on && <Tag key="add" size="xs" variant="add" className="card-tag card-tag-add" tabIndex={-1} data-tip={chip.tip} aria-label={chip.tip}
             onClick={(e) => { e.preventDefault(); on.addTag?.(id); }}>+</Tag>;
         }
         const ref = { type: chip.type, name: chip.name };
         const variant = chip.type === 'category' || chip.type === 'artist' ? TAG_VARIANT[chip.type] : 'neutral';
-        return (
-          <Tag key={`${i}:${chip.type}:${chip.name}`} size="xs" variant={variant} removable tabIndex={-1}
-            className={cn('card-tag', chip.type === 'category' && 'category', chip.type === 'artist' && 'artist')} data-type={chip.type} data-original={chip.name}
+        const look = { size: 'xs', variant, className: cn('card-tag', chip.type === 'category' && 'category', chip.type === 'artist' && 'artist'), 'data-type': chip.type, 'data-original': chip.name } as const;
+        return on
+          ? <Tag key={`${i}:${chip.type}:${chip.name}`} {...look} removable tabIndex={-1}
             onClick={(e) => { e.preventDefault(); if (e.shiftKey) on.removeTag?.(id, ref); else on.tag?.(id, ref); }}>{shown?.[i] ?? chip.text}</Tag>
-        );
+          : <Tag key={`${i}:${chip.type}:${chip.name}`} {...look}>{shown?.[i] ?? chip.text}</Tag>;
       })}
     </div>
   );
@@ -310,7 +313,7 @@ const Rest = memo(function Rest({ view, on, shown, bar, done, label, dlForm, trF
           <Progress value={bar} done={done} className="prog-track" indicatorClassName="prog-fill" aria-labelledby={labelId} />
           <span className="card-prog-label" id={labelId}>{label}</span>
         </div>
-        <Tags id={id} tags={view.tags} shown={view.safe?.tags} on={on} />
+        <CardTags id={id} tags={view.tags} shown={view.safe?.tags} on={on} />
       </div>
     </>
   );

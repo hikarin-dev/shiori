@@ -1,7 +1,7 @@
 // A source's filters and its search's order, beside a grid's heading (./place.tsx Heading), for a source that declares
 // them (app/js/browse.js filtersOf, sortsOf; app/js/sources/README.md):
 //
-// Filters: a button (how many are set on it, pressed while any is), where the grid's source has filters that apply
+// Filters: the library's filter button (its funnel alone, on while any is set; how many, in its tip), where the grid's source has filters that apply
 // there (data.ts whereOf: its search's while it searches, else its list's own, else its search's: a filtered browse),
 // opening a dialog of the app's, as the library's filter is (../library/filter-dialog.tsx): a section a filter, by its
 // kind (a one-of's Select, a many-of's options to tick, a toggle's switch, a text's field); Apply goes to the grid
@@ -103,9 +103,9 @@ export function FiltersButton({ t, place }: { t: Translate; place: Place }) {
   const said = set ? t('browse.filters_on', { n: set }) : t('browse.filters');
   return (
     <>
-      <Button id="browseFilters" variant="secondary" size="compact" coarse="40" pressedTone="primary" aria-pressed={set > 0} aria-haspopup="dialog"
+      <Button id="browseFilters" variant="quiet" size="toolbar" coarse="40" className="filter-btn" aria-pressed={set > 0} aria-haspopup="dialog"
         aria-label={said} data-tip={said} onClick={() => { shown(); setOpen(true); }}>
-        <Funnel />{t('browse.filters')}{set > 0 && <span className="browse-filters-count tabular-nums">{set}</span>}
+        <Funnel />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent id="browseFiltersDialog" size="xl" aria-labelledby="browseFiltersTitle">
@@ -134,7 +134,7 @@ export function SortPick({ t, place }: { t: Translate; place: Place }) {
   if (sorts.length < 2) return null;
   const value = sorts.some((s) => s.id === place.how?.sort) ? place.how!.sort! : sorts[0].id;
   return (
-    <Select variant="toolbar" size="xs" width="content" className="browse-place-pick browse-sort-pick" id="browseSort" aria-label={t('browse.sort')} data-tip={t('browse.sort')}
+    <Select variant="toolbar" size="toolbar" width="content" className="browse-place-pick browse-sort-pick" id="browseSort" aria-label={t('browse.sort')} data-tip={t('browse.sort')}
       options={sorts.map((s) => ({ value: s.id, label: s.name ?? kindName(t, s.id) }))} value={value}
       onValueChange={(v) => {
         const how: How = { ...(place.how?.filters ? { filters: place.how.filters } : {}), ...(v !== sorts[0].id ? { sort: v } : {}) };

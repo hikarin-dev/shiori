@@ -39,7 +39,7 @@ async function open(t, path, per, { context = null, viewport = { width: 1280, he
 // The grid as shown: the address, its cards' first and last titles and how many, its page buttons ('*' the page shown,
 // '-' one that can't be pressed), and the list requests made.
 const state = (page) => page.evaluate(() => {
-  const cards = [...document.querySelectorAll('.browse-grid a.browse-card')].map((c) => c.dataset.tip);
+  const cards = [...document.querySelectorAll('.browse-grid a.browse-card')].map((c) => c.querySelector('.card-title')?.textContent);
   return {
     at: location.search, n: cards.length, first: cards[0], last: cards.at(-1),
     pager: [...document.querySelectorAll('.browse-pager [data-slot="page-button"]')].map((b) => `${b.textContent}${b.getAttribute('aria-current') ? '*' : ''}${b.disabled ? '-' : ''}`).join(' '),

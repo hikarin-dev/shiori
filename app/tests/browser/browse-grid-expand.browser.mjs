@@ -104,3 +104,28 @@ test('keyboard focus rings a grid card and does not grow it, as the library\'s',
   assert.deepEqual(await page.$eval('.browse-grid > .browse-card[data-ref="alpha-popular-2"]', (c) => [c.matches(':focus-visible') || c.matches(':focus'), +c.getBoundingClientRect().height.toFixed(1)]),
     [true, before]);
 });
+
+test('the pointer crossing a whole row quickly moves no card: a row keeps its height while its cards shrink back, and no card has a tip of its title', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=alpha&list=popular');
+  await until(page, () => document.querySelectorAll('.browse-grid > .browse-card:not(.browse-placeholder)').length === 24, null, { what: '24 cards' });
+  await page.mouse.move(5, 5);
+  await settle();
+  const rest = await layout(page);
+  // The second row's cards (those at the second top), each hovered for a frame, one after another: all are out of
+  // their row's height at once (each stays out until it has shrunk back).
+  const tops = [...new Set(rest.map((c) => c.box.split(',')[1]))];
+  const row = rest.filter((c) => c.box.split(',')[1] === tops[1]);
+  assert.ok(row.length >= 2 && tops.length >= 3, 'a row of several cards, rows below it');
+  for (const c of row) {
+    const r = await rect(page, c.ref);
+    await page.mouse.move(r.x + r.w / 2, r.y + 60);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  }
+  const crossed = await layout(page);
+  for (const [i, c] of crossed.entries()) assert.equal(c.box, rest[i].box, `${c.ref} unmoved`);
+  await page.mouse.move(5, 5);
+  await settle();
+  assert.deepEqual(await layout(page), rest, 'at rest again');
+  assert.equal(await page.$$eval('.browse-grid > .browse-card[data-tip]', (cs) => cs.length), 0, 'no title tip on a grid card');
+});

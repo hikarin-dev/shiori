@@ -70,7 +70,8 @@ async function choose(page, trigger, pick) {
 const label = (page, sel) => page.$eval(sel, (el) => (el.querySelector('[aria-hidden="false"]') ?? el.querySelector('.truncate'))?.textContent ?? el.textContent);
 const params = (page) => page.evaluate(() => [...new URLSearchParams(location.search)].map(([k, v]) => `${k}=${v}`));
 const titles = (page) => page.$$eval('.browse-grid .card-title', (ts) => ts.map((x) => x.textContent));
-const button = (page) => page.$eval('#browseFilters', (b) => [b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('aria-label')]);
+// The library's filter button: its funnel alone (no word on it), on while any is set, how many in its tip.
+const button = (page) => page.$eval('#browseFilters', (b) => [b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('aria-label'), b.dataset.tip, b.dataset.size, b.dataset.variant]);
 const searches = (page) => page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/search/')).length);
 async function openDialog(page) {
   await page.click('#browseFilters');
@@ -78,11 +79,11 @@ async function openDialog(page) {
   await sleep(300);
 }
 
-test('Filters: a section a filter by kind; Apply goes to the filtered browse, in the address, counted on the button; the list menu names it', async (t) => {
+test('Filters: a section a filter by kind; Apply goes to the filtered browse, in the address, the button on, its tip counting them; the list menu names it', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&list=popular');
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 8, null, { what: 'the list' });
-  assert.deepEqual(await button(page), ['Filters', 'false', 'Filters']);
+  assert.deepEqual(await button(page), ['', 'false', 'Filters', 'Filters', 'toolbar', 'quiet']);
   assert.equal(await page.$('#browseSort'), null, 'no order on a list');
   await openDialog(page);
   assert.deepEqual(await page.$$eval('#browseFiltersDialog .browse-filter', (fs) => fs.map((f) => [f.dataset.kind, f.textContent])), [
@@ -97,7 +98,7 @@ test('Filters: a section a filter by kind; Apply goes to the filtered browse, in
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 5, null, { what: 'the filtered browse' });
   assert.deepEqual(await params(page), ['source=alpha', 'list=popular', 'f.cat=manga', 'f.cat=cg', 'f.lang=ja', 'f.gone=1', 'f.not=x y']);
   assert.equal((await titles(page))[0], 'Alpha  0 [{"filters":{"cat":["manga","cg"],"lang":"ja","gone":true,"not":"x y"}}]');
-  assert.deepEqual(await button(page), ['Filters4', 'true', 'Filters: 4 on']);
+  assert.deepEqual(await button(page), ['', 'true', 'Filters: 4 on', 'Filters: 4 on', 'toolbar', 'quiet']);
   assert.equal(await label(page, '#browseListPick'), 'Filtered');
   assert.equal(await label(page, '#browseSort'), 'Latest', 'the source\'s own order');
   // Opened again: what is set, shown; Escape changes nothing.
@@ -152,17 +153,19 @@ test('the search\'s order and the filters kept as the words change, dropped as t
   assert.deepEqual([await page.$('#browseFilters'), await page.$('#browseSort')], [null, null]);
 });
 
-test('a phone: the heading wraps its order and Filters to a line of their own; the dialog fits', async (t) => {
+test('a phone: the heading keeps its order and Filters at its end, on a line of their own where its line cannot hold them; the dialog fits', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&list=popular&q=cat&f.cat=doujin', { width: 390, height: 844, hasTouch: true, isMobile: true });
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 3, null, { what: 'the search' });
   const fit = await page.evaluate(() => {
     const box = (s) => document.querySelector(s).getBoundingClientRect();
     const head = box('.browse-heading'), tools = box('.browse-heading-tools'), back = box('#browseBack');
-    return { inside: tools.right <= head.right + 0.5 && tools.left >= head.left, below: tools.top >= back.bottom, wide: document.documentElement.scrollWidth <= innerWidth,
+    // (Clear of what names the grid: under it, or after the last of it on its line.)
+    const named = [...document.querySelectorAll('.browse-heading > :not(.browse-heading-tools, .sr-only)')].map((el) => el.getBoundingClientRect().right);
+    return { inside: tools.right <= head.right + 0.5 && tools.left >= head.left, clear: tools.top >= back.bottom || tools.left >= Math.max(...named), atEnd: Math.abs(tools.right - head.right) <= 0.5, wide: document.documentElement.scrollWidth <= innerWidth,
       targets: [...document.querySelectorAll('#browseFilters, #browseSort')].map((b) => b.getBoundingClientRect().height >= 40) };
   });
-  assert.deepEqual(fit, { inside: true, below: true, wide: true, targets: [true, true] });
+  assert.deepEqual(fit, { inside: true, clear: true, atEnd: true, wide: true, targets: [true, true] });
   await openDialog(page);
   assert.ok(await page.$eval('#browseFiltersDialog', (d) => { const r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
 });
@@ -184,7 +187,7 @@ test('a list\'s own filters: offered on it, named by the page where the source d
   assert.equal((await titles(page))[0], 'Gamma popular 0 [{"filters":{"genre":"drama","weekday":["tue"]}}]', 'the list, asked with them');
   assert.equal(await label(page, '#browseListPick'), 'Popular', 'still the list');
   assert.equal(await page.$('#browseSort'), null, 'no order on a list');
-  assert.deepEqual(await button(page), ['Filters2', 'true', 'Filters: 2 on']);
+  assert.deepEqual(await button(page), ['', 'true', 'Filters: 2 on', 'Filters: 2 on', 'toolbar', 'quiet']);
   // Another list: what applies there kept.
   await choose(page, '#browseListPick', 'Latest');
   await until(page, () => location.search.includes('list=latest'), null, { what: 'the other list' });

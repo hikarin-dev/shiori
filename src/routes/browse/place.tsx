@@ -61,17 +61,17 @@ export function Trail({ t, source, list, q, how }: { t: Translate; source: strin
   );
 }
 
-// Above the cards: the front rows' Selects (their list's look), the source's with its icon; the view's name for a
-// reader of the page in its heading.
+// Above the cards: the library's toolbar's Selects (its sort's size), the source's with its icon; the view's name for
+// a reader of the page in its heading.
 export function Heading({ t, source, list, q, how }: { t: Translate; source: string; list: string; q?: string; how?: How }) {
   const place = usePlace(t, source, list, q, how);
   return (
     <>
       <h1 className="sr-only">{`${sourceName(source)} · ${place.listed}`}</h1>
-      <Select variant="toolbar" size="xs" width="content" className="browse-place-pick browse-source-pick" id="browseSourcePick" aria-label={t('browse.source')}
+      <Select variant="toolbar" size="toolbar" width="content" className="browse-place-pick browse-source-pick" id="browseSourcePick" aria-label={t('browse.source')}
         options={place.sources} value={source} onValueChange={place.toSource} />
       {place.lists.length > 1
-        ? <Select key={`${source}:${place.value === FOUND}`} variant="toolbar" size="xs" className="browse-place-pick" id="browseListPick" aria-label={t('browse.list')}
+        ? <Select key={`${source}:${place.value === FOUND}`} variant="toolbar" size="toolbar" className="browse-place-pick" id="browseListPick" aria-label={t('browse.list')}
           options={place.lists} value={place.value} onValueChange={place.toList} />
         : <span className="browse-row-sub browse-place-text">{place.listed}</span>}
       <span className="browse-heading-tools">
