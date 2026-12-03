@@ -46,8 +46,12 @@ const state = (page) => page.evaluate(() => {
     asked: globalThis.__standIn.requests.filter((u) => u.includes('/list/') || u.includes('/search/')).length,
   };
 });
+// The address changes before the page is drawn for it: the page shown (its button) must be the address's too, as two
+// pages may hold as many cards.
 const settled = (page, at, n) => until(page, ([at, n]) => location.search === at && document.querySelectorAll('.browse-grid a.browse-card').length === n
-  && !document.querySelector('.browse-grid .browse-placeholder'), [at, n], { what: `${at}: ${n} cards` });
+  && !document.querySelector('.browse-grid .browse-placeholder')
+  && (document.querySelector('.browse-pager [aria-current="page"]')?.textContent ?? new URLSearchParams(at).get('page') ?? '1') === (new URLSearchParams(at).get('page') ?? '1'),
+  [at, n], { what: `${at}: ${n} cards` });
 const press = async (page, label) => {
   for (const b of await page.$$('.browse-pager [data-slot="page-button"]')) if ((await b.evaluate((e) => e.textContent)) === label) { await b.click(); return; }
   throw new Error(`no button ${label}`);
