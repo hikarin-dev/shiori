@@ -8,7 +8,7 @@
 // Its buttons (./overview/actions.ts): the heart, Edit and edit mode (the titles typed in, the tags
 // edited), Archive now, Move; a row's arrows, download and Replace, translate with its Stop, Revert and
 // "Re-run from…", detach and delete. What a press opens is loaded at its first use: the re-run menu,
-// the tag editor, Replace's file input. A row's grip drags it to another place (./overview/row-drag.ts,
+// the tag editor, Replace's file input. A row's grip drags it to another place (@/lib/row-drag.ts,
 // loaded at the first press on a grip); the add bar adds a gallery of the library or files dropped on it
 // as the next chapters (./overview/add-bar.tsx; what it finds and draws, and the drop's reading, loaded
 // at their first use), the batch then followed by the tracker.
@@ -64,7 +64,7 @@ import { followFrame, overviewKey, readFrame, readTagCounts, tagCountsKey, type 
 import { Hero, type HeroOn, type HeroView } from './overview/hero';
 import { AddBar, type AddBarDeps } from './overview/add-bar';
 import { createChapterJobs } from './overview/jobs';
-import type { RowDrag } from './overview/row-drag';
+import type { RowDrag } from '@/lib/row-drag';
 import { createGridEngine, PageGrid, useCover } from './overview/parts';
 import { prefs, useSeriesView } from './overview/prefs';
 import { ChapterList, ChapterRow, type RowDeps, type RowOn } from './overview/rows';
@@ -76,7 +76,7 @@ const readerHref = (gid: string) => `reader?g=${encodeURIComponent(String(gid))}
 
 // What a press opens, loaded the first time it is asked for (the page draws none of it at rest).
 const rerunMenu = () => import('@/components/rerun-menu');
-const rowDrag = () => import('./overview/row-drag');
+const rowDrag = () => import('@/lib/row-drag');
 const RerunMenu = lazy(() => rerunMenu().then((m) => ({ default: m.RerunMenu })));
 const TagEditor = lazy(() => import('@/components/tag-editor').then((m) => ({ default: m.TagEditor })));
 
@@ -310,7 +310,7 @@ export default function Overview() {
     tag: actions.tag, addTag: actions.addTag,
     edit: () => setEditing((was) => !was),
   }), [actions]);
-  // ── The grip: a row dragged to another place (./overview/row-drag.ts, loaded at the first press) ──
+  // ── The grip: a row dragged to another place (@/lib/row-drag.ts, loaded at the first press) ──
   const drag = useRef<{ current: RowDrag | null; pressed: boolean; left: boolean }>({ current: null, pressed: false, left: false });
   useEffect(() => {
     const d = drag.current;
@@ -329,6 +329,8 @@ export default function Overview() {
       if (d.left || !row.isConnected) return;
       d.current = beginRowDrag(press, handle, row, {
         onDrop: (order) => actions.drop(order),
+        idOf: (r) => r.dataset.chapterId ?? '',
+        bodyClass: 'ch-dragging',
         onEnd: () => { d.current = null; setHeld(null); },
       });
       if (d.current && now.current.frame) setHeld({ g: now.current.g, frame: now.current.frame });

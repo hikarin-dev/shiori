@@ -1,6 +1,7 @@
-// row-drag.ts — a chapter row dragged by its grip to another place in the list (1.3's "Drag to reorder",
-// app/js/overview.js startRowDrag … endRowDrag), kept outside React: the list is not drawn again while
-// the pointer moves. Loaded at the first press on a grip (the page's load takes none of it).
+// row-drag.ts — a row dragged by its grip to another place in its list (the overview's chapter rows: 1.3's "Drag to
+// reorder", app/js/overview.js startRowDrag … endRowDrag; Settings → Browse's sources), kept outside React: the list is
+// not drawn again while the pointer moves. Each row is told by `idOf`; while a row is dragged the body has `bodyClass`
+// (the page's closed hand everywhere). The overview loads it at the first press on a grip (its load takes none of it).
 //
 // As 1.3's: the left button's press on a grip (a finger's too: the grip takes a finger's drag, its
 // touch-action none), on a list of two rows or more, holds the pointer; nothing happens until it has
@@ -14,7 +15,7 @@
 // (no row's buttons), its grip's tip is put away, and the pointer is the closed hand everywhere.
 //
 // Let go in another place: the page is told the shown rows' new order (onDrop) and draws it in the
-// frame of the drop, the rows sliding from where they show to their places (ChapterList, ./slide.ts):
+// frame of the drop, the rows sliding from where they show to their places (the list's, ./row-slide.ts):
 // the ones that slid aside are there already, so only the dropped row travels, above the others until
 // it is there. Let go in its own place, Escape, or the pointer lost (pointercancel, lostpointercapture):
 // every row slides back to its own place. The page is told when it is over (onEnd), whatever its end.
@@ -23,7 +24,7 @@
 // dragged row follows the pointer at once (no transition); the rows making room ease by `top` (0.2s,
 // 1.3's curve: overview.css, while the list says data-sorting).
 import { refreshTooltip } from '@lib/tooltip.js';
-import { rowTops, setDown, slideRows } from './slide';
+import { rowTops, setDown, slideRows } from './row-slide';
 
 const DRAG_START_PX = 3;   // a press becomes a drag once it has moved this far
 const DRAG_EDGE_PX = 64;   // how near an edge the page starts scrolling
@@ -36,11 +37,14 @@ export type RowDragOptions = {
   // that order (false: it could not, the list being stale: the rows then slide back).
   onDrop: (order: string[]) => boolean;
   onEnd: () => void;
+  // A row's id (what onDrop's order is made of), and the body's class while a row is dragged.
+  idOf: (row: HTMLElement) => string;
+  bodyClass: string;
 };
 
 // Begins a drag of `row` from its `grip`, pressed at `press`. Null where there is none to begin: a
 // list of one row, or a press already let go (the pointer can no longer be held).
-export function beginRowDrag(press: RowPress, grip: HTMLElement, row: HTMLElement, { onDrop, onEnd }: RowDragOptions): RowDrag | null {
+export function beginRowDrag(press: RowPress, grip: HTMLElement, row: HTMLElement, { onDrop, onEnd, idOf, bodyClass }: RowDragOptions): RowDrag | null {
   const list = row.parentElement;
   if (!list) return null;
   const rows = [...list.children] as HTMLElement[];
@@ -64,7 +68,7 @@ export function beginRowDrag(press: RowPress, grip: HTMLElement, row: HTMLElemen
       active = true;
       list!.setAttribute('data-sorting', '');
       row.setAttribute('data-dragging', '');
-      document.body.classList.add('ch-dragging');
+      document.body.classList.add(bodyClass);
       tip = grip.getAttribute('data-tip');   // its tip would otherwise follow the pointer the whole way
       grip.removeAttribute('data-tip');
       refreshTooltip();
@@ -138,7 +142,7 @@ export function beginRowDrag(press: RowPress, grip: HTMLElement, row: HTMLElemen
     listen(false);
     cancelAnimationFrame(raf);
     if (grip.hasPointerCapture(press.pointerId)) grip.releasePointerCapture(press.pointerId);
-    document.body.classList.remove('ch-dragging');
+    document.body.classList.remove(bodyClass);
     if (tip != null) grip.setAttribute('data-tip', tip);
   }
 
@@ -151,7 +155,7 @@ export function beginRowDrag(press: RowPress, grip: HTMLElement, row: HTMLElemen
       // ends the drag's places as it takes where they show, then slides them, in the frame of the drop).
       let drawn = false;
       if (moved) {
-        const order = rows.map((r) => r.dataset.chapterId ?? '');
+        const order = rows.map(idOf);
         order.splice(to, 0, ...order.splice(from, 1));
         list!.setAttribute('data-sorting', 'dropped');
         drawn = onDrop(order);

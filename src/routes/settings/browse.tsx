@@ -1,15 +1,15 @@
-// Settings → Browse: the sources the Browse page could list, each with a switch (off: not listed there, nor asked
-// anything by it: app/js/sources-off.js, which the engine follows), by the names and icons the page shows them by;
-// how many galleries a list shows a page (browsePerPage, which the Browse page reads); how long pages read from Browse
-// are kept, with the space they take and Clear; and the sources' sign-ins (in the desktop app's window:
-// ./accounts.tsx). The panel is offered where there is a source to list (turned off or not), or such pages are kept
-// (useBrowseOffered); elsewhere its nav entry is not there, as System's is outside the desktop app's window.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+// Settings → Browse: the sources the Browse page could list, one card (SourcesSection); how many galleries a list
+// shows a page (browsePerPage, which the Browse page reads); and how long pages read from Browse are kept, with the
+// space they take and Clear. The panel is offered where there is a source to list (turned off or not), or such pages
+// are kept (useBrowseOffered); elsewhere its nav entry is not there, as System's is outside the desktop app's window.
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { GripVertical } from 'lucide-react';
 import * as api from '@lib/api.js';
 import { all, watch } from '@lib/browse.js';
 import { formatBytes, formatCount } from '@lib/format.js';
 import { confirmDialog } from '@lib/notice.js';
-import { sourcesOff } from '@lib/sources-off.js';
+import { sourcesOff, sourcesOrder } from '@lib/source-settings.js';
 import { StatusText } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/ui/setting-row';
@@ -17,8 +17,10 @@ import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { appIconStore } from '@/lib/app-icons';
 import { useT } from '@/lib/i18n';
+import { beginRowDrag, type RowDrag } from '@/lib/row-drag';
+import { rowTops, setDown, slideRows } from '@/lib/row-slide';
+import { accounts, useSignedChange, type AccountLine } from '@/lib/source-accounts';
 import type { IconStore } from '@/lib/source-icons';
-import { AccountsSection } from './accounts';
 import { PrefSelect } from './library';
 import { Section, SectionStatus, useStatus } from './parts';
 
@@ -30,6 +32,7 @@ function useAllSources(): Listed[] {
   return useMemo(() => JSON.parse(seen) as Listed[], [seen]);
 }
 const useOff = () => useSyncExternalStore(sourcesOff.watch, sourcesOff.ids) as string[];
+const order = sourcesOrder as unknown as { ids(): string[]; set(ids: string[]): void };
 
 // How long they are kept after they were last read (api.temporary.keepFor), the choices.
 const DAY = 86_400_000;
@@ -64,7 +67,6 @@ export function BrowsePanel() {
       <SourcesSection />
       <CardsSection />
       <BrowseSection />
-      <AccountsSection />
     </>
   );
 }
@@ -90,19 +92,136 @@ function SourceIcon({ source }: { source: string }) {
   );
 }
 
-// A switch for each source, on unless turned off.
+// The sources' sign-ins, where this window can sign in to them (the desktop app's window: @lib/browse-accounts.js):
+// a line per source whose site has accounts. As the card shows, only the sources kept as signed in are asked again;
+// Sign in opens the site's own sign-in page in a window of the desktop app, and once that is closed the site is asked
+// who is signed in. `busy`: the sources whose Sign in or Sign out is under way.
+function useAccounts() {
+  const [lines, setLines] = useState<AccountLine[]>([]);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const changed = useSignedChange();
+  useEffect(() => {
+    if (!accounts.offered) return undefined;
+    let live = true;
+    const read = () => accounts.list().then((l) => { if (live) setLines(l); }, () => {});
+    read();
+    accounts.refresh().catch(() => {}).finally(read);
+    const off = accounts.watch(read);
+    return () => { live = false; off(); };
+  }, []);
+  const act = (id: string, run: () => Promise<unknown>) => async () => {
+    setBusy((b) => new Set(b).add(id));
+    try { await run(); } catch { /* the line stays as it was */ } finally {
+      setBusy((b) => { const next = new Set(b); next.delete(id); return next; });
+      changed(id);
+    }
+  };
+  return { lines, busy, act };
+}
+
+// The sources' order with `id` moved to place `to` of `shown` (the ids as listed); the ones placed before and not
+// listed now (a helper's, while it isn't there) keep their places after them.
+function reordered(shown: string[], id: string, to: number) {
+  const next = shown.filter((x) => x !== id);
+  next.splice(to, 0, id);
+  return [...next, ...order.ids().filter((x) => !next.includes(x))];
+}
+
+// Every source the page could list, one row each, in the order the Browse page lists them: its grip, its icon and
+// name (and who is signed in, where it has accounts), Sign in or Sign out where its site has accounts and this window
+// can sign in, then its switch (off: not listed on Browse, nor asked anything by it: app/js/source-settings.js, which
+// the engine follows), every row's switch in one column. A row is sorted by dragging its grip (a finger's drag too,
+// the grip taking it: elsewhere a finger scrolls the page), the rows it passes sliding by `top` (@/lib/row-drag.ts,
+// as the overview's chapters), or by the arrow keys on its grip, its new place said to a screen reader; the order is
+// kept at once (sourcesOrder) and followed wherever sources are listed, here, on Browse and in other tabs.
 function SourcesSection() {
   const t = useT();
   const sources = useAllSources();
   const off = useOff();
+  const { lines, busy, act } = useAccounts();
   const [status, show] = useStatus();
+  const [said, say] = useState('');
+  const list = useRef<HTMLDivElement>(null);
+  const drag = useRef<RowDrag | null>(null);
+  useEffect(() => () => drag.current?.cancel(), []);
   if (!sources.length) return null;
+  const shown = sources.map((s) => s.id);
+  const nameOf = (id: string) => sources.find((s) => s.id === id)?.name ?? '';
+  // The order kept and drawn in this frame, each row sliding from where it showed.
+  const place = (ids: string[], moved: string) => {
+    const rows = list.current!;
+    const tops = rowTops(rows);
+    flushSync(() => order.set(ids));
+    rows.removeAttribute('data-sorting');
+    for (const row of rows.children as HTMLCollectionOf<HTMLElement>) row.style.top = '';
+    slideRows(rows, tops);
+    setDown(rows);
+    const at = ids.filter((id) => shown.includes(id)).indexOf(moved);
+    say(t('set.browse_source_moved', { source: nameOf(moved), place: at + 1, count: shown.length }));
+    show(t('common.saved'));
+  };
+  const grab = (id: string) => (e: PointerEvent<HTMLButtonElement>) => {
+    const grip = e.currentTarget, row = grip.closest<HTMLElement>('[data-source]');
+    if (e.button !== 0 || drag.current || !row) return;
+    e.preventDefault();
+    drag.current = beginRowDrag({ pointerId: e.pointerId, clientY: e.clientY, pageY: e.clientY + scrollY }, grip, row, {
+      idOf: (r) => r.dataset.source ?? '',
+      bodyClass: 'row-dragging',
+      onDrop: (ids) => { place(reordered(ids, id, ids.indexOf(id)), id); return true; },
+      onEnd: () => { drag.current = null; },
+    });
+  };
+  const step = (id: string) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const to = shown.indexOf(id) + by;
+    if (to < 0 || to >= shown.length) return;
+    place(reordered(shown, id, to), id);
+    list.current?.querySelector<HTMLElement>(`[data-source="${CSS.escape(id)}"] [data-slot="source-grip"]`)?.focus();
+  };
   return (
     <Section id="browseSources" title={t('set.browse_sources')}>
-      {sources.map(({ id, name }) => (
-        <SettingRow key={id} kind="switch" data-source={id} label={<span className="flex min-w-0 items-center gap-[8px]"><SourceIcon source={id} />{name}</span>}
-          control={<Switch checked={!off.includes(id)} onCheckedChange={(on) => { sourcesOff.set(id, !on); show(t('common.saved')); }} />} />
-      ))}
+      <div ref={list} role="list" data-slot="source-rows" className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto]">
+        {sources.map(({ id, name }) => {
+          const line = lines.find((l) => l.id === id);
+          const account = line?.account;
+          return (
+            <div key={id} role="listitem" data-source={id}
+              className={'relative col-span-full grid grid-cols-subgrid items-center gap-x-[14px] border-0 border-solid border-border bg-card py-[13px] pr-[20px] pl-[12px] [&+&]:border-t '
+                + '@max-[480.02px]/settings-panel:gap-x-[10px] @max-[480.02px]/settings-panel:pr-[15px] @max-[480.02px]/settings-panel:pl-[8px] '
+                + 'in-data-sorting:not-data-dragging:transition-[top] in-data-sorting:not-data-dragging:duration-200 in-data-sorting:not-data-dragging:ease-[cubic-bezier(.2,.8,.2,1)] '
+                + 'data-dragging:z-[5] data-dragging:bg-secondary data-dragging:shadow-lift'}>
+              <Button variant="ghost" size="icon" coarse="40" data-slot="source-grip" data-tip={t('ov.drag_reorder')}
+                aria-label={t('set.browse_source_move', { source: name })} onPointerDown={grab(id)} onKeyDown={step(id)}
+                className="cursor-grab touch-none text-muted-dim hover:text-foreground in-data-dragging:text-foreground">
+                <GripVertical aria-hidden strokeWidth={2} className="size-[14px]" />
+              </Button>
+              <div className="flex min-w-0 flex-col gap-[3px]">
+                <span id={`browseSource-${id}-name`} className="flex min-w-0 items-center gap-[8px] text-12 leading-[1.45] font-semibold text-foreground [overflow-wrap:anywhere]">
+                  <SourceIcon source={id} />{name}
+                </span>
+                {account && (
+                  <span data-slot="account" className="min-w-0 text-11.5 leading-[1.6] text-muted-foreground [overflow-wrap:anywhere]">
+                    {account.name ? t('browse.signed_in_as', { name: account.name }) : t('browse.signed_in')}
+                  </span>
+                )}
+              </div>
+              {/* (On a phone's narrow panel under the name, so the name keeps its width.) */}
+              <div data-slot="sign-in" className="flex justify-end @max-[480.02px]/settings-panel:col-span-2 @max-[480.02px]/settings-panel:col-start-2 @max-[480.02px]/settings-panel:row-start-2 @max-[480.02px]/settings-panel:justify-start @max-[480.02px]/settings-panel:empty:hidden">
+                {line && (account
+                  ? <Button variant="solid" data-action="sign-out" aria-label={t('browse.sign_out_of', { source: name })} disabled={busy.has(id)}
+                      aria-busy={busy.has(id) || undefined} onClick={act(id, () => accounts.signOut(id))}>{t('browse.sign_out')}</Button>
+                  : <Button variant="solid" data-action="sign-in" aria-label={t('browse.sign_in_to', { source: name })} disabled={busy.has(id)}
+                      aria-busy={busy.has(id) || undefined} onClick={act(id, () => accounts.signIn(id))}>{t('browse.sign_in')}</Button>)}
+              </div>
+              <Switch className="col-start-4 row-start-1" checked={!off.includes(id)} aria-labelledby={`browseSource-${id}-name`}
+                onCheckedChange={(on) => { sourcesOff.set(id, !on); show(t('common.saved')); }} />
+            </div>
+          );
+        })}
+      </div>
+      <span role="status" className="sr-only" data-slot="source-moved">{said}</span>
       <SectionStatus id="browseSourcesStatus" status={status} />
     </Section>
   );

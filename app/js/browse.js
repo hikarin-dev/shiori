@@ -20,7 +20,9 @@
 // sources' alone). A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
 // the page says it shows them.
 //
-// A source turned off in Settings (sources-off.js) is not listed, nor are its lists or searches asked for, nor is a
+// Every source is listed in the order Settings keeps (source-settings.js: those placed first, in that order, then the
+// rest in the engine's own: the built-in ones, then the helper's), the same everywhere the page and Settings list them.
+// A source turned off in Settings (source-settings.js) is not listed, nor are its lists or searches asked for, nor is a
 // pasted address read as its item; whatever else is asked of it (the library's own galleries of it: reading, Download)
 // is answered as before.
 //
@@ -36,7 +38,7 @@ import { sourceFetch as windowFetch } from './platform.js';
 import { sourceFetch as servedFetch, sourceFetching } from './api.js';
 import { SOURCES } from './sources/registry.js';
 import { helper as sideHelper } from './browse-helper.js';
-import { sourcesOff } from './sources-off.js';
+import { sourcesOff, sourcesOrder } from './source-settings.js';
 
 const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'changed']);
 const KEPT = 5 * 60_000;          // a list's or a search's answer
@@ -134,11 +136,12 @@ function pictureOf(answer) {
 // `helper`'s sources (browse-helper.js; null: none). `fetching`, where whether `transport` carries requests for this
 // page is learnt later: { offered() → true, false, or null while still asked, watch(cb) → its stop } (api.js
 // sourceFetching); null: it does. `lang()`: the app's language now (the one its page says: i18n.js; where there is
-// no page, none). `off`: the sources turned off (sources-off.js's: ids() and watch(cb); null: none).
+// no page, none). `off`: the sources turned off, `order`: their order (source-settings.js's: ids() and watch(cb); null:
+// none).
 export function createBrowse({
   registry, transport, fetching = null, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
   now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
-  lang = () => globalThis.document?.documentElement.lang || '', helper = sideHelper, off = sourcesOff,
+  lang = () => globalThis.document?.documentElement.lang || '', helper = sideHelper, off = sourcesOff, order = sourcesOrder,
 }) {
   const opened = new Map();   // source id → its module's calls (a promise)
   const kept = new Map();     // list or search key → { at, answer }
@@ -187,7 +190,13 @@ export function createBrowse({
   const helped = () => (helper ? helper.sources().filter((s) => !registry.some((e) => e.id === s.id)) : []);
   const theirs = (id) => helped().some((s) => s.id === id);
   const isOff = (id) => !!off?.ids().includes(id);
-  const all = () => [...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false }))];
+  // (In Settings' order: a source not placed there after the ones that are, in this order.)
+  const ordered = (list) => {
+    const placed = order?.ids() ?? [];
+    const at = (s) => { const i = placed.indexOf(s.id); return i < 0 ? placed.length : i; };
+    return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
+  };
+  const all = () => ordered([...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false }))]);
   // Source `id`'s entry or the helper's word for it, once the helper's first word is in where it is neither (yet).
   async function described(id) {
     if (helper && !registry.some((e) => e.id === id) && !theirs(id)) await helper.heard();
@@ -213,7 +222,8 @@ export function createBrowse({
     },
     // The built-in sources this window reaches (what the app's own reading and downloading work on).
     sources: reached,
-    // Every source the page could list, turned off or not: those, then the helper's (what Settings lists).
+    // Every source the page could list, turned off or not: those, then the helper's, in Settings' order (what Settings
+    // lists).
     all,
     // Every source the page lists: those not turned off.
     listed: () => all().filter((s) => !isOff(s.id)),
@@ -221,7 +231,7 @@ export function createBrowse({
     // reached from here; `cb()` on every change of all(), listed() or pending(), until the returned stop.
     pending: () => !!helper?.pending() || (!!transport && !!fetching && fetching.offered() === null),
     watch: (cb) => {
-      const offs = [helper?.watch(cb), fetching?.watch(cb), off?.watch(cb)];
+      const offs = [helper?.watch(cb), fetching?.watch(cb), off?.watch(cb), order?.watch(cb)];
       return () => { for (const stop of offs) stop?.(); };
     },
     // `details`: the page shows its items' details (a list's or a search's grid). A helper is told so, and may spend one

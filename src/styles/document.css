@@ -63,6 +63,10 @@
     outline-offset: -1px;
   }
 
+  /* A row dragged by its grip (src/lib/row-drag.ts, bodyClass 'row-dragging'): the closed hand everywhere, nothing
+     selecting. */
+  body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-select: none; }
+
   /* Less motion for anyone whose system asks for it. */
   @media (prefers-reduced-motion: reduce) {
     *,

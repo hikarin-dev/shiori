@@ -5,7 +5,7 @@
    is made of (Button, Tag, InlineEdit, Card, DragHandle, Progress, Tabs, Eyebrow, Input, EmptyState)
    bring their own looks; what is here is where they stand and what the page itself draws. Sizes are
    1.3's to the pixel. Edit mode is #ovContent.ov-editing; a row being dragged is [data-dragging] in a
-   list that says data-sorting (./row-drag.ts). */
+   list that says data-sorting (@/lib/row-drag.ts). */
 @layer components {
   .ov-wrap { max-width: 980px; margin: 0 auto; padding: 24px 20px 80px; }
 
@@ -83,7 +83,7 @@
 
   /* ── The chapter list ── */
   .ch-list { display: flex; flex-direction: column; gap: 6px; }
-  /* (Its place given as 0, so a slide by `top` eases from it: ./row-drag.ts, ./slide.ts.) */
+  /* (Its place given as 0, so a slide by `top` eases from it: @/lib/row-drag.ts, @/lib/row-slide.ts.) */
   .ch-row { position: relative; top: 0; display: flex; flex-direction: column; overflow: hidden; }
   .ch-row.missing { opacity: .5; }
   .ch-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 9px 6px 0; }
@@ -136,7 +136,7 @@
     .ch-actions:has(.cancelling) { opacity: 1; pointer-events: auto; }
     .ch-row[data-dragging] .ch-grip { opacity: 1; pointer-events: auto; }
   }
-  /* A row dragged by its grip (./row-drag.ts): it rides above the others (lifted: Card's data-dragging),
+  /* A row dragged by its grip (@/lib/row-drag.ts): it rides above the others (lifted: Card's data-dragging),
      the rows show only what is being moved, and the pointer is the closed hand everywhere. */
   .ch-row[data-dragging] { z-index: 5; }
   .ch-list[data-sorting] .ch-actions { opacity: 0; pointer-events: none; }

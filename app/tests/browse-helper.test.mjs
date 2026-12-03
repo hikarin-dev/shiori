@@ -251,7 +251,7 @@ function kvStore() {
 }
 
 test('sources turned off: kept as a list of ids, read again on another window\'s change, a change told once', async () => {
-  const { createSourcesOff } = await import('../js/sources-off.js');
+  const { createSourcesOff } = await import('../js/source-settings.js');
   const kv = kvStore();
   kv.other('browseSourcesOff', ['side', 'side', 7, '']);
   const off = createSourcesOff(kv);
@@ -314,4 +314,33 @@ test('a source turned off: not listed (a built-in one, a helper\'s), its lists a
   stop();
   turn(['side']);
   assert.deepEqual(told, [[], ['side'], ['own', 'side']], 'each change told, until stopped');
+});
+
+test("the sources' order: kept as a list of ids; all() and listed() in it, a source not placed after the placed ones in the engine's own order, a helper's among the built-in ones; a change told to watchers", async () => {
+  const { createSourcesOrder } = await import('../js/source-settings.js');
+  const kv = kvStore();
+  const kept = createSourcesOrder(kv);
+  kept.set(['side', 'own', 'side', 3]);
+  assert.deepEqual([kept.ids(), JSON.parse(kv.map.get('browseSourcesOrder'))], [['side', 'own'], ['side', 'own']], 'kept at once, what is no id left out');
+
+  const own = builtIn(), other = builtIn();
+  other.entry = { ...other.entry, id: 'two', name: 'Two' };
+  const s = standIn({});
+  let ids = [];
+  const heard = new Set();
+  const order = { ids: () => ids, watch: (cb) => { heard.add(cb); return () => heard.delete(cb); } };
+  const place = (next) => { ids = next; for (const cb of heard) cb(); };
+  const browse = createBrowse({ registry: [own.entry, other.entry], transport: transportOf(own.fetched), helper: s.helper, off: null, order });
+  await s.helper.heard();
+  const told = [];
+  const stop = browse.watch(() => told.push(browse.listed().map((x) => x.id)));
+  assert.deepEqual(browse.all().map((x) => x.id), ['own', 'two', 'side'], "none placed: the engine's own order");
+  place(['side', 'two']);
+  assert.deepEqual([browse.all().map((x) => x.id), browse.listed().map((x) => x.id)], [['side', 'two', 'own'], ['side', 'two', 'own']], 'the placed first, then the rest');
+  place(['two', 'gone', 'side', 'own']);
+  assert.deepEqual(browse.all().map((x) => x.id), ['two', 'side', 'own'], 'an id of no source passed over');
+  assert.deepEqual(browse.sources().map((x) => x.id), ['own', 'two'], "what the app's reading reaches: its own, unordered");
+  stop();
+  place([]);
+  assert.deepEqual(told, [['side', 'two', 'own'], ['two', 'side', 'own']], 'each change told, until stopped');
 });

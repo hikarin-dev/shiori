@@ -1,4 +1,4 @@
-// slide.ts — rows of the chapter list sliding to their new places, as 1.3's flipRows did (FLIP: where
+// row-slide.ts — rows of a list (the overview's chapters, Settings' sources) sliding to their new places, as 1.3's flipRows did (FLIP: where
 // each row showed before the change, then from there to where it is, 220 ms; a slide still running is
 // taken from where it is; a row off the screen just moves; nothing with less motion asked for). By
 // `top`, the row being positioned where it is: an eased transform would lift the page's words after it
