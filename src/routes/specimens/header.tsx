@@ -4,7 +4,7 @@
 // window's top. Its phone form shows at a phone's width (600px or less). Choosing a page in a page
 // menu here goes to it, as on its page.
 import type { ReactNode } from 'react';
-import { Eye, Menu, Pin, Settings, Square, Upload } from 'lucide-react';
+import { Eye, Menu, Settings, Square, Upload } from 'lucide-react';
 import { AppHeader } from '@/components/ui/app-header';
 import { Button } from '@/components/ui/button';
 import { PageMenu, type Page } from '@/components/ui/page-menu';
@@ -33,7 +33,7 @@ export function HeaderSpecimens() {
           <AppHeader
             page={page('library')}
             search={<SearchField placeholder={t('lib.search_ph')} clearLabel={t('lib.clear_search')} defaultQuery={'category:"manga" '} {...tag('header-search', 'library', 'rest')} />}
-            left={<Button variant="quiet" tone="warning" size="icon" coarse="40" aria-label={t('nav.pin')} data-tip={t('nav.pin')}><Pin className="size-[14px]" /></Button>}
+            left={<Button variant="ghost" size="compact" coarse="40" className="text-13 font-semibold">{t('nav.browse')}</Button>}
             right={<>
               <Button variant="quiet" size="icon" coarse="40" aria-label={t('nav.menu')} data-tip={t('nav.menu')}><Menu className="size-[16px]" /></Button>
               <Button variant="tint" tone="warning" size="icon" coarse="40" aria-label={t('nav.import')} data-tip={t('nav.import')}><Upload /></Button>

@@ -266,9 +266,9 @@ test('the new page left five times with W held, the menu open and Safe Mode on: 
   assert.ok(end.frames <= start.frames, `frame loops: ${start.frames} → ${end.frames}`);
   assert.equal(end.body, start.body, 'the body\'s classes');
   assert.equal(end.html, start.html, 'the document\'s attributes');
-  // (The pin's is written each time the page shows, as 1.3 wrote it: it is there from the first visit.)
-  assert.deepEqual([...new Set([...end.stored.filter((k) => !start.stored.includes(k)), 'shiori-header-pin'])].sort(), ['shiori-header-pin', 'shiori-safe-mode'], 'stored: the two choices only');
-  assert.ok(start.stored.includes('shiori-header-pin'));
+  // (The pin is Settings' choice now: the page only reads it, and writes nothing for it.)
+  assert.deepEqual(end.stored.filter((k) => !start.stored.includes(k)), ['shiori-safe-mode'], "stored: Safe Mode's choice only");
+  assert.ok(!end.stored.includes('shiori-header-pin'));
   assert.deepEqual(end.session.filter((k) => !start.session.includes(k)).filter((k) => k !== 'shiori-covers'), [], 'nothing new in the session but the covers');
   assert.equal(await page.evaluate(() => scrollY), 0, 'nothing scrolls on Tasks');
   assert.deepEqual(page.problems, []);

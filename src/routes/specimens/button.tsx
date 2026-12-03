@@ -64,7 +64,7 @@ const SHAPES: ShapeSpec[] = [
   { id: 'icon-btn', name: 'Dialog corner icon button', used: 'The toast\'s close, About (GitHub, close), the advanced settings\' close, reader settings, page properties, library folders (rescan, more).', states: WITH_ON, variants: [
     { v: 'ghost', label: 'ghost · icon', props: { variant: 'ghost', size: 'icon', 'aria-label': 'Close' }, children: <X />, onProps: OPEN },
   ] },
-  { id: 'header-icon', name: 'Header square buttons', used: 'Library header (menu, safe mode, settings, pin); Overview and Tasks header (settings). F60: no frame, the raised ground under the pointer.', states: WITH_ON, variants: [
+  { id: 'header-icon', name: 'Header square buttons', used: 'Library header (menu, safe mode, settings); Overview and Tasks header (settings). F60: no frame, the raised ground under the pointer.', states: WITH_ON, variants: [
     { v: 'ghost-menu', label: 'ghost · icon (menu)', props: { variant: 'ghost', size: 'icon', coarse: '40', 'aria-label': 'Menu' }, children: <Menu className="size-[16px]" />, states: BASE },
     { v: 'ghost-settings', label: 'ghost · icon (settings)', props: { variant: 'ghost', size: 'icon', coarse: '40', 'aria-label': 'Settings' }, children: <Settings className="size-[16px]" />, states: BASE },
     { v: 'ghost-safe', label: 'ghost · icon (safe: on in the colour of success)', props: { variant: 'ghost', pressedTone: 'success', size: 'icon', coarse: '40', 'aria-label': 'Safe mode' }, children: <Eye />, onProps: PRESSED },

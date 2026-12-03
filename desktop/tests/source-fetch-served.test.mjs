@@ -117,7 +117,7 @@ test('the app opened at the server\'s address in a browser: something to browse,
   // A page a site's token was handed to (a helper embeds it): that site's library, nothing to browse.
   const handed = await openPage(browser, server.url);
   await handed.goto(`${server.url}/library#library=${SITE_TOKEN}`, { waitUntil: 'load' });
-  await until(handed, () => !!document.getElementById('pinBtn'), null, { what: 'the library' });
+  await until(handed, () => !!document.getElementById('safeBtn'), null, { what: 'the library' });
   assert.deepEqual(await handed.evaluate(async () => [(await import('/app/js/api.js')).sourceFetch, (await import('/app/js/browse.js')).sources().length, !!document.getElementById('browseBtn')]), [null, 0, false]);
   await handed.close();
   assert.deepEqual([page.problems, handed.problems], [[], []]);

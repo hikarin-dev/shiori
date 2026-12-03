@@ -1,7 +1,7 @@
 // browse.browser.mjs — the Browse page (src/routes/browse.tsx) and the ways to it, over made-up sources run by
 // the app's own engine (stand-in-sources.mjs: browse.js wired to them by the harness, nothing else of the app
 // told it runs in the desktop app). Where there is nothing to browse: no Browse button, no menu entry, one line
-// on /browse. Where there is: the button right after the pin (the header's other parts where they stand
+// on /browse. Where there is: the button right after the search (the header's other parts where they stand
 // without it, at every width), the menu's entry on every page, the rows, See all reading part after part until
 // there is no more, a search's rows as each source answers, an item with a locked chapter, Back and Forward
 // through them with nothing asked again, an item's address taking its own ref in place, a failing list's line and Try again, covers asked for only near the
@@ -58,7 +58,7 @@ async function menu(page) {
 test('nothing to browse: no Browse button, no menu entry, and /browse says so in one line', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/library', null);
-  await until(page, () => !!document.getElementById('pinBtn') && !!document.querySelector('#root main.library-page'), null, { what: 'the library' });
+  await until(page, () => !!document.getElementById('safeBtn') && !!document.querySelector('#root main.library-page'), null, { what: 'the library' });
   assert.equal(await page.$('#browseBtn'), null, 'no button');
   assert.deepEqual(await menu(page), ['Library*', 'Settings', 'Tasks']);
   await go(page, '/browse');
@@ -68,14 +68,14 @@ test('nothing to browse: no Browse button, no menu entry, and /browse says so in
   assert.equal(await page.evaluate(() => [document.title, window.__stayed].join()), 'Shiori — Browse,true');
 });
 
-test('a source to browse: the button right after the pin, Browse in every page\'s menu, both going there with no load', async (t) => {
+test('a source to browse: the button right after the search, Browse in every page\'s menu, both going there with no load', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/library');
   await page.waitForSelector('#browseBtn');
   assert.deepEqual(await page.$eval('#browseBtn', (b) => {
     const s = getComputedStyle(b);
-    return [b.previousElementSibling.id, b.localName, new URL(b.href).pathname, b.textContent, b.querySelector('svg'), s.fontSize, s.fontWeight, s.borderTopColor, s.backgroundColor];
-  }), ['pinBtn', 'a', '/browse', 'Browse', null, '13px', '600', 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], 'a link after the pin: its word alone, as large as the page menu, no frame, no ground at rest');
+    return [b.previousElementSibling.className.split(' ').includes('search-wrap'), b.localName, new URL(b.href).pathname, b.textContent, b.querySelector('svg'), s.fontSize, s.fontWeight, s.borderTopColor, s.backgroundColor];
+  }), [true, 'a', '/browse', 'Browse', null, '13px', '600', 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], 'a link after the search: its word alone, as large as the page menu, no frame, no ground at rest');
   assert.equal(await page.$eval('#pageNav', (m) => getComputedStyle(m).fontSize), '13px', 'the size of the page menu');
   assert.deepEqual(await menu(page), ['Library*', 'Settings', 'Tasks', 'Browse']);
   await page.click('#browseBtn');
@@ -99,7 +99,7 @@ test('a source to browse: the button right after the pin, Browse in every page\'
 });
 
 // The header's parts (the search box gives way where the button is), and the button.
-const PARTS = ['.app-header', '.app-header .brand-wrap', '.app-header .brand-sep', '#pageNav', '#pinBtn', '#burgerBtn', '#uploadCbzBtn', '#safeBtn', '#settingsBtn'];
+const PARTS = ['.app-header', '.app-header .brand-wrap', '.app-header .brand-sep', '#pageNav', '#burgerBtn', '#uploadCbzBtn', '#safeBtn', '#settingsBtn'];
 const header = (page) => page.evaluate((parts) => {
   const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return getComputedStyle(el).display === 'none' || !r.width ? 'hidden' : [r.left, r.top, r.width, r.height].map((n) => +n.toFixed(2)); };
   const controls = [...document.querySelectorAll('.app-header :is(a, button, .search-wrap, [data-slot="select"])')].filter((el) => el.getBoundingClientRect().width && !el.closest('.search-wrap button'));
@@ -127,27 +127,23 @@ test('the library\'s header with the button: every other part where it stands wi
       if (spec) await standIn(page, spec);
       await page.setViewport(viewport);
       await page.goto(`${origin}/library`, { waitUntil: 'load' });
-      await until(page, (want) => !!document.getElementById('pinBtn') && !!document.getElementById('browseBtn') === want, !!spec, { what: 'the header' });
+      await until(page, (want) => !!document.getElementById('safeBtn') && !!document.getElementById('browseBtn') === want, !!spec, { what: 'the header' });
       await page.evaluate(() => document.fonts.ready);
       seen.push(await header(page));
       assert.deepEqual(page.problems, []);
       await page.close();
     }
     const [without, withIt] = seen;
-    // Every other part where it stands without the button; on the bar the pin follows the search, which gives way.
-    const moved = width > 600 ? ['#pinBtn'] : [];
-    const still = (parts) => Object.fromEntries(Object.entries(parts).filter(([sel]) => !moved.includes(sel)));
-    assert.deepEqual(still(withIt.parts), still(without.parts), `${at}: every other part where it stands without the button`);
+    // Every other part where it stands without the button (on the bar the search gives way).
+    assert.deepEqual(withIt.parts, without.parts, `${at}: every other part where it stands without the button`);
     assert.deepEqual([withIt.overlaps, withIt.past <= 0, without.past <= 0], [[], true, true], `${at}: nothing overlaps, nothing past the side`);
     const [x, y, w, h] = withIt.button, [sx, sy, sw, sh] = withIt.search;
     assert.ok(w > 50 && w < 90 && h === (coarse ? 40 : 28), `${at}: its word alone, a ${coarse ? 'finger' : 'pointer'}'s height (${withIt.button})`);
     assert.equal(w, word ??= w, `${at}: as wide at every window's width`);
     if (width > 600) {
-      // On the bar, after the pin, the search giving way.
-      assert.ok(Math.abs(y + h / 2 - (withIt.parts['#pinBtn'][1] + withIt.parts['#pinBtn'][3] / 2)) < 0.5 && x > withIt.parts['#pinBtn'][0], `${at}: beside the pin`);
-      const [px, py, pw, ph] = withIt.parts['#pinBtn'], [wx, wy, ww, wh] = without.parts['#pinBtn'];
-      assert.deepEqual([py, pw, ph], [wy, ww, wh], `${at}: the pin on its line, its size`);
-      assert.ok(Math.abs(px - (sx + sw + 10)) < 0.02 && sw <= without.search[2] && Math.abs((px - wx) - (sw - without.search[2])) < 0.02, `${at}: the pin 10px after the search, which gave way (${sw} of ${without.search[2]})`);
+      // On the bar, 10px after the search, which gives way, its middle on the search's.
+      assert.ok(Math.abs((y + h / 2) - (sy + sh / 2)) < 0.5 && Math.abs(x - (sx + sw + 10)) < 0.02 && sw <= without.search[2],
+        `${at}: 10px after the search, which gave way (${withIt.button} / ${withIt.search} of ${without.search[2]})`);
     } else {
       // On a phone, on the search's row, 8px after it, its middle on the search's: the first row as it is without it.
       assert.ok(Math.abs((y + h / 2) - (sy + sh / 2)) < 0.5 && Math.abs(x - (sx + sw + 8)) < 0.02, `${at}: beside the search, on its row (${withIt.button} / ${withIt.search})`);

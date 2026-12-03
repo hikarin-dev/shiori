@@ -8,11 +8,12 @@
 // a card dragged onto another src/lib/card-drag.ts's: each loaded the first time it is needed, so the
 // page's own load takes none of them.
 //
-// The header's choices are the page's, kept as 1.3 kept them (raw keys, read as the page shows): Safe
-// Mode (`shiori-safe-mode`: the grid's `safe` mode blurs the covers not rated safe, every card shows the
+// The header's Safe Mode is the page's, kept as 1.3 kept it (a raw key, read as the page shows:
+// `shiori-safe-mode`: the grid's `safe` mode blurs the covers not rated safe, every card shows the
 // words src/lib/safe-mode.ts stands in for its own, made once a gallery while it stays on, and a
-// question about a card shows no cover while its cover is blurred) and the pin (`shiori-header-pin`:
-// unpinned, html[data-header-unpinned] lets the header scroll away with the page, frame.css).
+// question about a card shows no cover while its cover is blurred). Whether the header is pinned is
+// Settings' choice (src/lib/header-pin.ts), followed here: unpinned, html[data-header-unpinned] lets
+// the header scroll away with the page (frame.css).
 //
 // The keys, in one place (1.3's): W and S scroll the window every frame from the keydown (Shift twice
 // as fast, live) until let go or the window's focus is lost; the arrows and A/D turn the page (Shift:
@@ -59,6 +60,7 @@ import { CARD_FORMATS } from '@/lib/card-rules';
 import { coverKeyOf, createCoverStore, type CoverStore } from '@/lib/covers';
 import { galleryQuery } from '@/lib/gallery';
 import { useT } from '@/lib/i18n';
+import { useHeaderPinned } from '@/lib/header-pin';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
 import { NO_FILTER, filtering, flagToken, sourceToken, stateToken, stepFilter, tagToken, type FilterType, type LibFilter } from '@/lib/library-search';
 import { createLibraryJobs, type LibraryJobs } from '@/lib/library-jobs';
@@ -102,7 +104,6 @@ const TOTALS_MS = 800;        // the totals read again this long after the last 
 const REVEAL_EVERY_MS = 5000; // a gallery the page shows no card for is looked for once in this at most
 const LISTING_EVERY_MS = 100; // a drop being read is told this often at most (1.3's)
 const SCROLL_SPEED = 22;      // W/S: px a frame with Shift held; half of it without (1.3's)
-const PIN_KEY = 'shiori-header-pin';   // the header pinned unless '0' (1.3's)
 
 // A raw key of the page's, kept as 1.3 kept it (storage may be refused: a private window).
 const readKey = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -176,7 +177,7 @@ export default function Library() {
   const filterJson = usePref<string>('libFilter');
   const filter = useMemo(() => JSON.parse(filterJson) as LibFilter, [filterJson]);
 
-  // ── The header's choices: Safe Mode and the pin, read as the page shows ──
+  // ── The header's choices: Safe Mode, read as the page shows, and the pin, Settings' ──
   const [safe, setSafe] = useState(() => readKey(SAFE_MODE_KEY) === '1');
   const [scrambler] = useState(() => createScrambler());
   const safeRef = useRef(safe);
@@ -188,11 +189,9 @@ export default function Library() {
     if (!next) scrambler.clear();
     setSafe(next);
   }, [scrambler]);
-  const [pinned, setPinned] = useState(() => readKey(PIN_KEY) !== '0');
-  // Kept (1.3 wrote it each time the page showed, and at each press), and the header told; the header
-  // stays at the window's top again when the page is left.
+  const [pinned] = useHeaderPinned();
+  // The header told; it stays at the window's top again when the page is left.
   useLayoutEffect(() => {
-    writeKey(PIN_KEY, pinned ? '1' : '0');
     const { dataset } = document.documentElement;
     if (pinned) delete dataset.headerUnpinned; else dataset.headerUnpinned = '';
     return () => { delete dataset.headerUnpinned; };
@@ -667,7 +666,7 @@ export default function Library() {
   return (
     <>
       <LibraryHeader t={t} query={typed} onQueryChange={onQueryChange} totals={totals.data} showTotals={showTotals} onImport={pickImport}
-        pinned={pinned} onPin={() => setPinned((was) => !was)} safe={safe} onSafe={toggleSafe} />
+        safe={safe} onSafe={toggleSafe} />
       <main className="library-page">
         <div className="toolbar flex items-center justify-center gap-[12px] px-[24px] py-[12px] [@media(max-width:600px)]:px-[12px] [@media(max-width:600px)]:py-[10px]">
           <Select id="sortSelect" variant="toolbar" size="toolbar" width="widest" className="sort-select"

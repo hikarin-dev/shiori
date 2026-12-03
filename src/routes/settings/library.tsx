@@ -1,11 +1,12 @@
-// Settings → Library: the language, the top bar, the gallery cards, the gallery export, and (where the
-// app can draw its own scrollbars: Chromium) the experimental section. Each control saved as it
+// Settings → Library: the language, the top bar (pinned, its totals), the gallery cards, the gallery
+// export, and (where the app can draw its own scrollbars: Chromium) the experimental section. Each control saved as it
 // changes, said so for 2.5 s in its section's status line; the language changes the whole page at once.
 import { applyScrollbarPreference, customScrollbarAvailable } from '@lib/scrollbar.js';
 import { LANG_NAMES, SUPPORTED, getLang, setLang } from '@lib/i18n.js';
 import { Select } from '@/components/ui/select';
 import { SettingRow } from '@/components/ui/setting-row';
 import { Switch } from '@/components/ui/switch';
+import { useHeaderPinned } from '@/lib/header-pin';
 import { useT } from '@/lib/i18n';
 import { Section, SectionStatus, usePref, useStatus, type PrefKey } from './parts';
 
@@ -30,6 +31,13 @@ function PrefSelect({ pref, label, description, options, saved }: {
     control={<Select id={pref} data-value={value} options={options} value={value} onValueChange={(next) => { set(next); saved(); }} />} />;
 }
 
+// Whether the library's header stays at the window's top (kept under its own key: header-pin.ts).
+function PinSwitch({ label, description, saved }: { label: string; description: string; saved: () => void }) {
+  const [pinned, setPinned] = useHeaderPinned();
+  return <SettingRow kind="switch" label={label} description={description}
+    control={<Switch id="libPinBar" checked={pinned} onCheckedChange={(next) => { setPinned(next); saved(); }} />} />;
+}
+
 export function LibraryPanel() {
   const t = useT();
   const [bar, showBar] = useStatus();
@@ -45,6 +53,7 @@ export function LibraryPanel() {
           control={<Select id="langSelect" data-value={lang} aria-label={t('set.language')} options={LANGS} value={lang} onValueChange={setLang} />} />
       </Section>
       <Section title={t('set.lib_bar')}>
+        <PinSwitch label={t('set.lib_pin_bar')} description={t('set.lib_pin_bar_desc')} saved={saved(showBar)} />
         <PrefSwitch pref="libShowNavStats" label={t('set.lib_nav_stats')} description={t('set.lib_nav_stats_desc')} saved={saved(showBar)} />
         <SectionStatus id="libBarStatus" status={bar} />
       </Section>
