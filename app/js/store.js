@@ -102,17 +102,26 @@ export async function getPage({ sort = 'updated', dir, page = 1, pageSize = 60, 
     return { items, total };
   }
 
-  const [ids, metaMap, marks] = await Promise.all([galleries.idsSorted({ sort, dir }), galleries.searchIndex(), personal.all()]);
+  const matched = await orderedIds({ sort, dir, match, merge });
+  const start = (page - 1) * pageSize;
+  return { items: await byIds(matched.slice(start, start + pageSize)), total: matched.length };
+}
+
+// The ids of the galleries a list shows, in its order (sorted in the DB, keys only), filtered against
+// metadata (no covers loaded) when `match` narrows it: a list read a window at a time from one order.
+export async function orderedIds({ sort = 'updated', dir, match = null, merge = true } = {}) {
+  const [ids, metaMap, marks] = await Promise.all([galleries.idsSorted({ sort, dir }), merge || match ? galleries.searchIndex() : new Map(), match ? personal.all() : new Map()]);
   // Child chapters surface as their own search hit only in the unmerged view; merged, they live
   // inside their series.
-  const matched = ids.filter(id => (!merge || !metaMap.get(id)?.parentId) && match(_lite(id, metaMap.get(id), marks.get(id))));
-  const total = matched.length;
-  const start = (page - 1) * pageSize;
-  const windowIds = matched.slice(start, start + pageSize);
-  const items = (await galleries.byIds(windowIds)).filter(Boolean);
+  return ids.filter(id => (!merge || !metaMap.get(id)?.parentId) && (!match || match(_lite(id, metaMap.get(id), marks.get(id)))));
+}
+
+// The galleries of `ids` the library still has, in that order.
+export async function byIds(ids) {
+  const items = (await galleries.byIds(ids)).filter(Boolean);
   for (const e of items) _cachePut(e.id, e);
   _evictCache();
-  return { items, total };
+  return items;
 }
 
 export async function mutate(gid, patch, opts) {

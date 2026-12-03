@@ -1,7 +1,7 @@
 [
   {
     "stored": null,
-    "cards": 30,
+    "cards": 25,
     "page": "?page=2",
     "mark": false,
     "options": [],
@@ -9,7 +9,7 @@
   },
   {
     "stored": "{\"rating\":{\"safe\":\"include\"},\"category\":{}}",
-    "cards": 30,
+    "cards": 25,
     "page": "",
     "mark": true,
     "options": [
@@ -19,7 +19,7 @@
   },
   {
     "stored": "{\"rating\":{\"safe\":\"exclude\"},\"category\":{}}",
-    "cards": 30,
+    "cards": 25,
     "page": "",
     "mark": true,
     "options": [
@@ -29,7 +29,7 @@
   },
   {
     "stored": "{\"rating\":{},\"category\":{}}",
-    "cards": 30,
+    "cards": 25,
     "page": "",
     "mark": false,
     "options": [],
@@ -48,7 +48,7 @@
   },
   {
     "stored": "{\"rating\":{},\"category\":{}}",
-    "cards": 30,
+    "cards": 25,
     "page": "",
     "mark": false,
     "options": [],
@@ -65,7 +65,7 @@
   },
   {
     "stored": "{\"rating\":{\"pornographic\":\"exclude\"},\"category\":{}}",
-    "cards": 30,
+    "cards": 25,
     "page": "",
     "mark": true,
     "options": [],

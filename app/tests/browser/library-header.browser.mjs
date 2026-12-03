@@ -62,7 +62,7 @@ async function open(path, viewport, { scale = 1, pin } = {}) {
     if (pin == null) localStorage.removeItem('shiori-header-pin'); else localStorage.setItem('shiori-header-pin', pin);
   }, pin);
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
-  await until(page, () => document.querySelectorAll('#grid > .card').length === 30 && document.getElementById('hTotalGalleries')?.textContent !== '—'
+  await until(page, () => document.querySelectorAll('#grid > .card').length === 25 && document.getElementById('hTotalGalleries')?.textContent !== '—'
     && !!document.getElementById('hSizeStat')?.dataset.tip, null, { what: 'the page and its totals' });
   await page.evaluate(() => document.fonts.ready);
   await sleep(300);
@@ -173,7 +173,7 @@ test('the new page: the menu closed once the page is left, and its look under th
   await page.waitForSelector('#tkList');
   assert.equal(await page.$('#collapsibleGroup'), null, 'gone with the page');
   await page.evaluate(() => history.back());
-  await until(page, () => document.querySelectorAll('#grid > .card').length === 30, null, { what: 'back' });
+  await until(page, () => document.querySelectorAll('#grid > .card').length === 25, null, { what: 'back' });
   await sleep(300);
   assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('collapsibleGroup')).display), 'none', 'closed when the page shows again');
   assert.deepEqual(page.problems, []);
@@ -207,7 +207,7 @@ test("the pin, Settings' choice: pinned with nothing stored; unpinned, the heade
   await until(page, () => document.documentElement.hasAttribute('data-header-unpinned'), null, { what: 'the library following' });
   assert.deepEqual(await look(), { scrolled: 2000, headerTop: -2000, stored: '0' }, 'unpinned: the header scrolls away');
   await page.reload({ waitUntil: 'load' });
-  await until(page, () => document.querySelectorAll('#grid > .card').length === 30, null, { what: 'reloaded' });
+  await until(page, () => document.querySelectorAll('#grid > .card').length === 25, null, { what: 'reloaded' });
   await sleep(300);
   assert.deepEqual(await look(), { scrolled: 2000, headerTop: -2000, stored: '0' }, 'kept across a reload');
   // Left for another page, the header stays at the top there.

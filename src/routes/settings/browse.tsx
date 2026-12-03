@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom';
 import { GripVertical } from 'lucide-react';
 import * as api from '@lib/api.js';
 import { all, watch } from '@lib/browse.js';
-import { formatBytes, formatCount } from '@lib/format.js';
+import { formatBytes } from '@lib/format.js';
 import { confirmDialog } from '@lib/notice.js';
 import { sourcesOff, sourcesOrder } from '@lib/source-settings.js';
 import { StatusText } from '@/components/ui/alert';
@@ -21,7 +21,7 @@ import { beginRowDrag, type RowDrag } from '@/lib/row-drag';
 import { rowTops, setDown, slideRows } from '@/lib/row-slide';
 import { accounts, useSignedChange, type AccountLine } from '@/lib/source-accounts';
 import type { IconStore } from '@/lib/source-icons';
-import { PrefSelect } from './library';
+import { PrefSelect, perPageOptions } from './library';
 import { Section, SectionStatus, useStatus } from './parts';
 
 // Every source the page could list ({ id, name }: the engine's all()), drawn again whenever they change.
@@ -228,12 +228,6 @@ function SourcesSection() {
 }
 
 // ── Gallery cards ─────────────────────────────────────────────────────────────────────────────
-
-// Galleries a page: a number of them, or Continuous (the choices of the library's own, Settings → Library).
-const perPageOptions = (t: (key: string) => string) => [
-  ...['25', '50', '75', '100'].map((n) => ({ value: n, label: formatCount(n) as string })),
-  { value: 'continuous', label: t('set.per_page_continuous') },
-];
 
 function CardsSection() {
   const t = useT();
