@@ -22,7 +22,7 @@ import { createFolderLibrary } from './folder-library.js';
 import { zipEntries } from './zip-read.js';
 import { imageSize, medianPage, describePage } from './page-size.js';
 import { BackendError } from './backend-error.js';
-import { planAttach, planRemove, planReorder, planChapterTitle, planWrite, planDelete, planDeleteSeries, planRelink } from './series-plan.js';
+import { planAttach, planRemove, planReorder, planChapterTitle, planChapterLocked, planWrite, planDelete, planDeleteSeries, planRelink } from './series-plan.js';
 
 const DB_NAME = 'shiori-cache';
 const DB_VERSION = 21;
@@ -3247,7 +3247,7 @@ function _entityFrom(id, gal, meta, marks = null, keepFor = null) {
     parentId: m.parentId || g.parentId || null,
     seriesTitle: m.seriesTitle || null,
     isSeries,
-    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.length : 0),
+    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.filter(c => !c?.locked).length : 0),
     aggPages: g.aggPages ?? (g.count || 0),
     aggSize: g.aggSize ?? (g.size || 0),
     aggOrig: g.aggOrig ?? g.aggSize ?? (g.origSize ?? (g.size || 0)),
@@ -4467,7 +4467,7 @@ function _aggregateIn(tx, oid, done = () => {}) {
           ? s.pageSizes.map(([w, h, n]) => ({ w, h, n }))
           : [{ ...s.medianPage, n: s.count }])));
         const { aggMedianPage: _, ...base } = owner;
-        const next = { ...base, chapterCount: chapters.length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) };
+        const next = { ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) };
         // Totals that haven't changed aren't written (S40): nothing put, nothing logged.
         if (_sameRecord(next, owner)) { done(false); return; }
         gals.put(next);
@@ -4549,7 +4549,7 @@ export async function seriesResolve(galleryId) {
   return { ownerId, chapters: ownerMeta.chapters, seriesTitle: ownerMeta.seriesTitle || '', currentId: gid };
 }
 
-// A series' chapters in order, each { id, title, number?, entity } — `entity` the chapter's gallery,
+// A series' chapters in order, each { id, title, number?, kind?, locked?, entity } — `entity` the chapter's gallery,
 // or null when it has gone missing.
 export async function seriesChapters(ownerId) {
   const meta = await metaGet(String(ownerId));
@@ -4559,7 +4559,7 @@ export async function seriesChapters(ownerId) {
   const chapters = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter(c => !out?.has(String(c?.id)));
   const entities = await getGalleriesByIds(chapters.map(c => c.id));
   return chapters.map((c, i) => ({ id: String(c.id), title: c.title || '', ...(c.number != null ? { number: c.number } : {}),
-    ...(c.kind === 'volume' ? { kind: 'volume' } : {}), entity: entities[i] || null }));
+    ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: true } : {}), entity: entities[i] || null }));
 }
 
 // ── Series commands ──
@@ -4567,7 +4567,7 @@ export async function seriesChapters(ownerId) {
 // then its writes, its deletions and the totals of every series it touched commit together or not
 // at all. A plan that refuses (a BackendError) changes nothing.
 const _SERIES_PLANS = {
-  attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, write: planWrite,
+  attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterLocked: planChapterLocked, write: planWrite,
   delete: planDelete, deleteSeries: planDeleteSeries, relink: planRelink,
 };
 export async function seriesCommand(name, ...args) {

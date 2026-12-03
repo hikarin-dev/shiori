@@ -68,12 +68,15 @@ function _plan() {
 
 // A series list entry's kind, as the gallery it names says (a chapter needs none).
 const _kindOf = (meta) => (memberKind(meta) === 'volume' ? { kind: 'volume' } : {});
+// A series list entry's `locked`: a chapter whose source says it can't be read, listed only to keep its place and
+// name (its gallery has no pages). Set and cleared by what the source answers (planChapterLocked).
+const _lockedOf = (entry) => (entry?.locked ? { locked: true } : {});
 
 // Merge `childId` into the series owned by `ownerId` as its next member (the owner keeps its id),
 // listed as a chapter or a volume as the gallery says. A child that is itself a series is flattened
 // in, its members re-parented. Tags from every absorbed
 // gallery are unioned into the owner's `seriesTags`; chapter `tags` stay chapter-local. `opts.title`
-// overrides the default chapter title (the child's own gallery title).
+// overrides the default chapter title (the child's own gallery title); `opts.locked` lists it locked.
 export function planAttach(s, ownerId, childId, opts = {}) {
   ownerId = _id(ownerId); childId = _id(childId);
   if (ownerId === childId) throw new BackendError('invalid', 'Cannot merge a gallery into itself');
@@ -106,7 +109,7 @@ export function planAttach(s, ownerId, childId, opts = {}) {
     for (const c of childChapters) {
       const cid = _id(c.id);
       if (present.has(cid)) continue;
-      chapters.push({ id: cid, title: c.title || '', ...(c.number != null ? { number: c.number } : {}), ..._kindOf(c) });
+      chapters.push({ id: cid, title: c.title || '', ...(c.number != null ? { number: c.number } : {}), ..._kindOf(c), ..._lockedOf(c) });
       present.add(cid);
       if (!childSeriesTags) { const cm = s.meta(cid); if (cm) tagLists.push(cm.tags); }
       if (cid !== childId) plan.write(cid, { parentId: ownerId });
@@ -115,7 +118,7 @@ export function planAttach(s, ownerId, childId, opts = {}) {
     plan.write(childId, { chapters: null, seriesTitle: '', seriesTags: null });
   } else {
     const title = opts.title != null ? opts.title : (pickTitle(childMeta, 'en') || '');
-    chapters.push({ id: childId, title, ..._kindOf(childMeta) });
+    chapters.push({ id: childId, title, ..._kindOf(childMeta), ..._lockedOf(opts) });
     tagLists.push(childMeta.tags);
   }
 
@@ -243,6 +246,29 @@ export function planChapterTitle(s, ownerId, chapterId, title) {
   const plan = _plan();
   if (!ownerMeta || !Array.isArray(ownerMeta.chapters)) return plan;
   plan.write(ownerId, { chapters: ownerMeta.chapters.map(c => (_id(c.id) === chapterId ? { ...c, title: title || '' } : c)) });
+  return plan;
+}
+
+// Chapters listed locked or not, as their source now says: `locked` maps a chapter's id to whether it is. A locked
+// chapter isn't counted among the series' chapters (its totals). Results in whether anything changed.
+export function planChapterLocked(s, ownerId, locked) {
+  ownerId = _id(ownerId);
+  const ownerMeta = s.meta(ownerId);
+  if (ownerMeta === undefined) return s.need([ownerId]);
+  const plan = _plan();
+  plan.result = false;
+  if (!ownerMeta || !Array.isArray(ownerMeta.chapters)) return plan;
+  const want = new Map(Object.entries(locked || {}).map(([id, on]) => [_id(id), !!on]));
+  const chapters = ownerMeta.chapters.map((c) => {
+    const id = _id(c.id);
+    if (!want.has(id) || want.get(id) === !!c.locked) return c;
+    plan.result = true;
+    const { locked: _, ...rest } = c;
+    return want.get(id) ? { ...rest, locked: true } : rest;
+  });
+  if (!plan.result) return plan;
+  plan.write(ownerId, { chapters });
+  plan.totals.push(ownerId);
   return plan;
 }
 

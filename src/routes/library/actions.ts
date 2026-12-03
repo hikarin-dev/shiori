@@ -274,7 +274,7 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
     // runner's to work out); asked first only when nothing is missing, which can only mean "again".
     download: (id) => shown(id, async (g) => {
       if (series(g)) {
-        const known = ((await api.galleries.byIds((g.chapters || []).map((c) => c.id))) as ShownGallery[]).filter(Boolean);
+        const known = ((await api.galleries.byIds((g.chapters || []).filter((c) => !c.locked).map((c) => c.id))) as ShownGallery[]).filter(Boolean);
         if (!known.length || !known.some((x) => deps.canDownload(x))) return;
         const nothingMissing = known.every((x) => (x.numPages ?? 0) > 0 && (x.count ?? 0) >= (x.numPages ?? 0));
         if (nothingMissing && !(await confirmNotice({

@@ -1,13 +1,17 @@
 // browse-series.test.mjs — a built-in source's chapters the library holds, as one series of the library (browse-series.js),
-// on either library, over a stand-in engine. Kept, a chapter joins its series (made once two are kept), at its place in
-// the source's order whatever the order of keeping; a series reached by several refs is one, by the lasting ref its
-// source answers (through the engine itself); two pages settling at once end in one series; a favorite and a
-// translation keep, and join, as a download does; a temporary chapter is in no series; a chapter is titled in its series
-// as the source titles it, the series by the source's title and cover; one that couldn't join (the source unreachable)
-// joins at the next settle; taking one out, deleting, ordering by hand and dissolving work as for any series. A whole
-// series downloaded from Browse: every chapter not locked the library's (none made temporary, a temporary one kept),
-// grouped, a job each for those lacking pages, in order; a chapter made so is given its page count by its download.
-// The library's series Download (services.js CACHE_ALL_PAGES `series`) starts a job only for chapters lacking pages;
+// on either library, over a stand-in engine. One kept chapter makes its series with every chapter the source lists, in
+// the source's order: the ones not held made empty (downloadable), the locked ones listed locked (their place and name
+// only, not counted among the chapters); a later settle follows the source (a new chapter at its place, a locked one
+// opened, an open one locked, a chapter held with pages never locked, a hand's order kept); a series reached by several
+// refs is one, by the lasting ref its source answers (through the engine itself); two pages settling at once end in one
+// series; a favorite and a translation keep, and make the series, as a download does; only read (temporary), nothing
+// joins; a chapter is titled in its series as the source titles it, the series by the source's title and cover; one
+// that couldn't join (the source unreachable) joins at the next settle; taking one out, deleting and ordering by hand
+// work as for any series. A whole series downloaded from Browse: every chapter not locked the library's (none made
+// temporary, a temporary one kept), the locked ones listed, a job each for those lacking pages, in order; a chapter
+// made so is given its page count by its download.
+// The library's series Download (services.js CACHE_ALL_PAGES `series`) starts a job only for chapters lacking pages, never
+// a locked one;
 // a series' Stop stops the running chapter and the waiting ones.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,7 +43,8 @@ async function until(fn, what) {
 }
 
 // A stand-in engine: source 'alpha', each item a series of `chapters` ("Chapter <i + 1>", ref "<ref>#<i>", `locked`
-// by index), each chapter two pages. fail(true): item() fails as unavailable.
+// by index), each chapter two pages. fail(true): item() fails as unavailable; list(chapters, locked): the source's
+// list from now on.
 function standIn({ chapters = 5, locked = [] } = {}) {
   const asked = { item: 0, pages: [], cover: 0 };
   let failing = false;
@@ -56,7 +61,7 @@ function standIn({ chapters = 5, locked = [] } = {}) {
     cover: async () => { asked.cover++; return { bytes: new Uint8Array([9]).buffer, type: 'image/png' }; },
     link: async (source, ref) => `https://example.com/${source}/${ref}`,
   };
-  return { engine, asked, fail: (on) => { failing = on; } };
+  return { engine, asked, fail: (on) => { failing = on; }, list: (n, l) => { chapters = n; locked = l; } };
 }
 
 // A page's reading and series over `engine`; with `listen`, joining on every keep here (as boot-core.js wires it).
@@ -73,11 +78,19 @@ async function readAll(p, engine, ref, indices) {
   for (const i of indices) out[i] = await p.reading.open('alpha', item, item.chapters[i]);
   return out;
 }
-// The series gallery `gid` is in, as the library says: its chapters' ids and titles, its title and owner.
+// The series gallery `gid` is in, as the library says: its chapters' ids, titles and which are locked, its owner.
 async function seriesOf(gid) {
   const s = await api.series.resolve(gid);
-  return s && { owner: String(s.ownerId), ids: s.chapters.map((c) => String(c.id)), titles: s.chapters.map((c) => c.title) };
+  return s && { owner: String(s.ownerId), ids: s.chapters.map((c) => String(c.id)), titles: s.chapters.map((c) => c.title),
+    locked: s.chapters.map((c, i) => (c.locked ? i : -1)).filter((i) => i >= 0) };
 }
+// The library's galleries of series `ref`'s chapters `indices`, by index (null: none).
+const gidsOf = async (ref, indices) => {
+  const found = await api.galleries.findSource(indices.map((i) => `${ref}#${i}`), 'alpha');
+  return indices.map((i) => found.find((f) => f.ref === `${ref}#${i}`)?.gid ?? null);
+};
+// Series `ref`'s chapters `indices`, once the library has a gallery of each.
+const madeAll = (ref, indices) => until(async () => { const g = await gidsOf(ref, indices); return g.every(Boolean) && g; }, `every chapter of ${ref} made`);
 // Gallery `gid`'s series once it is `ids` and settled: a settle makes a series in several commands (attached, titled,
 // placed) and clears its chapters' marks last, so none of them still carries one.
 const inSeries = (gid, ids) => until(async () => {
@@ -87,33 +100,63 @@ const inSeries = (gid, ids) => until(async () => {
 }, `series ${ids}`);
 const picture = (n) => new Blob([new Uint8Array([n])], { type: 'image/webp' });
 
-test('a kept chapter makes its series with the next; each joins at its place in the source\'s order, whatever the order of keeping', async (t) => {
-  const s = standIn();
+test('one kept chapter makes its series with every chapter of the source, in its order: the rest empty, the locked ones listed locked', async (t) => {
+  const s = standIn({ chapters: 6, locked: [2, 3] });
   const p = page(t, s.engine);
-  const c = await readAll(p, s.engine, 'order', [0, 1, 3, 4]);
-  await api.galleries.keep(c[3]);
-  await sleep(150);
-  assert.equal(await seriesOf(c[3]), null, 'one alone is no series');
-  assert.equal((await api.meta.get(c[3])).joinsSeries, true, 'still to join');
-  await api.galleries.keep(c[1]);
-  let series = await inSeries(c[1], [c[1], c[3]]);
-  assert.equal(series.owner, c[1], 'the first at the source owns it');
-  assert.deepEqual(series.titles, ['Chapter 2', 'Chapter 4'], 'each titled as the source titles it');
-  const owner = await api.meta.get(c[1]);
-  assert.equal(owner.seriesTitle.english, 'Series order', 'the series\' title at the source');
-  assert.equal(owner.title.english, 'Series order - Chapter 2', 'the chapter\'s own title as it was');
-  await until(() => api.covers.get(c[1], { seriesOnly: true }), 'the source\'s cover, the series\'');
-  assert.ok(!(await api.meta.get(c[1])).joinsSeries && !(await api.meta.get(c[3])).joinsSeries, 'marks cleared');
+  const c = await readAll(p, s.engine, 'order', [1, 4]);
+  await api.pages.put(c[4], 1, picture(1));
   await api.galleries.keep(c[4]);
-  await inSeries(c[1], [c[1], c[3], c[4]]);
-  // One before every other at the source: it heads the series now, which keeps its title and gets its cover.
-  await api.galleries.keep(c[0]);
-  series = await inSeries(c[0], [c[0], c[1], c[3], c[4]]);
-  assert.equal(series.owner, c[0]);
-  assert.deepEqual(series.titles, ['Chapter 1', 'Chapter 2', 'Chapter 4', 'Chapter 5']);
-  assert.equal((await api.meta.get(c[0])).seriesTitle.english, 'Series order');
-  await until(() => api.covers.get(c[0], { seriesOnly: true }), 'the new head\'s series cover');
-  assert.equal((await api.galleries.get(c[0])).chapterCount, 4, 'its totals');
+  const all = await madeAll('order', [0, 1, 2, 3, 4, 5]);
+  const series = await inSeries(c[4], all);
+  assert.equal(series.owner, all[0], 'the first at the source owns it');
+  assert.deepEqual(series.titles, ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5', 'Chapter 6'], 'each titled as the source titles it');
+  assert.deepEqual(series.locked, [2, 3], 'the locked ones listed locked');
+  assert.equal(all[1], c[1], 'the one read is the one in it');
+  for (const gid of all) assert.equal((await api.galleries.get(gid)).temp, undefined, 'every one the library\'s, the one read kept');
+  assert.deepEqual((await api.galleries.byIds(all)).map((g) => g.count), [0, 0, 0, 0, 1, 0], 'the rest empty');
+  const owner = await api.meta.get(all[0]);
+  assert.equal(owner.seriesTitle.english, 'Series order', 'the series\' title at the source');
+  assert.equal(owner.title.english, 'Series order - Chapter 1', 'the chapter\'s own title');
+  assert.equal(owner.sourceId, 'order#0');
+  await until(() => api.covers.get(all[0], { seriesOnly: true }), 'the source\'s cover, the series\'');
+  assert.equal((await api.galleries.get(all[0])).chapterCount, 4, 'locked ones not counted among its chapters');
+  assert.deepEqual((await api.series.chapters(all[0])).map((m) => !!m.locked), [false, false, true, true, false, false], 'its members, locked as listed');
+  s.asked.pages.length = 0;
+  // Kept later (a favorite), a chapter already in it stays where it is.
+  await api.personal.favorite(all[5], true);
+  await sleep(150);
+  assert.deepEqual((await inSeries(all[0], all)).locked, [2, 3]);
+  assert.deepEqual(s.asked.pages, [], 'nothing of any chapter\'s pages asked');
+});
+
+test('a later settle follows the source: a new chapter at its place, locked ones opened and closed, one held with pages never locked, a hand\'s order kept', async (t) => {
+  const s = standIn({ chapters: 4, locked: [1, 2] });
+  const p = page(t, s.engine);
+  const { 0: c0 } = await readAll(p, s.engine, 'later-on', [0]);
+  await api.galleries.keep(c0);
+  const all = await madeAll('later-on', [0, 1, 2, 3]);
+  assert.deepEqual((await inSeries(c0, all)).locked, [1, 2]);
+  // The library holds a page of the third (read while it was open, say); the fourth put before the second by hand.
+  await api.pages.put(all[2], 1, picture(1));
+  await api.series.reorder(c0, [all[0], all[3], all[1], all[2]]);
+  // The source now: the second open, the fourth locked, the third still locked, and a fifth chapter.
+  s.list(5, [2, 3]);
+  await p.series.settle('alpha', 'later-on', await s.engine.item('alpha', 'later-on'));
+  const [c4] = await gidsOf('later-on', [4]);
+  assert.ok(c4, 'the new chapter made');
+  const series = await inSeries(c0, [all[0], all[3], all[1], all[2], c4]);
+  assert.deepEqual(series.locked, [1], 'the fourth locked; the second opened; the third, holding a page, not locked');
+  assert.equal((await api.galleries.get(c4)).count, 0, 'the new one empty');
+  assert.equal((await api.galleries.get(c0)).chapterCount, 4);
+  // The source locks the first, which the library holds empty too: the head stays the head, locked.
+  s.list(5, [0, 3]);
+  await p.series.settle('alpha', 'later-on', await s.engine.item('alpha', 'later-on'));
+  assert.deepEqual((await inSeries(c0, [all[0], all[3], all[1], all[2], c4])).locked, [0, 1]);
+  assert.equal((await api.galleries.get(c0)).chapterCount, 3);
+  // The source stops listing some: they stay as they were.
+  s.list(2, []);
+  await p.series.settle('alpha', 'later-on', await s.engine.item('alpha', 'later-on'));
+  assert.deepEqual((await inSeries(c0, [all[0], all[3], all[1], all[2], c4])).locked, [1], 'the first opened; what it no longer lists as it was');
 });
 
 test('a series reached by two refs that answer one lasting ref is one series: a chapter kept from each joins it', async (t) => {
@@ -143,15 +186,15 @@ test('a series reached by two refs that answer one lasting ref is one series: a 
   assert.deepEqual([(await api.meta.get(a)).seriesSourceId, (await api.meta.get(b)).seriesSourceId], ['lasting', 'lasting']);
   asked.length = 0;
   await api.galleries.keep(b);
-  await api.galleries.keep(a);
-  const series = await inSeries(a, [a, b]);
-  assert.deepEqual(series.titles, ['Chapter 1', 'Chapter 3']);
+  const [, c, , d] = await madeAll('lasting', [0, 1, 2, 3]);
+  const series = await inSeries(a, [a, c, b, d]);
+  assert.deepEqual(series.titles, ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4'], 'the one read the other way in it too');
   assert.ok(asked.length && asked.every((ref) => ref === 'lasting'), `the series settled by its lasting ref (${asked})`);
-  // One more, reached the third way: by the lasting ref itself.
+  // Reached the third way (by the lasting ref itself): the one in it already.
   const own = await engine.item('alpha', 'lasting');
-  const c = await p.reading.open('alpha', own, own.chapters[1]);
-  await api.galleries.keep(c);
-  await inSeries(a, [a, c, b]);
+  assert.equal(await p.reading.open('alpha', own, own.chapters[1]), c);
+  await api.galleries.keep(a);
+  await inSeries(a, [a, c, b, d]);
 });
 
 test('chapters kept at the same moment, settled by two pages at once, end in one series in the source\'s order', async (t) => {
@@ -169,22 +212,24 @@ test('chapters kept at the same moment, settled by two pages at once, end in one
   for (const gid of Object.values(c)) assert.ok(!(await api.meta.get(gid)).joinsSeries);
 });
 
-test('a favorite and a translation keep a chapter, and it joins as a download\'s does; a temporary chapter is in no series', async (t) => {
+test('a favorite and a translation keep a chapter and make its series, as a download does; only read, nothing joins', async (t) => {
   const s = standIn({ chapters: 3 });
   const p = page(t, s.engine);
   const c = await readAll(p, s.engine, 'ways', [0, 1, 2]);
-  // Read, not kept: in no series, whatever is settled.
+  // Read, not kept: in no series, whatever is settled; nothing made.
   await p.series.settle('alpha', 'ways');
   for (const gid of Object.values(c)) assert.equal(await seriesOf(gid), null);
   assert.ok((await api.galleries.get(c[0])).temp);
   await api.personal.favorite(c[0], true);
   assert.ok(!(await api.galleries.get(c[0])).temp, 'a favorite keeps it');
-  // A translation keeps its gallery first (submit-job.js), whatever becomes of it after.
-  await submitJob('translate', { galleryId: c[2], settings: {} }).catch(() => {});
-  assert.ok(!(await api.galleries.get(c[2])).temp, 'a translation keeps it');
-  await inSeries(c[0], [c[0], c[2]]);
-  assert.equal(await seriesOf(c[1]), null, 'the one still temporary stays out');
-  await platform.jobsPending.remove(`${c[2]}:translate`).catch(() => {});
+  assert.deepEqual((await inSeries(c[0], [c[0], c[1], c[2]])).locked, []);
+  for (const gid of Object.values(c)) assert.ok(!(await api.galleries.get(gid)).temp, 'the ones read kept with it');
+  // A translation keeps its gallery first (submit-job.js), whatever becomes of it after: another series' chapter so.
+  const d = await readAll(p, s.engine, 'ways-2', [1]);
+  await submitJob('translate', { galleryId: d[1], settings: {} }).catch(() => {});
+  assert.ok(!(await api.galleries.get(d[1])).temp, 'a translation keeps it');
+  await inSeries(d[1], await madeAll('ways-2', [0, 1, 2]));
+  await platform.jobsPending.remove(`${d[1]}:translate`).catch(() => {});
 });
 
 test('a chapter that can\'t join now (the source unreachable) joins at the next settle of its series', async (t) => {
@@ -203,33 +248,31 @@ test('a chapter that can\'t join now (the source unreachable) joins at the next 
   await inSeries(c[0], [c[0], c[1], c[2]]);
 });
 
-test('taking a chapter out, deleting, ordering by hand and dissolving work as for any series: what the hand did stays', async (t) => {
+test('taking a chapter out, deleting and ordering by hand work as for any series: what the hand did stays, a deleted chapter\'s place comes back empty', async (t) => {
   const s = standIn({ chapters: 6 });
   const p = page(t, s.engine);
   const c = await readAll(p, s.engine, 'hand', [0, 1, 2, 3, 4, 5]);
   // (a chapter with no pages can't be taken out of its series: series-plan.js canDetachChapter)
   for (const gid of Object.values(c)) await api.pages.put(gid, 1, picture(1));
-  for (const i of [0, 1, 2]) await api.galleries.keep(c[i]);
-  await inSeries(c[0], [c[0], c[1], c[2]]);
-  // Taken out by hand: it stays out when another joins.
+  await api.galleries.keep(c[0]);
+  await inSeries(c[0], [c[0], c[1], c[2], c[3], c[4], c[5]]);
+  // Taken out by hand: it stays out at the next settle.
   await api.series.remove(c[0], c[1]);
-  await api.galleries.keep(c[3]);
-  await inSeries(c[0], [c[0], c[2], c[3]]);
+  await p.series.settle('alpha', 'hand');
+  await inSeries(c[0], [c[0], c[2], c[3], c[4], c[5]]);
   assert.equal(await seriesOf(c[1]), null, 'out stays out');
-  // The head deleted: the next heads it.
+  // Ordered by hand: the order stays at the next settle.
+  await api.series.reorder(c[0], [c[0], c[3], c[2], c[4], c[5]]);
+  await p.series.settle('alpha', 'hand');
+  await inSeries(c[0], [c[0], c[3], c[2], c[4], c[5]]);
+  // The head deleted: the next heads it; at the next settle its place comes back as an empty chapter, at the head.
   await api.galleries.delete(c[0]);
-  assert.equal((await seriesOf(c[2])).owner, c[2]);
-  // Ordered by hand: a chapter joining takes its place after the one before it at the source, the rest as ordered.
-  await api.series.reorder(c[2], [c[3], c[2]]);
-  await api.galleries.keep(c[4]);
-  await inSeries(c[3], [c[3], c[2], c[4]]);
-  // Dissolved: one kept after joins nothing of it.
-  await api.series.remove(c[3], c[2]);
-  await api.series.remove(c[3], c[4]);
-  assert.equal(await seriesOf(c[3]), null);
-  await api.galleries.keep(c[5]);
-  await sleep(200);
-  for (const i of [2, 3, 4, 5]) assert.equal(await seriesOf(c[i]), null);
+  assert.equal((await seriesOf(c[3])).owner, c[3]);
+  await p.series.settle('alpha', 'hand');
+  const [again] = await gidsOf('hand', [0]);
+  assert.ok(again && again !== c[0]);
+  assert.equal((await inSeries(again, [again, c[3], c[2], c[4], c[5]])).owner, again);
+  assert.equal((await api.galleries.get(again)).count, 0);
 });
 
 test('a whole series downloaded: every chapter not locked the library\'s (none made temporary), grouped, a job each lacking pages, in order', async (t) => {
@@ -247,14 +290,14 @@ test('a whole series downloaded: every chapter not locked the library\'s (none m
   const off = api.onKept((gid) => made.push(gid));
   t.after(off);
   assert.equal(await p.series.download('alpha', item), 3);
-  const [c0, c4] = (await api.galleries.findSource(['whole#0', 'whole#4'], 'alpha')).map((f) => f.gid);
-  assert.deepEqual(started, [[c0, 'alpha'], [read, 'alpha'], [c4, 'alpha']], 'the ones lacking pages, in the source\'s order');
+  const [c0, c3, c4] = await gidsOf('whole', [0, 3, 4]);
+  assert.deepEqual(started, [[c0, 'alpha'], [read, 'alpha'], [c4, 'alpha']], 'the ones lacking pages, in the source\'s order: never the locked one');
   assert.deepEqual(s.asked.pages, [], 'nothing asked of the source to make them');
-  for (const gid of [c0, c4]) assert.equal((await api.galleries.get(gid)).temp, undefined, 'made the library\'s');
+  for (const gid of [c0, c3, c4]) assert.equal((await api.galleries.get(gid)).temp, undefined, 'made the library\'s');
   assert.deepEqual(made, [read], 'none made temporary: only the one read was kept');
-  assert.deepEqual((await api.galleries.findSource(['whole#3'], 'alpha')), [], 'the locked one left');
-  const series = await inSeries(c0, [c0, read, done, c4]);
-  assert.deepEqual(series.titles, ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 5']);
+  const series = await inSeries(c0, [c0, read, done, c3, c4]);
+  assert.deepEqual(series.titles, ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5']);
+  assert.deepEqual(series.locked, [3], 'the locked one listed, locked');
   // A chapter made so is given its page count by its download.
   assert.equal((await api.meta.get(c4)).numPages, undefined);
   const jobs = createDownloads({ engine: s.engine, reading: p.reading, publish: async () => {} });
@@ -285,10 +328,12 @@ async function own(ref, { numPages = 2, pages = 0 } = {}) {
   return gid;
 }
 
-test('the library\'s series Download starts a job only for the chapters lacking pages, in the series\' order', async () => {
-  const [a, b, c] = [await own('lib-0', { pages: 2 }), await own('lib-1', { pages: 1 }), await own('lib-2')];
+test('the library\'s series Download starts a job only for the chapters lacking pages, in the series\' order, never a locked one', async () => {
+  const [a, b, c, d] = [await own('lib-0', { pages: 2 }), await own('lib-1', { pages: 1 }), await own('lib-2'), await own('lib-3')];
   await api.series.attach(a, c);
+  await api.series.attach(a, d, { locked: true });
   await api.series.attach(a, b);
+  assert.equal((await api.galleries.get(a)).chapterCount, 3, 'the locked one not counted');
   // Where the jobs go: the desktop app's runner (desktop library), else this page (its replay entries).
   const queued = [];
   globalThis.__keeperJobs = async (op, kind, payload) => {
@@ -299,7 +344,7 @@ test('the library\'s series Download starts a job only for the chapters lacking 
   platform.jobsPending.add = async (entry) => { if (entry.kind === 'download' && !queued.includes(String(entry.payload.galleryId))) queued.push(String(entry.payload.galleryId)); return add(entry); };
   try {
     assert.deepEqual(await services.handle({ type: 'CACHE_ALL_PAGES', galleryId: a, source: OWN, series: true }), { ok: true, started: true });
-    assert.deepEqual(queued, [c, b], 'the whole one left out');
+    assert.deepEqual(queued, [c, b], 'the whole one and the locked one left out');
   } finally {
     platform.jobsPending.add = add;
     delete globalThis.__keeperJobs;

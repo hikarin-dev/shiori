@@ -42,7 +42,7 @@ import { WriteMeter } from './writes.js';
 import * as linked from './linked.js';
 import { folderStands, followUnpacked } from './scan.js';
 
-const { planAttach, planRemove, planReorder, planChapterTitle, planWrite, planDelete, planDeleteSeries, planRelink } = plans;
+const { planAttach, planRemove, planReorder, planChapterTitle, planChapterLocked, planWrite, planDelete, planDeleteSeries, planRelink } = plans;
 const { isSeriesMeta, effectiveTagsOf, LANG_NAME_TO_CODE, uploadDateSeconds } = model;
 const { normalizeTitle, migrateTitle } = titles;
 const { medianPage, describePage, headerSize } = pageSize;
@@ -207,7 +207,7 @@ function entityFrom(id, gal, meta) {
     parentId: m.parentId || g.parentId || null,
     seriesTitle: m.seriesTitle || null,
     isSeries: isSeriesMeta(m),
-    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.length : 0),
+    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.filter(c => !c?.locked).length : 0),
     aggPages: g.aggPages ?? (g.count || 0),
     aggSize: g.aggSize ?? (g.size || 0),
     aggOrig: g.aggOrig ?? g.aggSize ?? (g.origSize ?? (g.size || 0)),
@@ -1509,7 +1509,7 @@ export class Library {
     // The owner's record as it is now: it may be among its own chapters, read above.
     const current = this._statGet(oid);
     const { aggMedianPage: _, ...base } = current;
-    if (!this._statPut({ ...base, chapterCount: chapters.length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) })) return false;
+    if (!this._statPut({ ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) })) return false;
     this._logIn(oid);
     return true;
   }
@@ -1575,13 +1575,13 @@ export class Library {
     const chapters = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter(c => !this.unmounted(String(c?.id)));
     const entities = await this.getGalleriesByIds(chapters.map(c => c.id));
     return chapters.map((c, i) => ({ id: String(c.id), title: c.title || '', ...(c.number != null ? { number: c.number } : {}),
-      ...(c.kind === 'volume' ? { kind: 'volume' } : {}), entity: entities[i] || null }));
+      ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: true } : {}), entity: entities[i] || null }));
   }
 
   // A series command (series-plan.js) in one transaction: its plan reads what it needs, then its
   // writes, deletions and the totals of every series it touched commit together, or nothing does.
   async seriesCommand(name, ...args) {
-    const planOf = { attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle,
+    const planOf = { attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterLocked: planChapterLocked,
       write: planWrite, delete: planDelete, deleteSeries: planDeleteSeries, relink: planRelink }[name];
     if (!planOf) throw new BackendError('invalid', `no series command ${name}`);
     const metas = new Map(), stats = new Map(), children = new Map();

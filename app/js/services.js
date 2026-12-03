@@ -249,11 +249,11 @@ export const services = {
         const gid = String(msg.galleryId);
         // A built-in source's gallery: the app's own job, where this window can fetch for it (it keeps the
         // gallery first). A series (`series`): a job for each chapter of it lacking pages (every one, with
-        // `overwrite`), in the series' order — chapters the library doesn't hold are not looked for.
+        // `overwrite`), in the series' order, but a locked one — chapters the library doesn't hold are not looked for.
         const own = builtIn(msg.source ?? (await api.meta.get(gid).catch(() => null))?.source);
         if (own) {
           if (!own.reachable) return { ok: false, started: false };
-          const ids = msg.series ? ((await resolveSeries(gid))?.chapters.map((c) => String(c.id)) ?? [gid]) : [gid];
+          const ids = msg.series ? ((await resolveSeries(gid))?.chapters.filter((c) => !c.locked).map((c) => String(c.id)) ?? [gid]) : [gid];
           const shown = msg.series ? await api.galleries.byIds(ids) : [];
           let routed = null;
           for (const [i, id] of ids.entries()) {

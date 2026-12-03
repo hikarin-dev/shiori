@@ -12,7 +12,7 @@ import { alertDialog, choiceDialog, confirmDialog, promptDialog } from '@lib/not
 
 export type ShownGallery = {
   id: string; isSeries?: boolean; parentId?: unknown; linked?: boolean; source?: string; sourceId?: string | null; sourceUrl?: string;
-  count?: number; numPages?: number; chapterCount?: number; chapters?: { id: string }[] | null; translated?: boolean; favorite?: boolean;
+  count?: number; numPages?: number; chapterCount?: number; chapters?: { id: string; locked?: boolean }[] | null; translated?: boolean; favorite?: boolean;
   seriesTitle?: unknown; tags?: { type: string; name: string; url?: string }[]; [field: string]: unknown;
 };
 
