@@ -25,7 +25,7 @@ export const SETTINGS_PREFS = Object.freeze({
   libQuickActionsMode: { read: quickActions, write: quickActions },
   libHideAppLangFlag: { read: shownUnlessOff, write: Boolean },
   libShowCategoryTag: { read: shownUnlessOff, write: Boolean },
-  // A grid's cards a page (the library's, the Browse page's), or one continuous grid (the default).
+  // Galleries a page: a number of them, or as many as scrolling reaches (the library's grid; Browse's lists).
   libPerPage: { read: perPage, write: perPage },
   browsePerPage: { read: perPage, write: perPage },
   // ZIP, CBZ, or asked at each export (the default); either holds the translations unless turned off.

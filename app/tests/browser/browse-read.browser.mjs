@@ -47,12 +47,12 @@ const answer = (page, label) => until(page, (label) => {
   b?.click();
   return !!b;
 }, label, { what: `the question's ${label}` });
-// Settings with its Storage panel shown (pressed until it shows).
-const storage = (page) => until(page, () => {
-  const p = document.getElementById('panelStorage');
-  if (p && !p.classList.contains('active')) document.getElementById('navStorage').click();
+// Settings with its Browse panel shown (pressed until it shows).
+const browsePanel = (page) => until(page, () => {
+  const p = document.getElementById('panelBrowse');
+  if (p && !p.classList.contains('active')) document.getElementById('navBrowse')?.click();
   return !!p?.classList.contains('active');
-}, null, { what: 'Storage' });
+}, null, { what: 'Browse' });
 const chapterRows = (page, n) => until(page, (n) => document.querySelectorAll('.browse-item li').length === n, n, { what: `${n} chapters` });
 const recent = (page) => page.$$eval('[data-row="recent"] .browse-card', (cs) => cs.map((c) => [c.querySelector('.card-title').textContent, c.querySelector('.browse-expires').textContent]));
 
@@ -130,10 +130,10 @@ test('Settings → Storage: how long they are kept changes the expiry shown; Cle
   await until(page, () => document.querySelectorAll('[data-row="recent"] .browse-card').length === 2, null, { what: 'two read' });
   assert.deepEqual((await recent(page)).map(([, e]) => e), ['Expires in 24 h', 'Expires in 24 h']);
   await go(page, '/settings');
-  await storage(page);
+  await browsePanel(page);
   await until(page, () => !!document.getElementById('browseKeepFor'), null, { what: 'the row' });
   assert.deepEqual(await page.evaluate(() => [document.getElementById('browseKeepFor').dataset.value, document.querySelector('#browseSection [data-slot="card-header"]').textContent,
-    /^Space used: /.test(document.getElementById('browseSize').textContent)]), ['86400000', 'Browse', true]);
+    /^Space used: /.test(document.getElementById('browseSize').textContent)]), ['86400000', 'Storage', true]);
   const box = await page.evaluate(() => {
     const el = document.getElementById('browseKeepFor');
     el.scrollIntoView({ block: 'center' });
@@ -151,7 +151,7 @@ test('Settings → Storage: how long they are kept changes the expiry shown; Cle
   assert.deepEqual((await recent(page)).map(([, e]) => e), ['Expires in 3 d', 'Expires in 3 d']);
   // Clear, asked first: the row goes.
   await go(page, '/settings');
-  await storage(page);
+  await browsePanel(page);
   await until(page, () => !!document.getElementById('browseClearBtn'), null, { what: 'Clear' });
   await page.click('#browseClearBtn');
   await answer(page, 'Clear');
@@ -209,7 +209,7 @@ test('the layout checklist on what reading added: phone widths, nothing darker u
   for (const width of [390, 320]) {
     for (const path of views) {
       const { page } = await open(t, path, { context, viewport: { width, height: 844, hasTouch: true, isMobile: true } });
-      if (path === '/settings') await storage(page);
+      if (path === '/settings') await browsePanel(page);
       await until(page, ready, path, { what: path });
       const phone = await page.evaluate((path) => {
         // (Settings' buttons are its one size, 36, as every other of its sections has them.)
@@ -224,7 +224,7 @@ test('the layout checklist on what reading added: phone widths, nothing darker u
   }
   for (const path of views) {
     const { page } = await open(t, path, { context });
-    if (path === '/settings') await storage(page);
+    if (path === '/settings') await browsePanel(page);
     await until(page, ready, path, { what: path });
     if (path === '/browse') {
       // The card's foot: its words on a line of their own, then Download and remove side by side at its end, inside it.

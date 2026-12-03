@@ -108,8 +108,7 @@ export function localDate(now = new Date()) {
 export const PORTABLE_SETTINGS = new Set([
   'customScrollbar',
   'libQuickActionsMode', 'libHideAppLangFlag', 'libShowNavStats', 'libShowCategoryTag', 'libExportFormat',
-  'libExportTranslations', 'libExportCbzTranslations', 'libMergeSeries', 'libFilter', 'seriesView',
-  'libPerPage', 'browsePerPage',
+  'libExportTranslations', 'libExportCbzTranslations', 'libMergeSeries', 'libFilter', 'seriesView', 'libPerPage', 'browsePerPage',
   'readerSkipOverview', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana',
   'readerTranslateDisplay', 'readerChapterDivider', 'readerStripMode', 'readerMode', 'readerLastPageMode',
   'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth',
@@ -117,6 +116,7 @@ export const PORTABLE_SETTINGS = new Set([
   'readerProgressPosition', 'readerView', 'readerAutoScrollSpeed', 'readerDim', 'readerAutoBarPosition',
   'readerAutoPauseOnUp', 'readerSmoothScroll',
   'translateSettings',
+  'browseSourcesOff',
 ]);
 // Kept outside the shiori: settings, read before the page draws.
 export const PORTABLE_DASH_SETTINGS = ['shiori-lang', 'shiori-safe-mode', 'shiori-reader-pin', 'shiori-header-pin', 'shiori-reader-nav', 'shiori-reader-side-pin', 'shiori-reader-nav-place'];

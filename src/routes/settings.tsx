@@ -1,4 +1,4 @@
-// settings.tsx — the Settings page: a side nav of panels (Library, Reader, Translation, Storage), each
+// settings.tsx — the Settings page: a side nav of panels (Library, Reader, Translation, Browse, Storage), each
 // a column of sections. Every panel stays mounted and the hidden ones are not displayed, so a panel
 // keeps its controls' state while another shows, and choosing one changes no address (as 1.3's).
 //
@@ -13,8 +13,8 @@
 //
 // The ids and states 1.3's page had are kept (#settingsNav, .nav-item[data-panel][aria-current] and
 // .active, .settings-panels, .panel and .active, #panelLibrary…, each control's id). In the desktop
-// app's window a System panel comes before Storage (./settings/system.tsx). After Translation, the
-// optional panel (#panelOptional, its nav entry #navOptional): a mount whatever runs beside the app may
+// app's window a System panel comes before Storage (./settings/system.tsx). After Translation, Browse's
+// panel, where there is something for it (./settings/browse.tsx); then the optional panel (#panelOptional, its nav entry #navOptional): a mount whatever runs beside the app may
 // fill, and the app's own download offer while nothing does (./settings/optional.tsx has its contract).
 import { useLayoutEffect, useState } from 'react';
 import { HeaderSlot } from '@/components/header-slot';
@@ -26,6 +26,7 @@ import { useT } from '@/lib/i18n';
 import { useTitle } from '@/lib/title';
 import { cn } from '@/lib/utils';
 import { AboutDialog } from './settings/about';
+import { BrowsePanel, useBrowseOffered } from './settings/browse';
 import { LibraryPanel } from './settings/library';
 import { Mount, OfferSection, useOptionalPanel } from './settings/optional';
 import { prefs } from './settings/parts';
@@ -35,13 +36,16 @@ import { SystemPanel } from './settings/system';
 import { TranslationPanel } from './settings/translation';
 
 // The panels, in the nav's order: the panel's id is the nav item's value (data-panel), its nav item's
-// id and name. System is the desktop app's window's alone (1.3 put it there, before Storage). The
-// optional panel's name and contents are its own (below).
+// id and name. System is the desktop app's window's alone (1.3 put it there, before Storage); Browse's is
+// offered only where there is something for it (its entry absent otherwise). The optional panel's name and
+// contents are its own (below).
 const OPTIONAL = 'panelOptional';
+const BROWSE = 'panelBrowse';
 const PANELS = [
   { id: 'panelLibrary', nav: 'navLibrary', label: 'set.nav_library', Panel: LibraryPanel },
   { id: 'panelReader', nav: 'navReader', label: 'set.nav_reader', Panel: ReaderPanel },
   { id: 'panelTranslation', nav: 'navTranslation', label: 'set.nav_translation', Panel: TranslationPanel },
+  { id: BROWSE, nav: 'navBrowse', label: 'nav.browse', Panel: BrowsePanel },
   { id: OPTIONAL, nav: 'navOptional', label: 'set.nav_extension', Panel: null },
   ...(api.capabilities.desktopWindow ? [{ id: 'panelDesktop', nav: 'navDesktop', label: 'set.nav_desktop', Panel: SystemPanel }] : []),
   { id: 'panelStorage', nav: 'navStorage', label: 'set.nav_storage', Panel: StoragePanel },
@@ -54,6 +58,9 @@ export default function Settings() {
   const [about, setAbout] = useState(false);
   // The optional panel: if it loses its content while it shows, Library shows (as 1.3).
   const optional = useOptionalPanel(() => setShown((now) => (now === OPTIONAL ? 'panelLibrary' : now)));
+  // Browse's panel: if it is no longer offered while it shows, Library shows (as the optional one).
+  const browse = useBrowseOffered();
+  if (!browse && shown === BROWSE) setShown('panelLibrary');
   // Other tabs' changes to the page's preferences are followed while it shows.
   useLayoutEffect(() => { prefs.start(); return () => prefs.stop(); }, []);
 
@@ -76,7 +83,7 @@ export default function Settings() {
           <TabsList id="settingsNav" aria-label={t('set.title')} className={cn('settings-nav sticky top-[82px] w-full', '[@media(520px<width<=760px)]:top-[74px]', '[@media(width<=520px)]:top-[68px]')}>
             {/* (The optional panel's entry always has something to show: the mount's content, under the name
                 its filler gives it, or the app's offer, under the app's.) */}
-            {PANELS.map(({ id, nav, label }) => (
+            {PANELS.filter(({ id }) => id !== BROWSE || browse).map(({ id, nav, label }) => (
               <TabsTab key={id} value={id} id={nav} data-panel={id} aria-controls={id} aria-current={shown === id ? 'page' : undefined}
                 className={cn('nav-item', shown === id && 'active')}>{id === OPTIONAL && optional.filled && optional.label != null ? optional.label : t(label)}</TabsTab>
             ))}
