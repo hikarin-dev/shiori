@@ -12,12 +12,16 @@ export default function open({ fetch, html }) {
   const page = async (url) => html((await fetch(url)).text);
   const meta = (doc, property) => doc.querySelector(`meta[property="${property}"]`)?.getAttribute('content') || null;
 
-  // The series cards of a ranking's or a search's page.
+  // The series cards of a ranking's or a search's page; the details a card shows: its genre (the ranking's) as a tag,
+  // its authors (a search's, ' / ' between them) as artists.
   const cards = (doc) => [...doc.querySelectorAll('ul.webtoon_list > li > a')].flatMap((a) => {
     const href = a.getAttribute('href') || '';
     const title = a.querySelector('strong.title')?.textContent.trim();
     if (!href.includes('list?title_no=') || !title) return [];
-    return [{ ref: new URL(href, SITE).href, title, cover: a.querySelector('img')?.getAttribute('src') || null }];
+    const genre = a.querySelector('.genre')?.textContent.trim();
+    const authors = (a.querySelector('.author')?.textContent || '').split(' / ').map((n) => n.trim()).filter(Boolean);
+    const tags = [...authors.map((name) => ({ type: 'artist', name })), ...(genre ? [{ type: 'tag', name: genre }] : [])];
+    return [{ ref: new URL(href, SITE).href, title, cover: a.querySelector('img')?.getAttribute('src') || null, ...(tags.length ? { details: { tags } } : {}) }];
   });
 
   return {

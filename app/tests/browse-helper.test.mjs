@@ -180,6 +180,25 @@ test('every page call forwarded as asked: lists and searches kept five minutes, 
   assert.deepEqual(own.fetched, ['https://own.test/list', 'https://own.test/search?q=cat']);
 });
 
+test('a list\'s and a search\'s details: a helper is told where the page shows them, asked apart from the row\'s; a built-in source\'s answer is the row\'s', async () => {
+  const s = standIn({ answers: {
+    list: (m) => ({ ok: true, answer: { items: [{ ref: 'r', title: 'T', ...(m.args[2] ? { details: { numPages: 9 } } : {}) }], next: null } }),
+    search: () => ({ ok: true, answer: { items: [], next: null } }),
+  } });
+  const own = builtIn();
+  const browse = createBrowse({ registry: [own.entry], transport: transportOf(own.fetched), helper: s.helper });
+  const calls = () => s.asked.filter((m) => m.type === 'EXT_BROWSE').map((m) => m.args);
+  assert.deepEqual((await browse.list('side', 'top')).items[0], { ref: 'r', title: 'T' }, 'a row: not told');
+  assert.deepEqual((await browse.list('side', 'top', null, true)).items[0], { ref: 'r', title: 'T', details: { numPages: 9 } });
+  await browse.list('side', 'top', null, true);
+  await browse.search('side', 'cat');
+  await browse.search('side', 'cat', null, true);
+  assert.deepEqual(calls(), [['top', null], ['top', null, true], ['cat', null], ['cat', null, true]], 'told, and kept apart from the row\'s');
+  const row = await browse.list('own', 'popular');
+  assert.equal(await browse.list('own', 'popular', null, true), row, 'a built-in source: the row\'s answer, not asked again');
+  assert.deepEqual(own.fetched, ['https://own.test/list']);
+});
+
 test('no answer is unavailable; a cover that is no picture is changed; a source it doesn\'t name is not found', async () => {
   const s = standIn({ answers: { cover: () => ({ ok: true, answer: { dataUrl: 'data:text/html;base64,PGh0bWw+' } }) } });
   const browse = createBrowse({ registry: [], transport: null, helper: s.helper });

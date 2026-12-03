@@ -17,7 +17,8 @@
 // The page lists these and, after them, the sources a helper adds at run time (browse-helper.js: listed()), anywhere a
 // helper answers. A helper's source is asked through the helper alone, with the same calls, answers, codes and
 // five-minute memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in
-// sources' alone).
+// sources' alone). A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
+// the page says it shows them.
 //
 // A source turned off in Settings (sources-off.js) is not listed, nor are its lists or searches asked for, nor is a
 // pasted address read as its item; whatever else is asked of it (the library's own galleries of it: reading, Download)
@@ -223,13 +224,19 @@ export function createBrowse({
       const offs = [helper?.watch(cb), fetching?.watch(cb), off?.watch(cb)];
       return () => { for (const stop of offs) stop?.(); };
     },
-    async list(id, kind, next = null) {
-      if (isOff(id) || !listsOf(await described(id)).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
-      return remembered(JSON.stringify([id, 'list', kind, next]), () => ask(id, 'list', kind, next));
+    // `details`: the page shows its items' details (a list's or a search's grid). A helper is told so, and may spend one
+    // request a part on them; a built-in module gives what its answer carries whether or not, so it is never asked twice.
+    async list(id, kind, next = null, details = false) {
+      const source = isOff(id) ? null : await described(id);
+      if (!source || !listsOf(source).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
+      const told = details && theirs(source.id) ? [true] : [];
+      return remembered(JSON.stringify([id, 'list', kind, next, ...told]), () => ask(id, 'list', kind, next, ...told));
     },
-    async search(id, query, next = null) {
-      if (isOff(id) || !(await described(id)).search) throw new BackendError('not-found', `${id} has no search`);
-      return remembered(JSON.stringify([id, 'search', query, next]), () => ask(id, 'search', query, next));
+    async search(id, query, next = null, details = false) {
+      const source = isOff(id) ? null : await described(id);
+      if (!source?.search) throw new BackendError('not-found', `${id} has no search`);
+      const told = details && theirs(source.id) ? [true] : [];
+      return remembered(JSON.stringify([id, 'search', query, next, ...told]), () => ask(id, 'search', query, next, ...told));
     },
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
     async item(id, ref) {

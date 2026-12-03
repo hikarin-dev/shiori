@@ -9,8 +9,12 @@ const EPISODE = (id, no) => `${SITE}webtoon/detail?titleId=${id}&no=${no}`;
 const PICTURE = { image: true, headers: { referer: SITE } };
 const ICON = 'https://shared-comic.pstatic.net/favicon/favicon_96x96.ico';   // the icon its pages link
 
-// A series as the API lists it.
-const card = (t) => ({ ref: SERIES(t.titleId), title: t.titleName, cover: t.thumbnailUrl || null });
+// A series as the API lists it; its authors (' / ' between them), where the answer names them, as artists.
+const card = (t) => {
+  const artists = String(t.author ?? t.displayAuthor ?? '').split(' / ').map((name) => name.trim()).filter(Boolean);
+  return { ref: SERIES(t.titleId), title: t.titleName, cover: t.thumbnailUrl || null,
+    ...(artists.length ? { details: { tags: artists.map((name) => ({ type: 'artist', name })) } } : {}) };
+};
 // The part after `info`'s, while there is one.
 const after = (info) => (info.page < info.totalPages ? String(info.page + 1) : null);
 

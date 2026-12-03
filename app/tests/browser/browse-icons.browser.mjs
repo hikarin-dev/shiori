@@ -92,11 +92,11 @@ test('a row\'s head: the source\'s icon left of its name, its box from the first
   await shown(page, ['alpha']);
   assert.deepEqual((await heads(page)).map((h) => [h.row, h.shows, h.gap]).sort(), [['alpha', 'icon', 8], ['gamma', 'ground', 8]], 'a search\'s rows (in the order they answered)');
   await go(page, '/browse?source=alpha&list=popular');
-  await until(page, () => document.querySelector('.browse-page h1') && document.querySelector('.browse-page .browse-source-icon img')?.naturalWidth, null, { what: 'See all' });
+  await until(page, () => document.querySelector('#browseSourcePick .browse-source-icon img')?.naturalWidth, null, { what: 'See all' });
   assert.deepEqual(await page.evaluate(() => {
-    const box = document.querySelector('.browse-page .browse-source-icon').getBoundingClientRect(), title = document.querySelector('.browse-page h1').getBoundingClientRect();
+    const box = document.querySelector('#browseSourcePick .browse-source-icon').getBoundingClientRect(), title = document.querySelector('#browseSourcePick .truncate').getBoundingClientRect();
     return [box.width, box.height, title.left - box.right, Math.abs((box.top + box.bottom) / 2 - (title.top + title.bottom) / 2) < 0.5];
-  }), [16, 16, 8, true], 'See all\'s head: the icon before the source\'s name');
+  }), [16, 16, 8, true], 'See all\'s head: the icon before the source\'s name, in its Select');
   assert.equal((await iconAsks(page)).length, 2, 'nothing asked again');
 
   // A reload: the library's icon, the source asked nothing.

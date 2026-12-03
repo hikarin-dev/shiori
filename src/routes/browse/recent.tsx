@@ -1,6 +1,6 @@
 // The front page's Recently read row: what was read from a source and not kept (api.temporary.list, last read
-// first), each a card with the library card's look and the library's cover for it, when it expires, and under it
-// Download (the app's own download job, services.js CACHE_ALL_PAGES: the gallery is kept as it starts, so it leaves
+// first), each a front row's card (no frame, the cover alone: browse.css .browse-tile) with the library's cover for
+// it, its title, when it expires, and under it Download (the app's own download job, services.js CACHE_ALL_PAGES: the gallery is kept as it starts, so it leaves
 // the row for the library) and a remove button (the library card's delete, asked first as there). Absent when there
 // is none. The page reads the library again whenever it changes (useLibraryChanges): a temporary gallery made, kept,
 // removed or swept changes the row, and a chapter kept changes its mark in an item's view.
@@ -78,9 +78,9 @@ function RecentCard({ t, gallery }: { t: Translate; gallery: Temporary }) {
   };
   return (
     <div className="browse-run-cell">
-      <div className="card browse-card" data-gid={gallery.id} data-tip={title}>
+      <div className="browse-card browse-tile" data-gid={gallery.id} data-tip={title}>
         <a href={href} className="block no-underline" draggable={false} tabIndex={-1} aria-hidden="true"><CoverFrame shown={shown} /></a>
-        <span className="card-body">
+        <span className="flex flex-col">
           <a href={href} className="card-title no-underline" draggable={false}>{title}</a>
           <span className="card-meta browse-expires">{expiresIn(t, gallery.expiresAt)}</span>
           <span className="browse-recent-foot">

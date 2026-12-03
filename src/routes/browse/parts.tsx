@@ -4,14 +4,22 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { formatCount } from '@lib/format.js';
+import { LANG_NAME_TO_CODE } from '@lib/gallery-model.js';
+import { getLang } from '@lib/i18n.js';
 import { Button } from '@/components/ui/button';
+import { Tag } from '@/components/ui/tag';
+import { siteRoot } from '@/entry';
 import { appIconStore } from '@/lib/app-icons';
+import { CARD_FORMATS } from '@/lib/card-rules';
+import { cardTags } from '@/lib/card-view';
 import type { IconStore } from '@/lib/source-icons';
-import type { Translate } from '@/lib/i18n';
+import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
 import { useCover, type Shown } from './covers';
 import { addressOf, failureLine, retries, type Entry } from './data';
+import { usePref } from './prefs';
 import '@/components/gallery-card.css';
 import './browse.css';
 
@@ -107,14 +115,46 @@ export function CoverFrame({ shown, className }: { shown: Shown | null; classNam
   );
 }
 
-// A source's item as a card: the cover, and two lines of its title (its whole title in its tip). It opens the
-// item's view. `wanted`: whether its cover may be asked for (the card is on or near the screen).
-function SourceCard({ source, entry, wanted }: { source: string; entry: Entry; wanted: boolean }) {
+// An item's details as the library's card shows a gallery's (gallery-card.tsx): its page count on the meta line, then
+// its languages' flags and its tags on one line, in the card's order and tones (card-view.ts cardTags; the app's own
+// language's flag and the category as Settings → Library has them: ./prefs.ts, the grid's data-card-modes). Both lines
+// are held where an item has none, so a detailed grid's cards are all as tall. Nothing in them is pressed: the card is.
+const TAG_VARIANT = { category: 'category', artist: 'artist' } as const;
+function Details({ details }: { details?: Entry['details'] }) {
+  const t = useT();
+  const hideAppLangFlag = usePref<boolean>('libHideAppLangFlag');
+  const tags = details?.tags ?? [];
+  const languages = tags.filter((tg) => tg.type === 'language' && tg.name.toLowerCase() !== 'translated')
+    .map((tg) => (LANG_NAME_TO_CODE as Record<string, string>)[tg.name.toLowerCase()]).filter(Boolean);
+  const chips = cardTags(tags, [...new Set(languages)], { ...CARD_FORMATS, t, lang: getLang(), prefs: { hideAppLangFlag } });
   return (
-    <a className="card browse-card no-underline" href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
+    <>
+      <span className="card-meta">{details?.numPages ? `${formatCount(details.numPages)} ${t('card.pages')}` : ' '}</span>
+      <span className="card-tags">
+        {chips.map((chip, i) => (chip.kind === 'flag'
+          ? <span key={`flag:${chip.code}`} className="card-tag-flag" data-lang-code={chip.code} data-tip={chip.tip}>
+            <img className="flag-img" src={`${siteRoot}app/flags/${chip.flag}.svg`} alt={chip.code} loading="lazy" />
+          </span>
+          : chip.kind === 'tag' && (
+            <Tag key={`${i}:${chip.type}:${chip.name}`} size="xs" variant={chip.type === 'category' || chip.type === 'artist' ? TAG_VARIANT[chip.type] : 'neutral'}
+              className={cn('card-tag', chip.type === 'category' && 'category', chip.type === 'artist' && 'artist')} data-type={chip.type}>{chip.text}</Tag>
+          )))}
+      </span>
+    </>
+  );
+}
+
+// A source's item as a card: the cover, and two lines of its title (its whole title in its tip). It opens the
+// item's view. `wanted`: whether its cover may be asked for (the card is on or near the screen). `tile`: a front row's
+// (browse.css .browse-tile): no frame, the cover alone with its corners rounded, the title under it on the page's ground.
+// `detailed`: a grid's card with its details' lines (Details).
+function SourceCard({ source, entry, wanted, tile = false, detailed = false }: { source: string; entry: Entry; wanted: boolean; tile?: boolean; detailed?: boolean }) {
+  const title = <span className="card-title">{entry.title}</span>;
+  return (
+    <a className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card')} href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
       data-ref={entry.ref} data-tip={entry.title}>
       <CoverBox source={source} value={entry.cover} wanted={wanted} />
-      <span className="card-body"><span className="card-title">{entry.title}</span></span>
+      {tile ? title : <span className="card-body">{title}{detailed && <Details details={entry.details} />}</span>}
     </a>
   );
 }
@@ -123,22 +163,28 @@ function SourceCard({ source, entry, wanted }: { source: string; entry: Entry; w
 function RunCard({ source, entry, run, rowNear }: { source: string; entry: Entry; run: RefObject<HTMLDivElement | null>; rowNear: boolean }) {
   const self = useRef<HTMLDivElement>(null);
   const near = useNear(self, run, '0px 50%', rowNear);
-  return <div ref={self} className="browse-run-cell"><SourceCard source={source} entry={entry} wanted={rowNear && near} /></div>;
+  return <div ref={self} className="browse-run-cell"><SourceCard source={source} entry={entry} wanted={rowNear && near} tile /></div>;
 }
 
 // A card of a grid: wanted once it is near the window.
-function GridCard({ source, entry }: { source: string; entry: Entry }) {
+function GridCard({ source, entry, detailed }: { source: string; entry: Entry; detailed: boolean }) {
   const self = useRef<HTMLDivElement>(null);
   const near = useNear(self, null, '400px 0px');
-  return <div ref={self} className="browse-grid-cell"><SourceCard source={source} entry={entry} wanted={near} /></div>;
+  return <div ref={self} className="browse-grid-cell"><SourceCard source={source} entry={entry} wanted={near} detailed={detailed} /></div>;
 }
 
-// The stand-in for a card whose list is still loading: its frame and empty cover box, nothing to press.
-export function Placeholder({ hidden = false }: { hidden?: boolean }) {
+// The stand-in for a card whose list is still loading: its frame (a front row's: none) and empty cover box, nothing
+// to press; `detailed`, a grid card's details' lines held empty.
+export function Placeholder({ hidden = false, tile = false, detailed = false }: { hidden?: boolean; tile?: boolean; detailed?: boolean }) {
   return (
-    <div className={cn('card browse-card browse-placeholder', hidden && 'invisible')} aria-hidden="true">
+    <div className={cn('browse-card browse-placeholder', tile ? 'browse-tile' : 'card', hidden && 'invisible')} aria-hidden="true">
       <span className="card-thumb-wrap" />
-      <span className="card-body"><span className="card-title" /></span>
+      {tile ? <span className="card-title" /> : (
+        <span className="card-body">
+          <span className="card-title" />
+          {detailed && <><span className="card-meta">{' '}</span><span className="card-tags" /></>}
+        </span>
+      )}
     </div>
   );
 }
@@ -162,9 +208,10 @@ export const RUN_CARDS = 20;
 // run as tall as the cards (nothing below moves when it comes). `onNear`: told once the row comes within 400px of
 // the window (a list's row asks for its part only then). `pick`: what chooses among the source's lists, beside its name
 // in place of the list's (`sub`); the run is a new one for each `rowId`, so another list starts at its first card.
-export function Row({ t, source, heading, sub, pick, entries, error, more, onRetry, onNear, rowId }: {
-  t: Translate; source: string; heading: string; sub?: string; pick?: ReactNode; entries: Entry[] | null; error?: unknown; more?: string; onRetry?: () => void;
-  onNear?: () => void; rowId?: string;
+// `link`: where the source's icon and name lead (its list's grid).
+export function Row({ t, source, heading, sub, pick, entries, error, more, link, onRetry, onNear, rowId }: {
+  t: Translate; source: string; heading: string; sub?: string; pick?: ReactNode; entries: Entry[] | null; error?: unknown; more?: string; link?: string;
+  onRetry?: () => void; onNear?: () => void; rowId?: string;
 }) {
   const self = useRef<HTMLElement>(null);
   const run = useRef<HTMLDivElement>(null);
@@ -174,12 +221,12 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, onRet
   if (error) {
     body = (
       <div className="browse-run browse-run-failed">
-        <div className="browse-run-cell"><Placeholder hidden /></div>
+        <div className="browse-run-cell"><Placeholder hidden tile /></div>
         <Failure t={t} error={error} onRetry={() => onRetry?.()} className="absolute inset-0 justify-center px-[12px]" />
       </div>
     );
   } else if (!entries) {
-    body = <div className="browse-run">{Array.from({ length: RUN_PLACEHOLDERS }, (_, i) => <div key={i} className="browse-run-cell"><Placeholder /></div>)}</div>;
+    body = <div className="browse-run">{Array.from({ length: RUN_PLACEHOLDERS }, (_, i) => <div key={i} className="browse-run-cell"><Placeholder tile /></div>)}</div>;
   } else {
     body = <div ref={run} key={rowId} className="browse-run">{entries.map((e, i) => <RunCard key={`${i}:${e.ref}`} source={source} entry={e} run={run} rowNear={near} />)}</div>;
   }
@@ -187,7 +234,10 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, onRet
   return (
     <section ref={self} className="browse-row" data-row={rowId} aria-label={sub ? `${heading} · ${sub}` : heading}>
       <div className="browse-row-head">
-        <div className="browse-row-name"><SourceIcon source={source} />{title}{pick}</div>
+        <div className="browse-row-name">
+          {link ? <a className="browse-row-link" href={link} draggable={false}><SourceIcon source={source} />{title}</a> : <><SourceIcon source={source} />{title}</>}
+          {pick}
+        </div>
         {more && (
           <Button variant="ghost" size="compact" coarse="40" href={more} className="browse-see-all gap-[2px] pr-[6px] font-semibold">
             {t('browse.see_all')}<ChevronRight className="size-[14px]" />
@@ -199,32 +249,36 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, onRet
   );
 }
 
-// A whole list as a grid; `children` after it (what loads the next part, or its failure).
-export function Grid({ source, entries, loading, children }: { source: string; entries: Entry[]; loading: boolean; children?: ReactNode }) {
+// A list as a grid, `entries` its cards and `holding` stand-ins after them for cards still to come; `children` after it
+// (what loads the next part, or its failure; a page's buttons). `detailed` (any item of the list read so far has
+// details): every card, and every stand-in, has their lines (an item without, held empty).
+export function Grid({ source, entries, holding, detailed, children }: {
+  source: string; entries: Entry[]; holding: number; detailed: boolean; children?: ReactNode;
+}) {
+  const showCategory = usePref<boolean>('libShowCategoryTag');
   return (
     <>
-      <div className="browse-grid">
-        {entries.map((e, i) => <GridCard key={`${i}:${e.ref}`} source={source} entry={e} />)}
-        {loading && Array.from({ length: 12 }, (_, i) => <div key={i} className="browse-grid-cell"><Placeholder /></div>)}
+      <div className="browse-grid" data-card-modes={showCategory ? undefined : 'hide-category'}>
+        {entries.map((e, i) => <GridCard key={`${i}:${e.ref}`} source={source} entry={e} detailed={detailed} />)}
+        {Array.from({ length: holding }, (_, i) => <div key={`held:${i}`} className="browse-grid-cell"><Placeholder detailed={detailed} /></div>)}
       </div>
       {children}
     </>
   );
 }
 
-// The back arrow and the view's name, over a list (after its source's icon) or an item.
-export function Back({ t, title, sub, source }: { t: Translate; title?: string; sub?: string; source?: string }) {
+// The back arrow, over an item or a list's grid (then what names the grid: place.tsx Heading).
+export function Back({ t, children }: { t: Translate; children?: ReactNode }) {
   const navigate = useNavigate();
   // Back where this document has been somewhere before (the router's place in its history, which an address replaced
   // in place keeps); else to the front.
   const back = () => ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : goTo(navigate, 'browse'));
   return (
-    <div className="mb-[16px] flex min-h-[28px] items-center gap-[8px]">
+    <div className="browse-heading mb-[16px] flex min-h-[28px] items-center gap-[8px]">
       <Button id="browseBack" variant="ghost" size="icon" coarse="40" aria-label={t('browse.back')} data-tip={t('browse.back')} onClick={back}>
         <ArrowLeft className="size-[16px]" />
       </Button>
-      {source && <SourceIcon source={source} />}
-      {title && <h1 className="browse-row-title">{title}{sub && <span className="browse-row-sub"> · {sub}</span>}</h1>}
+      {children}
     </div>
   );
 }

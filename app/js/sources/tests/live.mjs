@@ -13,7 +13,8 @@
 // to list in a few requests); --save writes every answer's body there (#<n>-<source>) and each first picture as
 // the engine gave it (<source>-page1.<type>), to look at. --short checks a site with the fewest requests: its lists,
 // the first series, its first free chapter's pages and first picture (no search, no cover), and stops the site at
-// its first failure. --icon asks each site for its icon alone (one request a site).
+// its first failure. --icon asks each site for its icon alone (one request a site). --list asks each site for its
+// first list alone (one request a site) and says what details its items carry.
 // --sign-in checks only the sources with accounts, two requests each and one site after another:
 // its sign-in page answers (asked as the sign-in window asks it, redirects followed), and its account() answers no one
 // signed in (the session has no cookies). It never signs in.
@@ -33,6 +34,7 @@ const saveAt = args.includes('--save') ? path.resolve(args[args.indexOf('--save'
 const given = args.includes('--item') ? args[args.indexOf('--item') + 1] : null;
 const short = args.includes('--short');
 const icons = args.includes('--icon');
+const lists = args.includes('--list');
 const signIns = args.includes('--sign-in');
 const only = args.filter((a, i) => !a.startsWith('--') && !['--save', '--item'].includes(args[i - 1]));
 if (saveAt) fs.mkdirSync(saveAt, { recursive: true });
@@ -59,7 +61,7 @@ const server = http.createServer((req, res) => {
 });
 
 // In the page: each source's calls, one after the other, with what each gave.
-async function walk(only, given, short, icons, signIns) {
+async function walk(only, given, short, icons, signIns, lists) {
   const { createBrowse } = await import('/app/js/browse.js');
   const { SOURCES } = await import('/app/js/sources/registry.js');
   const browse = createBrowse({ registry: SOURCES, transport: window.live });
@@ -88,6 +90,11 @@ async function walk(only, given, short, icons, signIns) {
     failed = false;
     if (icons) {
       await step('icon', () => browse.icon(source.id), (p) => `${p.type}, ${p.bytes.byteLength} bytes`);
+      continue;
+    }
+    if (lists) {
+      await step(`list ${source.lists[0].id}`, () => browse.list(source.id, source.lists[0].id),
+        (l) => `${l.items.length} items, ${l.items.filter((i) => i.details).length} with details; the first's: ${JSON.stringify(l.items.find((i) => i.details)?.details ?? null)}`);
       continue;
     }
     let listed;
@@ -165,7 +172,7 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: { preload } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/live.html`);
   try {
-    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short}, ${icons}, ${signIns})`);
+    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)}, ${short}, ${icons}, ${signIns}, ${lists})`);
     console.log(`\n${text}`);
     for (const p of saveAt ? pictures : []) fs.writeFileSync(path.join(saveAt, p.name), Buffer.from(p.base64, 'base64'));
   } catch (e) { console.log(`the walk failed: ${e.message}`); }

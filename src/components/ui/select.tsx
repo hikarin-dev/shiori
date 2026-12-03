@@ -33,7 +33,7 @@
 // resize. Base UI's positioner still wraps the list (its popup needs it) but its computed place is
 // overridden. The one decision made in script is which way to open, taken once as it opens, as
 // dropdown.js did: a fact the stylesheet reads (data-up).
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { ChevronDown } from 'lucide-react';
 import { cva } from 'class-variance-authority';
@@ -41,8 +41,9 @@ import { cn } from '@/lib/utils';
 import { FOCUS_BOX } from './focus';
 
 // An option's `title` shows under the pointer (the system's tip, as 1.3's option titles did); a
-// disabled one is listed but can't be chosen.
-export type SelectOption = { value: string; label: string; className?: string; title?: string; disabled?: boolean };
+// disabled one is listed but can't be chosen. Its `icon` goes before its label in the drawn box and
+// list (the system's picker shows the label alone).
+export type SelectOption = { value: string; label: string; className?: string; title?: string; disabled?: boolean; icon?: ReactNode };
 type Variant = 'field' | 'inset' | 'toolbar' | 'ghost';
 type Size = 'default' | 'toolbar' | 'xs';
 
@@ -148,7 +149,7 @@ function Chevron({ className }: { className?: string }) {
 // The chosen label, or every label in one cell with only the chosen one showing (width widest).
 function Label({ options, value, width }: { options: SelectOption[]; value: string | undefined; width: Props['width'] }) {
   const chosen = options.find((o) => o.value === value);
-  if (width !== 'widest') return <span className={cn('min-w-0 truncate', chosen?.className)}>{chosen?.label ?? ''}</span>;
+  if (width !== 'widest') return <>{chosen?.icon}<span className={cn('min-w-0 truncate', chosen?.className)}>{chosen?.label ?? ''}</span></>;
   return (
     <span className="grid min-w-0">
       {options.map((o) => (
@@ -295,7 +296,9 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
                     INSET[s], o.className,
                   )}
                 >
-                  <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
+                  {o.icon
+                    ? <span className="flex items-center gap-[8px]">{o.icon}<SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText></span>
+                    : <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>}
                 </SelectPrimitive.Item>
               ))}
             </SelectPrimitive.List>

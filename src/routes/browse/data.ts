@@ -7,6 +7,8 @@
 //   browse                         the search box and a row per source (showing the list chosen for it)
 //   browse?q=…                     a search of every source that searches
 //   browse?source=…&list=…         one list, as a grid that loads its next parts
+//   browse?source=…&list=…&q=…     a search of that source alone, as a grid the same (the list the one it returns to)
+//     …&page=n                     either grid's page n, where the grid is in pages (none: its first)
 //   browse?source=…&item=…         an item: its title, cover, tags and chapters
 // (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address; an item's
 // address takes the item's own ref, in place, where the engine answers another than it was asked by: ./item.tsx).
@@ -17,7 +19,10 @@ import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
 
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean };
-export type Entry = { ref: string; title: string; cover?: string | null };
+// `details`: what a list's or a search's answer says of an item beyond its title (app/js/sources/README.md), in the
+// library's terms; shown on a grid alone.
+export type Tagged = { type: string; name: string };
+export type Entry = { ref: string; title: string; cover?: string | null; details?: { numPages?: number; tags?: Tagged[] } };
 export type Part = { items: Entry[]; next: unknown };
 export type Chapter = { ref: string; title: string; locked?: boolean };
 export type Item = { ref: string; title: string; cover?: string | null; tags?: string[]; direction?: string; chapters?: Chapter[] };
@@ -26,8 +31,8 @@ export type Item = { ref: string; title: string; cover?: string | null; tags?: s
 export const engine = browse as unknown as {
   listed(): Source[];
   watch(cb: () => void): () => void;
-  list(id: string, kind: string, next?: unknown): Promise<Part>;
-  search(id: string, query: string, next?: unknown): Promise<Part>;
+  list(id: string, kind: string, next?: unknown, details?: boolean): Promise<Part>;
+  search(id: string, query: string, next?: unknown, details?: boolean): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
   cover(id: string, value: string): Promise<{ bytes: ArrayBuffer; type: string }>;
   reads(address: string): Promise<{ source: string; ref: string } | null>;
@@ -36,14 +41,15 @@ export const engine = browse as unknown as {
 export type View =
   | { kind: 'front' }
   | { kind: 'search'; q: string }
-  | { kind: 'list'; source: string; list: string }
+  | { kind: 'list'; source: string; list: string; q?: string; page?: number }
   | { kind: 'item'; source: string; ref: string };
 
 export function viewOf(search: string): View {
   const query = new URLSearchParams(search);
   const source = query.get('source'), list = query.get('list'), ref = query.get('item'), q = query.get('q')?.trim();
+  const page = Math.trunc(Number(query.get('page')));
   if (source && ref != null) return { kind: 'item', source, ref };
-  if (source && list) return { kind: 'list', source, list };
+  if (source && list) return { kind: 'list', source, list, ...(q ? { q } : {}), ...(page > 1 ? { page } : {}) };
   if (q) return { kind: 'search', q };
   return { kind: 'front' };
 }
@@ -51,7 +57,8 @@ export function viewOf(search: string): View {
 // A view's address, from the site's root.
 export function addressOf(view: View): string {
   const query: Record<string, string> | null = view.kind === 'search' ? { q: view.q }
-    : view.kind === 'list' ? { source: view.source, list: view.list }
+    : view.kind === 'list' ? { source: view.source, list: view.list, ...(view.q ? { q: view.q } : {}),
+      ...(view.page && view.page > 1 ? { page: String(view.page) } : {}) }
     : view.kind === 'item' ? { source: view.source, item: view.ref }
     : null;
   return query ? `browse?${new URLSearchParams(query)}` : 'browse';
@@ -99,11 +106,13 @@ const KEPT = 5 * 60_000;
 export const useListPart = (source: string, list: string, enabled = true) =>
   useQuery<Part>({ queryKey: ['browse', 'list', source, list], queryFn: () => engine.list(source, list), staleTime: KEPT, gcTime: KEPT, enabled });
 
-// A whole list, part after part (See all): its first part is the one the engine already keeps for the row.
-export const useListAll = (source: string, list: string) =>
+// A whole list, part after part (See all), with the details its grid shows: a built-in source's first part is the one
+// the engine already keeps for the row (its details are in every answer); a helper's is asked again, told they show.
+// With `q`, the source's search for it, the same way (its first part the one a search of every source showed).
+export const useListAll = (source: string, list: string, q?: string) =>
   useInfiniteQuery({
-    queryKey: ['browse', 'all', source, list],
-    queryFn: ({ pageParam }) => engine.list(source, list, pageParam),
+    queryKey: q ? ['browse', 'found', source, q] : ['browse', 'all', source, list],
+    queryFn: ({ pageParam }) => (q ? engine.search(source, q, pageParam, true) : engine.list(source, list, pageParam, true)),
     initialPageParam: null as unknown,
     getNextPageParam: (last: Part) => last.next ?? undefined,
     staleTime: KEPT, gcTime: KEPT,

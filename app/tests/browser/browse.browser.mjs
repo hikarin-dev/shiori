@@ -179,7 +179,7 @@ test('the front: a row for each source, in order, See all where there is more; q
   await until(page, () => document.querySelectorAll('.browse-row').length === 2 && document.querySelectorAll('[data-row="alpha:popular"] a.browse-card').length === 20, null, { what: 'the rows' });
   const before = await page.evaluate(() => {
     const beta = document.querySelector('[data-row="beta:popular"]');
-    return { stand: beta.querySelectorAll('.browse-placeholder').length, pressable: beta.querySelectorAll('a, button').length, top: beta.getBoundingClientRect().top,
+    return { stand: beta.querySelectorAll('.browse-placeholder').length, pressable: beta.querySelectorAll('.browse-run :is(a, button)').length, top: beta.getBoundingClientRect().top,
       height: beta.querySelector('.browse-run').getBoundingClientRect().height, alpha: document.querySelector('[data-row="alpha:popular"] .browse-run').getBoundingClientRect().height };
   });
   assert.deepEqual([before.stand, before.pressable, before.height], [10, 0, before.alpha], 'stand-ins in the cards\' places, as tall, nothing to press');
