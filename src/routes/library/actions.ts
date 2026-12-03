@@ -289,7 +289,7 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
       jobs.press(g.id, 'download');
       try { await intent.download(g, alreadyComplete); } catch (err) { jobs.release(g.id); throw err; }
     }),
-    stopDownload: (id) => shown(id, (g) => intent.stopDownload(g.id)),
+    stopDownload: (id) => shown(id, (g) => intent.stopDownload(g.id, series(g))),
     replace: (id) => deps.pickFile(id),
 
     // Translate: a series shown merged opens its window (one chapter a press); no pages: told so; a

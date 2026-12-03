@@ -12,8 +12,10 @@ import * as platform from './platform.js';
 import { capabilities, galleries, keeperJobs } from './api.js';
 import { sources } from './browse.js';
 
-// (The download's module loaded only once one runs: it brings the reader's fetching and the bridge with it.)
-const RUNNERS = { ...WORKER_RUNNERS, download: (payload) => import('./browse-download.js').then((m) => m.run(payload)) };
+// (The download's module loaded only once one runs: it brings the reader's fetching and the bridge with it. One load
+// for all, so downloads started one after another reach it in that order.)
+let _downloads = null;
+const RUNNERS = { ...WORKER_RUNNERS, download: (payload) => (_downloads ??= import('./browse-download.js')).then((m) => m.run(payload)) };
 // Whether this context can run a job of `kind` (a download: where the engine reaches a built-in source).
 const _runs = (kind) => kind !== 'download' || sources().length > 0;
 

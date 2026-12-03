@@ -237,7 +237,8 @@ test('an item: its title, cover, source, tags and chapters in order, a locked on
     cursor: [...document.querySelectorAll('.browse-item li > *')].map((e) => getComputedStyle(e).cursor).filter((c) => c !== 'auto' && c !== 'default'),
   })), {
     title: 'alpha-popular-0', source: 'Alpha', tags: [['span', 'Action'], ['span', 'Drama']], heading: 'Chapters6',
-    chapters: ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5 [Locked]', 'Chapter 6 [Locked]'], pressable: ['0', '1', '2', '3'], cursor: [],
+    chapters: ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5 [Locked]', 'Chapter 6 [Locked]'],
+    pressable: ['0', '0', '1', '1', '2', '2', '3', '3'], cursor: [],   // (an open one: the row, and its Download)
   });
   // A locked chapter looks it: its words dimmer than an open one's.
   const [free, locked] = await page.$$eval('.browse-item li > *', (els) => [getComputedStyle(els[0]).color, getComputedStyle(els[4]).color]);

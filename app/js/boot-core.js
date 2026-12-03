@@ -9,7 +9,7 @@
 
 import * as platform from './platform.js';
 import './scrollbar.js';
-import { capabilities } from './api.js';
+import { capabilities, onKept } from './api.js';
 import { savedLocation, desktopHosted } from './library-location.js';
 import { services } from './services.js';
 import { pollActiveTranslations } from './submit-job.js';
@@ -21,6 +21,9 @@ import './app-update.js';
 try { sessionStorage.removeItem('shiori-sw-retry'); } catch {}
 
 platform.registerServices(services);
+
+// A gallery kept here: a chapter of a built-in source joins its series (loaded only once one is kept).
+onKept((gid) => { import('./browse-series.js').then((m) => m.join(gid)).catch(() => {}); });
 
 // A library reset performed in another context invalidates every in-memory cache this page
 // holds — reload to a clean state (the resetting context handles its own UI).

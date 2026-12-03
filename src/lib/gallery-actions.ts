@@ -77,7 +77,8 @@ export const askRemoveTag = (kind: string, name: string, title: string, cover: s
 // ── The intents ──
 export const intent = {
   download: (g: ShownGallery, overwrite: boolean) => rpc({ type: 'CACHE_ALL_PAGES', galleryId: g.id, source: g.source, overwrite }),
-  stopDownload: (gid: string) => rpc({ type: 'STOP_JOB', galleryId: gid, kind: 'download' }),
+  // `series`: a series' card's Stop, every chapter's download of it.
+  stopDownload: (gid: string, series = false) => rpc({ type: 'STOP_JOB', galleryId: gid, kind: 'download', ...(series ? { series: true } : {}) }),
   translate: (gid: string, forceFrom?: string) => rpc({ type: 'TRANSLATE_GALLERY', galleryId: gid, ...(forceFrom ? { forceFrom } : {}) }),
   cancelTranslate: (gid: string) => rpc({ type: 'CANCEL_TRANSLATE', galleryId: gid }),
   revert: (gid: string) => rpc({ type: 'REVERT_GALLERY', galleryId: gid }),

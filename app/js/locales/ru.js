@@ -1095,6 +1095,8 @@ export default {
   'browse.expires_h': 'Истекает через {n} ч',
   'browse.expires_d': 'Истекает через {n} дн.',
   'browse.download': 'Скачать',
+  'browse.download_series_title': 'Скачать эту серию?',
+  'browse.download_series_body': 'Глав к скачиванию: {n}',
   'set.browse_keep': 'Хранить страницы, прочитанные в «Обзоре»,',
   'set.browse_size': 'Занято: {size}',
   'set.browse_keep_1d': '1 день',

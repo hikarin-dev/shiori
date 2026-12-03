@@ -1095,6 +1095,8 @@ export default {
   'browse.expires_h': '{n} 小時後過期',
   'browse.expires_d': '{n} 天後過期',
   'browse.download': '下載',
+  'browse.download_series_title': '下載此系列？',
+  'browse.download_series_body': '要下載的章節：{n}',
   'set.browse_keep': '在「瀏覽」中閱讀的頁面保留',
   'set.browse_size': '已用空間：{size}',
   'set.browse_keep_1d': '1 天',

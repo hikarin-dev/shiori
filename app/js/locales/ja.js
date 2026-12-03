@@ -1095,6 +1095,8 @@ export default {
   'browse.expires_h': 'あと {n} 時間で期限切れ',
   'browse.expires_d': 'あと {n} 日で期限切れ',
   'browse.download': 'ダウンロード',
+  'browse.download_series_title': 'このシリーズをダウンロードしますか?',
+  'browse.download_series_body': 'ダウンロードする章: {n}',
   'set.browse_keep': '「探す」で読んだページの保持期間',
   'set.browse_size': '使用量: {size}',
   'set.browse_keep_1d': '1 日',

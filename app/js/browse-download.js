@@ -2,11 +2,13 @@
 // download job, for every way a download is started (services.js CACHE_ALL_PAGES, through submit-job.js: on the
 // desktop, in its runner). Knows no source.
 //
-// run({ galleryId, overwrite }) keeps the gallery first (api.galleries.keep: a temporary one becomes the library's,
-// so nothing downloaded expires), then fetches each of its pages not stored yet, in order, through the engine — whose
-// gate sets the pace, holds every request while the source asks for slower ones, and retries — storing and announcing
-// each as reading does (browse-read.js fetchPage, with its page values); with `overwrite`, every page again. One job
-// a source at a time, first come first served; jobs for different sources run together.
+// run({ galleryId, overwrite, source }) keeps the gallery first (api.galleries.keep: a temporary one becomes the
+// library's, so nothing downloaded expires), then fetches each of its pages not stored yet, in order, through the
+// engine — whose gate sets the pace, holds every request while the source asks for slower ones, and retries — storing
+// and announcing each as reading does (browse-read.js fetchPage, with its page values); with `overwrite`, every page
+// again. A gallery made without its page count (a chapter of a series downloaded) is given it. One job a source at a
+// time, first come first served — in the order started, when it is started with its `source` (a series' chapters, one
+// after another); jobs for different sources run together.
 //
 // Said on the jobs channel as any download is (kind 'download'): started (waiting for the source's job before it, or
 // starting), progress (done of total, `skipped` those stored already), then done; error, saying how many pages are
@@ -34,7 +36,7 @@ export function createDownloads({ engine, reading, library = api, publish = (job
     return { waits: !!before, ready: before || Promise.resolve(), leave };
   }
 
-  async function run({ galleryId, overwrite = false } = {}) {
+  async function run({ galleryId, overwrite = false, source: given = null } = {}) {
     const gid = String(galleryId);
     if (runs.has(gid)) return;
     let stopped;
@@ -42,18 +44,21 @@ export function createDownloads({ engine, reading, library = api, publish = (job
     job.end = () => { job.stopped = true; stopped(); };
     runs.set(gid, job);
     const say = (news) => publish({ gid, kind: 'download', ...news });
-    let place = null, total = 0, done = 0;
+    // Its place in its source's line taken at once where the source is said, before anything is read.
+    let place = given != null ? inLine(String(given)) : null, total = 0, done = 0;
     try {
       await library.galleries.keep(gid).catch(() => {});
       const meta = await library.meta.get(gid);
       const source = String(meta?.source ?? ''), ref = String(meta?.sourceId ?? '');
       if (!meta || !engine.sources().some((s) => s.id === source) || !ref) throw new BackendError('unavailable', `gallery ${gid}: no source this window fetches for`);
-      place = inLine(source);
+      if (place && String(given) !== source) { place.leave(); place = null; }
+      place ??= inLine(source);
       await say({ status: 'started', labelKey: place.waits ? 'prog.waiting_download' : 'prog.starting' });
       await Promise.race([place.ready, job.stop]);
       if (job.stopped) { await say({ status: 'cancelled' }); return; }
 
       total = (await reading.values(source, ref)).length;
+      if (!(Number(meta.numPages) > 0)) await library.galleries.mutate(gid, { numPages: total }, { touch: false, onlyIfExists: true });
       const stored = overwrite ? new Set() : new Set((await library.pages.list(gid)).map((p) => p.pageNum));
       const skipped = [...stored].filter((n) => n >= 1 && n <= total).length;
       done = skipped;

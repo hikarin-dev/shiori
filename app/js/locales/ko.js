@@ -1095,6 +1095,8 @@ export default {
   'browse.expires_h': '{n}시간 후 만료',
   'browse.expires_d': '{n}일 후 만료',
   'browse.download': '다운로드',
+  'browse.download_series_title': '이 시리즈를 다운로드할까요?',
+  'browse.download_series_body': '다운로드할 챕터: {n}',
   'set.browse_keep': '둘러보기에서 읽은 페이지 보관 기간',
   'set.browse_size': '사용 공간: {size}',
   'set.browse_keep_1d': '1일',

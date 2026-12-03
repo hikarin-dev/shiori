@@ -158,8 +158,12 @@ export const galleries = _typed({
   create: (gid, meta = {}, { temp = false } = {}) => { _metadataOnly(meta); return backend.galleryCreate(_gid(gid), meta, ...(temp ? [{ temp: true }] : [])); },
   // A temporary gallery kept: the library's from now on, where new galleries go — its pictures carried there
   // as they are stored, in the background (setting a favorite on it does the same). Resolves whether it was
-  // temporary.
-  keep: (gid) => backend.galleryKeep(_gid(gid)),
+  // temporary. Told to onKept.
+  keep: async (gid) => {
+    const kept = await backend.galleryKeep(_gid(gid));
+    if (kept) _told(gid);
+    return kept;
+  },
   mutate: (gid, patch, opts) => { _metadataOnly(patch); return backend.mutateGallery(_gid(gid), patch, opts); },
   recount: (gid, opts) => backend.rebuildGalleryEntry(_gid(gid), opts),
   // Refused (BackendError 'unavailable', `reason` its folder's refusal) while the library folder the
@@ -176,6 +180,17 @@ export const galleries = _typed({
   // `onProgress(done, total)` follows its pictures where the library can say. Resolves { moved }.
   move: (gid, to, opts) => backend.moveGallery(_gid(gid), String(to), opts),
 });
+
+// ── Kept ──
+// Every temporary gallery this page makes the library's — galleries.keep, or a favorite set on one — told to each
+// `cb(gid)` given here, once it is: what follows a keep is planned above the library (browse-series.js: a chapter
+// joins its series). Returns an unsubscribe.
+const _keptBy = new Set();
+function _told(gid) { for (const cb of _keptBy) { try { cb(_gid(gid)); } catch {} } }
+export function onKept(cb) {
+  _keptBy.add(cb);
+  return () => { _keptBy.delete(cb); };
+}
 
 // ── Where the library is kept ──
 // The places a library keeps galleries in, the same for both: this browser's own storage and the
@@ -298,7 +313,13 @@ export const temporary = _typed({
 export const personal = _typed({
   get: (gid) => backend.personalGet(_gid(gid)),          // its marks, or null
   all: () => backend.personalAll(),                       // Map gid → marks (search reads favorites)
-  favorite: (gid, on) => backend.personalSet(_gid(gid), { favorite: !!on }),
+  // (Set on a temporary gallery, it keeps it: told to onKept.)
+  async favorite(gid, on) {
+    const temp = !!on && !!(await backend.getGallery(_gid(gid)))?.temp;
+    const marks = await backend.personalSet(_gid(gid), { favorite: !!on });
+    if (temp) _told(gid);
+    return marks;
+  },
   // Page `page` of the `pages` it has read now — where the person left off (the reader resumes there).
   read: (gid, page, pages) => backend.personalSet(_gid(gid), { read: { page: Number(page), pages: Number(pages) } }),
 });

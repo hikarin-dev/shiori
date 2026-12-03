@@ -9,8 +9,13 @@
 // open(source, item, chapter?) → the gallery's id, ready for the reader: the gallery the library has for it as it is
 // (its own, or a temporary one); else a temporary gallery made with the metadata a gallery from a source carries
 // (source, sourceId: the ref, sourceUrl: its own page when the source's module gives one, numPages, title, tags; a
-// chapter also what its series is at the source: seriesSourceId, seriesTitle, seriesSourceCover) and the item's cover
-// as served. `item` is the engine's item() with its `ref`.
+// chapter also what its series is at the source: seriesSourceId, seriesTitle, seriesSourceCover, and `joinsSeries`,
+// the mark of a chapter still to join its series in the library: browse-series.js) and the item's cover as served.
+// `item` is the engine's item() with its `ref`.
+//
+// hold(source, item, chapter) → the id of the library's own gallery for a chapter being downloaded: the one the library
+// has (a temporary one kept), else one made now as a library gallery, never temporary, with the same metadata less its
+// page count (the download learns it) and asking the source nothing.
 //
 // follow() → stop: while a reader in this window shows a gallery of a source the engine lists, the pages around the
 // one shown that aren't stored (BEHIND before it, AHEAD after it, nearest first, within its numPages) are fetched
@@ -86,16 +91,35 @@ export function createReading({ engine, library = api, signal = (event) => platf
       engine.link(source, ref).catch(() => null)]);
     if (!values.length) throw new BackendError('changed', `${source} ${ref}: no pages`);
     const gid = await library.galleries.resolveSource(ref, source);
-    const [meta, stat] = await Promise.all([library.meta.get(gid), library.galleries.get(gid)]);
-    if (meta && !meta.isStub && stat) return gid;   // made meanwhile, in another window
-    await library.galleries.create(gid, {
-      isStub: false,   // (the placeholder resolveSource made is the gallery now)
-      source, sourceId: ref, ...(link ? { sourceUrl: String(link) } : {}), numPages: values.length,
-      title: titleOf(chapter ? `${item.title} - ${chapter.title}` : item.title),
-      tags: (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
-      ...(chapter ? { seriesSourceId: String(item.ref), seriesTitle: titleOf(item.title), seriesSourceCover: item.cover ?? null } : {}),
-    }, { temp: true });
+    if (await made(gid)) return gid;   // made meanwhile, in another window
+    await library.galleries.create(gid, { ...metaOf(source, ref, link, item, chapter), numPages: values.length }, { temp: true });
     if (cover) await library.covers.put(gid, new Blob([cover.bytes], { type: cover.type }), { role: 'gallery' }).catch(() => {});
+    return gid;
+  }
+
+  // The metadata a gallery read from a source carries (its page count apart).
+  const metaOf = (source, ref, link, item, chapter) => ({
+    isStub: false,   // (the placeholder resolveSource made is the gallery now)
+    source, sourceId: ref, ...(link ? { sourceUrl: String(link) } : {}),
+    title: titleOf(chapter ? `${item.title} - ${chapter.title}` : item.title),
+    tags: (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
+    ...(chapter ? { seriesSourceId: String(item.ref), seriesTitle: titleOf(item.title), seriesSourceCover: item.cover ?? null, joinsSeries: true } : {}),
+  });
+  const made = async (gid) => {
+    const [meta, stat] = await Promise.all([library.meta.get(gid), library.galleries.get(gid)]);
+    return !!(meta && !meta.isStub && stat);
+  };
+
+  async function holdNow(source, ref, item, chapter) {
+    const [found] = await library.galleries.findSource([ref], source);
+    let gid = found?.gid;
+    if (!gid) {
+      const link = await engine.link(source, ref).catch(() => null);
+      gid = await library.galleries.resolveSource(ref, source);
+      if (!await made(gid)) await library.galleries.create(gid, metaOf(source, ref, link, item, chapter));
+    }
+    // (one read meanwhile, made temporary, is the library's all the same)
+    await library.galleries.keep(gid);
     return gid;
   }
 
@@ -131,6 +155,18 @@ export function createReading({ engine, library = api, signal = (event) => platf
     const key = keyOf(source, ref);
     if (!opening.has(key)) opening.set(key, make(String(source), ref, item, chapter).finally(() => opening.delete(key)));
     return opening.get(key);
+  }
+
+  // The library's own gallery for `chapter` of `item`, made when there is none (a series downloaded).
+  function hold(source, item, chapter) {
+    let ref;
+    try { ref = refOf(chapter.ref); } catch (e) { return Promise.reject(e); }
+    const key = keyOf(source, ref);
+    const before = opening.get(key) || Promise.resolve();
+    const mine = before.catch(() => {}).then(() => holdNow(String(source), ref, item, chapter));
+    opening.set(key, mine);
+    mine.finally(() => { if (opening.get(key) === mine) opening.delete(key); }).catch(() => {});
+    return mine;
   }
 
   // Fetching around the reader in this window, until the returned stop.
@@ -186,7 +222,7 @@ export function createReading({ engine, library = api, signal = (event) => platf
     return () => { stopped = true; queue = []; off(); };
   }
 
-  return { open, follow, fetchPage, values: (source, ref) => valuesOf(String(source), String(ref)).values };
+  return { open, hold, follow, fetchPage, values: (source, ref) => valuesOf(String(source), String(ref)).values };
 }
 
-export const { open, follow, fetchPage, values } = createReading({ engine: browse });
+export const { open, hold, follow, fetchPage, values } = createReading({ engine: browse });

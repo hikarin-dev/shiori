@@ -8,27 +8,42 @@
 // (services.js CACHE_ALL_PAGES), made first as Read makes it; it is the library's from then on. A chapter the library
 // holds as its own is marked In library (the library's lookup, @lib/api.js galleries.findSource), and opens the
 // library's copy. A locked chapter is not pressable.
-import { useState } from 'react';
+//
+// A series' Download (asked first, with how many chapters) and a chapter row's own Download (an icon at the row's
+// end) make those chapters the library's, joined in its series, and start the app's own download job for each that
+// lacks pages (@lib/browse-series.js download). A row follows its chapter's job as the overview's rows do (their store,
+// ../overview/jobs.ts): its line while it runs or has just ended, its Download a Stop meanwhile; a chapter the library
+// holds whole has no Download (its place kept, so the rows' ends line up).
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { Download, Lock } from 'lucide-react';
+import * as platform from '@lib/platform.js';
 import { open } from '@lib/browse-read.js';
+import { download as downloadChapters } from '@lib/browse-series.js';
+import { formatBytes, formatCount } from '@lib/format.js';
+import { StopIcon } from '@/components/stop-icon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
 import { Tag } from '@/components/ui/tag';
 import { Eyebrow } from '@/components/ui/text';
-import { rpc } from '@/lib/gallery-actions';
+import { confirmNotice, intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
+import { jobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
-import { formatCount } from '@lib/format.js';
+import { cn } from '@/lib/utils';
+import { createChapterJobs, isEnded, type ChapterJobs } from '../overview/jobs';
 import { failureLine, sourceName, useHeld, useItem, type Chapter, type Held, type Item } from './data';
 import { Back, CoverBox, Failure } from './parts';
 
 type Opening = { ref: string | null; what?: 'read' | 'download'; failed: { ref: string; error: unknown } | null };
 const opener = open as unknown as (source: string, item: Item & { ref: string }, chapter?: Chapter) => Promise<string>;
+const downloader = downloadChapters as unknown as (source: string, item: Item & { ref: string }, chapters?: Chapter[]) => Promise<number>;
 
-// Opening a chapter (or the work itself: its own ref) in the reader, or downloading the work, one at a time.
+// Opening a chapter (or the work itself: its own ref) in the reader, or downloading the work, a chapter or the whole
+// series (its own ref), one at a time.
 function useOpen(source: string, item: (Item & { ref: string }) | undefined, held: Map<string, Held> | undefined) {
   const navigate = useNavigate();
   const [state, setState] = useState<Opening>({ ref: null, failed: null });
@@ -36,9 +51,12 @@ function useOpen(source: string, item: (Item & { ref: string }) | undefined, hel
     if (!item || state.ref != null) return;
     setState({ ref, what, failed: null });
     try {
-      const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter);
-      if (what === 'read') goTo(navigate, `reader?g=${encodeURIComponent(gid)}`);
-      else await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source });
+      if (what === 'download' && item.chapters) await downloader(source, item, chapter ? [chapter] : undefined);
+      else {
+        const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter);
+        if (what === 'read') goTo(navigate, `reader?g=${encodeURIComponent(gid)}`);
+        else await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source });
+      }
     } catch (error) {
       setState({ ref: null, failed: { ref, error } });
       return;
@@ -48,14 +66,35 @@ function useOpen(source: string, item: (Item & { ref: string }) | undefined, hel
   return { ...state, read: act('read'), download: act('download') };
 }
 
+// The jobs of the item's galleries (a chapter's download), as the overview keeps its rows'; the library's marks read
+// again as one ends.
+function useChapterJobs() {
+  const client = useQueryClient();
+  const [jobs] = useState(() => createChapterJobs({ jobs: platform.jobs as never, now: Date.now,
+    reread: () => { client.invalidateQueries({ queryKey: ['browse', 'held'] }).catch(() => {}); } }));
+  useEffect(() => { jobs.start(); return () => jobs.stop(); }, [jobs]);
+  return jobs;
+}
+const NO_JOB = () => () => {};
+function useJob(jobs: ChapterJobs, gid: string | undefined) {
+  const follow = useCallback((cb: () => void) => (gid ? jobs.subscribe(gid, cb) : NO_JOB()), [jobs, gid]);
+  return useSyncExternalStore(follow, () => (gid ? jobs.get(gid) : null));
+}
+const formats = (t: Translate) => ({ t, count: (n: number) => formatCount(n), bytes: (n: number) => formatBytes(n) });
+
 function InLibrary({ t }: { t: Translate }) {
   return <Badge variant="quiet" size="xs" className="browse-held">{t('browse.in_library')}</Badge>;
 }
 
-function ChapterRow({ t, chapter, held, busy, failed, onRead }: {
-  t: Translate; chapter: Chapter; held?: Held; busy: boolean; failed: unknown; onRead: () => void;
+function ChapterRow({ t, chapter, held, jobs, busy, downloading, idle, failed, onRead, onDownload }: {
+  t: Translate; chapter: Chapter; held?: Held; jobs: ChapterJobs; busy: boolean; downloading: boolean; idle: boolean; failed: unknown;
+  onRead: () => void; onDownload: () => void;
 }) {
   const owned = !!held && !held.temp;
+  const job = useJob(jobs, held?.gid);
+  const shown = job?.kind === 'download' ? job : null;
+  const running = !!shown && !isEnded(shown);
+  const line = shown ? jobView(shown, formats(t))?.label : null;
   const words = <span className="min-w-0 flex-1 truncate text-13 leading-[1.25]">{chapter.title}</span>;
   if (chapter.locked) {
     return (
@@ -67,16 +106,25 @@ function ChapterRow({ t, chapter, held, busy, failed, onRead }: {
       </li>
     );
   }
+  const tip = running ? t('card.tip_stop_dl') : t('browse.download');
   return (
     <li data-ref={chapter.ref} data-held={owned ? '' : undefined}>
-      <Card variant="row" hover>
-        <button type="button" className="browse-chapter flex min-h-[38px] w-full items-center pointer-coarse:min-h-[44px] gap-[10px] px-[12px] py-[8px]"
-          disabled={busy} aria-busy={busy || undefined} onClick={onRead}>
+      <Card variant="row" hover className="flex items-center">
+        <button type="button" className="browse-chapter flex min-h-[38px] min-w-0 flex-1 items-center pointer-coarse:min-h-[44px] gap-[10px] py-[8px] pl-[12px] pr-[6px]"
+          disabled={busy || downloading} aria-busy={busy || undefined} onClick={onRead}>
           {words}
+          {line && <span className="browse-job shrink-0 text-12 text-muted-foreground tabular-nums">{line}</span>}
           {failed != null && <span className="browse-failure shrink-0 text-12 text-muted-foreground" role="status">{failureLine(t, failed)}</span>}
           {owned && <InLibrary t={t} />}
           {busy && <Spinner size="sm" className="shrink-0" />}
         </button>
+        {/* Its Download (its Stop while its download runs); a chapter held whole keeps the button's place. */}
+        <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="44"
+          className={cn('browse-chapter-download mr-[5px] shrink-0 pointer-coarse:mr-0', running && 'cancelling', !running && owned && held!.whole && 'invisible')}
+          aria-label={tip} data-tip={tip} disabled={!running && (!idle || (owned && held!.whole))} aria-busy={downloading || undefined}
+          onClick={() => (running ? intent.stopDownload(held!.gid).catch(() => {}) : onDownload())}>
+          {running ? <StopIcon className="size-[13px]" /> : downloading ? <Spinner size="sm" /> : <Download />}
+        </Button>
       </Card>
     </li>
   );
@@ -88,7 +136,15 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const refs = item ? (item.chapters ? item.chapters.filter((c) => !c.locked).map((c) => c.ref) : [itemRef]) : null;
   const { data: held } = useHeld(source, refs);
   const opening = useOpen(source, item, held);
+  const jobs = useChapterJobs();
   const failedOf = (ref: string) => (opening.failed?.ref === ref ? opening.failed.error : null);
+  // A series' Download: every chapter not locked that the library doesn't hold whole, asked first.
+  const wanted = item?.chapters?.filter((c) => !c.locked && !(held?.get(c.ref) && !held.get(c.ref)!.temp && held.get(c.ref)!.whole)) ?? [];
+  const downloadSeries = async () => {
+    if (opening.ref != null || !wanted.length) return;
+    if (!(await confirmNotice({ title: t('browse.download_series_title'), body: t('browse.download_series_body', { n: formatCount(wanted.length) }), ok: t('browse.download') }))) return;
+    await opening.download(itemRef);
+  };
   return (
     <div className="browse-item" data-item={itemRef}>
       <Back t={t} />
@@ -102,6 +158,17 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                 <div className="text-12 text-muted-foreground">{sourceName(source)}</div>
                 {!!item.tags?.length && (
                   <div className="flex flex-wrap gap-[5px]">{item.tags.map((tag) => <Tag key={tag} size="md">{tag}</Tag>)}</div>
+                )}
+                {item.chapters && (
+                  <div className="flex flex-wrap items-center gap-[10px]">
+                    <Button id="browseDownload" variant="secondary" size="md" coarse="44" disabled={opening.ref != null || !wanted.length}
+                      aria-busy={opening.ref === itemRef || undefined} onClick={downloadSeries}>
+                      <Download />
+                      {t('browse.download')}
+                      {opening.ref === itemRef && <Spinner size="sm" />}
+                    </Button>
+                    {failedOf(itemRef) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(itemRef))}</span>}
+                  </div>
                 )}
                 {!item.chapters && (
                   <div className="flex flex-wrap items-center gap-[10px]">
@@ -132,8 +199,9 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
           </Eyebrow>
           <ol className="m-0 flex list-none flex-col gap-[6px] p-0">
             {item.chapters.map((c, i) => (
-              <ChapterRow key={`${i}:${c.ref}`} t={t} chapter={c} held={held?.get(c.ref)} busy={opening.ref === c.ref} failed={failedOf(c.ref)}
-                onRead={() => opening.read(c.ref, c)} />
+              <ChapterRow key={`${i}:${c.ref}`} t={t} chapter={c} held={held?.get(c.ref)} jobs={jobs} busy={opening.ref === c.ref && opening.what === 'read'}
+                downloading={opening.ref === c.ref && opening.what === 'download'} idle={opening.ref == null} failed={failedOf(c.ref)}
+                onRead={() => opening.read(c.ref, c)} onDownload={() => opening.download(c.ref, c)} />
             ))}
           </ol>
         </>

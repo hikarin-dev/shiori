@@ -9,6 +9,7 @@ import * as platform from './platform.js';
 import { RUNNER_CHANNEL, submitJob, resumeDownloads } from './submit-job.js';
 import { runPoll } from './jobs-runner.js';
 import { enqueue, activeJobs, cancelJobs } from './import-queue.js';
+import { onKept } from './api.js';
 
 const channel = new BroadcastChannel(RUNNER_CHANNEL);
 channel.onmessage = ({ data }) => {
@@ -58,6 +59,9 @@ function _pollWhileTranslating() {
 
 // For the desktop app's question before it quits, as desktop-shell.js answers for its window.
 export { activeJobs, cancelJobs };
+
+// A gallery kept here (a download keeps its gallery first): a chapter of a built-in source joins its series.
+onKept((gid) => { import('./browse-series.js').then((m) => m.join(gid)).catch(() => {}); });
 
 resumeDownloads().catch(() => {});
 globalThis.shioriDesktop?.shell?.('runnerReady').catch(() => {});

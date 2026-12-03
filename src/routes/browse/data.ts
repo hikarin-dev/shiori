@@ -101,14 +101,21 @@ export const useSearches = (q: string) => {
 export const useItem = (source: string, ref: string) =>
   useQuery<Item>({ queryKey: ['browse', 'item', source, ref], queryFn: () => engine.item(source, ref), staleTime: KEPT, gcTime: KEPT });
 
-// Which of a source's refs the library already has a gallery for (its own, or a temporary one: `temp`): the
-// library's answer, read again whenever a view shows it and on any change of the library (./recent.tsx
-// useLibraryChanges).
-export type Held = { ref: string; gid: string; temp: boolean };
-const library = api as unknown as { galleries: { findSource(refs: string[], source: string): Promise<Held[]> } };
+// Which of a source's refs the library already has a gallery for (its own, or a temporary one: `temp`), and whether
+// it has every page (`whole`): the library's answer, read again whenever a view shows it and on any change of the
+// library (./recent.tsx useLibraryChanges).
+export type Held = { ref: string; gid: string; temp: boolean; whole: boolean };
+type Shown = { numPages?: number; count?: number } | null;
+const library = api as unknown as { galleries: {
+  findSource(refs: string[], source: string): Promise<Omit<Held, 'whole'>[]>; byIds(gids: string[]): Promise<Shown[]>;
+} };
 export const useHeld = (source: string, refs: string[] | null) =>
   useQuery<Map<string, Held>>({
     queryKey: ['browse', 'held', source, refs],
-    queryFn: async () => new Map((await library.galleries.findSource(refs!, source)).map((h) => [h.ref, h])),
+    queryFn: async () => {
+      const found = await library.galleries.findSource(refs!, source);
+      const shown = await library.galleries.byIds(found.map((h) => h.gid));
+      return new Map(found.map((h, i) => [h.ref, { ...h, whole: (shown[i]?.numPages ?? 0) > 0 && (shown[i]?.count ?? 0) >= shown[i]!.numPages! }]));
+    },
     enabled: !!refs?.length, staleTime: 0,
   });

@@ -219,12 +219,18 @@ export const services = {
           return { ok: true };
         }
         // A download of a built-in source's gallery stops where it runs, after the page it is storing,
-        // and says so; one whose runner is gone is ended here. It isn't resumed.
+        // and says so; one whose runner is gone is ended here. It isn't resumed. A series' (`series`: its
+        // card's Stop) stops every chapter's: the one running and those waiting.
         if (kind === 'download' && builtIn((await api.meta.get(gid).catch(() => null))?.source)) {
           const asked = Date.now();
-          await platform.jobsPending.remove(`${gid}:download`);
-          platform.jobs.signal({ type: 'STOP_DOWNLOAD', galleryId: gid });
-          endIfSilent(gid, kind, asked);
+          const ids = msg.series ? ((await resolveSeries(gid))?.chapters.map((c) => String(c.id)) ?? [gid]) : [gid];
+          const running = new Set((await platform.jobs.current()).filter((j) => j.kind === 'download' && !['done', 'error', 'cancelled'].includes(j.status)).map((j) => String(j.gid)));
+          for (const id of ids) {
+            if (id !== gid && !running.has(id)) continue;
+            await platform.jobsPending.remove(`${id}:download`);
+            platform.jobs.signal({ type: 'STOP_DOWNLOAD', galleryId: id });
+            endIfSilent(id, kind, asked);
+          }
           return { ok: true };
         }
         // The rest (a download) is the helper's: it stops its run and says so on the job channel.
@@ -242,10 +248,19 @@ export const services = {
       case 'CACHE_ALL_PAGES': {                                          // download → external helper
         const gid = String(msg.galleryId);
         // A built-in source's gallery: the app's own job, where this window can fetch for it (it keeps the
-        // gallery first). A series' chapters aren't gone through yet: the gallery asked for alone.
+        // gallery first). A series (`series`): a job for each chapter of it lacking pages (every one, with
+        // `overwrite`), in the series' order — chapters the library doesn't hold are not looked for.
         const own = builtIn(msg.source ?? (await api.meta.get(gid).catch(() => null))?.source);
         if (own) {
-          const routed = own.reachable ? await submitJob('download', { galleryId: gid, overwrite: !!msg.overwrite }) : null;
+          if (!own.reachable) return { ok: false, started: false };
+          const ids = msg.series ? ((await resolveSeries(gid))?.chapters.map((c) => String(c.id)) ?? [gid]) : [gid];
+          const shown = msg.series ? await api.galleries.byIds(ids) : [];
+          let routed = null;
+          for (const [i, id] of ids.entries()) {
+            const g = shown[i];
+            if (msg.series && (builtIn(g?.source)?.id !== own.id || (!msg.overwrite && g.numPages > 0 && g.count >= g.numPages))) continue;
+            routed = (await submitJob('download', { galleryId: id, overwrite: !!msg.overwrite, source: own.id })) ?? routed;
+          }
           return { ok: routed != null, started: routed != null };
         }
         // A download is lasting work: a temporary gallery is kept first (storage/temporary.js).

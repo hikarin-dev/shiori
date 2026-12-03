@@ -1095,6 +1095,8 @@ export default {
   'browse.expires_h': 'Expires in {n} h',
   'browse.expires_d': 'Expires in {n} d',
   'browse.download': 'Download',
+  'browse.download_series_title': 'Download this series?',
+  'browse.download_series_body': 'Chapters to download: {n}',
   'set.browse_keep': 'Keep pages read from Browse for',
   'set.browse_size': 'Space used: {size}',
   'set.browse_keep_1d': '1 day',
