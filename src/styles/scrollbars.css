@@ -10,20 +10,38 @@
   :where(:root:not(.custom-scrollbars) body, :root:not(.custom-scrollbars) body *) {
     scrollbar-width: thin; scrollbar-color: var(--scrollbar-inner-thumb) transparent;
   }
+  /* Chromium draws arrows on every bar styled by the standard properties, so where the browser has the
+     legacy pseudo-elements, a box inside the page (a list, a dialog, a row that scrolls sideways) is
+     drawn by those instead: the browser's own bar still, as thick as `thin` (10px), its thumb as `thin`
+     draws it, with no arrows. The page's own bar keeps its arrows. Only where bars take room
+     (scrollbar.js: classic-scrollbars), so a system's overlay bars stay overlay ones. A colour set
+     (or inherited from the page) turns the pseudo-elements off, so it is reset here. */
+  @supports selector(::-webkit-scrollbar) {
+    @media not (forced-colors: active) {
+      :where(:root.classic-scrollbars body *) { scrollbar-width: auto; scrollbar-color: auto; }
+      :where(:root.classic-scrollbars body *)::-webkit-scrollbar { width: 10px; height: 10px; }
+      :where(:root.classic-scrollbars body *)::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-inner-thumb) padding-box; border: 2px solid transparent; border-radius: 5px;
+      }
+      :where(:root.classic-scrollbars body *)::-webkit-scrollbar-track,
+      :where(:root.classic-scrollbars body *)::-webkit-scrollbar-corner { background: transparent; }
+    }
+  }
 
   :root.custom-scrollbars .overlay-scroll-target, :root.overlay-scroll-target { scrollbar-width: auto; scrollbar-color: auto; }
   .overlay-scroll-target::-webkit-scrollbar { width: 0; }
-  .overlay-scroll-target::-webkit-scrollbar:horizontal { height: calc(12 * var(--scrollbar-unit)); }
-  .overlay-scroll-target::-webkit-scrollbar-thumb:horizontal {
+  /* The drawn bars are vertical; a horizontal bar, of any box, is the browser's in Firefox's shape. */
+  :is(.overlay-scroll-target, :root.custom-scrollbars body *)::-webkit-scrollbar:horizontal { height: calc(12 * var(--scrollbar-unit)); }
+  :is(.overlay-scroll-target, :root.custom-scrollbars body *)::-webkit-scrollbar-thumb:horizontal {
     background: var(--scrollbar-thumb); background-clip: content-box;
     border: solid transparent; border-width: calc(7 * var(--scrollbar-unit)) 0 calc(3 * var(--scrollbar-unit));
     border-radius: var(--scrollbar-unit) / calc(8 * var(--scrollbar-unit)) calc(8 * var(--scrollbar-unit)) calc(4 * var(--scrollbar-unit)) calc(4 * var(--scrollbar-unit));
   }
-  .overlay-scroll-target::-webkit-scrollbar-thumb:horizontal:hover {
+  :is(.overlay-scroll-target, :root.custom-scrollbars body *)::-webkit-scrollbar-thumb:horizontal:hover {
     border-width: calc(3 * var(--scrollbar-unit)) 0;
     border-radius: var(--scrollbar-unit) / calc(6 * var(--scrollbar-unit));
   }
-  .overlay-scroll-target::-webkit-scrollbar-thumb:horizontal:active { background-color: var(--scrollbar-thumb-active); }
+  :is(.overlay-scroll-target, :root.custom-scrollbars body *)::-webkit-scrollbar-thumb:horizontal:active { background-color: var(--scrollbar-thumb-active); }
   .overlay-scroll-target[data-overlayscrollbars-viewport],
   html.overlay-scroll-target[data-overlayscrollbars-viewport] > body { scrollbar-width: auto !important; }
   /* Keep horizontal controls native; OverlayScrollbars owns only the vertical controls. */
@@ -69,6 +87,9 @@
     color: var(--scrollbar-thumb); opacity: 0;
   }
   .scrollbar-overlay:is(:hover, .held) .scrollbar-arrow { opacity: 1; }
+  /* Only the page's bar has arrows; a box's bar has none, its thumb travelling the whole of it. */
+  .scrollbar-host:not(.page-scrollbar) .scrollbar-arrow { display: none; }
+  .scrollbar-host:not(.page-scrollbar) .scrollbar-overlay .os-scrollbar-track { top: 0; bottom: 0; }
   .scrollbar-arrow.up { top: 0; }
   .scrollbar-arrow.down { bottom: 0; }
   /* Firefox's Windows overlay outlines, inset 1px within each 12px button. */

@@ -18,6 +18,14 @@
   .browse-row-sub { color: var(--muted-foreground); font-weight: 400; }
   /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). */
   .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; }
+  /* Dragged by the mouse (parts.tsx useRunDrag): the grabbing hand over all of it, and nothing selects. */
+  .browse-run.dragging, .browse-run.dragging * { cursor: grabbing; user-select: none; }
+  /* Its bar's thumb shows only while the pointer is over the run (or holds it): its room is kept, so nothing moves.
+     The thumb takes its colour from these tokens in every profile (scrollbars.css); Chromium repaints a styled
+     thumb for a change of them, not for a `:hover` on the thumb's own rule. A finger has no hover: kept as is. */
+  @media (hover: hover) {
+    .browse-run:not(:hover, :active, .dragging) { --scrollbar-inner-thumb: transparent; --scrollbar-thumb: transparent; }
+  }
   .browse-run-cell { flex: none; width: 160px; }
 
   .browse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-items: start; gap: 16px; }

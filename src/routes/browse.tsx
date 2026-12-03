@@ -25,7 +25,7 @@ import { useTitle } from '@/lib/title';
 import { addressOf, engine, listName, sourceName, sources, useListAll, useListPart, useSearches, viewOf, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
-import { Back, Failure, Grid, Row, RUN_CARDS, useNear } from './browse/parts';
+import { Back, Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
 
 // The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front. A
 // pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
@@ -146,6 +146,7 @@ export default function Browse() {
   const view = viewOf(search);
   const [swept] = useState(() => (api.temporary.sweep() as Promise<unknown>).catch(() => null));
   useLibraryChanges();
+  useRunDrag();
   return (
     <>
       <HeaderSlot side="left"><span className="brand-sep">/</span><PageMenu page="browse" /></HeaderSlot>

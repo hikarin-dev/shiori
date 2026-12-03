@@ -27,6 +27,52 @@ export function useNear(target: RefObject<Element | null>, root: RefObject<Eleme
   return near;
 }
 
+// A row's run is dragged sideways by the mouse, as a finger swipes it: past a few pixels the press is a drag (the run
+// follows the pointer, nothing selects) and the click it ends in opens nothing. A finger or pen keeps the browser's
+// own panning. Delegated from the document while the page is shown.
+const DRAG_START = 5;
+export function useRunDrag() {
+  useEffect(() => {
+    const press = (e: PointerEvent) => {
+      const run = e.button === 0 && e.pointerType === 'mouse' && e.target instanceof Element ? e.target.closest<HTMLElement>('.browse-run') : null;
+      if (!run || run.scrollWidth <= run.clientWidth) return;
+      const x0 = e.clientX, left0 = run.scrollLeft;
+      let dragging = false;
+      const noDrag = (d: DragEvent) => d.preventDefault();   // a picture's own drag (the browser's), never
+      const move = (m: PointerEvent) => {
+        if (m.pointerId !== e.pointerId) return;
+        if (!dragging) {
+          if (Math.abs(m.clientX - x0) < DRAG_START) return;
+          dragging = true;
+          run.setPointerCapture(e.pointerId);
+          run.classList.add('dragging');
+          getSelection()?.removeAllRanges();
+        }
+        run.scrollLeft = left0 - (m.clientX - x0);
+      };
+      const end = (u: PointerEvent) => {
+        if (u.pointerId !== e.pointerId) return;
+        removeEventListener('pointermove', move, true);
+        removeEventListener('pointerup', end, true);
+        removeEventListener('pointercancel', end, true);
+        removeEventListener('dragstart', noDrag, true);
+        if (!dragging) return;
+        run.classList.remove('dragging');
+        // The click the press ends in (sent right after pointerup, where there is one) opens nothing.
+        const swallow = (c: MouseEvent) => { c.preventDefault(); c.stopPropagation(); };
+        addEventListener('click', swallow, { capture: true, once: true });
+        setTimeout(() => removeEventListener('click', swallow, true));
+      };
+      addEventListener('pointermove', move, true);
+      addEventListener('pointerup', end, true);
+      addEventListener('pointercancel', end, true);
+      addEventListener('dragstart', noDrag, true);
+    };
+    addEventListener('pointerdown', press, true);
+    return () => removeEventListener('pointerdown', press, true);
+  }, []);
+}
+
 // A source's cover in the card's portrait box (CoverFrame).
 export function CoverBox({ source, value, wanted, className }: { source: string; value?: string | null; wanted: boolean; className?: string }) {
   return <CoverFrame shown={useCover(source, value, wanted)} className={className} />;

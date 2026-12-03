@@ -107,8 +107,16 @@ const NOWHERE = 'ws://127.0.0.1:9/';
 // `reader`: the reader's engine held (READER_ENTRY_TAIL, above); READER_START in the environment for
 // every page a test opens. `onePage`: sheets (by address) the one page's document links after its own
 // stylesheet (onePageWith). `browse`: the Browse page's engine over stand-in sources (browseEntry, above).
+const downloadSessions = new WeakMap();
 export async function openPage(browser, origin, { allow = [], reader = process.env.READER_START, onePage = null, browse = null } = {}) {
   const page = await browser.newPage();
+  // Downloads refused in the page's context: the test's Chrome would save them in the user's own
+  // Downloads folder. A test that checks a download allows it itself, into a folder of its own. Chrome
+  // drops the setting when the session that made it detaches, so each browser keeps one open.
+  const context = page.browserContext().id;
+  const browserOf = page.browser();
+  if (!downloadSessions.has(browserOf)) downloadSessions.set(browserOf, browserOf.target().createCDPSession());
+  await (await downloadSessions.get(browserOf)).send('Browser.setDownloadBehavior', { behavior: 'deny', ...(context ? { browserContextId: context } : {}) });
   await page.setViewport({ width: 1280, height: 900 });
   await page.setBypassServiceWorker(true);
   await page.setCacheEnabled(false);

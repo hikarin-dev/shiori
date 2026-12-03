@@ -7,6 +7,7 @@
 // transforms, a resize.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import puppeteer from 'puppeteer-core';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
 import { STAND_IN, standIn } from './stand-in-sources.mjs';
 import { hoverChanges } from './hover-audit.mjs';
@@ -124,6 +125,101 @@ test('a row shows at most twenty cards, See all where the list has more; a whole
   for (let i = 0; i < 3; i++) { await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await sleep(200); }
   assert.equal(await page.$('.browse-more > *'), null, 'nothing left to wait for');
   assert.deepEqual((await listAsks(page))['sc:ongoing'], 1, 'the list asked for once, by its row');
+});
+
+test('a row is dragged sideways by the mouse, following it in every frame; the click it ends in opens nothing; a press that stays opens the card', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse');
+  const RUN = '.browse-row[data-row="sa:popular"] .browse-run';
+  await until(page, (sel) => document.querySelectorAll(`${sel} a.browse-card`).length === 20, RUN, { what: 'the first row' });
+  const at = await page.$eval(`${RUN} .browse-run-cell:nth-child(3) .card-title`, (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+  const left0 = await page.$eval(RUN, (el) => el.scrollLeft);
+  assert.equal(left0, 0);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  // Below the threshold nothing moves; past it the run follows the pointer exactly, each step.
+  await page.mouse.move(at.x - 3, at.y);
+  assert.deepEqual(await page.$eval(RUN, (el) => [el.scrollLeft, el.classList.contains('dragging')]), [0, false]);
+  const seen = [];
+  for (let dx = 20; dx <= 400; dx += 20) {
+    await page.mouse.move(at.x - dx, at.y + (dx % 40 ? 6 : -6));
+    seen.push([dx, await page.$eval(RUN, (el) => el.scrollLeft)]);
+  }
+  assert.deepEqual(seen, seen.map(([dx]) => [dx, dx]), 'the run follows the pointer');
+  assert.equal(await page.$eval(RUN, (el) => getComputedStyle(el.querySelector('.card-title')).cursor), 'grabbing');
+  await page.mouse.move(at.x - 300, at.y);
+  assert.equal(await page.$eval(RUN, (el) => el.scrollLeft), 300, 'and back');
+  await page.mouse.up();
+  await sleep(300);
+  assert.deepEqual(await page.evaluate((sel) => [location.search, document.querySelector(sel).classList.contains('dragging'), getSelection().toString()], RUN),
+    ['', false, ''], 'no card opened, nothing selected');
+  assert.equal(await page.$eval(RUN, (el) => el.scrollLeft), 300, 'it stays where it was left');
+  // Past its start it stops there (and the page does not go Back).
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 600, at.y, { steps: 6 });
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate((sel) => [document.querySelector(sel).scrollLeft, location.pathname, location.search], RUN), [0, '/browse', '']);
+  // A press that stays where it was opens the card as before.
+  const ref = await page.$eval(`${RUN} .browse-run-cell:nth-child(3) a.browse-card`, (a) => a.dataset.ref);
+  await page.mouse.click(at.x, at.y);
+  await until(page, (ref) => new URLSearchParams(location.search).get('item') === ref, ref, { what: 'the card opened' });
+});
+
+// The colours the window shows in `clip` (window coordinates, at scale 1), by how many pixels each.
+async function colours(page, clip) {
+  const png = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+  return page.evaluate(async (png, { x, y, width, height }) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(x, y, width, height).data, out = {};
+    for (let i = 0; i < d.length; i += 4) { const c = `${d[i]},${d[i + 1]},${d[i + 2]}`; out[c] = (out[c] || 0) + 1; }
+    return out;
+  }, png, clip);
+}
+
+test("a row's bar shows only while the pointer is over that row or drags it, its room kept: the browser's bars and the drawn ones", async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  // (Scrollbars as a window shows them: puppeteer hides them in headless by default.)
+  const shown = await puppeteer.launch({ executablePath: chromePath(), headless: true, ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--force-device-scale-factor=1'] });
+  t.after(() => shown.close());
+  for (const drawn of [false, true]) {
+    const page = await openPage(shown, origin, { browse: STAND_IN });
+    await standIn(page, { sources: MANY.slice(0, 2) });
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.evaluateOnNewDocument((drawn) => { if (drawn) localStorage.setItem('shiori:customScrollbar', 'true'); else localStorage.removeItem('shiori:customScrollbar'); }, drawn);
+    await page.goto(`${origin}/browse`, { waitUntil: 'load' });
+    const RUNS = ['.browse-row[data-row="sa:popular"] .browse-run', '.browse-row[data-row="sb:ongoing"] .browse-run'];
+    await until(page, (runs) => runs.every((r) => document.querySelectorAll(`${r} a.browse-card`).length >= 20), RUNS, { what: 'two rows' });
+    if (drawn) await until(page, () => document.documentElement.classList.contains('custom-scrollbars'), null, { what: 'the drawn scrollbars on' });
+    // Each run's bar: the strip under its cards, from its start (where the thumb is, at rest) for 200px.
+    const geometry = () => page.$$eval(RUNS.join(','), (runs) => runs.map((el) => {
+      const b = el.getBoundingClientRect();
+      return { bar: { x: Math.round(b.left), y: Math.round(b.top + el.clientHeight), width: 200, height: Math.round(el.offsetHeight - el.clientHeight) }, top: b.top, height: b.height, clientHeight: el.clientHeight };
+    }));
+    const before = await geometry();
+    for (const g of before) assert.ok(g.bar.height >= 10, `the bar keeps its room (${drawn ? 'drawn' : 'native'})`);
+    const thumbs = async () => { const out = []; for (const g of before) out.push(Object.keys(await colours(page, g.bar)).length > 1); return out; };
+    const mode = drawn ? 'drawn' : 'native';
+    await page.mouse.move(640, 880);
+    assert.deepEqual(await thumbs(), [false, false], `${mode}: no bar at rest`);
+    const card = await page.$eval(`${RUNS[0]} .browse-run-cell:nth-child(2)`, (el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + 40 }; });
+    await page.mouse.move(card.x, card.y);
+    assert.deepEqual(await thumbs(), [true, false], `${mode}: the hovered row's bar alone`);
+    assert.deepEqual(await geometry(), before, `${mode}: nothing moved`);
+    // Dragged out of the row, its bar stays while the drag lasts.
+    await page.mouse.down();
+    await page.mouse.move(card.x - 100, card.y + 400, { steps: 5 });
+    assert.deepEqual(await thumbs(), [true, false], `${mode}: shown while dragged`);
+    await page.mouse.up();
+    await page.mouse.move(640, 880);
+    assert.deepEqual(await thumbs(), [false, false], `${mode}: gone again`);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+  }
 });
 
 test('a search asks each source once, its rows as they answer; a search left shows none of its late answers', async (t) => {
