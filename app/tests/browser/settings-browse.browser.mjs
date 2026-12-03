@@ -2,7 +2,8 @@
 // (stand-in-sources.mjs) and a made-up helper (stand-in-browse-helper.mjs): every source the page could list, the app's
 // own then the helper's, each with its icon's box and a switch; a source turned off is gone from a Browse page open in
 // another tab at once (its row, and no pasted address of it read), and back when turned on; every source off, Browse has
-// nothing to browse and no Browse button; where nothing could be listed the panel's nav entry is not there. And the
+// nothing to browse and no Browse button; where nothing could be listed the panel's nav entry is not there. Galleries per
+// page for Browse: its choices, saved, following another tab. And the
 // layout checklist on the section: desktop and phone widths, nothing darker under the pointer, nothing eased, a resize.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -64,7 +65,7 @@ test('every source the page could list, each with a switch; one turned off leave
   await browsePanel(settings, 3);
   assert.deepEqual(await switches(settings), [['alpha', 'Alpha', true, true], ['beta', 'Beta Comics', true, true], ['side', 'Side Shelf', true, true]]);
   assert.equal(await settings.$eval('#browseSources [data-slot="card-title"]', (h) => h.textContent), 'Sources');
-  assert.deepEqual(await settings.$$eval('#panelBrowse > [data-slot="card"]', (cs) => cs.map((c) => c.id)), ['browseSources', 'browseSection'], 'the sources first, then the pages kept');
+  assert.deepEqual(await settings.$$eval('#panelBrowse > [data-slot="card"]', (cs) => cs.map((c) => c.id)), ['browseSources', 'browseCards', 'browseSection'], 'the sources first, the cards, then the pages kept');
 
   await flip(settings, 'beta');
   await flip(settings, 'side');
@@ -116,6 +117,33 @@ test('every source turned off: nothing to browse, no Browse button; the panel st
   await until(plain, () => !!document.getElementById('navStorage'), null, { what: 'Settings' });
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(await plain.$('#navBrowse'), null);
+});
+
+test('Galleries per page for Browse: Continuous unless chosen, its choices, saved as chosen, following another tab', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const context = await fresh(t);
+  const settings = await open(t, context, '/settings', { helper: null });
+  await browsePanel(settings, 2);
+  const shown = () => settings.$eval('#browsePerPage', (s) => [s.dataset.value, s.textContent]);
+  assert.deepEqual(await shown(), ['continuous', 'Continuous']);
+  assert.equal(await settings.$eval('#browseCards [data-slot="card-title"]', (h) => h.textContent), 'Gallery cards');
+  await settings.click('#browsePerPage');
+  await settings.waitForSelector('[data-slot="select-list"] [data-slot="select-option"]');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(await settings.$$eval('[data-slot="select-list"] [data-slot="select-option"]', (os) => os.map((o) => o.textContent)), ['25', '50', '75', '100', 'Continuous']);
+  await settings.click('[data-slot="select-list"] [data-slot="select-option"]:nth-child(2)');
+  await until(settings, () => document.getElementById('browsePerPage').dataset.value === '50', null, { what: '50' });
+  assert.equal(await settings.evaluate(() => localStorage.getItem('shiori:browsePerPage')), '"50"');
+  assert.equal(await settings.evaluate(() => localStorage.getItem('shiori:libPerPage')), null, 'the library\'s is its own');
+  await until(settings, () => document.getElementById('browseCardsStatus')?.textContent === 'Saved.', null, { what: 'Saved.' });
+  // Another tab's choice followed; a stored value that is no choice shows Continuous.
+  const other = await open(t, context, '/tasks', { own: null, helper: null });
+  await other.evaluate(() => localStorage.setItem('shiori:browsePerPage', '"100"'));
+  await settings.bringToFront();
+  await until(settings, () => document.getElementById('browsePerPage').dataset.value === '100', null, { what: 'the other tab\'s 100' });
+  await other.evaluate(() => localStorage.setItem('shiori:browsePerPage', '"30"'));
+  await settings.bringToFront();
+  await until(settings, () => document.getElementById('browsePerPage').dataset.value === 'continuous', null, { what: 'Continuous' });
 });
 
 test('the layout checklist on the section: desktop and phone widths, nothing past its row, hover, nothing eased, a resize', async (t) => {

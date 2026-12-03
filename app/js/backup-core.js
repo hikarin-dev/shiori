@@ -108,7 +108,7 @@ export function localDate(now = new Date()) {
 export const PORTABLE_SETTINGS = new Set([
   'customScrollbar',
   'libQuickActionsMode', 'libHideAppLangFlag', 'libShowNavStats', 'libShowCategoryTag', 'libExportFormat',
-  'libExportTranslations', 'libExportCbzTranslations', 'libMergeSeries', 'libFilter', 'seriesView',
+  'libExportTranslations', 'libExportCbzTranslations', 'libMergeSeries', 'libFilter', 'seriesView', 'libPerPage', 'browsePerPage',
   'readerSkipOverview', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana',
   'readerTranslateDisplay', 'readerChapterDivider', 'readerStripMode', 'readerMode', 'readerLastPageMode',
   'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth',

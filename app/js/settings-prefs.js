@@ -16,6 +16,7 @@ const same = (value) => value;
 
 const quickActions = oneOf(['hover', 'always', 'hidden'], 'hover');
 const exportFormat = oneOf(['ask', 'zip', 'cbz'], 'ask');
+const perPage = oneOf(['25', '50', '75', '100', 'continuous'], 'continuous');
 
 export const SETTINGS_PREFS = Object.freeze({
   // Library
@@ -24,6 +25,9 @@ export const SETTINGS_PREFS = Object.freeze({
   libQuickActionsMode: { read: quickActions, write: quickActions },
   libHideAppLangFlag: { read: shownUnlessOff, write: Boolean },
   libShowCategoryTag: { read: shownUnlessOff, write: Boolean },
+  // Galleries a page: a number of them, or as many as scrolling reaches (the library's grid; Browse's lists).
+  libPerPage: { read: perPage, write: perPage },
+  browsePerPage: { read: perPage, write: perPage },
   // ZIP, CBZ, or asked at each export (the default); either holds the translations unless turned off.
   libExportFormat: { read: exportFormat, write: exportFormat },
   libExportTranslations: {

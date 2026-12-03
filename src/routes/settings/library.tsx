@@ -23,7 +23,7 @@ export function PrefSwitch({ pref, id = pref, label, description, saved, sub }: 
 }
 
 // A preference's choice from a list, in a row of its own.
-function PrefSelect({ pref, label, description, options, saved }: {
+export function PrefSelect({ pref, label, description, options, saved }: {
   pref: PrefKey; label: string; description: string; options: { value: string; label: string }[]; saved: () => void;
 }) {
   const [value, set] = usePref<string>(pref);
