@@ -9,8 +9,9 @@
 // again three times with back-off, any other 4xx never (a 401: the source wants the person signed in). Page loads of
 // the same address with the same headers asked while one is out share it and its answer (or failure); one asked
 // after it answered is asked anew. A list's and a search's answers are kept five minutes in memory. A source is
-// reached only where Shiori Desktop fetches for this page: its own window (platform.js sourceFetch), or a page it
-// serves at its own address, opened in a browser (api.js sourceFetch); elsewhere there is none. A source is named
+// reached only where Shiori Desktop fetches for this page: its own window (platform.js sourceFetch), or any other
+// page whose library it keeps, over that connection (api.js sourceFetch: a page it serves, a site's tab), once it says
+// it does (api.js sourceFetching: a site's page asks it); elsewhere there is none. A source is named
 // in the app's language where its registry entry has a name for it (`names`), else by its `name`.
 //
 // The page lists these and, after them, the sources a helper adds at run time (browse-helper.js: listed()), anywhere a
@@ -27,7 +28,7 @@
 import { BackendError } from './backend-error.js';
 import { rearrange } from './picture.js';
 import { sourceFetch as windowFetch } from './platform.js';
-import { sourceFetch as servedFetch } from './api.js';
+import { sourceFetch as servedFetch, sourceFetching } from './api.js';
 import { SOURCES } from './sources/registry.js';
 import { helper as sideHelper } from './browse-helper.js';
 
@@ -124,10 +125,12 @@ function pictureOf(answer) {
 }
 
 // The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere), and over
-// `helper`'s sources (browse-helper.js; null: none). `lang()`: the app's language now (the one its page says: i18n.js;
-// where there is no page, none).
+// `helper`'s sources (browse-helper.js; null: none). `fetching`, where whether `transport` carries requests for this
+// page is learnt later: { offered() → true, false, or null while still asked, watch(cb) → its stop } (api.js
+// sourceFetching); null: it does. `lang()`: the app's language now (the one its page says: i18n.js; where there is
+// no page, none).
 export function createBrowse({
-  registry, transport, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
+  registry, transport, fetching = null, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
   now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
   lang = () => globalThis.document?.documentElement.lang || '', helper = sideHelper,
 }) {
@@ -136,9 +139,11 @@ export function createBrowse({
   const nameOf = (entry) => entry.names?.[lang()] ?? entry.name;
   // Its lists as { id, name }: a kind the page has a word for (name null), or a list the source names itself.
   const listsOf = (entry) => entry.lists.map((l) => (typeof l === 'string' ? { id: l, name: null } : { id: String(l.id), name: String(l.name) }));
+  // Whether the built-in sources are reached from here now.
+  const here = () => !!transport && (!fetching || fetching.offered() === true);
 
   const entryOf = (id) => {
-    if (!transport) throw new BackendError('unavailable', 'no built-in source can be reached from here');
+    if (!here()) throw new BackendError('unavailable', 'no built-in source can be reached from here');
     const entry = registry.find((s) => s.id === id);
     if (!entry) throw new BackendError('not-found', `no source ${id}`);
     return entry;
@@ -171,7 +176,7 @@ export function createBrowse({
       throw failure(id, name, e);
     }
   }
-  const reached = () => (transport ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn })) : []);
+  const reached = () => (here() ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn })) : []);
   // The helper's sources the page lists (none named as a built-in one is), and whether `id` is one of them.
   const helped = () => (helper ? helper.sources().filter((s) => !registry.some((e) => e.id === s.id)) : []);
   const theirs = (id) => helped().some((s) => s.id === id);
@@ -196,16 +201,19 @@ export function createBrowse({
     // The one place the app asks it (sites.js, services.js, the download job).
     builtIn(source) {
       const entry = registry.find((s) => s.id === String(source ?? ''));
-      return entry ? { id: entry.id, name: nameOf(entry), reachable: !!transport } : null;
+      return entry ? { id: entry.id, name: nameOf(entry), reachable: here() } : null;
     },
     // The built-in sources this window reaches (what the app's own reading and downloading work on).
     sources: reached,
     // Every source the page lists: those, then the helper's.
     listed: () => [...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false }))],
-    // Whether the helper's first word is still awaited (none kept from before); `cb()` on every change of listed() or
-    // pending(), until the returned stop.
-    pending: () => !!helper?.pending(),
-    watch: (cb) => (helper ? helper.watch(cb) : () => {}),
+    // Whether the helper's first word is still awaited (none kept from before), or whether the built-in sources are
+    // reached from here; `cb()` on every change of listed() or pending(), until the returned stop.
+    pending: () => !!helper?.pending() || (!!transport && !!fetching && fetching.offered() === null),
+    watch: (cb) => {
+      const offs = [helper?.watch(cb), fetching?.watch(cb)];
+      return () => { for (const off of offs) off?.(); };
+    },
     async list(id, kind, next = null) {
       if (!listsOf(await described(id)).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
       return remembered(JSON.stringify([id, 'list', kind, next]), () => ask(id, 'list', kind, next));
@@ -255,7 +263,7 @@ export function createBrowse({
     async reads(address) {
       const text = String(address ?? '').trim();
       if (!URL.canParse(text)) return null;
-      for (const entry of transport ? registry : []) {
+      for (const entry of here() ? registry : []) {
         try {
           const calls = await open(entry);
           const ref = typeof calls.reads === 'function' ? await calls.reads(text) : null;
@@ -269,4 +277,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, sources, listed, pending, watch, list, search, item, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch });
+export const { builtIn, sources, listed, pending, watch, list, search, item, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });

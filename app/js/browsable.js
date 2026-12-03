@@ -1,7 +1,8 @@
 // browsable.js — whether there is anything to browse: the one fact the library header's Browse button and
 // every page menu (the common header's and the reader's) read. That is any source the page lists (browse.js listed):
-// the built-in sources this window can reach (none but in Shiori Desktop's windows), and a helper's, wherever one
-// answers. null while a helper's first word is still awaited and nothing is known yet (the page shows nothing then);
+// the built-in sources this window can reach (none but where Shiori Desktop fetches for it), and a helper's, wherever
+// one answers. null while a helper's first word, or the desktop app's word on fetching, is still awaited and nothing
+// is known yet (the page shows nothing then);
 // `watchBrowsable(cb)` tells of every change, until the stop it returns.
 import { listed, pending, watch } from './browse.js';
 

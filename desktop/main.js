@@ -328,9 +328,9 @@ ipcMain.on('shiori:lang', (event, value) => {
   useLanguage(value);
 });
 
-// A built-in source's request (app/js/browse.js), for the app's own pages only — its windows here, a page at
-// its address through the local server (server.js sourceFetch): to the hosts the registry lists for that
-// source (source-fetch.js), on a session of the sources' own, whose cookies a source's sign-in shares.
+// A built-in source's request (app/js/browse.js), for the library's pages — its windows here, any other through
+// the local server (server.js sourceFetch: a page at its address, a site's tab): to the hosts the registry lists
+// for that source (source-fetch.js), on a session of the sources' own, whose cookies a source's sign-in shares.
 let sourcesSession = null;
 const sourcesSessionOf = () => {
   if (!sourcesSession) { sourcesSession = session.fromPartition('persist:sources'); prepareSession(sourcesSession); }
@@ -344,7 +344,7 @@ ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
   return fetchForSource(sourceId, request);
 });
 // A source's sign-in: its site's own page in a window on that session; signing out removes the site's cookies
-// from it (source-sign-in.js). For the app's windows only: a page at its address in a browser has neither.
+// from it (source-sign-in.js). For the app's windows only: a page at its address in a browser, or a site's tab, has neither.
 let signingIn = null;
 const signIns = signInHandlers({ fromApp, windows: () => (signingIn ??= signInWindows({ sources: sourceRegistry.SOURCES,
   session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png') })) });

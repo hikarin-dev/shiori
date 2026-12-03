@@ -64,10 +64,10 @@ function readerEntry(reader) {
 
 // The Browse page's engine over stand-in sources, for a test (openPage's `browse`): app/js/browse.js is answered
 // with the built module, its one wiring line (the app's registry, reached through Shiori Desktop, which only its
-// windows and the pages it serves have) given `wiring` instead, an expression the test's page defines (with
-// evaluateOnNewDocument): `{ registry, transport }` of stand-in sources. Nothing else of the app is told it runs
+// windows and the pages whose library it keeps have) given `wiring` instead, an expression the test's page defines
+// (with evaluateOnNewDocument): `{ registry, transport }` of stand-in sources. Nothing else of the app is told it runs
 // in the desktop app, and the app itself has no way to be given other sources.
-const BROWSE_WIRING = 'createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch })';
+const BROWSE_WIRING = 'createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching })';
 function browseEntry(wiring) {
   const built = readFileSync(join(builtSite(), 'app', 'js', 'browse.js'), 'utf8');
   if (built.split(BROWSE_WIRING).length !== 2) throw new Error(`harness: app/js/browse.js no longer wires its engine as "${BROWSE_WIRING}"`);

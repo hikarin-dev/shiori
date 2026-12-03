@@ -46,12 +46,14 @@ export const runner = (() => {
 
 // How this context fetches for the app's built-in sources (browse.js): `sourceFetch(sourceId, { url, headers })`
 // → { status, url, headers, body }, carried out by the desktop app's main process. Null anywhere but a window of the
-// desktop app (a page the app serves, opened in a browser, asks over its library connection instead: api.js sourceFetch).
+// desktop app (any other page whose library the app keeps, one it serves or a site's, asks over its library connection
+// instead: api.js sourceFetch).
 export const sourceFetch = typeof globalThis.shioriDesktop?.sourceFetch === 'function' ? globalThis.shioriDesktop.sourceFetch : null;
 // A built-in source's sign-in, where this context can offer one: a window of the desktop app, which opens the
 // source's own sign-in page in a window of its own on the session its requests use. `signIn(sourceId)` resolves once
 // that window is closed (signed in or not); `signOut(sourceId)` removes the site's cookies. Null anywhere else (a page
-// the app serves, opened in a browser, fetches on that session too, so a sign-in made in the app holds there).
+// the app serves, opened in a browser, or a site's tab using its library, fetches on that session too, so a sign-in
+// made in the app holds there).
 export const sourceSignIn = typeof globalThis.shioriDesktop?.sourceSignIn === 'function'
   ? { signIn: globalThis.shioriDesktop.sourceSignIn, signOut: globalThis.shioriDesktop.sourceSignOut } : null;
 

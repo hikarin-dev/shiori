@@ -157,7 +157,7 @@ test('icons: read from the library first, asked for once at a time, kept when gi
 test("icons of the app's own sources: the library's first, else the engine asked once where this window reaches it, kept; never the helper", async () => {
   const world = (reachable, kept = {}, fails = false) => {
     const asked = [], engine = [], puts = [], gets = [];
-    const icons = createIconStore({
+    const deps = {
       all: async () => Object.values(kept),
       get: async (s) => { gets.push(s); return kept[s] ?? null; },
       put: async (s, rec) => { puts.push([s, rec.dataUrl]); },
@@ -166,8 +166,8 @@ test("icons of the app's own sources: the library's first, else the engine asked
       builtIn: (s) => (s === 'own' || s === 'kept' ? { reachable } : null),
       icon: async (s) => { engine.push(s); if (fails) throw new Error('unavailable'); return { bytes: new Uint8Array([137, 80, 78, 71]).buffer, type: 'image/png' }; },
       now: () => 1,
-    });
-    return { icons, asked, engine, puts, gets };
+    };
+    return { icons: createIconStore(deps), deps, asked, engine, puts, gets };
   };
   const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -205,4 +205,18 @@ test("icons of the app's own sources: the library's first, else the engine asked
   assert.equal(site.icons.get('kept'), 'data:image/png;base64,K', "where it can't reach the source, a kept icon still shows");
   assert.equal(site.icons.get('own'), '');
   assert.deepEqual([site.engine, site.asked.map((m) => m.source)], [[], ['theirs']], 'and nothing is asked for it');
+
+  // A site's page reaches the sources only once the desktop app says it fetches for it: wanted again after that, the
+  // engine is asked, once; the library was read once.
+  let reached = false;
+  const late = world(false);
+  const lateIcons = createIconStore({ ...late.deps, builtIn: (s) => (s === 'own' ? { reachable: reached } : null) });
+  lateIcons.want('own');
+  await settle();
+  assert.deepEqual([late.gets, late.engine], [['own'], []]);
+  reached = true;
+  lateIcons.want('own'); lateIcons.want('own');
+  await settle();
+  assert.deepEqual([late.gets, late.engine], [['own'], ['own']]);
+  assert.equal(lateIcons.get('own'), 'data:image/png;base64,iVBORw==');
 });

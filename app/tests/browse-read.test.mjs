@@ -186,6 +186,24 @@ test('nothing is fetched for a gallery of a source the engine doesn\'t list, or 
   assert.deepEqual([s.asked.pages, s.asked.page], [['other-1#1'], []]);
 });
 
+test('a reader started before this page reaches the sources fetches from the first position after it does', async () => {
+  const s = standIn({ pages: 3 });
+  let reached = true;
+  const reading = createReading({ engine: { ...s.engine, sources: () => (reached ? s.engine.sources() : []) }, signal: () => {} });
+  const series = item('late-1');
+  const gid = await reading.open('alpha', series, series.chapters[0]);
+  reached = false;   // (a site's page, still asking the desktop app whether it fetches for it)
+  const stop = reading.follow();
+  try {
+    at(gid, 'late-1#1', 1);
+    await sleep(100);
+    assert.deepEqual(s.asked.page, [], 'nothing while none is reached');
+    reached = true;
+    at(gid, 'late-1#1', 1);
+    await until(async () => (await api.pages.list(gid)).length === 3, 'pages 1 to 3');
+  } finally { stop(); }
+});
+
 test('the library\'s own gallery of a source: only the pages it lacks, within its numPages; whole, nothing is asked', async () => {
   const s = standIn({ pages: 20 });
   const reading = createReading({ engine: s.engine, signal: () => {} });

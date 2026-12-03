@@ -283,8 +283,14 @@ export const keeperJobs = {
 // ── What the library's keeper fetches for this page ──
 // A request of one of the app's built-in sources (browse.js), where the desktop app carries them out for this page
 // over its library connection: `sourceFetch(sourceId, { url, headers })` → { status, url, headers, body }. Null
-// where it does not (desktop-backend.js says which pages).
+// where it does not (desktop-backend.js says which pages). `sourceFetching.offered()`: whether the keeper makes them for
+// this page now, true or false, or null while that is still asked (a site's page asks the desktop app it uses); its
+// `watch(cb)` tells of every change, until the stop it returns.
 export const sourceFetch = backend.sourceFetch ?? null;
+export const sourceFetching = {
+  offered: () => backend.sourceFetchOffered?.() ?? false,
+  watch: (cb) => backend.watchSourceFetch?.(cb) ?? (() => {}),
+};
 
 // ── A gallery's metadata record ──
 export const meta = _typed({

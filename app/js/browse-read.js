@@ -19,7 +19,7 @@
 // has (a temporary one kept), else one made now as a library gallery, never temporary, with the same metadata less its
 // page count (the download learns it) and asking the source nothing.
 //
-// follow() → stop: while a reader in this window shows a gallery of a source the engine lists, the pages around the
+// follow() → stop: while a reader in this window shows a gallery of a source the engine lists now, the pages around the
 // one shown that aren't stored (BEHIND before it, AHEAD after it, nearest first, within its numPages) are fetched
 // through the engine and stored as any page arriving is (api.pages.put, then PAGE_STORED); the library's own gallery
 // of such a source as much as a temporary one. It observes the reader's one-way position fact (ext-bridge.js
@@ -175,8 +175,6 @@ export function createReading({ engine, library = api, signal = (event) => platf
 
   // Fetching around the reader in this window, until the returned stop.
   function follow() {
-    const listed = new Set(engine.sources().map((s) => s.id));
-    if (!listed.size) return () => {};
     let at = null, stopped = false, busy = 0, queue = [];
     // gid → { stored: Promise<Set<page>>, total: Promise<its numPages, or 0>, asked: Set<page> (this reader's, fetched or
     // tried), broken (its page values couldn't be read) }
@@ -206,7 +204,8 @@ export function createReading({ engine, library = api, signal = (event) => platf
     }
     async function moved({ galleryId, source, sourceRef, page }) {
       queue = [];
-      if (!listed.has(source)) { at = null; return; }
+      // (asked at each position: a site's page learns only after it starts that the sources are reached)
+      if (!engine.sources().some((s) => s.id === source)) { at = null; return; }
       const here = at = { gid: String(galleryId), source: String(source), ref: String(sourceRef), page: Number(page) };
       const g = galleryOf(here.gid);
       if (g.broken) return;

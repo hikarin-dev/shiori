@@ -93,6 +93,32 @@ test('no built-in source where this context can\'t fetch for one', async () => {
   assert.deepEqual(browse.sources(), [{ id: 'stand-in', name: 'Stand-in', lists: [{ id: 'popular', name: null }], search: true, signIn: false }]);
 });
 
+test('where the desktop app is still asked whether it fetches for this page: nothing yet, pending; then as it says', async () => {
+  const { entry } = standIn({ list: async () => ({ items: [], next: null }) });
+  let offered = null;
+  const heard = new Set(), told = [], asked = [];
+  const fetching = { offered: () => offered, watch: (cb) => { heard.add(cb); return () => heard.delete(cb); } };
+  const say = (value) => { offered = value; for (const cb of heard) cb(); };
+  const browse = createBrowse({ registry: [entry], transport: async (id, request) => { asked.push(request.url); return ok(text('page')); }, fetching });
+  const stop = browse.watch(() => told.push([browse.sources().length, browse.pending()]));
+  assert.deepEqual([browse.sources(), browse.listed(), browse.pending(), browse.builtIn('stand-in').reachable], [[], [], true, false]);
+  await assert.rejects(browse.list('stand-in', 'popular'), codeOf('unavailable'));
+  assert.equal(await browse.reads('https://stand-in.test/a'), null);
+  say(true);
+  assert.deepEqual([browse.sources().length, browse.pending(), browse.builtIn('stand-in').reachable], [1, false, true]);
+  assert.deepEqual(await browse.list('stand-in', 'popular'), { items: [], next: null });
+  say(false);   // (an app that makes none: an older one)
+  assert.deepEqual([browse.sources(), browse.listed(), browse.pending(), browse.builtIn('stand-in').reachable], [[], [], false, false]);
+  stop();
+  say(true);
+  assert.deepEqual(told, [[1, false], [0, false]], 'told of each change, until stopped');
+  assert.deepEqual(asked, [], 'nothing asked of the source meanwhile');
+  // Where no transport is, the question is never asked.
+  let questions = 0;
+  const none = createBrowse({ registry: [entry], transport: null, fetching: { offered: () => { questions++; return null; }, watch: () => () => {} } });
+  assert.deepEqual([none.sources(), none.pending(), questions], [[], false, 0]);
+});
+
 test('a source\'s lists: a kind the page names, or one the source names itself, asked by its id; no other', async () => {
   const asked = [];
   const { entry } = standIn({ list: async (kind) => { asked.push(kind); return { items: [], next: null }; } });

@@ -32,7 +32,7 @@ const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery'
   'listGalleryStudyRecords', 'putPageData', 'coverGet', 'coverThumbnailGet', 'coverPreviewGet', 'coverThumbnailPut', 'coverPut',
   'sourceIconGet', 'sourceIconsAll', 'sourceIconPut', 'transferIds', 'transferRead', 'transferWrite',
   'changeRevision', 'changesSince', 'integritySnapshot', 'clearAll', 'archiveGallery', 'diskWrites', 'resetDiskWrites',
-  'runJob', 'stopJob', 'sourceFetch', 'foldersList', 'folderAdd', 'folderRemove', 'folderSetDefault', 'folderHide', 'folderShow', 'folderClaim', 'folderScan', 'folderDismiss', 'moveGallery', 'pdfsWaiting', 'pdfSource', 'addRendered', 'pdfFailed'];
+  'runJob', 'stopJob', 'sourceFetch', 'fetchesSources', 'foldersList', 'folderAdd', 'folderRemove', 'folderSetDefault', 'folderHide', 'folderShow', 'folderClaim', 'folderScan', 'folderDismiss', 'moveGallery', 'pdfsWaiting', 'pdfSource', 'addRendered', 'pdfFailed'];
 
 // A unique id. (A page at an address that isn't a secure one — another device reaching the desktop
 // app over its network — has no randomUUID.)
@@ -329,13 +329,32 @@ export const moveGallery = (gid, to, { series = true } = {}) => ownCall('moveGal
 export const runJob = ownCall('runJob');
 export const stopJob = ownCall('stopJob');
 // A request of one of the app's built-in sources (browse.js), carried out by the desktop app (server.js
-// sourceFetch) for a page at its own address that it lets in as its own: one opened there in a browser. Null for
-// any other page: the app's window asks the app itself (platform.js sourceFetch), and a site's page, or one a
-// site's token was handed to, is not given it.
-export const sourceFetch = own && config.own && !config.token ? async (sourceId, request) => {
+// sourceFetch) for any page whose library it keeps: one at its own address (opened there in a browser, or handed a
+// site's token) and a site's own. (The app's window asks the app itself: platform.js sourceFetch.)
+export const sourceFetch = own ? async (sourceId, request) => {
   const answer = await own.sourceFetch(sourceId, request);
   return { ...answer, body: await answer.body.arrayBuffer() };
 } : null;
+// Whether the desktop app makes them for this page: true, false, or null while that is still asked. A page the app
+// serves itself is of its own version: it does. A site's page may be newer than the app (the site updates on its own,
+// the app when the person lets it), so it asks the app it is connected to, once per connection (server.js
+// fetchesSources): an app that doesn't answer the question makes none. `watchSourceFetch(cb)` tells of every change,
+// until the stop it returns.
+let fetching = !own ? false : config.own ? true : null;
+let fetchingAsked = false;
+const fetchingHeard = new Set();
+function askFetching() {
+  own.fetchesSources().then((yes) => yes === true, (e) => (e?.code === 'unavailable' ? fetching : false)).then((now) => {
+    if (now === fetching) return;
+    fetching = now;
+    for (const cb of [...fetchingHeard]) { try { cb(); } catch {} }
+  });
+}
+export function sourceFetchOffered() {
+  if (fetching === null && !fetchingAsked) { fetchingAsked = true; own.onReconnect(askFetching); askFetching(); }
+  return fetching;
+}
+export function watchSourceFetch(cb) { fetchingHeard.add(cb); return () => fetchingHeard.delete(cb); }
 export function publishFeed(galleryId) { own?.publishFeed(galleryId); }
 export function reading(galleryId) { own?.reading(galleryId); }
 export function onReconnect(cb) { return own ? own.onReconnect(cb) : () => {}; }

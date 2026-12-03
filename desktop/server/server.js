@@ -9,8 +9,10 @@
 // truthfully, only this app's pages run at its address, the host check keeps a rebound domain out,
 // and a program on this computer that could fake the origin can read the library's files anyway.
 // The library's pages reach each other through it ('relay'), whatever their origin and browser, and
-// a reader says which gallery it shows ('reading'). A page let in as the app's own may also have the
-// requests of the app's built-in sources made for it ('sourceFetch'), as the app's window has.
+// a reader says which gallery it shows ('reading'). Any page of the library — the app's own, a site's —
+// may also have the requests of the app's built-in sources made for it ('sourceFetch'), as the app's
+// window has; a site's page, which may be newer than this app, asks first whether it makes them
+// ('fetchesSources').
 //
 // Opened to the person's network (`lan`), it listens on every address of this computer, and its
 // addresses and name there count as its own: any device on that network that reaches it is let in
@@ -104,7 +106,7 @@ export function networkAddresses() {
 // the library: { tokenFor(origin) → its token or null, siteOf(token) → the site it was given to or
 // null, approve(origin) → a new token once the person allows it, or null }. `lan`: open to the
 // person's network as well. `sourceFetch(sourceId, request)`, when given, makes a built-in source's
-// request (desktop/source-fetch.js) for the app's own pages.
+// request (desktop/source-fetch.js) for the library's pages.
 export async function startServer({ library, token, ports = [0], webRoot = path.dirname(UI_DIR), origins = [], version = '', clients = null, lan = false, jobs = null, sourceFetch = null }) {
   const root = path.resolve(webRoot);
   let port = 0;
@@ -239,12 +241,18 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
           return;
         }
         if (op === 'sourceFetch') {
-          // A built-in source's request, for the app's own pages only (never a site's, nor a page a
-          // site's token was handed to): its bytes go back as they came.
+          // A built-in source's request, for any page of the library (the app's own, a site's tab, a
+          // page a site's token was handed to), under the fetcher's rules alone: its bytes go back as
+          // they came.
           const [sourceId, request] = Array.isArray(args) ? args : [];
-          if (!sourceFetch || ws.site) throw new BackendError('invalid', 'no operation sourceFetch');
+          if (!sourceFetch) throw new BackendError('invalid', 'no operation sourceFetch');
           const answer = await sourceFetch(sourceId, request);
           await send(ws, { id, ok: true, result: { ...answer, body: new Uint8Array(answer.body) } });
+          return;
+        }
+        if (op === 'fetchesSources') {
+          // Whether this app makes those requests (an app from before it did has no such operation).
+          await send(ws, { id, ok: true, result: !!sourceFetch });
           return;
         }
         if (op === 'reading') {

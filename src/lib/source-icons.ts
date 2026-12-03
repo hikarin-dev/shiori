@@ -16,8 +16,9 @@
 // makes an icon's address, picks where one comes from, or retries.
 //
 // A built-in source's icon is the app's own (builtIn: browse.js): want() reads the library's record and, with
-// none kept, asks the engine (browse.js icon) once, where this window reaches the source; where it can't (the
-// website), a kept icon still shows and nothing is asked. The helper is never asked for one, nor warm() for it.
+// none kept, asks the engine (browse.js icon) once, the first time it is wanted where this window reaches the source;
+// where it can't (the website on its own), a kept icon still shows and nothing is asked. The helper is never asked for
+// one, nor warm() for it.
 //
 // Its world is handed in (the page passes the app's): Node tests it as it is.
 
@@ -45,7 +46,8 @@ export function createIconStore(deps: IconDeps) {
   const cache = new Map<string, IconRecord>();
   const loading = new Set<string>();
   const pending = new Set<string>();
-  const owned = new Set<string>();   // the built-in sources wanted (each once)
+  const owned = new Map<string, Promise<boolean>>();   // a built-in source's library record read (once): whether one was kept
+  const fetched = new Set<string>();   // the built-in sources the engine was asked for (each once)
   const listeners = new Set<() => void>();
   let version = 0;
   const publish = () => { version++; for (const listener of [...listeners]) listener(); };
@@ -63,14 +65,22 @@ export function createIconStore(deps: IconDeps) {
       .finally(() => { loading.delete(key); });
   }
 
-  // A built-in source's: the library's record, else the engine's answer where this window reaches it.
+  // A built-in source's: the library's record, else the engine's answer the first time it is wanted where this window
+  // reaches it (a site's page learns only after it starts that it does).
   function own(key: string, reachable: boolean) {
-    if (owned.has(key)) return;
-    owned.add(key);
-    deps.get(key).catch(() => null)
-      .then(async (kept) => {
-        if (kept && isImage(kept)) { cache.set(key, kept); publish(); return; }
-        if (!reachable) return;
+    if (!owned.has(key)) {
+      owned.set(key, deps.get(key).catch(() => null).then((kept) => {
+        if (!kept || !isImage(kept)) return false;
+        cache.set(key, kept);
+        publish();
+        return true;
+      }));
+    }
+    if (!reachable || fetched.has(key)) return;
+    fetched.add(key);
+    owned.get(key)!
+      .then(async (had) => {
+        if (had) return;
         const { bytes, type } = await deps.icon(key);
         const rec = { source: key, url: null, dataUrl: dataUrlOf(bytes, type), cachedAt: (deps.now ?? Date.now)() };
         if (!isImage(rec)) return;
