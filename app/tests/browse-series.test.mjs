@@ -294,7 +294,9 @@ test('a whole series downloaded: every chapter not locked the library\'s (none m
   assert.deepEqual(started, [[c0, 'alpha'], [read, 'alpha'], [c4, 'alpha']], 'the ones lacking pages, in the source\'s order: never the locked one');
   assert.deepEqual(s.asked.pages, [], 'nothing asked of the source to make them');
   for (const gid of [c0, c3, c4]) assert.equal((await api.galleries.get(gid)).temp, undefined, 'made the library\'s');
-  assert.deepEqual(made, [read], 'none made temporary: only the one read was kept');
+  // (the one read may have been kept already by the settle keeping `done` began)
+  assert.deepEqual(made.filter((g) => g !== read), [], 'none made temporary: only the one read was kept');
+  assert.equal((await api.galleries.get(read)).temp, undefined, 'the one read kept');
   const series = await inSeries(c0, [c0, read, done, c3, c4]);
   assert.deepEqual(series.titles, ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5']);
   assert.deepEqual(series.locked, [3], 'the locked one listed, locked');

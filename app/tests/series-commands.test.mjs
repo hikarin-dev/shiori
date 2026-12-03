@@ -136,6 +136,20 @@ test('a series merged into another keeps each member\'s kind', async () => {
   await whole();
 });
 
+test('several galleries attached in one command: in the order given, each its title and locked, their marks cleared; one that cannot join refuses them all', async () => {
+  const [o, a, b, c] = [await gallery('O'), await gallery('A'), await gallery('B'), await gallery('C')];
+  for (const id of [a, b]) await api.meta.put({ ...(await api.meta.get(id)), joinsSeries: true });
+  await api.series.attach(o, [{ id: b, title: 'Two' }, { id: a, title: 'Three', locked: true }]);
+  const owner = await api.meta.get(o);
+  assert.deepEqual(owner.chapters.map((x) => [x.id, x.title, !!x.locked]), [[o, 'O', false], [b, 'Two', false], [a, 'Three', true]]);
+  for (const id of [a, b]) assert.deepEqual([await parentOf(id), (await api.meta.get(id)).joinsSeries ?? null], [o, null]);
+  assert.equal((await entryOf(o)).chapterCount, 2, 'the locked one not counted');
+  await assert.rejects(api.series.attach(o, [{ id: c }, { id: b }]), (e) => e.code === 'invalid');
+  assert.deepEqual(await chaptersOf(o), [o, b, a], 'refused whole: nothing of it');
+  assert.equal(await parentOf(c), null);
+  await whole();
+});
+
 test('volumes are not chapters when a series counts its chapters', async () => {
   const { chapterTally } = await import('../js/series.js');
   assert.deepEqual(chapterTally([{ number: 1 }, { number: 2 }, { number: 1, kind: 'volume' }]), { chapters: 2, extras: 0 });

@@ -9,11 +9,12 @@
 // settle(source, seriesRef, item?) — the series made whole as the source lists it (item(seriesRef).chapters: asked of
 // the engine when not given, kept KEPT), once a chapter of it is marked or the library holds a series of it:
 //   - every chapter of the list the library has no gallery of (or only a temporary one) made the library's, marked
-//     (browse-read.js hold: a temporary one kept), so a locked one keeps its place and name and an empty one can be
+//     (browse-read.js holdAll: in one write, a temporary one kept), so a locked one keeps its place and name and an empty one can be
 //     downloaded from its row;
-//   - each marked one joined to the library series a held chapter of it is in already, as any gallery is attached
-//     (api.series.attach, titled as the source titles the chapter), then moved to its place in the source's order among
-//     the series' chapters (api.series.reorder: the rest stay as they are, a hand's order included);
+//   - the marked ones joined to the library series a held chapter of it is in already, all in one command as any
+//     gallery is attached (api.series.attach, each titled as the source titles the chapter, its mark cleared), then
+//     moved to their places in the source's order among the series' chapters in one more (api.series.reorder: the
+//     rest stay as they are, a hand's order included);
 //   - else the marked ones make the series, attached to the first in the source's order (its seriesTitle, the
 //     series' title at the source, is the series'; its own chapter titled as the source titles it) and placed as
 //     above: one kept chapter makes its series;
@@ -31,12 +32,12 @@
 // join(gid) — settle the series of gallery `gid`, when it is a marked chapter: told of every keep (api.onKept).
 //
 // download(source, item, chapters?) — chapters of `item` (every one not locked, unless given) made the library's
-// (browse-read.js hold: those not read yet made as library galleries, temporary ones kept), its series settled, and
+// (browse-read.js holdAll: those not read yet made as library galleries in one write, temporary ones kept), its series settled, and
 // the app's own download job started for each that lacks pages, in the source's order (they run one at a time per
 // source, browse-download.js). Resolves how many were started.
 import * as api from './api.js';
 import * as browse from './browse.js';
-import { hold } from './browse-read.js';
+import { holdAll } from './browse-read.js';
 import { submitJob } from './submit-job.js';
 
 // How long an item's chapters, once asked, are taken as the source's (as the engine keeps a list's answer).
@@ -98,7 +99,7 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     // Every chapter listed that the library has none of made now, marked to join.
     const have = new Set(held.map((c) => c.at));
     const missing = listed.filter((c, i) => !have.has(i));
-    for (const chapter of missing) await reading.hold(source, item, chapter);
+    if (missing.length) await reading.holdAll(source, item, missing);
     if (missing.length) held = await heldOf(source, ref, item);
     // Locked, as the source says now, unless the library holds pages of it.
     const locked = (c) => !!listed[c.at].locked && !c.count;
@@ -108,7 +109,8 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     let owner = first ? _id(first.meta.parentId || first.gid) : loose[0]?.gid;
     if (!owner) return;
     const joined = loose.filter((c) => c.gid !== owner);
-    for (const c of joined) await library.series.attach(owner, c.gid, { title: c.title, ...(locked(c) ? { locked: true } : {}) });
+    // (all in one command: one write of the owner's list, each chapter's own with its mark cleared)
+    if (joined.length) await library.series.attach(owner, joined.map((c) => ({ id: c.gid, title: c.title, ...(locked(c) ? { locked: true } : {}) })));
     // The head's own entry, titled as the source titles it, while it still carries the mark: in a series made now, and in
     // one whose making was cut short before its marks were cleared.
     const head = marked.find((c) => c.gid === owner);
@@ -118,7 +120,9 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     const entries = new Map(((await library.meta.get(owner))?.chapters || []).map((c) => [_id(c.id), !!c.locked]));
     const changed = held.filter((c) => entries.has(c.gid) && entries.get(c.gid) !== locked(c));
     if (changed.length) await library.series.setLocked(owner, Object.fromEntries(changed.map((c) => [c.gid, locked(c)])));
-    for (const c of marked) await library.galleries.mutate(c.gid, { joinsSeries: null }, { touch: false, onlyIfExists: true });
+    // (the joined ones' marks went with their attach)
+    const attached = new Set(joined.map((c) => c.gid));
+    for (const c of marked) if (!attached.has(c.gid)) await library.galleries.mutate(c.gid, { joinsSeries: null }, { touch: false, onlyIfExists: true });
     if (item.cover && held.some((c) => c.gid === owner) && !(await library.covers.get(owner, { seriesOnly: true }))) {
       const cover = await engine.cover(source, item.cover).catch(() => null);
       if (cover) await library.covers.put(owner, new Blob([cover.bytes], { type: cover.type }), { role: 'series' }).catch(() => {});
@@ -152,8 +156,7 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
   async function download(source, item, chapters = (item.chapters || []).filter((c) => !c.locked)) {
     source = _id(source);
     remember(source, _id(item.ref), item);
-    const gids = [];
-    for (const chapter of chapters) gids.push(await reading.hold(source, item, chapter));
+    const gids = await reading.holdAll(source, item, chapters);
     await settle(source, item.ref, item).catch(() => {});
     const shown = await library.galleries.byIds(gids);
     let started = 0;
@@ -167,4 +170,4 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
   return { settle, join, download };
 }
 
-export const { settle, join, download } = createSeries({ engine: browse, reading: { hold } });
+export const { settle, join, download } = createSeries({ engine: browse, reading: { holdAll } });

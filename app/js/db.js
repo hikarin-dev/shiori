@@ -4210,6 +4210,41 @@ export async function galleryCreate(galleryId, meta = {}, { temp = false } = {})
   return info.written;
 }
 
+// Galleries of `source` for many references at once, in ONE transaction (a series' chapters made the library's
+// together): `entries` [{ ref, meta }]. A reference that stands for a gallery already (resolveGalleryId's rule: a
+// real one before a placeholder) answers that one, untouched unless it is only a placeholder; one with none is
+// minted. Each new one is made as galleryCreate makes one (not temporary), its metadata `meta` with the source and
+// reference. Resolves the gallery ids, in order.
+export async function makeSourceGalleries(source, entries = []) {
+  source = String(source || '');
+  const list = (entries || []).map(e => ({ ref: String(e.ref), meta: e.meta || {} }));
+  const db = await openDB();
+  const gids = [], infos = [];
+  await new Promise((resolve, reject) => {
+    const tx = _tx(db, [META_STORE, GALLERY_STORE], 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(_txError(tx));
+    const next = (i) => {
+      if (i >= list.length) return;
+      const { ref, meta } = list[i];
+      const req = tx.objectStore(META_STORE).index('sourceId').getAll(ref);
+      req.onsuccess = () => {
+        const matches = req.result.filter(m => String(m.source || '') === source);
+        const real = matches.find(m => !m.isStub);
+        if (real) { gids[i] = String(real.galleryId); next(i + 1); return; }
+        const gid = matches[0] ? String(matches[0].galleryId) : nextGalleryId();
+        gids[i] = gid;
+        _mutateIn(tx, gid, { ...meta, isStub: false, source, sourceId: ref }, { ensureStat: true }, (r) => { infos.push([gid, r]); next(i + 1); });
+      };
+    };
+    next(0);
+  });
+  for (const [gid, info] of infos) _afterMutate(gid, info);
+  list.forEach(({ ref }, i) => _sourceIdToGalleryId.set(sourceLookupKey(ref, source), gids[i]));
+  for (const [gid] of infos) publishFeed(gid);
+  return gids;
+}
+
 // The source-id lookup cache after a mutation committed.
 function _afterMutate(gid, { prevSourceId = null, nextSourceId = null, nextSource } = {}) {
   if (prevSourceId && String(prevSourceId) !== String(nextSourceId || '')) forgetSourceMapping(prevSourceId, gid);

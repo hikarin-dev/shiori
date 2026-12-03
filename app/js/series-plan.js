@@ -77,22 +77,28 @@ const _lockedOf = (entry) => (entry?.locked ? { locked: true } : {});
 // in, its members re-parented. Tags from every absorbed
 // gallery are unioned into the owner's `seriesTags`; chapter `tags` stay chapter-local. `opts.title`
 // overrides the default chapter title (the child's own gallery title); `opts.locked` lists it locked.
+// Several at once, in one command: `childId` a list of { id, title?, locked? }, each joined as one alone
+// would be, in that order. A gallery attached has joined: its `joinsSeries` mark (browse-read.js) is cleared
+// with the same write.
 export function planAttach(s, ownerId, childId, opts = {}) {
-  ownerId = _id(ownerId); childId = _id(childId);
-  if (ownerId === childId) throw new BackendError('invalid', 'Cannot merge a gallery into itself');
-  const ownerMeta = s.meta(ownerId), childMeta = s.meta(childId);
-  if (ownerMeta === undefined || childMeta === undefined) return s.need([ownerId, childId]);
+  ownerId = _id(ownerId);
+  const kids = (Array.isArray(childId) ? childId : [{ ...opts, id: childId }]).map(k => ({ ...k, id: _id(k.id) }));
+  const ids = kids.map(k => k.id);
+  if (ids.includes(ownerId)) throw new BackendError('invalid', 'Cannot merge a gallery into itself');
+  if (new Set(ids).size !== ids.length) throw new BackendError('invalid', 'The same gallery twice');
+  const ownerMeta = s.meta(ownerId);
+  if (ownerMeta === undefined || ids.some(id => s.meta(id) === undefined)) return s.need([ownerId, ...ids]);
   if (!ownerMeta) throw new BackendError('not-found', 'Target gallery not found');
-  if (!childMeta) throw new BackendError('not-found', 'Chapter gallery not found');
   if (ownerMeta.parentId) throw new BackendError('invalid', 'Target is already a chapter of another series');
-  if (childMeta.parentId) throw new BackendError('invalid', 'That gallery is already part of a series');
-
-  const childChapters = Array.isArray(childMeta.chapters) && childMeta.chapters.length > 1 ? childMeta.chapters : null;
-  const childSeriesTags = Array.isArray(childMeta.seriesTags) ? childMeta.seriesTags : null;
-  if (childChapters && !childSeriesTags) {
-    const ids = childChapters.map(c => _id(c.id));
-    if (ids.some(id => s.meta(id) === undefined)) return s.need(ids);
+  for (const id of ids) {
+    const childMeta = s.meta(id);
+    if (!childMeta) throw new BackendError('not-found', 'Chapter gallery not found');
+    if (childMeta.parentId) throw new BackendError('invalid', 'That gallery is already part of a series');
   }
+  // A child that is a series: its members' tags are read where it keeps none of its own.
+  const chaptersOf = (m) => (Array.isArray(m.chapters) && m.chapters.length > 1 ? m.chapters : null);
+  const members = ids.flatMap(id => { const m = s.meta(id); return chaptersOf(m) && !Array.isArray(m.seriesTags) ? chaptersOf(m).map(c => _id(c.id)) : []; });
+  if (members.some(id => s.meta(id) === undefined)) return s.need(members);
 
   const plan = _plan();
   const hadSeries = Array.isArray(ownerMeta.chapters) && ownerMeta.chapters.length > 0;
@@ -103,23 +109,30 @@ export function planAttach(s, ownerId, childId, opts = {}) {
   const present = new Set(chapters.map(c => _id(c.id)));
   const tagLists = [hadSeries ? _seriesTagsOf(ownerMeta) : ownerMeta.tags];
 
-  if (childChapters) {
-    tagLists.push(childSeriesTags || childMeta.tags);
-    // The child is a series: absorb every member, re-parenting each to the new owner.
-    for (const c of childChapters) {
-      const cid = _id(c.id);
-      if (present.has(cid)) continue;
-      chapters.push({ id: cid, title: c.title || '', ...(c.number != null ? { number: c.number } : {}), ..._kindOf(c), ..._lockedOf(c) });
-      present.add(cid);
-      if (!childSeriesTags) { const cm = s.meta(cid); if (cm) tagLists.push(cm.tags); }
-      if (cid !== childId) plan.write(cid, { parentId: ownerId });
+  for (const kid of kids) {
+    const childId = kid.id, childMeta = s.meta(childId);
+    const childChapters = chaptersOf(childMeta);
+    const childSeriesTags = Array.isArray(childMeta.seriesTags) ? childMeta.seriesTags : null;
+    if (childChapters) {
+      tagLists.push(childSeriesTags || childMeta.tags);
+      // The child is a series: absorb every member, re-parenting each to the new owner.
+      for (const c of childChapters) {
+        const cid = _id(c.id);
+        if (present.has(cid)) continue;
+        chapters.push({ id: cid, title: c.title || '', ...(c.number != null ? { number: c.number } : {}), ..._kindOf(c), ..._lockedOf(c) });
+        present.add(cid);
+        if (!childSeriesTags) { const cm = s.meta(cid); if (cm) tagLists.push(cm.tags); }
+        if (cid !== childId) plan.write(cid, { parentId: ownerId });
+      }
+      // The former sub-owner is now a plain chapter: clear its owner-only fields.
+      plan.write(childId, { chapters: null, seriesTitle: '', seriesTags: null });
+    } else {
+      const title = kid.title != null ? kid.title : (pickTitle(childMeta, 'en') || '');
+      chapters.push({ id: childId, title, ..._kindOf(childMeta), ..._lockedOf(kid) });
+      present.add(childId);
+      tagLists.push(childMeta.tags);
     }
-    // The former sub-owner is now a plain chapter: clear its owner-only fields.
-    plan.write(childId, { chapters: null, seriesTitle: '', seriesTags: null });
-  } else {
-    const title = opts.title != null ? opts.title : (pickTitle(childMeta, 'en') || '');
-    chapters.push({ id: childId, title, ..._kindOf(childMeta), ..._lockedOf(opts) });
-    tagLists.push(childMeta.tags);
+    plan.write(childId, { parentId: ownerId, ...(childMeta.joinsSeries ? { joinsSeries: null } : {}) });
   }
 
   const patch = { chapters, seriesTags: unionTags(...tagLists) };
@@ -127,7 +140,6 @@ export function planAttach(s, ownerId, childId, opts = {}) {
   // so every source language it had (english/japanese/pretty) is preserved and editable.
   if (!hadSeries && !ownerMeta.seriesTitle) patch.seriesTitle = normalizeTitle(ownerMeta);
   plan.write(ownerId, patch);
-  plan.write(childId, { parentId: ownerId });
   plan.totals.push(ownerId);
   return plan;
 }
