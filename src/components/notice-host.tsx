@@ -123,7 +123,7 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         {form && (
           <>
             <RadioGroup value={picked} onValueChange={(v) => setPicked(v as string)} aria-label={title} className={cn('gap-[8px]', detail && 'mt-[12px]')}>
-              {form.choices.map((c) => <OptionCardRadio key={c.value} value={c.value} title={c.label} detail={c.detail} />)}
+              {form.choices.map((c) => <OptionCardRadio key={c.value} value={c.value} title={c.label} detail={c.detail} disabled={c.disabled} />)}
             </RadioGroup>
             {form.checks.length > 0 && (
               <div className="mt-[14px] flex flex-col gap-[8px]">
@@ -151,7 +151,8 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         )}
         <DialogFooter>
           {cancel && <Button ref={no} onClick={dismiss}>{cancel}</Button>}
-          <Button ref={yes} variant={tone === 'danger' ? 'danger' : 'primary'} onClick={accept}>{ok}</Button>
+          <Button ref={yes} variant={tone === 'danger' ? 'danger' : 'primary'} onClick={accept}
+            disabled={!!form && !form.choices.some((c) => c.value === picked && !c.disabled)}>{ok}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

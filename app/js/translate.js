@@ -166,9 +166,10 @@ export async function revertGallery(galleryId, { keepSnapshots = false } = {}) {
   await api.derived.clear(gid, { keepSnapshots });
   const meta = await api.meta.get(gid);
   if (!meta) return;
-  const { translatedLang, ...rest } = meta;   // drop the override so the flag reverts
   const translations = referencedTranslations(meta.translations, await api.pages.all(gid));
-  await api.meta.put({ ...rest, translated: false, translations });
+  // Only the fields it changes (the override dropped so the flag reverts): a whole record read before the awaits
+  // would put back what another change wrote meanwhile (a series' links, say).
+  await api.galleries.mutate(gid, { translated: false, translatedLang: null, translations }, { onlyIfExists: true });
 }
 
 // Where translating one page again would start, without starting anything: `gallery` for a
@@ -225,8 +226,9 @@ async function _finishGallery(gid, { job = null, entry = null, lang = null } = {
   const translations = referencedTranslations(job ? { ...(meta.translations || {}), [job]: entry } : meta.translations, records);
   const done = records.filter(hasTranslation).length;
   const translated = done && done === records.length ? true : done ? 'partial' : false;
-  const { translation, ...rest } = meta;   // the previous format's single record
-  await api.meta.put({ ...rest, translated, translatedLang: lang || meta.translatedLang, translations });
+  // Only the fields it changes (the previous format's single record dropped), as revertGallery writes.
+  await api.galleries.mutate(gid, { translated, translations, ...(lang ? { translatedLang: lang } : {}),
+    ...(meta.translation !== undefined ? { translation: null } : {}) }, { onlyIfExists: true });
 }
 
 // Page data frames (status 9) wait here until their page (status 5) arrives, possibly one poll later.
@@ -500,7 +502,7 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
     // Record this translation before any page names it, so a page stored mid-job always points at
     // a known config (the entry is pruned once no page refers to it).
     const meta = await api.meta.get(gid);
-    if (meta) await api.meta.put({ ...meta, translations: { ...(meta.translations || {}), [job]: _entry(resolved) } }, { silent: true });
+    if (meta) await api.galleries.mutate(gid, { translations: { ...(meta.translations || {}), [job]: _entry(resolved) } }, { silent: true, onlyIfExists: true });
 
     // Atomically hand the durable claim from the upload phase to the poller. If cancellation won
     // this race, stop the just-created remote job and publish nothing over the cancelled state.

@@ -2,9 +2,10 @@
 //
 //   - the page's frame (['overview', g]): which gallery the address names (?g=; a chapter's id shows its
 //     series, as 1.3's render() resolved it), whether it is a series, its members in order (id, own
-//     title, number, kind), and what the owner's record says of the series (its title, when it was
-//     posted). A series' members are read as 1.3 read them (api.series.chapters: a member whose library
-//     folder is hidden or removed is not listed), and each member's gallery goes into its own entry
+//     title, number, kind, locked: its source won't let it be read, its place and name only), and what
+//     the owner's record says of the series (its title, when it was posted). A series' members are read
+//     as 1.3 read them (api.series.chapters: a member whose library folder is hidden or removed is not
+//     listed), and each member's gallery goes into its own entry
 //     (lib/gallery.ts's key), where the library's change feed keeps it up to date: a row and the hero
 //     are drawn from those entries, so one chapter changing draws its row. An entry already newer than
 //     the read is left as it is.
@@ -27,7 +28,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import * as api from '@lib/api.js';
 import { SETTLE_MS, galleryKey, readMark, withEdits } from '@/lib/library-query';
 
-export type Ref = { id: string; title: string; number?: unknown; kind?: 'volume' };
+export type Ref = { id: string; title: string; number?: unknown; kind?: 'volume'; locked?: true };
 export type Entity = {
   id: string;
   count?: number; numPages?: number; size?: number; origSize?: number;
@@ -43,7 +44,7 @@ export type Frame =
 
 export const overviewKey = (g: string) => ['overview', g] as const;
 
-type Member = { id: string; title?: string; number?: unknown; kind?: string; entity: Entity | null };
+type Member = { id: string; title?: string; number?: unknown; kind?: string; locked?: boolean; entity: Entity | null };
 
 // Each gallery read goes into its own entry, unless that entry is newer than this read.
 function seed(client: QueryClient, gid: string, g: Entity | null, started: number, mark: number) {
@@ -66,7 +67,7 @@ export async function readFrame(client: QueryClient, from: string, key = from): 
   for (const m of members) if (m.id !== ownerId) seed(client, String(m.id), m.entity, started, mark);
   return withFrameEdits(key, {
     found: true, ownerId, isSeries: !!series,
-    refs: members.map((m) => ({ id: String(m.id), title: m.title || '', ...(m.number != null ? { number: m.number } : {}), ...(m.kind === 'volume' ? { kind: 'volume' as const } : {}) })),
+    refs: members.map((m) => ({ id: String(m.id), title: m.title || '', ...(m.number != null ? { number: m.number } : {}), ...(m.kind === 'volume' ? { kind: 'volume' as const } : {}), ...(m.locked ? { locked: true as const } : {}) })),
     seriesTitle: meta?.seriesTitle, uploadDate: meta?.uploadDate,
   }, mark);
 }

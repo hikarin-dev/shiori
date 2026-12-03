@@ -6,31 +6,39 @@
 // seriesTitle, seriesSourceCover) and `joinsSeries`, the mark of a chapter still to join that series here. A temporary
 // chapter is in no series: only the library's own chapters join.
 //
-// settle(source, seriesRef, item?) — the series' chapters the library holds, found by their refs in the source's
-// list (item(seriesRef).chapters: asked of the engine when not given, kept KEPT), and each marked one joined:
-//   - to the library series a held chapter of it is in already, as any gallery is attached (api.series.attach,
-//     titled as the source titles the chapter), then moved to its place in the source's order among the series'
-//     chapters (api.series.reorder: the rest stay as they are, a hand's order included);
-//   - else, once two are marked, they make the series, attached to the first in the source's order (its seriesTitle,
-//     the series' title at the source, is the series'; its own chapter titled as the source titles it) and placed
-//     as above. One alone waits, marked, for the next.
+// settle(source, seriesRef, item?) — the series made whole as the source lists it (item(seriesRef).chapters: asked of
+// the engine when not given, kept KEPT), once a chapter of it is marked or the library holds a series of it:
+//   - every chapter of the list the library has no gallery of (or only a temporary one) made the library's, marked
+//     (browse-read.js holdAll: in one write, a temporary one kept), so a locked one keeps its place and name and an empty one can be
+//     downloaded from its row;
+//   - the marked ones joined to the library series a held chapter of it is in already, all in one command as any
+//     gallery is attached (api.series.attach, each titled as the source titles the chapter, its mark cleared), then
+//     moved to their places in the source's order among the series' chapters in one more (api.series.reorder: the
+//     rest stay as they are, a hand's order included);
+//   - else the marked ones make the series, attached to the first in the source's order (its seriesTitle, the
+//     series' title at the source, is the series'; its own chapter titled as the source titles it) and placed as
+//     above: one kept chapter makes its series;
+//   - each chapter of it listed locked as the source says now (api.series.setLocked): a locked one that opened (free
+//     now, or the person signed in) is an empty chapter, an empty one the source now locks is locked; one the library
+//     holds pages of is never locked, and none is dropped because the source no longer lists it.
 // The mark is then cleared, so a chapter taken out of its series by hand (or left alone when its series dissolves)
 // stays out. A series whose head is one of its chapters and has no cover of its own is given the source's (the
 // engine's cover, stored as served, role 'series'). Settles of one series run one at a time in this page; a series
 // command another page's settle made meanwhile refuses what no longer applies ('invalid'), and the settle is made
 // again from what the library holds then. Nothing it does holds up or fails a keep: a chapter that can't join now
-// (the source unreachable) keeps its mark and joins when its series is next settled.
+// (the source unreachable) keeps its mark and joins when its series is next settled. A temporary chapter (only read)
+// starts nothing.
 //
 // join(gid) — settle the series of gallery `gid`, when it is a marked chapter: told of every keep (api.onKept).
 //
 // download(source, item, chapters?) — chapters of `item` (every one not locked, unless given) made the library's
-// (browse-read.js hold: those not read yet made as library galleries, temporary ones kept), its series settled, and
+// (browse-read.js holdAll: those not read yet made as library galleries in one write, temporary ones kept), its series settled, and
 // the app's own download job started for each that lacks pages, in the source's order (they run one at a time per
 // source, browse-download.js). Resolves how many were started. A helper's chapters are each made as Read makes them and
 // their download's intent forwarded (CACHE_ALL_PAGES), nothing settled or run here.
 import * as api from './api.js';
 import * as browse from './browse.js';
-import { hold, open } from './browse-read.js';
+import { holdAll, open } from './browse-read.js';
 import * as platform from './platform.js';
 import { submitJob } from './submit-job.js';
 
@@ -58,12 +66,14 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     return item;
   }
 
-  // The chapters of `item` the library holds (not temporary), in the source's order: { gid, at, title, meta }.
+  // The chapters of `item` the library holds (not temporary), in the source's order: { gid, at, title, meta, count }.
   async function heldOf(source, ref, item) {
     const listed = item.chapters || [];
     const at = new Map(listed.map((c, i) => [_id(c.ref), i]));
     const found = (await library.galleries.findSource([...at.keys()], source)).filter((f) => !f.temp);
-    const held = await Promise.all(found.map(async (f) => ({ gid: _id(f.gid), at: at.get(_id(f.ref)), title: String(listed[at.get(_id(f.ref))].title ?? ''), meta: await library.meta.get(f.gid) })));
+    const shown = await library.galleries.byIds(found.map((f) => f.gid));
+    const held = await Promise.all(found.map(async (f, i) => ({ gid: _id(f.gid), at: at.get(_id(f.ref)), title: String(listed[at.get(_id(f.ref))].title ?? ''),
+      meta: await library.meta.get(f.gid), count: Number(shown[i]?.count) || 0 })));
     return held.filter((c) => c.meta && _id(c.meta.seriesSourceId ?? '') === ref).sort((a, b) => a.at - b.at);
   }
 
@@ -85,27 +95,37 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
   }
 
   async function settleNow(source, ref, item) {
-    const held = await heldOf(source, ref, item);
-    const marked = held.filter((c) => c.meta.joinsSeries);
-    if (!marked.length) return;
+    const listed = item.chapters || [];
     const inSeries = (c) => !!c.meta.parentId || owns(c.meta);
+    let held = await heldOf(source, ref, item);
+    if (!held.some((c) => c.meta.joinsSeries || inSeries(c))) return;
+    // Every chapter listed that the library has none of made now, marked to join.
+    const have = new Set(held.map((c) => c.at));
+    const missing = listed.filter((c, i) => !have.has(i));
+    if (missing.length) await reading.holdAll(source, item, missing);
+    if (missing.length) held = await heldOf(source, ref, item);
+    // Locked, as the source says now, unless the library holds pages of it.
+    const locked = (c) => !!listed[c.at].locked && !c.count;
+    const marked = held.filter((c) => c.meta.joinsSeries);
     const loose = marked.filter((c) => !inSeries(c));
     const first = held.find(inSeries);
-    let owner = first ? _id(first.meta.parentId || first.gid) : null;
-    const made = !owner;
-    if (made) {
-      if (loose.length < 2) return;   // one alone is no series: it waits for the next
-      owner = loose[0].gid;
-    }
+    let owner = first ? _id(first.meta.parentId || first.gid) : loose[0]?.gid;
+    if (!owner) return;
     const joined = loose.filter((c) => c.gid !== owner);
-    for (const c of joined) await library.series.attach(owner, c.gid, { title: c.title });
+    // (all in one command: one write of the owner's list, each chapter's own with its mark cleared)
+    if (joined.length) await library.series.attach(owner, joined.map((c) => ({ id: c.gid, title: c.title, ...(locked(c) ? { locked: true } : {}) })));
     // The head's own entry, titled as the source titles it, while it still carries the mark: in a series made now, and in
     // one whose making was cut short before its marks were cleared.
     const head = marked.find((c) => c.gid === owner);
     if (head) await library.series.setChapterTitle(owner, owner, head.title);
     // (in place even in a series just made: another page may have attached a chapter to it meanwhile)
     if (joined.length) owner = await place(owner, joined, held);
-    for (const c of marked) await library.galleries.mutate(c.gid, { joinsSeries: null }, { touch: false, onlyIfExists: true });
+    const entries = new Map(((await library.meta.get(owner))?.chapters || []).map((c) => [_id(c.id), !!c.locked]));
+    const changed = held.filter((c) => entries.has(c.gid) && entries.get(c.gid) !== locked(c));
+    if (changed.length) await library.series.setLocked(owner, Object.fromEntries(changed.map((c) => [c.gid, locked(c)])));
+    // (the joined ones' marks went with their attach)
+    const attached = new Set(joined.map((c) => c.gid));
+    for (const c of marked) if (!attached.has(c.gid)) await library.galleries.mutate(c.gid, { joinsSeries: null }, { touch: false, onlyIfExists: true });
     if (item.cover && held.some((c) => c.gid === owner) && !(await library.covers.get(owner, { seriesOnly: true }))) {
       const cover = await engine.cover(source, item.cover).catch(() => null);
       if (cover) await library.covers.put(owner, new Blob([cover.bytes], { type: cover.type }), { role: 'series' }).catch(() => {});
@@ -146,8 +166,7 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
       return forwarded;
     }
     remember(source, _id(item.ref), item);
-    const gids = [];
-    for (const chapter of chapters) gids.push(await reading.hold(source, item, chapter));
+    const gids = await reading.holdAll(source, item, chapters);
     await settle(source, item.ref, item).catch(() => {});
     const shown = await library.galleries.byIds(gids);
     let started = 0;
@@ -161,4 +180,4 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
   return { settle, join, download };
 }
 
-export const { settle, join, download } = createSeries({ engine: browse, reading: { hold, open } });
+export const { settle, join, download } = createSeries({ engine: browse, reading: { holdAll, open } });

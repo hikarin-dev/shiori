@@ -7,6 +7,9 @@
 // searchable/display tag rollup for the series. Every chapter's own `tags` remain untouched; every
 // other member's metadata carries `parentId` pointing back at the owner. db.js keeps a denormalized
 // aggregate (chapterCount / aggPages / aggSize) on the owner's stat record for O(1) card rendering.
+// A chapter with no pages is an empty chapter (it can still be downloaded); one whose list entry says
+// `locked` (its source won't let it be read: series-plan.js planChapterLocked) only keeps its place and
+// name — never read, never downloaded, not counted among the series' chapters.
 //
 // What each change does is planned in series-plan.js and applied by the library in one
 // transaction, so `chapters`, every `parentId` and the series totals change together or not at all.
@@ -19,7 +22,7 @@ export { RATINGS, unionTags, canDetachChapter } from './series-plan.js';
 const _id = (v) => String(v);
 
 // Resolve the series any gallery belongs to. Returns null for a standalone gallery.
-// { ownerId, chapters:[{id,title,number?}], seriesTitle, currentId } — `currentId` is the queried gallery.
+// { ownerId, chapters:[{id,title,number?,kind?,locked?}], seriesTitle, currentId } — `currentId` is the queried gallery.
 export function resolveSeries(galleryId) {
   return api.series.resolve(galleryId);
 }
@@ -36,12 +39,12 @@ export function chapterNumberLabel(chapter) {
 
 // How many chapters a series has, counted as readers count them: each whole-numbered chapter once,
 // the extras apart — the decimal ones (23.5) and a chapter 0 (a prologue or one-shot ahead of the
-// story). A chapter without a number counts as a chapter; volumes aren't chapters.
+// story). A chapter without a number counts as a chapter; volumes and locked chapters aren't chapters.
 export function chapterTally(chapters) {
   const wholes = new Set();
   let unnumbered = 0, extras = 0;
   for (const c of chapters || []) {
-    if (memberKind(c) === 'volume') continue;
+    if (memberKind(c) === 'volume' || c?.locked) continue;
     const n = c?.number == null || c.number === '' ? NaN : Number(c.number);
     if (!Number.isFinite(n)) unnumbered++;
     else if (Number.isInteger(n) && n !== 0) wholes.add(n);

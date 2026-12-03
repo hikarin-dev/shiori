@@ -24,7 +24,7 @@ import { editKeyForLang, normalizeTitle, seriesTitleObject } from '@lib/titles.j
 import { memberKind } from '@lib/gallery-model.js';
 import { mergeIntoSeries, removeChapter, reorderChapters, setChapterTitle, setGalleryTitle, setSeriesTitle } from '@lib/series.js';
 import { TAG_TYPE_LABEL, removeTag } from '@lib/tag-editor.js';
-import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRerun, askRevert, askTranslate, galleryDetail, intent, isWhole, t, type About } from '@/lib/gallery-actions';
+import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRerun, askRevert, askSeriesDownload, askTranslate, galleryDetail, intent, isWhole, rpc, t, type About } from '@/lib/gallery-actions';
 import { editGallery, galleryKey, readAgain } from '@/lib/library-query';
 import { editFrame, overviewKey, type Entity, type Frame, type Ref } from './data';
 import { isEnded, type ChapterJobs } from './jobs';
@@ -198,6 +198,28 @@ export function overviewActions(deps: OverviewDeps) {
       })().catch(failed);
     },
     addTag: () => deps.tagEditor(null),
+
+    // The series' Download (askSeriesDownload). A locked chapter is never one of them. First and Latest
+    // start that chapter as its row's Download does; All is the library card's series Download (every
+    // chapter lacking pages).
+    async downloadSeries() {
+      const frame = deps.frame(), owner = deps.ownerId();
+      if (!frame || !owner) return;
+      const open = frame.refs.filter((r) => !r.locked).map((r) => ({ ref: r, e: deps.entity(r.id) }));
+      const can = (x: { e: Entity | null } | undefined): x is { ref: Ref; e: Entity } => !!x?.e && deps.canDownload(x.e) && !isWhole(x.e);
+      const chapters = open.filter((x) => memberKind(x.ref) === deps.kind());
+      const first = chapters[0], latest = chapters[chapters.length - 1];
+      const picked = await askSeriesDownload({ first: can(first), latest: can(latest), all: open.filter(can).length, detail: deps.heading(), cover: deps.heroCover() });
+      if (!picked) return;
+      if (picked === 'all') {
+        await rpc({ type: 'CACHE_ALL_PAGES', galleryId: owner, source: deps.entity(owner)?.source, series: true });
+        return;
+      }
+      const one = picked === 'first' ? first : latest;
+      if (!can(one)) return;
+      jobs.begin(one.ref.id, 'download', t('prog.fetching_meta'));
+      if (notTaken(await answer(intent.download(one.e as never, false)))) jobs.discard(one.ref.id);
+    },
 
     // ── A row ──
     // A row a place up or down: drawn there at once (the rows sliding), then saved.

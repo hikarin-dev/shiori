@@ -155,6 +155,9 @@ export const galleries = _typed({
   // A gallery under a minted id with this metadata merged in (an import reserving its card); an
   // empty stat record when it has none yet — with `temp`, a temporary gallery's (a gallery that has one
   // already keeps it as it is).
+  // Galleries for many of a source's references in one write ([{ ref, meta }], each meta as create's): one that
+  // stands for a gallery already answers it; the rest are made, not temporary. Resolves their ids, in order.
+  makeSource: (source, entries) => { for (const e of entries || []) _metadataOnly(e.meta || {}); return backend.makeSourceGalleries(String(source || ''), (entries || []).map((e) => ({ ref: String(e.ref), meta: e.meta || {} }))); },
   create: (gid, meta = {}, { temp = false } = {}) => { _metadataOnly(meta); return backend.galleryCreate(_gid(gid), meta, ...(temp ? [{ temp: true }] : [])); },
   // A temporary gallery kept: the library's from now on, where new galleries go — its pictures carried there
   // as they are stored, in the background (setting a favorite on it does the same). Resolves whether it was
@@ -340,10 +343,14 @@ export const personal = _typed({
 export const series = _typed({
   resolve:  (gid) => backend.seriesResolve(gid),
   chapters: (ownerId) => backend.seriesChapters(ownerId),
+  // `childId` one gallery (`opts`: { title, locked }), or several in one command: [{ id, title?, locked? }].
   attach:   (ownerId, childId, opts) => backend.seriesCommand('attach', ownerId, childId, opts),
   remove:   (ownerId, childId, opts) => backend.seriesCommand('remove', ownerId, childId, opts),
   reorder:  (ownerId, ids) => backend.seriesCommand('reorder', ownerId, ids),
   setChapterTitle: (ownerId, chapterId, title) => backend.seriesCommand('chapterTitle', ownerId, chapterId, title),
+  // Chapters listed locked or not ({ [chapterId]: boolean }): a locked chapter keeps its place and name only, and
+  // isn't counted among the series' chapters. Resolves whether anything changed.
+  setLocked: (ownerId, locked) => backend.seriesCommand('chapterLocked', ownerId, locked),
   write:    (ownerId, chapters, opts) => backend.seriesCommand('write', ownerId, chapters, opts),
   delete:   (ownerId) => backend.seriesCommand('deleteSeries', ownerId),
   refreshTotals: (ownerId, opts) => backend.refreshSeriesAggregate(ownerId, opts),

@@ -118,6 +118,26 @@ test('looking a source\'s refs up makes nothing', async () => {
 // A reader in this window: positions sent as the reader sends them.
 const at = (gid, ref, page, source = 'alpha') => send({ type: 'EXT_READER_POSITION', galleryId: gid, source, sourceRef: ref, page });
 
+test('many chapters held at once: those with no gallery made the library own in one write, a temporary one kept, a held one and a placeholder answered', async () => {
+  const s = standIn();
+  const { open, holdAll } = createReading({ engine: s.engine, signal: () => {}, observe: () => () => {} });
+  const series = item('many-1', { chapters: [0, 1, 2, 3].map((i) => ({ ref: `many-1#${i}`, title: `Chapter ${i + 1}` })) });
+  const read = await open('alpha', series, series.chapters[1]);
+  const stub = await api.galleries.resolveSource('many-1#2', 'alpha');
+  const gids = await holdAll('alpha', series, series.chapters);
+  assert.equal(gids[1], read, 'the one read: its own gallery');
+  assert.equal(gids[2], stub, 'a placeholder: made the gallery');
+  assert.equal(new Set(gids).size, 4);
+  for (const [i, gid] of gids.entries()) {
+    const [g, meta] = [await api.galleries.get(gid), await api.meta.get(gid)];
+    assert.ok(g && !g.temp, `chapter ${i + 1} the library's`);
+    assert.deepEqual([meta.source, meta.sourceId, meta.isStub ?? false, meta.title.english, meta.joinsSeries, meta.seriesSourceId], ['alpha', `many-1#${i}`, false, `Series many-1 - Chapter ${i + 1}`, true, 'many-1']);
+  }
+  assert.deepEqual((await api.galleries.findSource(series.chapters.map((c) => c.ref), 'alpha')).map((f) => f.gid).sort(), [...gids].sort());
+  assert.deepEqual(await holdAll('alpha', series, series.chapters), gids, 'held again: the same, nothing made');
+  assert.deepEqual(s.asked.pages, ['many-1#1'], 'nothing asked of the source but the one read');
+});
+
 test('fetching as read: the pages around the position, nearest first, each stored once and announced; more as it moves on', async () => {
   const s = standIn({ pages: 20 });
   const signals = [];

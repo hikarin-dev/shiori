@@ -306,7 +306,7 @@ async function _importSeriesZip(entries, manifest, onProgress) {
       api.events.announce(gid);
     }
     const number = c.number == null || c.number === '' ? NaN : Number(c.number);
-    chapters.push({ id: gid, title: c.title || '', ...(Number.isFinite(number) ? { number } : {}), ...(c.kind === 'volume' ? { kind: 'volume' } : {}) });
+    chapters.push({ id: gid, title: c.title || '', ...(Number.isFinite(number) ? { number } : {}), ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: true } : {}) });
     if (cmeta?.tags) tagLists.push(cmeta.tags);
   }
 

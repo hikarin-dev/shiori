@@ -17,7 +17,8 @@
 //
 // hold(source, item, chapter) → the id of the library's own gallery for a chapter being downloaded: the one the library
 // has (a temporary one kept), else one made now as a library gallery, never temporary, with the same metadata less its
-// page count (the download learns it) and asking the source nothing.
+// page count (the download learns it) and asking the source nothing. holdAll(source, item, chapters): the same for many,
+// those the library has none of made in one write.
 //
 // follow() → stop: while a reader in this window shows a gallery of a source the engine lists now, the pages around the
 // one shown that aren't stored (BEHIND before it, AHEAD after it, nearest first, within its numPages) are fetched
@@ -173,6 +174,19 @@ export function createReading({ engine, library = api, signal = (event) => platf
     return mine;
   }
 
+  // hold for many chapters of `item` at once: those the library has no gallery of made in ONE write (api.galleries
+  // makeSource), a temporary one kept, one held already answered. Resolves their ids, in order.
+  async function holdAll(source, item, chapters) {
+    source = String(source);
+    const refs = chapters.map((c) => refOf(c.ref));
+    const found = new Map((await library.galleries.findSource(refs, source)).map((f) => [String(f.ref), f]));
+    for (const f of found.values()) if (f.temp) await library.galleries.keep(f.gid);
+    const fresh = chapters.filter((c, i) => !found.has(refs[i]));
+    const metas = await Promise.all(fresh.map(async (c) => ({ ref: refOf(c.ref), meta: metaOf(source, refOf(c.ref), await engine.link(source, refOf(c.ref)).catch(() => null), item, c) })));
+    const made = new Map(metas.length ? (await library.galleries.makeSource(source, metas)).map((gid, i) => [metas[i].ref, String(gid)]) : []);
+    return refs.map((ref) => String(found.get(ref)?.gid ?? made.get(ref)));
+  }
+
   // Fetching around the reader in this window, until the returned stop.
   function follow() {
     let at = null, stopped = false, busy = 0, queue = [];
@@ -225,7 +239,7 @@ export function createReading({ engine, library = api, signal = (event) => platf
     return () => { stopped = true; queue = []; off(); };
   }
 
-  return { open, hold, follow, fetchPage, values: (source, ref) => valuesOf(String(source), String(ref)).values };
+  return { open, hold, holdAll, follow, fetchPage, values: (source, ref) => valuesOf(String(source), String(ref)).values };
 }
 
-export const { open, hold, follow, fetchPage, values } = createReading({ engine: browse });
+export const { open, hold, holdAll, follow, fetchPage, values } = createReading({ engine: browse });

@@ -9,9 +9,10 @@
 // (Replace with Shift; its Stop while it runs), translate (Revert with Shift; its Stop; "Re-run from…"
 // on the right button), detach, delete (no question with Shift). Each Shift face shows while Shift is
 // held on its button (CSS). The title and the cover open the chapter in the reader, the id its source
-// (a new tab); the toggle at the end opens the chapter's pages under the row. In edit mode the title is
-// a box to type in (saved as it is left, on Enter, and as edit mode ends), the toggle is gone and the
-// pages close.
+// (a new tab); the toggle at the end opens the chapter's pages under the row. A locked chapter's row (its
+// source won't let it be read) is quiet: a lock for its cover, its name, its place; it opens nothing and
+// has only its arrows and grip. In edit mode the title is a box to type in (saved as it is left, on
+// Enter, and as edit mode ends), the toggle is gone and the pages close.
 import { Component, memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -21,7 +22,7 @@ import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
 import type { Translate } from '@/lib/i18n';
 import type { Entity, Ref } from './data';
-import { DetachIcon, DownIcon, DownloadIcon, QuickRemoveIcon, RemoveIcon, RevertIcon, StopIcon, TranslateIcon, UpIcon, UploadIcon } from './icons';
+import { DetachIcon, DownIcon, DownloadIcon, LockIcon, QuickRemoveIcon, RemoveIcon, RevertIcon, StopIcon, TranslateIcon, UpIcon, UploadIcon } from './icons';
 import { Faces, PageGrid, useCover, useDecoded, type GridEngine } from './parts';
 import type { ChapterJobs } from './jobs';
 import type { OverviewCovers } from './covers';
@@ -57,9 +58,9 @@ export type RowDeps = {
   jobView: (job: JobNews) => JobView | null;
 };
 
-const RowThumb = memo(function RowThumb({ url, href }: { url: string | null; href: string | null }) {
+const RowThumb = memo(function RowThumb({ url, href, locked = false }: { url: string | null; href: string | null; locked?: boolean }) {
   const shown = useDecoded(url);
-  const inner = shown ? <img className={cn('ov-thumb', shown.landscape && 'landscape')} alt="" src={shown.src} /> : <div className="ph">📄</div>;
+  const inner = shown ? <img className={cn('ov-thumb', shown.landscape && 'landscape')} alt="" src={shown.src} /> : <div className="ph">{locked ? <LockIcon /> : '📄'}</div>;
   return href != null
     ? <a className={cn('ch-thumb link', shown?.landscape && 'landscape')} href={href} draggable={false}>{inner}</a>
     : <div className={cn('ch-thumb', shown?.landscape && 'landscape')}>{inner}</div>;
@@ -68,9 +69,9 @@ const RowThumb = memo(function RowThumb({ url, href }: { url: string | null; hre
 const failed = (err: unknown) => console.error(err);
 
 function Actions({ t, a, first, last, on, chapter, entity, label }: {
-  t: Translate; a: RowActions; first: boolean; last: boolean; on: RowOn; chapter: Ref; entity: Entity | null; label: string;
+  t: Translate; a: RowActions | null; first: boolean; last: boolean; on: RowOn; chapter: Ref; entity: Entity | null; label: string;
 }) {
-  const dl = a.download, tr = a.translate;
+  const dl = a?.download, tr = a?.translate;
   const rerun = (e: MouseEvent<HTMLButtonElement>) => { if (on.rerun(chapter, entity, label, e.currentTarget)) e.preventDefault(); };
   return (
     <div className="ch-actions">
@@ -93,12 +94,14 @@ function Actions({ t, a, first, last, on, chapter, entity, label }: {
           {tr.face === 'stop' ? <StopIcon /> : <Faces rest={<TranslateIcon />} shift={tr.shift ? <RevertIcon /> : undefined} />}
         </Button>
       )}
-      {a.detach && <Button variant="ghost" tone="primary" size="icon-md" coarse="40" className="ch-ibtn detach" data-detach data-tip={t('ov.remove_detach')}
+      {a?.detach && <Button variant="ghost" tone="primary" size="icon-md" coarse="40" className="ch-ibtn detach" data-detach data-tip={t('ov.remove_detach')}
         onClick={() => on.detach(chapter)}><DetachIcon /></Button>}
-      <Button variant="ghost" tone="danger" size="icon-md" coarse="40" className="ch-ibtn danger" data-remove data-tip={a.remove.tip} data-tip-shift={a.remove.shift}
-        onClick={(e) => { on.delete(chapter, entity, label, e.shiftKey).catch(failed); }}>
-        <Faces rest={<RemoveIcon />} shift={<QuickRemoveIcon />} />
-      </Button>
+      {a && (
+        <Button variant="ghost" tone="danger" size="icon-md" coarse="40" className="ch-ibtn danger" data-remove data-tip={a.remove.tip} data-tip-shift={a.remove.shift}
+          onClick={(e) => { on.delete(chapter, entity, label, e.shiftKey).catch(failed); }}>
+          <Faces rest={<RemoveIcon />} shift={<QuickRemoveIcon />} />
+        </Button>
+      )}
     </div>
   );
 }
@@ -125,22 +128,25 @@ export const ChapterRow = memo(function ChapterRow({ chapter, idx, entity, last,
   const show = useCallback((next: boolean) => { opened.set(id, next); setOpen(next); }, [opened, id]);
   // Edit mode closes the chapter's pages (its toggle is gone meanwhile).
   useEffect(() => { if (editing) show(false); }, [editing, show]);
-  const actions = deps.actions(entity, job, held);
+  const locked = view.locked;
+  // (a locked one: its arrows alone)
+  const actions = locked ? null : deps.actions(entity, job, held);
   const progress = job ? deps.jobView(job) : null;
   const working = !!job;
   return (
-    <Card variant="row" hover className={cn('ch-row', !entity && 'missing', working && 'working', open && 'expanded')} data-chapter-id={id}>
+    <Card variant="row" hover className={cn('ch-row', !entity && !locked && 'missing', locked && 'locked', working && 'working', open && 'expanded')} data-chapter-id={id}
+      data-locked={locked ? '' : undefined}>
       <div className="ch-head">
         <DragHandle className="ch-grip" data-tip={t('ov.drag_reorder')} onPointerDown={on.grip} />
         <div className="ch-num">{view.num}</div>
-        <RowThumb url={cover} href={entity ? view.href : null} />
+        <RowThumb url={locked ? null : cover} href={entity && !locked ? view.href : null} locked={locked} />
         <div className="ch-main">
           <span className="ch-title-wrap">
             {title}
-            <a className="ch-title-open" href={view.href} aria-label={view.title} />
+            {!locked && <a className="ch-title-open" href={view.href} aria-label={view.title} />}
           </span>
           <div className="ch-meta">
-            {view.id.href ? <a className="ch-id" href={view.id.href} target="_blank" rel="noopener noreferrer">{view.id.text}</a> : <span>{view.id.text}</span>}
+            {view.id.href && !locked ? <a className="ch-id" href={view.id.href} target="_blank" rel="noopener noreferrer">{view.id.text}</a> : <span>{view.id.text}</span>}
             <span>{view.pages}</span>
             {view.translated && <span className="done">{t('ov.translated')}</span>}
             {view.missing && <span className="missing">{t('card.files_missing')}</span>}
@@ -152,7 +158,7 @@ export const ChapterRow = memo(function ChapterRow({ chapter, idx, entity, last,
           </div>
         </div>
         <Actions t={t} a={actions} first={first} last={last} on={on} chapter={chapter} entity={entity} label={chapter.title || view.fallback} />
-        {entity && (
+        {entity && !locked && (
           <Button variant="ghost" size="icon-md" coarse="40" className="ch-ibtn ch-expand" data-expand aria-expanded={open}
             data-tip={t(open ? 'ov.hide_pages' : 'ov.show_pages')} onClick={() => show(!open)}>
             <DownIcon />

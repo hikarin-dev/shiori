@@ -174,6 +174,7 @@ export function seriesManifest(meta, { metadataOnly = false, folders = [] } = {}
       title: c.title || '',
       ...(c.number != null ? { number: c.number } : {}),
       ...(c.kind === 'volume' ? { kind: 'volume' } : {}),
+      ...(c.locked ? { locked: true } : {}),
       folder: unique(folders[i] || memberName(meta, c, i)),
     })),
   };

@@ -22,7 +22,7 @@ import { createFolderLibrary } from './folder-library.js';
 import { zipEntries } from './zip-read.js';
 import { imageSize, medianPage, describePage } from './page-size.js';
 import { BackendError } from './backend-error.js';
-import { planAttach, planRemove, planReorder, planChapterTitle, planWrite, planDelete, planDeleteSeries, planRelink } from './series-plan.js';
+import { planAttach, planRemove, planReorder, planChapterTitle, planChapterLocked, planWrite, planDelete, planDeleteSeries, planRelink } from './series-plan.js';
 
 const DB_NAME = 'shiori-cache';
 const DB_VERSION = 21;
@@ -3247,7 +3247,7 @@ function _entityFrom(id, gal, meta, marks = null, keepFor = null) {
     parentId: m.parentId || g.parentId || null,
     seriesTitle: m.seriesTitle || null,
     isSeries,
-    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.length : 0),
+    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.filter(c => !c?.locked).length : 0),
     aggPages: g.aggPages ?? (g.count || 0),
     aggSize: g.aggSize ?? (g.size || 0),
     aggOrig: g.aggOrig ?? g.aggSize ?? (g.origSize ?? (g.size || 0)),
@@ -4210,6 +4210,41 @@ export async function galleryCreate(galleryId, meta = {}, { temp = false } = {})
   return info.written;
 }
 
+// Galleries of `source` for many references at once, in ONE transaction (a series' chapters made the library's
+// together): `entries` [{ ref, meta }]. A reference that stands for a gallery already (resolveGalleryId's rule: a
+// real one before a placeholder) answers that one, untouched unless it is only a placeholder; one with none is
+// minted. Each new one is made as galleryCreate makes one (not temporary), its metadata `meta` with the source and
+// reference. Resolves the gallery ids, in order.
+export async function makeSourceGalleries(source, entries = []) {
+  source = String(source || '');
+  const list = (entries || []).map(e => ({ ref: String(e.ref), meta: e.meta || {} }));
+  const db = await openDB();
+  const gids = [], infos = [];
+  await new Promise((resolve, reject) => {
+    const tx = _tx(db, [META_STORE, GALLERY_STORE], 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(_txError(tx));
+    const next = (i) => {
+      if (i >= list.length) return;
+      const { ref, meta } = list[i];
+      const req = tx.objectStore(META_STORE).index('sourceId').getAll(ref);
+      req.onsuccess = () => {
+        const matches = req.result.filter(m => String(m.source || '') === source);
+        const real = matches.find(m => !m.isStub);
+        if (real) { gids[i] = String(real.galleryId); next(i + 1); return; }
+        const gid = matches[0] ? String(matches[0].galleryId) : nextGalleryId();
+        gids[i] = gid;
+        _mutateIn(tx, gid, { ...meta, isStub: false, source, sourceId: ref }, { ensureStat: true }, (r) => { infos.push([gid, r]); next(i + 1); });
+      };
+    };
+    next(0);
+  });
+  for (const [gid, info] of infos) _afterMutate(gid, info);
+  list.forEach(({ ref }, i) => _sourceIdToGalleryId.set(sourceLookupKey(ref, source), gids[i]));
+  for (const [gid] of infos) publishFeed(gid);
+  return gids;
+}
+
 // The source-id lookup cache after a mutation committed.
 function _afterMutate(gid, { prevSourceId = null, nextSourceId = null, nextSource } = {}) {
   if (prevSourceId && String(prevSourceId) !== String(nextSourceId || '')) forgetSourceMapping(prevSourceId, gid);
@@ -4467,7 +4502,7 @@ function _aggregateIn(tx, oid, done = () => {}) {
           ? s.pageSizes.map(([w, h, n]) => ({ w, h, n }))
           : [{ ...s.medianPage, n: s.count }])));
         const { aggMedianPage: _, ...base } = owner;
-        const next = { ...base, chapterCount: chapters.length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) };
+        const next = { ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) };
         // Totals that haven't changed aren't written (S40): nothing put, nothing logged.
         if (_sameRecord(next, owner)) { done(false); return; }
         gals.put(next);
@@ -4549,7 +4584,7 @@ export async function seriesResolve(galleryId) {
   return { ownerId, chapters: ownerMeta.chapters, seriesTitle: ownerMeta.seriesTitle || '', currentId: gid };
 }
 
-// A series' chapters in order, each { id, title, number?, entity } — `entity` the chapter's gallery,
+// A series' chapters in order, each { id, title, number?, kind?, locked?, entity } — `entity` the chapter's gallery,
 // or null when it has gone missing.
 export async function seriesChapters(ownerId) {
   const meta = await metaGet(String(ownerId));
@@ -4559,7 +4594,7 @@ export async function seriesChapters(ownerId) {
   const chapters = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter(c => !out?.has(String(c?.id)));
   const entities = await getGalleriesByIds(chapters.map(c => c.id));
   return chapters.map((c, i) => ({ id: String(c.id), title: c.title || '', ...(c.number != null ? { number: c.number } : {}),
-    ...(c.kind === 'volume' ? { kind: 'volume' } : {}), entity: entities[i] || null }));
+    ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: c.locked } : {}), entity: entities[i] || null }));
 }
 
 // ── Series commands ──
@@ -4567,7 +4602,7 @@ export async function seriesChapters(ownerId) {
 // then its writes, its deletions and the totals of every series it touched commit together or not
 // at all. A plan that refuses (a BackendError) changes nothing.
 const _SERIES_PLANS = {
-  attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, write: planWrite,
+  attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterLocked: planChapterLocked, write: planWrite,
   delete: planDelete, deleteSeries: planDeleteSeries, relink: planRelink,
 };
 export async function seriesCommand(name, ...args) {

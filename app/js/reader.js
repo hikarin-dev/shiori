@@ -916,11 +916,14 @@ async function init() {
   // A series is read one kind of member at a time: the chapters, or the volumes — whichever the
   // opened gallery is.
   const readKind = _series ? memberKind(_series.chapters.find(c => String(c.id) === gid)) : 'chapter';
+  // A locked chapter (series.js) keeps its number, as in the overview, but is never read: it is in neither the list
+  // nor the way on or back.
+  const members = _series ? _series.chapters.filter(c => memberKind(c) === readKind) : [];
   const chapterRefs = _series
-    ? _series.chapters.filter(c => memberKind(c) === readKind)
-      .map((c, i) => ({ id: String(c.id), num: chapterNumberLabel(c) ?? i + 1, title: c.title || '', kind: readKind }))
+    ? members.map((c, i) => ({ id: String(c.id), num: chapterNumberLabel(c) ?? i + 1, title: c.title || '', kind: readKind }))
+      .filter((c, i) => !members[i].locked)
     : [{ id: gid, num: 1, title: '' }];
-  _seriesTotal = chapterRefs.length;
+  _seriesTotal = _series ? members.length : 1;
 
   // Page list (key-only cursor, no image bytes) and metadata for every chapter, in parallel.
   const [lists, metas] = await Promise.all([
@@ -931,9 +934,10 @@ async function init() {
   // Merge into the flat list by chapter-local page number. Metadata supplies the true total;
   // cached keys fill their fixed slots and every gap remains a placeholder until its page arrives.
   // With no declared total, a chapter holds up to its highest cached page and grows as later pages
-  // or its total arrive (_growChapters). With nothing cached either, a chapter that can still be
-  // downloaded reads as one loading page — navigable, and announced like any page so it can fill
-  // in; one that can't has nothing to show.
+  // or its total arrive (_growChapters). With nothing cached either, a chapter of a series the library
+  // holds reads as one loading page — navigable, and announced like any page so it can fill in (where
+  // something fetches for it); a gallery of its own does when it can still be downloaded, and has nothing
+  // to show if not (nor has a chapter whose gallery is gone).
   pages = [];
   _chapters = [];
   _pageIdxByUrl.clear();
@@ -947,7 +951,7 @@ async function init() {
     }
     const declaredTotal = Number(metas[i]?.numPages);
     const trueTotal = Number.isSafeInteger(declaredTotal) && declaredTotal > 0 ? declaredTotal : 0;
-    const count = Math.max(highestCached, trueTotal) || (canDownload(metas[i]) ? 1 : 0);
+    const count = Math.max(highestCached, trueTotal) || ((_series && metas[i]) || canDownload(metas[i]) ? 1 : 0);
     if (!count) return;
     const slots = Array.from({ length: count }, (_, pageIdx) =>
       cachedByNum.get(pageIdx + 1) || { gid: c.id, pageNum: pageIdx + 1, url: null, cached: false }

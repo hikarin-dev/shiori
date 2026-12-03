@@ -42,7 +42,7 @@ import { WriteMeter } from './writes.js';
 import * as linked from './linked.js';
 import { folderStands, followUnpacked } from './scan.js';
 
-const { planAttach, planRemove, planReorder, planChapterTitle, planWrite, planDelete, planDeleteSeries, planRelink } = plans;
+const { planAttach, planRemove, planReorder, planChapterTitle, planChapterLocked, planWrite, planDelete, planDeleteSeries, planRelink } = plans;
 const { isSeriesMeta, effectiveTagsOf, LANG_NAME_TO_CODE, uploadDateSeconds } = model;
 const { normalizeTitle, migrateTitle } = titles;
 const { medianPage, describePage, headerSize } = pageSize;
@@ -207,7 +207,7 @@ function entityFrom(id, gal, meta) {
     parentId: m.parentId || g.parentId || null,
     seriesTitle: m.seriesTitle || null,
     isSeries: isSeriesMeta(m),
-    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.length : 0),
+    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.filter(c => !c?.locked).length : 0),
     aggPages: g.aggPages ?? (g.count || 0),
     aggSize: g.aggSize ?? (g.size || 0),
     aggOrig: g.aggOrig ?? g.aggSize ?? (g.origSize ?? (g.size || 0)),
@@ -997,36 +997,58 @@ export class Library {
 
   // A gallery's size is its export archive's (gallery-export.js exportSize), recomputed from what is
   // stored — and, when its pages changed since they were last measured, its typical page and
-  // page-size tally (from the sizes measured as each page was stored), in the same save.
-  async refreshGallerySize(galleryId) {
+  // page-size tally (from the sizes measured as each page was stored), in the same save. The galleries asked
+  // for at one moment (a series' chapters changed by one command, each told by its own feed) are measured in
+  // ONE transaction: each its own written alone cost the database a few pages of its own.
+  refreshGallerySize(galleryId) {
     const gid = String(galleryId);
-    let changed = null;
-    this._tx(() => {
-      const meta = this._metaGet(gid);
-      const rows = this._pageRows(gid);
-      const records = rows.map(r => this._rowRecord(r));
-      const cover = this._coverGet(gid);
-      const { total, original } = exportSize(galleryFiles({ meta, records,
-        covers: { gallery: cover?.cover, series: cover?.seriesCover } }));
-      const cur = this._statGet(gid);
-      if (!cur) return;
-      let next = { ...cur, size: total, origSize: original };
-      if (medianPageStale(cur, records)) {
-        const sizes = rows.filter(r => r.w > 0 && r.h > 0).map(r => ({ w: r.w, h: r.h }));
-        const median = medianPage(sizes);
-        const { medianPage: _, pageSizes: __, ...rest } = next;
-        next = rows.length
-          ? { ...rest, medianPage: { w: median?.w || 0, h: median?.h || 0, ...pagesSig(rows.map(r => ({ size: sizeOf(r) }))) }, pageSizes: sizeTally(sizes) }
-          : rest;
-      }
-      if (!this._statPut(next)) return;
-      changed = cur;
-      this._logIn(gid);
+    this._sizeDue ??= new Map();
+    if (!this._sizeDue.has(gid)) {
+      let settle;
+      const done = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+      this._sizeDue.set(gid, { done, settle });
+    }
+    if (!this._sizeFlush) this._sizeFlush = setImmediate(() => this._refreshSizes());
+    return this._sizeDue.get(gid).done;
+  }
+  _refreshSizes() {
+    const due = this._sizeDue;
+    this._sizeDue = null;
+    this._sizeFlush = null;
+    let changed;
+    try { changed = this._tx(() => [...due.keys()].map(gid => this._sizeIn(gid))); } catch (e) {
+      for (const { settle } of due.values()) settle.reject(e);
+      return;
+    }
+    [...due.values()].forEach(({ settle }, i) => {
+      const cur = changed[i];
+      if (cur?.parentId) this.scheduleSeriesAggregate(cur.parentId);
+      if (cur && cur.chapterCount != null) this.scheduleSeriesAggregate([...due.keys()][i]);
+      settle.resolve(!!cur);
     });
-    if (!changed) return false;
-    if (changed.parentId) this.scheduleSeriesAggregate(changed.parentId);
-    if (changed.chapterCount != null) this.scheduleSeriesAggregate(gid);
-    return true;
+  }
+  // Inside a transaction: gallery `gid`'s size saved when it changed — the stat record it had, else null.
+  _sizeIn(gid) {
+    const meta = this._metaGet(gid);
+    const rows = this._pageRows(gid);
+    const records = rows.map(r => this._rowRecord(r));
+    const cover = this._coverGet(gid);
+    const { total, original } = exportSize(galleryFiles({ meta, records,
+      covers: { gallery: cover?.cover, series: cover?.seriesCover } }));
+    const cur = this._statGet(gid);
+    if (!cur) return null;
+    let next = { ...cur, size: total, origSize: original };
+    if (medianPageStale(cur, records)) {
+      const sizes = rows.filter(r => r.w > 0 && r.h > 0).map(r => ({ w: r.w, h: r.h }));
+      const median = medianPage(sizes);
+      const { medianPage: _, pageSizes: __, ...rest } = next;
+      next = rows.length
+        ? { ...rest, medianPage: { w: median?.w || 0, h: median?.h || 0, ...pagesSig(rows.map(r => ({ size: sizeOf(r) }))) }, pageSizes: sizeTally(sizes) }
+        : rest;
+    }
+    if (!this._statPut(next)) return null;
+    this._logIn(gid);
+    return cur;
   }
 
   // ── Library folders (folders.js) ──
@@ -1397,6 +1419,26 @@ export class Library {
     return info.written;
   }
 
+  // Galleries of `source` for many references in ONE transaction (db.js makeSourceGalleries): `entries` [{ ref, meta }];
+  // a reference standing for a real gallery answers it untouched, else its placeholder or a new id is made a gallery
+  // with `meta`. Resolves the ids, in order.
+  async makeSourceGalleries(source, entries = []) {
+    source = String(source || '');
+    const made = [];
+    const gids = this._tx(() => (entries || []).map(({ ref, meta = {} }) => {
+      ref = String(ref);
+      const held = this._s("SELECT gid, is_stub FROM meta WHERE source_id = ? AND COALESCE(json_extract(record, '$.source'), '') = ? ORDER BY gid").all(ref, source);
+      const real = held.find(m => !m.is_stub);
+      if (real) return String(real.gid);
+      const gid = held[0] ? String(held[0].gid) : this.nextGalleryId();
+      this._mutateIn(gid, { ...meta, isStub: false, source, sourceId: ref }, { ensureStat: true });
+      made.push(gid);
+      return gid;
+    }));
+    for (const gid of made) this.publishFeed(gid);
+    return gids;
+  }
+
   _mutateIn(gid, patch, { touch = true, onlyIfExists = false, ensureStat = false, temp = false } = {}) {
     const metaPatch = {}, galPatch = {};
     for (const [k, v] of Object.entries(patch || {})) {
@@ -1509,7 +1551,7 @@ export class Library {
     // The owner's record as it is now: it may be among its own chapters, read above.
     const current = this._statGet(oid);
     const { aggMedianPage: _, ...base } = current;
-    if (!this._statPut({ ...base, chapterCount: chapters.length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) })) return false;
+    if (!this._statPut({ ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) })) return false;
     this._logIn(oid);
     return true;
   }
@@ -1575,13 +1617,13 @@ export class Library {
     const chapters = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter(c => !this.unmounted(String(c?.id)));
     const entities = await this.getGalleriesByIds(chapters.map(c => c.id));
     return chapters.map((c, i) => ({ id: String(c.id), title: c.title || '', ...(c.number != null ? { number: c.number } : {}),
-      ...(c.kind === 'volume' ? { kind: 'volume' } : {}), entity: entities[i] || null }));
+      ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: true } : {}), entity: entities[i] || null }));
   }
 
   // A series command (series-plan.js) in one transaction: its plan reads what it needs, then its
   // writes, deletions and the totals of every series it touched commit together, or nothing does.
   async seriesCommand(name, ...args) {
-    const planOf = { attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle,
+    const planOf = { attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterLocked: planChapterLocked,
       write: planWrite, delete: planDelete, deleteSeries: planDeleteSeries, relink: planRelink }[name];
     if (!planOf) throw new BackendError('invalid', `no series command ${name}`);
     const metas = new Map(), stats = new Map(), children = new Map();
