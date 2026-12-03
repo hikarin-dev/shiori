@@ -1,5 +1,6 @@
 // browse.tsx — the Browse page (/browse): the sources the app can read (app/js/browse.js), looked through
-// without storing anything. Under the common header as "/ Browse". Its state is its address
+// without storing anything. Under the common header as "/ Browse" (its entry going to the front from anywhere
+// below it), with the Settings button at the right as the other pages have it. Its state is its address
 // (./browse/data.ts): the front (a search box, then a row per source showing a list of it, each asking for its list only as it
 // comes near the window, with See all where the list has more than the row shows), a search (a row per source that
 // found something, each shown as its answer comes, in the order they came; a pasted address of a source's item opens
@@ -14,9 +15,11 @@
 // galleries that have expired; the front's rows wait for that and the row's first read, so nothing moves under them.
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { Settings } from 'lucide-react';
 import * as api from '@lib/api.js';
 import { browsable, watchBrowsable } from '@lib/browsable.js';
 import { HeaderSlot } from '@/components/header-slot';
+import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { PageMenu } from '@/components/ui/page-menu';
@@ -215,6 +218,7 @@ function Shown({ t, view, swept }: { t: Translate; view: View; swept: Promise<un
 export default function Browse() {
   useTitle('Browse');
   const t = useT();
+  const navigate = useNavigate();
   const { search } = useLocation();
   const view = viewOf(search);
   const [swept] = useState(() => (api.temporary.sweep() as Promise<unknown>).catch(() => null));
@@ -227,8 +231,14 @@ export default function Browse() {
   return (
     <>
       <HeaderSlot side="left">
-        <span className="brand-sep">/</span><PageMenu page="browse" />
+        <span className="brand-sep">/</span><PageMenu page="browse" away={view.kind !== 'front'} />
         {canBrowse && view.kind === 'list' && <Trail t={t} source={view.source} list={view.list} q={view.q} />}
+      </HeaderSlot>
+      <HeaderSlot side="right">
+        <Button id="settingsBtn" variant="ghost" size="icon" coarse="40" className="btn-settings" aria-label={t('nav.settings')} data-tip={t('nav.settings')}
+          onClick={() => goTo(navigate, 'settings')}>
+          <Settings className="size-[16px]" />
+        </Button>
       </HeaderSlot>
       <main className="browse-page" data-view={view.kind}>
         {canBrowse ? <Shown t={t} view={view} swept={swept} /> : canBrowse === false && <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}

@@ -42,8 +42,9 @@ import { FOCUS_BOX } from './focus';
 
 // An option's `title` shows under the pointer (the system's tip, as 1.3's option titles did); a
 // disabled one is listed but can't be chosen. Its `icon` goes before its label in the drawn box and
-// list (the system's picker shows the label alone).
-export type SelectOption = { value: string; label: string; className?: string; title?: string; disabled?: boolean; icon?: ReactNode };
+// list (the system's picker shows the label alone). A `hidden` one is shown in the box while it is the value and
+// never listed, so every listed one, the one standing for the same thing included, is a choice.
+export type SelectOption = { value: string; label: string; className?: string; title?: string; disabled?: boolean; icon?: ReactNode; hidden?: boolean };
 type Variant = 'field' | 'inset' | 'toolbar' | 'ghost';
 type Size = 'default' | 'toolbar' | 'xs';
 
@@ -196,7 +197,7 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
           className={cn(boxClass, 'appearance-none [grid-area:1/1]', variant === 'ghost' ? 'pr-[22px] [field-sizing:content]' : 'pr-[30px]')}
           {...rest}
         >
-          {options.map((o) => <option key={o.value} value={o.value} className={o.className} title={o.title} disabled={o.disabled}>{o.label}</option>)}
+          {options.map((o) => <option key={o.value} value={o.value} className={o.className} title={o.title} disabled={o.disabled} hidden={o.hidden}>{o.label}</option>)}
         </select>
         <Chevron className={cn('pointer-events-none absolute top-1/2 -translate-y-1/2', variant === 'ghost' ? 'right-[6px]' : 'right-[11px]')} />
       </span>
@@ -279,7 +280,7 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
                     : 'max-h-[calc(8*(1lh+12px)+5px)] border-0 border-t border-solid border-border pt-[4px]',
               )}
             >
-              {options.map((o) => (
+              {options.filter((o) => !o.hidden).map((o) => (
                 <SelectPrimitive.Item
                   key={o.value}
                   value={o.value}

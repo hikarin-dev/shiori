@@ -3,7 +3,8 @@
 // menu lists, where each choice goes (a source at the list kept for its row, else its first; a list kept for its row),
 // a source with one list named with no menu, Back and Forward through the choices, the header's geometry at a
 // desktop's and a phone's widths (the page menu where it stands on the front, nothing past the window, the names cut
-// short), and a front row's source leading to its grid.
+// short), a front row's source leading to its grid (the pointing hand alone under the pointer), the header's Settings
+// button where the other pages have it, and the page menu's Browse going to the front from a grid, a search's or an item.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -136,7 +137,7 @@ const header = (page) => page.evaluate(() => {
   };
   return {
     header: box(document.querySelector('.app-header')), logo: box(document.querySelector('.brand-icon')), word: box(document.querySelector('.brand-text')),
-    menu: box(document.getElementById('pageNav')), source: box(document.getElementById('browseSourceNav')), list: box(document.getElementById('browseListNav')),
+    menu: box(document.getElementById('pageNav')), settings: box(document.getElementById('settingsBtn')), source: box(document.getElementById('browseSourceNav')), list: box(document.getElementById('browseListNav')),
     sourceCut: cut('#browseSourceNav'), listCut: cut('#browseListNav'),
     wide: document.documentElement.scrollWidth - innerWidth, inner: innerWidth,
     past: [...document.querySelectorAll('.app-header *')].filter((e) => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width && e.getBoundingClientRect().right > innerWidth + 0.5 && !e.closest('.truncate, select')).map((e) => e.className || e.localName),
@@ -160,10 +161,53 @@ test('the header\'s geometry: the page menu where it stands on the front at a de
     const h = await header(phone);
     assert.equal(h.inner, width);
     assert.deepEqual([h.header.height, h.word, h.wide, h.past], [54, null, 0, []], `${width}: one band, the brand's word giving way, nothing past the window`);
-    assert.ok(h.list.right <= width - 12 + 0.5 && h.source.right <= h.list.left && !h.listCut, `${width}: the list's name kept whole at the end`);
+    assert.ok(h.list.right <= h.settings.left && h.source.right <= h.list.left && !h.listCut, `${width}: the list's name kept whole at the end, before Settings`);
     assert.equal(h.sourceCut, true, `${width}: the source's long name cut short`);
     // The heading's Selects: a finger's size, nothing past the window.
     const heading = await phone.evaluate(() => [...document.querySelectorAll('.browse-heading :is(button, select)')].map((b) => { const r = b.getBoundingClientRect(); return [r.height >= 40, r.right <= innerWidth + 0.5]; }));
     assert.deepEqual(heading, heading.map(() => [true, true]), `${width}: the heading's controls`);
+  }
+});
+
+// The header's Settings button at `path`, as the window shows it.
+const settingsAt = async (page, path, ready) => {
+  await page.goto(`${origin}${path}`, { waitUntil: 'load' });
+  await until(page, ready, null, { what: path });
+  await page.evaluate(() => document.fonts.ready);
+  return page.evaluate(() => { const r = document.getElementById('settingsBtn').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
+};
+
+// (On a phone the library's header is two rows, its search the second: there the Tasks page's one band is the measure.)
+test('the header\'s Settings button where the Tasks page and the library have it; it opens Settings', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844, hasTouch: true, isMobile: true }]) {
+    const page = await open(t, '/browse', viewport);
+    const tasks = await settingsAt(page, '/tasks', () => !!document.getElementById('stopAllBtn'));
+    if (!viewport.isMobile) assert.deepEqual(await settingsAt(page, '/library', () => !!document.getElementById('safeBtn')), tasks, 'the library\'s and the Tasks page\'s');
+    for (const path of ['/browse', '/browse?source=beta&list=ongoing', '/browse?source=alpha&item=alpha-popular-1']) {
+      assert.deepEqual(await settingsAt(page, path, () => !!document.querySelector('main.browse-page') && !!document.getElementById('settingsBtn')), tasks, `${viewport.width} ${path}: where the other pages have it`);
+    }
+    await page.click('#settingsBtn');
+    await until(page, () => location.pathname === '/settings', null, { what: 'Settings' });
+  }
+});
+
+test('the page menu\'s Browse goes to the front from a grid, a search\'s grid or an item; on the front it is the page shown; a row\'s link shows the hand alone', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse');
+  await until(page, () => !!document.querySelector('.browse-row[data-row] a.browse-card'), null, { what: 'the front' });
+  assert.deepEqual((await choose(page, '#pageNav')).filter((o) => o.startsWith('Browse')), ['Browse*'], 'on the front: Browse, the page shown');
+  // The row's link under the pointer: the pointing hand, no underline.
+  await page.hover('[data-row="beta:ongoing"] a.browse-row-link .browse-row-title');
+  assert.deepEqual(await page.evaluate(() => { const a = document.querySelector('[data-row="beta:ongoing"] a.browse-row-link'); return [getComputedStyle(a).cursor, ...[a, a.querySelector('.browse-row-title')].map((e) => getComputedStyle(e).textDecorationLine)]; }),
+    ['pointer', 'none', 'none']);
+  for (const [path, ready] of [['/browse?source=beta&list=ongoing', () => document.querySelectorAll('.browse-grid a.browse-card').length === 6],
+    ['/browse?source=alpha&list=popular&q=cat', () => document.querySelectorAll('.browse-grid a.browse-card').length === 2],
+    ['/browse?source=alpha&item=alpha-popular-1', () => !!document.querySelector('.browse-item h1')]]) {
+    await page.goto(`${origin}${path}`, { waitUntil: 'load' });
+    await until(page, ready, null, { what: path });
+    assert.equal(await page.evaluate(() => document.querySelector('#pageNav').textContent), 'Browse', `${path}: the menu says Browse`);
+    assert.deepEqual((await choose(page, '#pageNav', 'Browse')).filter((o) => o.startsWith('Browse')), ['Browse'], `${path}: Browse listed once, a choice`);
+    await until(page, () => location.pathname === '/browse' && location.search === '' && !!document.querySelector('.browse-row[data-row] a.browse-card'), null, { what: `the front from ${path}` });
   }
 });

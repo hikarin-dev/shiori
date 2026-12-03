@@ -8,6 +8,8 @@
 // wide as the page's name), 5px into the "/"'s gap (styles/frame.css: the header's forms place it). With a pointer its list is the app's; under a
 // coarse pointer the system's picker (T15). It shows the page it stands for whatever was chosen
 // (the address decides), so a page left by the back/forward cache comes back showing its own name.
+// `away`: the page shows something below its own start (Browse's grid or item): its entry is then a choice too,
+// going to its start (the box shows the name by a hidden option standing for where it is).
 import { useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Select } from './select';
@@ -27,9 +29,11 @@ const PAGES: { id: Page; label: string; path: (query: URLSearchParams, search: s
   { id: 'browse', label: 'nav.browse', path: () => 'browse' },
 ];
 
-type Props = { page: Page; id?: string } & { [data: `data-${string}`]: string | undefined };
+const HERE = 'here';   // (where a page `away` from its start is: shown, never listed)
 
-function PageMenu({ page, id = 'pageNav', ...data }: Props) {
+type Props = { page: Page; id?: string; away?: boolean } & { [data: `data-${string}`]: string | undefined };
+
+function PageMenu({ page, id = 'pageNav', away = false, ...data }: Props) {
   const t = useT();
   const navigate = useNavigate();
   const { search } = useLocation();
@@ -43,11 +47,14 @@ function PageMenu({ page, id = 'pageNav', ...data }: Props) {
       data-page={page}
       className="brand-page page-nav"
       aria-label={t('nav.go_to')}
-      options={offered.map((p) => ({ value: p.id, label: t(p.label) }))}
-      value={page}
+      options={[
+        ...offered.map((p) => ({ value: p.id, label: t(p.label), ...(away && p.id === page ? { className: 'font-semibold text-foreground' } : {}) })),
+        ...(away ? [{ value: HERE, label: t(PAGES.find((p) => p.id === page)!.label), hidden: true }] : []),
+      ]}
+      value={away ? HERE : page}
       onValueChange={(value) => {
         const next = PAGES.find((p) => p.id === value);
-        if (next && next.id !== page) goTo(navigate, next.path(query, search));
+        if (next && (next.id !== page || away)) goTo(navigate, next.path(query, search));
       }}
       {...data}
     />
