@@ -64,9 +64,10 @@ async function submit(page, text) {
 test('as a website: Browse appears once a helper names a source, its rows alone; kept for the next load from its first frame; the helper gone, Browse goes', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const { page, context } = await open(t, '/', { helper: { sources: [SIDE], readyAfter: 150, wordAfter: 200 } });
-  await until(page, () => !!document.getElementById('browseBtn'), null, { what: 'Browse' });
+  await until(page, () => !!document.getElementById('browseBtn') && window.__frames.at(-1) === 'B--', null, { what: 'Browse, in a frame' });
   const seen = await frames(page);
-  assert.deepEqual(seen, ['---', 'B--'], 'no Browse, then Browse: never the other way');
+  // (A slow first load draws its header only once the helper's word is in: Browse from its first frame.)
+  assert.ok(seen.join() === '---,B--' || seen.join() === 'B--', `no Browse, then Browse: never the other way (${seen})`);
   await page.click('#browseBtn');
   await until(page, () => document.querySelectorAll('.browse-row a.browse-card').length === 6, null, { what: 'the helper\'s row' });
   assert.deepEqual(await rows(page), ['Side Shelf [Latest]: 6'], 'its row alone, its lists in its Select');
