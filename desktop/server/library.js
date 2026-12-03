@@ -1193,6 +1193,18 @@ export class Library {
     });
   }
 
+  // The galleries `source`'s references stand for, where there are any (db.js findSourceGalleries): read only.
+  async findSourceGalleries(refs, source = '') {
+    source = String(source || '');
+    const found = [];
+    for (const ref of new Set((refs || []).map(String))) {
+      const held = this._s("SELECT gid FROM meta WHERE source_id = ? AND is_stub = 0 AND COALESCE(json_extract(record, '$.source'), '') = ? ORDER BY gid LIMIT 1").get(ref, source);
+      const stat = held && this._statGet(held.gid);
+      if (stat) found.push({ ref, gid: String(held.gid), temp: !!stat.temp });
+    }
+    return found;
+  }
+
   // ── Galleries ──
   async galleriesPage({ sort = 'updated', dir, offset = 0, limit = 60, merge = true } = {}) {
     const order = dir === 'asc' ? 'ASC' : 'DESC';

@@ -24,7 +24,7 @@ import { activeDesktop, findDesktop, savedLocation, setLocation } from './librar
 
 // The operations forwarded as they are (db.js's names).
 const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery', 'getGalleriesByIds', 'getStats', 'tagCounts',
-  'metaGetAllMap', 'resolveGalleryId', 'galleryCreate', 'galleryKeep', 'mutateGallery', 'rebuildGalleryEntry', 'deleteGallery',
+  'metaGetAllMap', 'resolveGalleryId', 'findSourceGalleries', 'galleryCreate', 'galleryKeep', 'mutateGallery', 'rebuildGalleryEntry', 'deleteGallery',
   'temporaryList', 'temporarySweep', 'temporarySize', 'temporaryClear', 'temporaryKeepFor', 'temporarySetKeepFor',
   'metaGet', 'metaGetAll', 'metaPut', 'personalGet', 'personalAll', 'personalSet', 'seriesResolve', 'seriesChapters', 'seriesCommand', 'refreshSeriesAggregate',
   'pageList', 'pageSources', 'pageHas', 'pageGet', 'getGalleryImageRecords', 'pagePut', 'deleteStaleGalleryImages',
@@ -252,6 +252,7 @@ export const getStats = ownCall('getStats');
 export const tagCounts = ownCall('tagCounts');
 export const metaGetAllMap = ownCall('metaGetAllMap');
 export const resolveGalleryId = ownCall('resolveGalleryId');
+export const findSourceGalleries = ownCall('findSourceGalleries');
 export const galleryCreate = ownCall('galleryCreate');
 export const galleryKeep = ownCall('galleryKeep');
 export const mutateGallery = ownCall('mutateGallery');

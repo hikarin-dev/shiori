@@ -15,10 +15,13 @@
 // the page's title, the frame's words in the person's language, and the engine started. Its stylesheet
 // (app/reader.css, the file 1.3's page linked) is in the document before the route draws: the route
 // table names it, and it comes with the route's chunk (build/start.mjs, vite.config.ts). Leaving, or
-// another gallery, stops the engine (it saves the place) and takes all of it away again.
+// another gallery, stops the engine (it saves the place) and takes all of it away again. While it runs, a gallery
+// of a built-in source has its pages fetched around where it is read (@lib/browse-read.js follow: it hears the
+// position the engine broadcasts, and does nothing where no built-in source can be reached).
 import { memo, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { startReader } from '@lib/reader.js';
+import { follow } from '@lib/browse-read.js';
 import { applyTranslations } from '@lib/i18n.js';
 import { goTo } from '@/lib/links';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
@@ -40,9 +43,11 @@ const ReaderFrame = memo(function ReaderFrame({ go }: { go: Go }) {
     applyTranslations(frame.current as unknown as Document);   // its words (1.3's page had boot.js fill them)
     const mark = noticeMark();
     const unhost = hostReaderParts();
+    const unfollow = follow();   // (before the start, so its first position is heard)
     const reader = startReader({ go, settings: settingsHost(), keys: keysHost() });   // reader settings and the keys list, drawn beside the frame
     return () => {
       reader.stop();   // (it closes what it asked the parts to show)
+      unfollow();
       unhost();
       dismissSince(mark);   // its questions go with it, as with its page
       takeReaderNames(html);

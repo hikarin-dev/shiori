@@ -28,7 +28,7 @@ export const PROTOCOL = 1;
 // The library operations a window may call: the ones the app's library interface (api.js) uses.
 export const OPS = new Set([
   'galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery', 'getGalleriesByIds', 'getStats', 'tagCounts',
-  'metaGetAllMap', 'resolveGalleryId', 'galleryCreate', 'galleryKeep', 'mutateGallery', 'rebuildGalleryEntry', 'deleteGallery',
+  'metaGetAllMap', 'resolveGalleryId', 'findSourceGalleries', 'galleryCreate', 'galleryKeep', 'mutateGallery', 'rebuildGalleryEntry', 'deleteGallery',
   'temporaryList', 'temporarySweep', 'temporarySize', 'temporaryClear', 'temporaryKeepFor', 'temporarySetKeepFor',
   'metaGet', 'metaGetAll', 'metaPut', 'personalGet', 'personalAll', 'personalSet',
   'seriesResolve', 'seriesChapters', 'seriesCommand', 'refreshSeriesAggregate',

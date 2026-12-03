@@ -1,0 +1,233 @@
+// browse-read.test.mjs — reading a built-in source's item (browse-read.js) over a stand-in engine, on either library:
+// the same item opened twice is one gallery, and one the library holds is opened as it is, never made temporary; the
+// library's lookup of a source's refs makes nothing; open makes a temporary gallery with a source's metadata and the
+// item's cover. Fetching as read: the pages a position asks for, nearest first; none stored twice; work not started
+// dropped when the position moves; nothing once stopped; nothing for a source the engine doesn't list; a page not found
+// with values kept a while asked once more with fresh ones; the library's own gallery of a source filled within its
+// numPages, nothing asked when it is whole. The reader's position is heard as the reader sends it
+// (ext-bridge.js send), through onSent.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import 'fake-indexeddb/auto';
+
+globalThis.BroadcastChannel = class { postMessage() {} close() {} };
+globalThis.window ??= { addEventListener() {}, removeEventListener() {}, postMessage() {} };
+globalThis.location ??= new URL('http://localhost:5500/reader');
+
+const api = await import('../js/api.js');
+const { send } = await import('../js/ext-bridge.js');
+const { createReading, around, BEHIND, AHEAD } = await import('../js/browse-read.js');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, what) {
+  for (let i = 0; i < 400; i++) { const v = await fn(); if (v) return v; await sleep(10); }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+// A stand-in engine: source 'alpha' (`pages` per ref, each value "<ref>|<n>|v<version>"), asked calls kept in `asked`.
+// `hold()`: pictures wait until release(); `missing(fn)`: page(value) fails as not-found where fn(value).
+function standIn({ pages = 20 } = {}) {
+  const asked = { pages: [], page: [], cover: [] };
+  let version = 1, held = null, missing = () => false;
+  const waiting = [];
+  const engine = {
+    sources: () => [{ id: 'alpha', name: 'Alpha', lists: [], search: false, signIn: false }],
+    pages: async (source, ref) => { asked.pages.push(ref); return Array.from({ length: pages }, (_, i) => `${ref}|${i + 1}|v${version}`); },
+    page: async (source, value) => {
+      asked.page.push(value);
+      if (held) await new Promise((r) => waiting.push(r));
+      if (missing(value)) throw Object.assign(new Error('gone'), { code: 'not-found' });
+      return { bytes: new Uint8Array([Number(value.split('|')[1]), 7]).buffer, type: 'image/webp' };
+    },
+    cover: async (source, value) => { asked.cover.push(value); return { bytes: new Uint8Array([9, 9]).buffer, type: 'image/png' }; },
+  };
+  return {
+    engine, asked,
+    hold: () => { held = true; },
+    release: () => { held = false; waiting.splice(0).forEach((r) => r()); },
+    renew: () => { version++; },
+    missing: (fn) => { missing = fn; },
+  };
+}
+const pageNums = (values) => values.map((v) => Number(v.split('|')[1]));
+const item = (ref, extra = {}) => ({ ref, title: `Series ${ref}`, cover: `cover:${ref}`, tags: ['Action'], chapters: [{ ref: `${ref}#1`, title: 'Chapter 1' }], ...extra });
+
+test('the pages a position asks for: the one shown, then nearest first, one before and eight after', () => {
+  assert.deepEqual([BEHIND, AHEAD], [1, 8]);
+  assert.deepEqual(around(1, 20), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(around(5, 20), [5, 6, 4, 7, 8, 9, 10, 11, 12, 13]);
+  assert.deepEqual(around(19, 20), [19, 20, 18]);
+  assert.deepEqual(around(1, 1), [1]);
+});
+
+test('open: a temporary gallery with a source\'s metadata and the item\'s cover; the same item again is the same gallery', async () => {
+  const s = standIn({ pages: 12 });
+  const { open } = createReading({ engine: s.engine, signal: () => {}, observe: () => () => {} });
+  const series = item('open-1');
+  const [a, b] = await Promise.all([open('alpha', series, series.chapters[0]), open('alpha', series, series.chapters[0])]);
+  assert.equal(a, b, 'opened twice at once: one gallery');
+  assert.equal(await open('alpha', series, series.chapters[0]), a, 'and again later');
+  assert.deepEqual(s.asked.pages, ['open-1#1'], 'its pages asked for once');
+  const gallery = await api.galleries.get(a);
+  assert.equal(gallery.temp, true);
+  const meta = await api.meta.get(a);
+  assert.deepEqual({ source: meta.source, sourceId: meta.sourceId, numPages: meta.numPages, title: meta.title, tags: meta.tags.map((t) => [t.type, t.name]),
+    seriesSourceId: meta.seriesSourceId, seriesTitle: meta.seriesTitle, seriesSourceCover: meta.seriesSourceCover, stub: !!meta.isStub }, {
+    source: 'alpha', sourceId: 'open-1#1', numPages: 12, title: { english: 'Series open-1 - Chapter 1', japanese: '', pretty: '' }, tags: [['tag', 'Action']],
+    seriesSourceId: 'open-1', seriesTitle: { english: 'Series open-1', japanese: '', pretty: '' }, seriesSourceCover: 'cover:open-1', stub: false,
+  });
+  assert.deepEqual(s.asked.cover, ['cover:open-1']);
+  assert.ok(await api.covers.get(a), 'its cover is the item\'s');
+  assert.deepEqual(await api.pages.list(a), [], 'no page yet');
+  assert.ok(!(await api.galleries.page({ limit: 1000 })).some((g) => g.id === a), 'not in the library');
+  assert.deepEqual(await api.galleries.findSource(['open-1#1'], 'alpha'), [{ ref: 'open-1#1', gid: a, temp: true }]);
+  // A single work: the item itself, no series.
+  const single = { ref: 'single-1', title: 'One Shot', cover: null };
+  const one = await open('alpha', single);
+  const oneMeta = await api.meta.get(one);
+  assert.deepEqual([oneMeta.sourceId, oneMeta.title.english, oneMeta.numPages, 'seriesSourceId' in oneMeta], ['single-1', 'One Shot', 12, false]);
+});
+
+test('a gallery the library holds is opened as it is: not made temporary, nothing asked of the source', async () => {
+  const s = standIn();
+  const { open } = createReading({ engine: s.engine, signal: () => {}, observe: () => () => {} });
+  const gid = await api.galleries.resolveSource('held-1#1', 'alpha');
+  await api.meta.put({ galleryId: gid, source: 'alpha', sourceId: 'held-1#1', title: { english: 'Kept', japanese: '', pretty: '' }, numPages: 2 });
+  await api.pages.put(gid, 1, new Blob([new Uint8Array([1])], { type: 'image/webp' }));
+  assert.deepEqual(await api.galleries.findSource(['held-1#1', 'held-1#2'], 'alpha'), [{ ref: 'held-1#1', gid, temp: false }]);
+  const series = item('held-1');
+  assert.equal(await open('alpha', series, series.chapters[0]), gid);
+  assert.deepEqual([s.asked.pages, s.asked.cover], [[], []]);
+  assert.ok(!(await api.galleries.get(gid)).temp);
+  // Another source's same ref is another gallery.
+  assert.deepEqual(await api.galleries.findSource(['held-1#1'], 'beta'), []);
+});
+
+test('looking a source\'s refs up makes nothing', async () => {
+  const before = (await api.meta.all()).length;
+  assert.deepEqual(await api.galleries.findSource(['nothing-1', 'nothing-2', 'nothing-1'], 'alpha'), []);
+  assert.deepEqual(await api.galleries.findSource([], 'alpha'), []);
+  assert.equal((await api.meta.all()).length, before);
+  // A placeholder alone (resolveSource's) is no gallery yet.
+  await api.galleries.resolveSource('placeholder-1', 'alpha');
+  assert.deepEqual(await api.galleries.findSource(['placeholder-1'], 'alpha'), []);
+});
+
+// A reader in this window: positions sent as the reader sends them.
+const at = (gid, ref, page, source = 'alpha') => send({ type: 'EXT_READER_POSITION', galleryId: gid, source, sourceRef: ref, page });
+
+test('fetching as read: the pages around the position, nearest first, each stored once and announced; more as it moves on', async () => {
+  const s = standIn({ pages: 20 });
+  const signals = [];
+  const reading = createReading({ engine: s.engine, signal: (e) => signals.push(e) });
+  const series = item('read-1');
+  const gid = await reading.open('alpha', series, series.chapters[0]);
+  await api.pages.put(gid, 7, new Blob([new Uint8Array([7])], { type: 'image/webp' }));   // one stored already
+  const stop = reading.follow();
+  try {
+    at(gid, 'read-1#1', 5);
+    await until(async () => (await api.pages.list(gid)).length === 10, 'pages 4 to 13 stored');
+    assert.deepEqual(pageNums(s.asked.page), [5, 6, 4, 8, 9, 10, 11, 12, 13], 'nearest first, not the stored one');
+    assert.deepEqual((await api.pages.list(gid)).map((p) => p.pageNum), [4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    assert.deepEqual(signals.map((e) => [e.type, e.galleryId, e.pageNum, e.url]).sort((a, b) => a[2] - b[2]),
+      [4, 5, 6, 8, 9, 10, 11, 12, 13].map((n) => ['PAGE_STORED', gid, n, `local://${gid}/${n}.webp`]));
+    assert.deepEqual([...new Uint8Array(await (await api.pages.blob(gid, 5)).arrayBuffer())], [5, 7], 'stored as served');
+    at(gid, 'read-1#1', 5);
+    await sleep(100);
+    assert.equal(s.asked.page.length, 9, 'nothing stored is asked for again');
+    at(gid, 'read-1#1', 7);
+    await until(async () => (await api.pages.list(gid)).length === 12, 'pages 14 and 15');
+    assert.deepEqual(pageNums(s.asked.page.slice(9)), [14, 15]);
+    assert.deepEqual(s.asked.pages, ['read-1#1'], 'the chapter\'s pages asked for once');
+  } finally { stop(); }
+});
+
+test('the position moving drops what wasn\'t started; stopped, nothing more is asked or stored', async () => {
+  const s = standIn({ pages: 40 });
+  const reading = createReading({ engine: s.engine, signal: () => {} });
+  const series = item('move-1');
+  const gid = await reading.open('alpha', series, series.chapters[0]);
+  const stop = reading.follow();
+  s.hold();
+  at(gid, 'move-1#1', 1);
+  await until(() => s.asked.page.length === 3, 'three asked at once');
+  at(gid, 'move-1#1', 30);
+  await sleep(50);
+  s.release();
+  await until(async () => (await api.pages.list(gid)).length === 13, 'the three, then 29 to 38');
+  assert.deepEqual(pageNums(s.asked.page), [1, 2, 3, 30, 31, 29, 32, 33, 34, 35, 36, 37, 38], 'pages 4 to 9 dropped');
+  // Stopped with pictures under way: none of them stored, nothing more asked.
+  s.hold();
+  at(gid, 'move-1#1', 20);
+  await until(() => s.asked.page.length === 16, 'three more asked');
+  stop();
+  s.release();
+  at(gid, 'move-1#1', 25);
+  await sleep(100);
+  assert.equal(s.asked.page.length, 16);
+  assert.equal((await api.pages.list(gid)).length, 13);
+});
+
+test('nothing is fetched for a gallery of a source the engine doesn\'t list, or where it lists none', async () => {
+  const s = standIn();
+  const reading = createReading({ engine: s.engine, signal: () => {} });
+  const gid = await reading.open('alpha', item('other-1'), item('other-1').chapters[0]);
+  const stop = reading.follow();
+  at(gid, 'other-1#1', 1, 'a-helper-source');
+  await sleep(100);
+  stop();
+  const none = createReading({ engine: { ...s.engine, sources: () => [] }, signal: () => {} });
+  const stopNone = none.follow();
+  at(gid, 'other-1#1', 1);
+  await sleep(100);
+  stopNone();
+  assert.deepEqual([s.asked.pages, s.asked.page], [['other-1#1'], []]);
+});
+
+test('the library\'s own gallery of a source: only the pages it lacks, within its numPages; whole, nothing is asked', async () => {
+  const s = standIn({ pages: 20 });
+  const reading = createReading({ engine: s.engine, signal: () => {} });
+  const page = (n) => new Blob([new Uint8Array([n])], { type: 'image/webp' });
+  const whole = await api.galleries.resolveSource('whole-1#1', 'alpha');
+  await api.meta.put({ galleryId: whole, source: 'alpha', sourceId: 'whole-1#1', title: { english: 'Whole', japanese: '', pretty: '' }, numPages: 3 });
+  for (const n of [1, 2, 3]) await api.pages.put(whole, n, page(n));
+  const part = await api.galleries.resolveSource('part-1#1', 'alpha');
+  await api.meta.put({ galleryId: part, source: 'alpha', sourceId: 'part-1#1', title: { english: 'Part', japanese: '', pretty: '' }, numPages: 5 });
+  for (const n of [1, 2]) await api.pages.put(part, n, page(n));
+  const stop = reading.follow();
+  try {
+    at(whole, 'whole-1#1', 1);
+    await sleep(100);
+    assert.deepEqual([s.asked.pages, s.asked.page], [[], []]);
+    at(part, 'part-1#1', 1);
+    await until(async () => (await api.pages.list(part)).length === 5, 'pages 3 to 5');
+    await sleep(50);
+    assert.deepEqual(pageNums(s.asked.page), [3, 4, 5]);
+    assert.ok(!(await api.galleries.get(part)).temp, 'still the library\'s');
+  } finally { stop(); }
+});
+
+test('a page not found with values kept a while is asked once more with fresh values; with fresh ones, not again', async () => {
+  let clock = 1_000_000;
+  const s = standIn({ pages: 3 });
+  const reading = createReading({ engine: s.engine, signal: () => {}, now: () => clock });
+  const series = item('stale-1');
+  const gid = await reading.open('alpha', series, series.chapters[0]);
+  const stop = reading.follow();
+  try {
+    // Values just read: a page not found stays missing.
+    s.missing((v) => v.endsWith('|v1') && v.includes('|2|'));
+    at(gid, 'stale-1#1', 1);
+    await until(async () => (await api.pages.list(gid)).length === 2, 'pages 1 and 3');
+    assert.deepEqual([s.asked.page.filter((v) => v.includes('|2|')), s.asked.pages.length], [['stale-1#1|2|v1'], 1]);
+  } finally { stop(); }
+  // Kept a while: the values are asked for again once, and the page with its fresh value.
+  clock += 6 * 60_000;
+  s.renew();
+  const again = reading.follow();
+  try {
+    at(gid, 'stale-1#1', 2);
+    await until(async () => (await api.pages.list(gid)).length === 3, 'page 2');
+    assert.deepEqual([s.asked.page.filter((v) => v.includes('|2|')), s.asked.pages.length], [['stale-1#1|2|v1', 'stale-1#1|2|v1', 'stale-1#1|2|v2'], 2]);
+  } finally { again(); }
+});

@@ -2,11 +2,14 @@
 // script (extension/content/bridge.js) over window.postMessage; that script relays to the
 // extension service worker. When the extension isn't installed there is no relay, so request()
 // times out to null and the app degrades gracefully (downloads and on-site capture need it;
-// everything else works without).
+// everything else works without). The one-way facts this window broadcasts (send) are also told to
+// whoever in this window observes them (onSent), as they are sent: the app's own modules read the same
+// facts an independent observer would.
 
 let _seq = 0;
 const _pending = new Map();
 let _lastSent = null;
+const _observers = new Set();
 
 window.addEventListener('message', (e) => {
   if (e.source !== window || !e.data || e.data.__shiori !== 'from-ext') return;
@@ -36,6 +39,13 @@ export function request(msg, timeoutMs = 8000) {
 export function send(msg) {
   _lastSent = msg;
   window.postMessage({ __shiori: 'to-ext', msg }, location.origin);
+  for (const observe of _observers) { try { observe(msg); } catch {} }
+}
+
+// `observe(msg)` for each one-way message this window sends from now on. Returns the way to stop.
+export function onSent(observe) {
+  _observers.add(observe);
+  return () => _observers.delete(observe);
 }
 
 // Is the extension actually alive behind the relay? Round-trips to its service worker, so a

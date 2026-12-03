@@ -5,9 +5,11 @@
 // request itself and keeps it in window.__standIn.requests.
 //
 // spec.sources: [{ id, name, lists: { <kind>: { total, part } }, search: { <query>: count } | false,
-//   chapters?: count, locked?: [index…] }]. A list's items are "<name> <kind> <i>" (ref "<id>-<kind>-<i>"), a
-// search's "<name> <query> <i>"; an item's title is its ref's, a ref starting "single" is a single work (no
-// chapters), one holding "wide" has a landscape cover. Every item has the tags "Action" and "Drama".
+//   chapters?: count, locked?: [index…], pages?: count }]. A list's items are "<name> <kind> <i>" (ref
+// "<id>-<kind>-<i>"), a search's "<name> <query> <i>"; an item's title is its ref's, a ref starting "single" is a
+// single work (no chapters), one holding "wide" has a landscape cover. Every item has the tags "Action" and
+// "Drama"; its chapters are "Chapter <i + 1>" (ref "<item ref>#<i>"). A chapter or a single work has `pages`
+// pages (12 unless said), each a picture asked for at ".../page/<ref>/<n>".
 // spec.fail: keys ("<id>:list:<kind>", "<id>:search", "<id>:item") that fail as unavailable while listed in
 // window.__standIn.fail; spec.delays: { <key>: ms } before a key's answer; spec.holds (keys), or
 // window.__standIn.held(key), holds a key's answers until window.__standIn.release(key).
@@ -36,7 +38,7 @@ function install(spec) {
     const [, id, what, ...rest] = new URL(url).pathname.split('/');
     const arg = decodeURIComponent(rest.join('/'));
     const part = Number(new URL(url).searchParams.get('part') || 0);
-    if (what === 'cover') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(arg.includes('wide')) };
+    if (what === 'cover' || what === 'page') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(what === 'cover' && arg.includes('wide')) };
     const key = what === 'list' ? `${id}:list:${arg}` : `${id}:${what}`;
     if (state.delays[key]) await new Promise((r) => setTimeout(r, state.delays[key]));
     if (holds.has(key)) await holds.get(key).promise;
@@ -54,6 +56,9 @@ function install(spec) {
     if (what === 'search') {
       const n = source.search[arg.toLowerCase()] ?? 0;
       return json(url, { items: Array.from({ length: n }, (_, i) => ({ ref: `${id}-found-${i}`, title: `${source.name} ${arg} ${i}`, cover: cover(`${id}-found-${i}`) })), next: null });
+    }
+    if (what === 'pages') {
+      return json(url, { values: Array.from({ length: source.pages ?? 12 }, (_, i) => `standin://x/${id}/page/${encodeURIComponent(arg)}/${i + 1}`) });
     }
     if (what === 'item') {
       const single = arg.startsWith('single');
@@ -76,8 +81,8 @@ function install(spec) {
       list: (kind, next) => read(at('list', kind, next)),
       search: (query, next) => read(at('search', query, next)),
       item: (ref) => read(at('item', ref)),
-      pages: async () => [],
-      page: async () => { throw new Error('no pages'); },
+      pages: async (ref) => (await read(at('pages', ref))).values,
+      page: (value) => fetch(value, { image: true }),
       cover: (value) => fetch(value, { image: true }),
     };
   };

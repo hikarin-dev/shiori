@@ -5,8 +5,13 @@
 // as a grid that loads its next part as its end comes near, and an item (./browse/item.tsx). Back, Forward
 // and a reload go between them; a card, See all and a search push an entry, the back arrow goes back.
 // Where nothing can be browsed (no source this window can reach) it says so and nothing more.
+//
+// Above the front's rows, what was read from a source and not kept (./browse/recent.tsx); an item's chapters open
+// in the reader (./browse/item.tsx). Opening the page asks the library once, silently, to sweep the temporary
+// galleries that have expired; the front's rows wait for that and the row's first read, so nothing moves under them.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import * as api from '@lib/api.js';
 import { browsable } from '@lib/browsable.js';
 import { HeaderSlot } from '@/components/header-slot';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -18,6 +23,7 @@ import { goTo } from '@/lib/links';
 import { useTitle } from '@/lib/title';
 import { addressOf, listName, sourceName, sources, useListAll, useListPart, useSearches, viewOf, type View } from './browse/data';
 import { ItemView } from './browse/item';
+import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Back, Failure, Grid, Row, useNear } from './browse/parts';
 
 // The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front.
@@ -48,9 +54,12 @@ function ListRow({ t, source, name, list }: { t: Translate; source: string; name
   );
 }
 
-function Front({ t }: { t: Translate }) {
+function Front({ t, swept }: { t: Translate; swept: Promise<unknown> }) {
+  const recent = useRecent(swept);
+  if (recent.isPending) return null;
   return (
     <>
+      <RecentRow t={t} list={recent.data ?? []} />
       {sources().flatMap((s) => s.lists.map((list) => <ListRow key={`${s.id}:${list}`} t={t} source={s.id} name={s.name} list={list} />))}
     </>
   );
@@ -107,13 +116,13 @@ function Whole({ t, source, list }: { t: Translate; source: string; list: string
   );
 }
 
-function Shown({ t, view }: { t: Translate; view: View }) {
+function Shown({ t, view, swept }: { t: Translate; view: View; swept: Promise<unknown> }) {
   if (view.kind === 'item') return <ItemView t={t} source={view.source} itemRef={view.ref} />;
   if (view.kind === 'list') return <Whole key={`${view.source}:${view.list}`} t={t} source={view.source} list={view.list} />;
   return (
     <>
       <SearchBox t={t} q={view.kind === 'search' ? view.q : ''} />
-      {view.kind === 'search' ? <Results key={view.q} t={t} q={view.q} /> : <Front t={t} />}
+      {view.kind === 'search' ? <Results key={view.q} t={t} q={view.q} /> : <Front t={t} swept={swept} />}
     </>
   );
 }
@@ -123,11 +132,13 @@ export default function Browse() {
   const t = useT();
   const { search } = useLocation();
   const view = viewOf(search);
+  const [swept] = useState(() => (api.temporary.sweep() as Promise<unknown>).catch(() => null));
+  useLibraryChanges();
   return (
     <>
       <HeaderSlot side="left"><span className="brand-sep">/</span><PageMenu page="browse" /></HeaderSlot>
       <main className="browse-page" data-view={view.kind}>
-        {browsable() ? <Shown t={t} view={view} /> : <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
+        {browsable() ? <Shown t={t} view={view} swept={swept} /> : <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
       </main>
     </>
   );

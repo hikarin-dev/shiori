@@ -149,6 +149,9 @@ export const galleries = _typed({
   // The gallery a source and reference stand for, a placeholder created on first sight; the first one
   // added when several galleries share it.
   resolveSource: (ref, source) => backend.resolveGalleryId(ref, source),
+  // Which of a source's references already stand for a gallery (the one resolveSource answers, when it is
+  // more than a placeholder): [{ ref, gid, temp }], `temp` for a temporary gallery. Nothing is made.
+  findSource: (refs, source) => backend.findSourceGalleries((Array.isArray(refs) ? refs : []).map(String), String(source || '')),
   // A gallery under a minted id with this metadata merged in (an import reserving its card); an
   // empty stat record when it has none yet — with `temp`, a temporary gallery's (a gallery that has one
   // already keeps it as it is).

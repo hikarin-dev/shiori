@@ -1,0 +1,172 @@
+// browse-read.js — reading a built-in source's item (browse.js) in the reader: the gallery it is, made temporary
+// when the library has none (storage/temporary.js), and its pages fetched around where the reader is as it reads.
+// Knows no source.
+//
+// An item with pages (a chapter, or a single work) is one gallery, found by (source id, ref) through the library's
+// own mapping: api.galleries.resolveSource, which makes a placeholder the first time it is asked, so the same item
+// opened twice, in this window or another, is one gallery; api.galleries.findSource only reads which refs have one.
+//
+// open(source, item, chapter?) → the gallery's id, ready for the reader: the gallery the library has for it as it is
+// (its own, or a temporary one); else a temporary gallery made with the metadata a gallery from a source carries
+// (source, sourceId: the ref, numPages, title, tags; a chapter also what its series is at the source: seriesSourceId,
+// seriesTitle, seriesSourceCover) and the item's cover as served. `item` is the engine's item() with its `ref`.
+//
+// follow() → stop: while a reader in this window shows a gallery of a source the engine lists, the pages around the
+// one shown that aren't stored (BEHIND before it, AHEAD after it, nearest first, within its numPages) are fetched
+// through the engine and stored as any page arriving is (api.pages.put, then PAGE_STORED); the library's own gallery
+// of such a source as much as a temporary one. It observes the reader's one-way position fact (ext-bridge.js
+// onSent), as any supplier of a source's pages would; when the position moves, work not started for pages no longer
+// near is dropped; stopped, nothing more is asked or stored. A chapter's page values are kept in memory for the
+// session, and asked for only when a page near is missing; a page the source no longer finds, its values kept a
+// while, is asked once more with fresh values. A gallery of a source the engine doesn't list is left to whoever
+// supplies it.
+import * as api from './api.js';
+import * as platform from './platform.js';
+import * as browse from './browse.js';
+import { BackendError } from './backend-error.js';
+import { onSent } from './ext-bridge.js';
+import { extOfType } from './storage/gallery-files.js';
+
+// The pages fetched around the one shown: one before it (a step back is ready) and eight after it (reading on is the
+// usual way). At most AT_ONCE are asked of the engine at a time (its gate spaces the pictures themselves), so work for
+// pages no longer near can still be dropped.
+export const BEHIND = 1;
+export const AHEAD = 8;
+const AT_ONCE = 3;
+// Page values kept longer than this are asked for again when a page isn't found with them.
+const FRESH = 5 * 60_000;
+
+const titleOf = (english) => ({ english: String(english ?? ''), japanese: '', pretty: '' });
+const keyOf = (source, ref) => JSON.stringify([String(source), String(ref)]);
+// A source's reference (one that looks like a gallery's id would be taken for one: api.galleries.resolveSource).
+function refOf(ref) {
+  const s = String(ref ?? '');
+  if (!s || /^\d{13,}$/.test(s)) throw new BackendError('changed', `not a source's reference: ${s}`);
+  return s;
+}
+
+/** The pages to fetch for page `page` of `total`, nearest first (after before before, at one distance).
+ * @param {number} page @param {number} total @returns {number[]} */
+export function around(page, total) {
+  const out = [];
+  for (let d = 0; d <= Math.max(BEHIND, AHEAD); d++) {
+    for (const n of d ? [page + d, page - d] : [page]) if (n >= 1 && n <= total && n - page <= AHEAD && page - n <= BEHIND) out.push(n);
+  }
+  return out;
+}
+
+// Reading over `engine` (browse.js's calls) into `library` (api.js), PAGE_STORED told through `signal`, the reader's
+// facts heard through `observe` (onSent's shape).
+export function createReading({ engine, library = api, signal = (event) => platform.jobs.signal(event), observe = onSent, now = Date.now }) {
+  const kept = new Map();      // keyOf(source, ref) → { at, values: Promise<value[]> }
+  const opening = new Map();   // keyOf(source, ref) → open's promise
+
+  // A chapter's page values, kept for the session; asked again when `stale` is the entry kept.
+  function valuesOf(source, ref, stale = null) {
+    const key = keyOf(source, ref);
+    let entry = kept.get(key);
+    if (!entry || entry === stale) {
+      entry = { at: now(), values: Promise.resolve().then(() => engine.pages(source, ref)) };
+      const made = entry;
+      made.values.catch(() => { if (kept.get(key) === made) kept.delete(key); });
+      kept.set(key, made);
+    }
+    return entry;
+  }
+
+  async function make(source, ref, item, chapter) {
+    const [found] = await library.galleries.findSource([ref], source);
+    if (found) return found.gid;
+    if (!chapter && Array.isArray(item.pages) && !kept.has(keyOf(source, ref))) kept.set(keyOf(source, ref), { at: now(), values: Promise.resolve(item.pages) });
+    const [values, cover] = await Promise.all([valuesOf(source, ref).values, item.cover ? engine.cover(source, item.cover).catch(() => null) : null]);
+    if (!values.length) throw new BackendError('changed', `${source} ${ref}: no pages`);
+    const gid = await library.galleries.resolveSource(ref, source);
+    const [meta, stat] = await Promise.all([library.meta.get(gid), library.galleries.get(gid)]);
+    if (meta && !meta.isStub && stat) return gid;   // made meanwhile, in another window
+    await library.galleries.create(gid, {
+      isStub: false,   // (the placeholder resolveSource made is the gallery now)
+      source, sourceId: ref, numPages: values.length,
+      title: titleOf(chapter ? `${item.title} - ${chapter.title}` : item.title),
+      tags: (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
+      ...(chapter ? { seriesSourceId: String(item.ref), seriesTitle: titleOf(item.title), seriesSourceCover: item.cover ?? null } : {}),
+    }, { temp: true });
+    if (cover) await library.covers.put(gid, new Blob([cover.bytes], { type: cover.type }), { role: 'gallery' }).catch(() => {});
+    return gid;
+  }
+
+  // The gallery `chapter` of `item` (or `item` itself, a single work) is, made temporary when the library has none.
+  function open(source, item, chapter = null) {
+    let ref;
+    try { ref = refOf(chapter ? chapter.ref : item.ref); } catch (e) { return Promise.reject(e); }
+    const key = keyOf(source, ref);
+    if (!opening.has(key)) opening.set(key, make(String(source), ref, item, chapter).finally(() => opening.delete(key)));
+    return opening.get(key);
+  }
+
+  // Fetching around the reader in this window, until the returned stop.
+  function follow() {
+    const listed = new Set(engine.sources().map((s) => s.id));
+    if (!listed.size) return () => {};
+    let at = null, stopped = false, busy = 0, queue = [];
+    // gid → { stored: Promise<Set<page>>, total: Promise<its numPages, or 0>, asked: Set<page> (this reader's, fetched or
+    // tried), broken (its page values couldn't be read) }
+    const galleries = new Map();
+    const galleryOf = (gid) => {
+      if (!galleries.has(gid)) {
+        galleries.set(gid, { asked: new Set(), broken: false,
+          stored: library.pages.list(gid).then((list) => new Set(list.map((p) => p.pageNum)), () => new Set()),
+          total: library.meta.get(gid).then((meta) => Number(meta?.numPages) || 0, () => 0) });
+      }
+      return galleries.get(gid);
+    };
+
+    async function fetchOne({ gid, source, ref, n }, g) {
+      const stored = await g.stored;
+      if (await library.pages.has(gid, n)) { stored.add(n); return; }
+      let entry = valuesOf(source, ref);
+      let picture;
+      try { picture = await engine.page(source, (await entry.values)[n - 1]); } catch (e) {
+        if (e?.code !== 'not-found' || now() - entry.at < FRESH) throw e;
+        entry = valuesOf(source, ref, entry);
+        picture = await engine.page(source, (await entry.values)[n - 1]);
+      }
+      if (stopped) return;
+      const url = `local://${gid}/${n}.${extOfType(picture.type) || 'jpg'}`;
+      const pageNum = await library.pages.put(gid, n, new Blob([picture.bytes], { type: picture.type }), { key: url, mediaId: gid });
+      stored.add(pageNum);
+      signal({ type: 'PAGE_STORED', galleryId: gid, pageNum, url });
+    }
+    function pump() {
+      while (!stopped && busy < AT_ONCE && queue.length) {
+        const job = queue.shift(), g = galleryOf(job.gid);
+        g.asked.add(job.n);
+        busy++;
+        fetchOne(job, g).catch(() => {}).finally(() => { busy--; pump(); });
+      }
+    }
+    async function moved({ galleryId, source, sourceRef, page }) {
+      queue = [];
+      if (!listed.has(source)) { at = null; return; }
+      const here = at = { gid: String(galleryId), source: String(source), ref: String(sourceRef), page: Number(page) };
+      const g = galleryOf(here.gid);
+      if (g.broken) return;
+      // The pages its reader lays out (its numPages), or as many as the source lists; the values are asked for only
+      // when one near is missing.
+      const [stored, total] = await Promise.all([g.stored, g.total]);
+      const missing = (count) => around(here.page, count).filter((n) => !stored.has(n) && !g.asked.has(n));
+      if (stopped || at !== here || (total && !missing(total).length)) return;
+      let values;
+      try { values = await valuesOf(here.source, here.ref).values; } catch { g.broken = true; return; }
+      if (stopped || at !== here) return;
+      queue = missing(Math.min(total || Infinity, values.length)).map((n) => ({ gid: here.gid, source: here.source, ref: here.ref, n }));
+      pump();
+    }
+
+    const off = observe((msg) => { if (!stopped && msg?.type === 'EXT_READER_POSITION') moved(msg); });
+    return () => { stopped = true; queue = []; off(); };
+  }
+
+  return { open, follow };
+}
+
+export const { open, follow } = createReading({ engine: browse });

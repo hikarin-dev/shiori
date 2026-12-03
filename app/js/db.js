@@ -3864,6 +3864,31 @@ export async function resolveGalleryId(id, source = '') {
   return pending;
 }
 
+// The galleries `source`'s references stand for, where there are any — the one resolveGalleryId would answer, when it
+// is a gallery (not a placeholder: it has a stat record): [{ ref, gid, temp }], `temp` for a temporary gallery. Read
+// only: nothing is made for a reference with none.
+export async function findSourceGalleries(refs, source = '') {
+  source = String(source || '');
+  const wanted = [...new Set((refs || []).map(String))];
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const found = [];
+    const tx = _tx(db, [META_STORE, GALLERY_STORE], 'readonly');
+    for (const ref of wanted) {
+      const req = tx.objectStore(META_STORE).index('sourceId').getAll(ref);   // oldest first: ids are creation times
+      req.onsuccess = () => {
+        const held = req.result.find(m => String(m.source || '') === source && !m.isStub);
+        if (!held) return;
+        const gid = String(held.galleryId);
+        const stat = tx.objectStore(GALLERY_STORE).get(gid);
+        stat.onsuccess = () => { if (stat.result) found.push({ ref, gid, temp: !!stat.result.temp }); };
+      };
+    }
+    tx.oncomplete = () => resolve(wanted.flatMap(ref => found.filter(f => f.ref === ref)));
+    tx.onerror = () => reject(_txError(tx));
+  });
+}
+
 // ── Stats / gallery helpers ──
 
 // The library's totals and each gallery's (a temporary gallery is none of the library's: storage/temporary.js).

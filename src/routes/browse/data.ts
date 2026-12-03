@@ -10,6 +10,7 @@
 //   browse?source=…&item=…         an item: its title, cover, tags and chapters
 // (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address).
 import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
+import * as api from '@lib/api.js';
 import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
 
@@ -99,3 +100,15 @@ export const useSearches = (q: string) => {
 
 export const useItem = (source: string, ref: string) =>
   useQuery<Item>({ queryKey: ['browse', 'item', source, ref], queryFn: () => engine.item(source, ref), staleTime: KEPT, gcTime: KEPT });
+
+// Which of a source's refs the library already has a gallery for (its own, or a temporary one: `temp`): the
+// library's answer, read again whenever a view shows it and on any change of the library (./recent.tsx
+// useLibraryChanges).
+export type Held = { ref: string; gid: string; temp: boolean };
+const library = api as unknown as { galleries: { findSource(refs: string[], source: string): Promise<Held[]> } };
+export const useHeld = (source: string, refs: string[] | null) =>
+  useQuery<Map<string, Held>>({
+    queryKey: ['browse', 'held', source, refs],
+    queryFn: async () => new Map((await library.galleries.findSource(refs!, source)).map((h) => [h.ref, h])),
+    enabled: !!refs?.length, staleTime: 0,
+  });

@@ -1,0 +1,102 @@
+// The front page's Recently read row: what was read from a source and not kept (api.temporary.list, last read
+// first), each a card with the library card's look and the library's cover for it, when it expires, and a remove
+// button (the library card's delete, asked first as there). Absent when there is none. The page reads the library
+// again whenever it changes (useLibraryChanges): a temporary gallery made, kept, removed or swept changes the row,
+// and a chapter kept changes its mark in an item's view.
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { X } from 'lucide-react';
+import * as api from '@lib/api.js';
+import * as platform from '@lib/platform.js';
+import { getLang } from '@lib/i18n.js';
+import { pickTitle } from '@lib/titles.js';
+import { Button } from '@/components/ui/button';
+import { fitComing, fitNow } from '@/lib/cover-fit';
+import { coverTier } from '@/lib/covers';
+import { askDelete, galleryDetail, rpc, type ShownGallery } from '@/lib/gallery-actions';
+import type { Translate } from '@/lib/i18n';
+import type { Shown } from './covers';
+import { CoverFrame } from './parts';
+
+type Temporary = ShownGallery & { expiresAt: number };
+const library = api as unknown as {
+  temporary: { list(): Promise<Temporary[]> };
+  events: { watch(cb: (gid: string) => void): () => void };
+};
+
+// The page's reads of the library (the Recently read row, an item's marks), read again when the library changes.
+export function useLibraryChanges() {
+  const client = useQueryClient();
+  useEffect(() => library.events.watch(() => {
+    client.invalidateQueries({ queryKey: ['browse', 'recent'] });
+    client.invalidateQueries({ queryKey: ['browse', 'held'] });
+  }), [client]);
+}
+
+// When a temporary gallery expires, in short words: minutes within the hour, hours within two days, else days.
+const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
+export function expiresIn(t: Translate, at: number, now = Date.now()) {
+  const left = Math.max(0, at - now);
+  if (left < HOUR) return t('browse.expires_min', { n: Math.max(1, Math.ceil(left / MINUTE)) });
+  if (left < 2 * DAY) return t('browse.expires_h', { n: Math.round(left / HOUR) });
+  return t('browse.expires_d', { n: Math.round(left / DAY) });
+}
+
+// A gallery's cover as the library's cover service makes it (GET_COVER, answered by COVER_READY for 'browse'),
+// once it can be shown as it will stay (src/lib/cover-fit.ts).
+function useLibraryCover(gid: string): Shown | null {
+  const [shown, setShown] = useState<Shown | null>(null);
+  useEffect(() => {
+    let live = true;
+    const off = platform.onControl((msg: { type?: string; requester?: string; galleryId?: unknown; coverDataUrl?: string }) => {
+      const src = msg?.coverDataUrl;
+      if (msg?.type !== 'COVER_READY' || msg.requester !== 'browse' || String(msg.galleryId) !== gid || !src) return;
+      const now = fitNow(src);
+      if (now) setShown({ src, fit: now });
+      else fitComing(src).then((fit) => { if (live) setShown({ src, fit }); });
+    });
+    platform.rpc({ type: 'GET_COVER', galleryId: gid, thumbWidth: coverTier(window), preferSeries: false, requester: 'browse', requestId: gid });
+    return () => { live = false; off(); };
+  }, [gid]);
+  return shown;
+}
+
+function RecentCard({ t, gallery }: { t: Translate; gallery: Temporary }) {
+  const shown = useLibraryCover(String(gallery.id));
+  const title = pickTitle(gallery as never, getLang()) || `#${gallery.id}`;
+  const href = `reader?g=${encodeURIComponent(String(gallery.id))}`;
+  const remove = async () => {
+    if (!(await askDelete(gallery, { detail: galleryDetail(gallery, title), cover: shown?.src ?? '' }))) return;
+    await rpc({ type: 'DELETE_GALLERY', galleryId: gallery.id }).catch(() => {});
+  };
+  return (
+    <div className="browse-run-cell">
+      <div className="card browse-card" data-gid={gallery.id} data-tip={title}>
+        <a href={href} className="block no-underline" draggable={false} tabIndex={-1} aria-hidden="true"><CoverFrame shown={shown} /></a>
+        <span className="card-body">
+          <a href={href} className="card-title no-underline" draggable={false}>{title}</a>
+          <span className="browse-recent-foot">
+            <span className="card-meta browse-expires">{expiresIn(t, gallery.expiresAt)}</span>
+            <Button variant="ghost" size="icon" coarse="40" className="browse-remove" aria-label={t('browse.remove')} data-tip={t('browse.remove')} onClick={remove}>
+              <X />
+            </Button>
+          </span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// The temporary galleries, read once the sweep asked for as the page opened has run (`swept`).
+export const useRecent = (swept: Promise<unknown>) =>
+  useQuery({ queryKey: ['browse', 'recent'], queryFn: () => swept.then(() => library.temporary.list()), staleTime: 0 });
+
+export function RecentRow({ t, list }: { t: Translate; list: Temporary[] }) {
+  if (!list.length) return null;
+  return (
+    <section className="browse-row" data-row="recent" aria-label={t('browse.recent')}>
+      <div className="browse-row-head"><h2 className="browse-row-title">{t('browse.recent')}</h2></div>
+      <div className="browse-run">{list.map((g) => <RecentCard key={g.id} t={t} gallery={g} />)}</div>
+    </section>
+  );
+}

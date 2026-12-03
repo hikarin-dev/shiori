@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import type { Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
-import { useCover } from './covers';
+import { useCover, type Shown } from './covers';
 import { addressOf, failureLine, retries, type Entry } from './data';
 import '@/components/gallery-card.css';
 import './browse.css';
@@ -27,10 +27,14 @@ export function useNear(target: RefObject<Element | null>, root: RefObject<Eleme
   return near;
 }
 
-// A cover in the card's portrait box (the library card's .card-thumb-wrap): the box's ground until the picture
-// can be shown as it will stay, then the picture, with its glow when it is landscape.
+// A source's cover in the card's portrait box (CoverFrame).
 export function CoverBox({ source, value, wanted, className }: { source: string; value?: string | null; wanted: boolean; className?: string }) {
-  const shown = useCover(source, value, wanted);
+  return <CoverFrame shown={useCover(source, value, wanted)} className={className} />;
+}
+
+// A picture in the card's portrait box (the library card's .card-thumb-wrap): the box's ground until the picture
+// can be shown as it will stay, then the picture, with its glow when it is landscape.
+export function CoverFrame({ shown, className }: { shown: Shown | null; className?: string }) {
   const fit = shown?.fit;
   return (
     <span className={cn('card-thumb-wrap', className)}>

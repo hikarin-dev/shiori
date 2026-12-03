@@ -220,7 +220,7 @@ test('a search: a row for each source that finds something, as each answers; one
   await until(page, () => location.search === '' && document.querySelectorAll('.browse-row').length === 3, null, { what: 'the front' });
 });
 
-test('an item: its title, cover, source, tags and chapters in order, a locked one marked and nothing pressable; a single work has no list', async (t) => {
+test('an item: its title, cover, source, tags and chapters in order, a locked one marked and not pressable (the others are: browse-read.browser.mjs); a single work has no list', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
   await cardsShown(page, 48);
@@ -233,11 +233,11 @@ test('an item: its title, cover, source, tags and chapters in order, a locked on
     tags: [...document.querySelectorAll('.browse-info [data-slot="tag"]')].map((e) => [e.localName, e.textContent]),
     heading: document.querySelector('.browse-item h2').textContent,
     chapters: [...document.querySelectorAll('.browse-item li')].map((li) => `${li.textContent}${li.hasAttribute('data-locked') ? ` [${li.querySelector('svg[aria-label]').getAttribute('aria-label')}]` : ''}`),
-    pressable: document.querySelectorAll('.browse-item ol :is(a, button, [tabindex])').length,
+    pressable: [...document.querySelectorAll('.browse-item ol :is(a, button, [tabindex])')].map((e) => e.closest('li').dataset.ref.split('#')[1]),
     cursor: [...document.querySelectorAll('.browse-item li > *')].map((e) => getComputedStyle(e).cursor).filter((c) => c !== 'auto' && c !== 'default'),
   })), {
     title: 'alpha-popular-0', source: 'Alpha', tags: [['span', 'Action'], ['span', 'Drama']], heading: 'Chapters6',
-    chapters: ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5 [Locked]', 'Chapter 6 [Locked]'], pressable: 0, cursor: [],
+    chapters: ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4', 'Chapter 5 [Locked]', 'Chapter 6 [Locked]'], pressable: ['0', '1', '2', '3'], cursor: [],
   });
   // A locked chapter looks it: its words dimmer than an open one's.
   const [free, locked] = await page.$$eval('.browse-item li > *', (els) => [getComputedStyle(els[0]).color, getComputedStyle(els[4]).color]);
