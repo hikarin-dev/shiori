@@ -17,11 +17,12 @@ reads it):
 | `signIn` | Whether it has a sign-in. |
 | `pace` | `{ interval, jitter, images }`: page loads one at a time, `interval` ms apart plus up to `jitter`; `images` pictures at once. From the source's published limits, else what established readers use; say which beside the numbers. |
 | `load` | `() => import('./x.js')`, its module, loaded only when first used. |
+| `site` | For a module that serves several sites (a family on one platform): what differs between them, as plain data, handed to the module as it is opened. Each site is its own entry. |
 
 ## A source's module
 
 ```
-export default function open({ fetch, html }) → {
+export default function open({ fetch, html, picture }, site) → {
   list(kind, next)    → { items: [{ ref, title, cover }], next }   (next: a cursor of its own, or null)
   search(query, next) → { items, next }
   item(ref)           → { title, cover, tags?, direction?, chapters: [{ ref, title, locked }] }
@@ -44,6 +45,14 @@ What it is handed:
   its slots, typed by its bytes. Only an answer of 2xx resolves; the gate retries and fails as
   `browse.js` says. `headers` may be only `accept`, `referer` and `x-requested-with`.
 - `html(text)` → a parsed `Document` (the page's `DOMParser`).
+- `picture(served, arrange)` → `{ bytes, type }`: a scrambled picture put back (`app/js/picture.js`). `served` is a
+  picture as `fetch` gave it; `arrange(width, height)` names the moves, each `[x, y, width, height, toX, toY]`: that
+  rectangle of the served picture drawn in place of what is at (`toX`, `toY`), over the picture as served (what no move
+  covers stays where it is). Decoded as served, drawn and encoded in a worker (never on the page's main thread, where a
+  canvas encode waits for idle time), without loss (WebP at quality 1, `image-util.js` `LOSSLESS`, the encoding the
+  app's drawn PDF pages are stored in), at the picture's own size. The grid's arithmetic is the module's own, a pure
+  function with tests of its own.
+- `site`: its registry entry's `site`, when it has one.
 
 The rules:
 
@@ -60,7 +69,20 @@ The rules:
 ## Tests
 
 `tests/<id>.cases.mjs` holds a source's cases, over small hand-written pages in `tests/fixtures/<id>/`
-that mirror the real ones with made-up content (never pages copied from the site).
+that mirror the real ones with made-up content (never pages copied from the site). A family's sites share their
+cases and pages (`tests/gigaviewer.family.mjs`, `tests/fixtures/gigaviewer/`, a page's `{origin}` the site's); a
+scrambled page's case is a made-up picture (`tests/png.mjs`), expected back pixel for pixel.
 `app/tests/browser/sources.browser.mjs` runs every source's cases, found through the registry, in
-Chrome. `tests/live.mjs` asks the real sites once, by hand only. The `tests/` folder is not part of the
-built site.
+Chrome. `tests/<name>.test.mjs` are a module's own unit tests (`npm test` runs them). `tests/live.mjs` asks the
+real sites once, by hand only. The `tests/` folder is not part of the built site.
+
+## The sources
+
+| Source | Lists | `locked` | Checked live |
+|---|---|---|---|
+| WEBTOON (`webtoon.js`) | popular (the ranking) | never (the episode list holds only the free ones) | 2026-12-03 |
+| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | paid (`charge`), and the newest paid ahead of their free date | 2026-12-03 |
+| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | 2026-12-03: 少年ジャンプ＋ and となりのヤングジャンプ; the other nine not yet |
+
+An adult Naver series answers a visitor 401: it is the engine's `sign-in`. A GigaViewer series is known by one of its
+episodes (the sites' cards and search link its first).

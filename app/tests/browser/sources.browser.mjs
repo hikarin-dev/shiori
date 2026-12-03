@@ -2,7 +2,9 @@
 // the registry: a source without them fails), each run in Chrome, whose DOMParser the modules parse with,
 // through the engine (browse.js) of the built site, over the pages the case names (from the source's
 // fixtures, which the built site doesn't carry). Pacing and back-off take no time here; nothing leaves the
-// test server.
+// test server. A fixture's `{origin}` is the origin of the address it answers (one page shared by the sites of a
+// family). A case expecting { picture: { type, width, height, like } } wants a picture of that type and size whose
+// pixels are those of `like` (a lossless picture's bytes), as the page decodes both.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -19,7 +21,8 @@ function answersOf(id, answers) {
   return Object.fromEntries(Object.entries(answers).map(([url, a]) => {
     if (typeof a === 'string') {
       const file = join(sourcesDir, 'tests', 'fixtures', id, a);
-      return [url, { status: 200, headers: { 'content-type': TYPES[extname(a)] || 'text/plain' }, body: readFileSync(file, 'utf8') }];
+      const body = readFileSync(file, 'utf8').replaceAll('{origin}', new URL(url).origin);
+      return [url, { status: 200, headers: { 'content-type': TYPES[extname(a)] || 'text/plain' }, body }];
     }
     return [url, { status: a.status ?? 200, headers: a.headers || {}, ...(a.bytes ? { bytes: a.bytes } : { body: '' }) }];
   }));
@@ -46,7 +49,8 @@ for (const { id } of SOURCES) {
   for (const c of cases) {
     test(`${id}: ${c.name}`, async (t) => {
       if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
-      const ran = await page.evaluate(async (id, call, args, answers) => {
+      const like = c.expect?.picture?.like;
+      const ran = await page.evaluate(async (id, call, args, answers, like) => {
         const { createBrowse } = await import('/app/js/browse.js');
         const { SOURCES } = await import('/app/js/sources/registry.js');
         const requests = [], unanswered = [];
@@ -66,14 +70,27 @@ for (const { id } of SOURCES) {
           },
         });
         const plain = (v) => JSON.parse(JSON.stringify(v, (_, x) => (x instanceof ArrayBuffer ? [...new Uint8Array(x)] : x)));
+        // A picture's size and pixels, decoded.
+        const decoded = async (bytes, type) => {
+          const bitmap = await createImageBitmap(new Blob([bytes], { type }));
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+          canvas.getContext('2d').drawImage(bitmap, 0, 0);
+          return { width: bitmap.width, height: bitmap.height, pixels: canvas.getContext('2d').getImageData(0, 0, bitmap.width, bitmap.height).data };
+        };
         try {
-          return { result: plain(await browse[call](id, ...args)), requests, unanswered };
+          const result = await browse[call](id, ...args);
+          if (like) {
+            const [got, want] = await Promise.all([decoded(result.bytes, result.type), decoded(new Uint8Array(like), 'image/png')]);
+            const at = got.pixels.length === want.pixels.length ? got.pixels.findIndex((v, i) => v !== want.pixels[i]) : 0;
+            return { result: { picture: { type: result.type, width: got.width, height: got.height, like: at < 0 ? 'as expected' : `differs at byte ${at}` } }, requests, unanswered };
+          }
+          return { result: plain(result), requests, unanswered };
         } catch (e) {
           return { result: { error: e.code || String(e) }, message: e.message, requests, unanswered };
         }
-      }, id, c.call, c.args, answersOf(id, c.answers));
+      }, id, c.call, c.args, answersOf(id, c.answers), like);
       assert.deepEqual(ran.unanswered, [], 'every address asked for is one the case answers');
-      assert.deepEqual(ran.result, c.expect, ran.message);
+      assert.deepEqual(ran.result, like ? { picture: { ...c.expect.picture, like: 'as expected' } } : c.expect, ran.message);
       if (c.requests) assert.deepEqual(ran.requests, c.requests);
       assert.deepEqual(page.problems, []);
     });

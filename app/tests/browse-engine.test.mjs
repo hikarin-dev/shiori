@@ -1,8 +1,8 @@
 // browse-engine.test.mjs — the Browse engine (browse.js) with a stand-in source on a virtual clock: page loads
 // spaced by the source's pace, pictures sharing its slots; a throttle holding every request to the source until
 // the time it names; retries with back-off for timeouts, network failures and 5xx, none for another 4xx; lists
-// kept five minutes; every failure a BackendError with its code; and no built-in source where this context
-// can't fetch for one.
+// kept five minutes; every failure a BackendError with its code (a 401: wanting a sign-in); a module handed the
+// picture helper and its entry's site; and no built-in source where this context can't fetch for one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -167,7 +167,7 @@ test('timeouts, network failures and 5xx are tried three more times with back-of
   await assert.rejects(silent.run(hung.item('stand-in', 'https://stand-in.test/x')), codeOf('unavailable'));
   assert.equal(asked, 4);
 
-  for (const [status, code] of [[404, 'not-found'], [410, 'not-found'], [403, 'unavailable'], [400, 'unavailable']]) {
+  for (const [status, code] of [[404, 'not-found'], [410, 'not-found'], [401, 'sign-in'], [403, 'unavailable'], [400, 'unavailable']]) {
     const once = engine({ answer: (r) => ({ status, url: r.url, headers: {}, body: text('') }) });
     await assert.rejects(once.clock.run(once.browse.item('stand-in', 'https://stand-in.test/x')), codeOf(code), String(status));
     assert.equal(once.log.length, 1, `${status} is not tried again`);
@@ -181,6 +181,26 @@ test('a picture is typed by its bytes; something else in its place is tried agai
   const page = engine({ answer: () => ok(text('<html>sign in</html>'), { 'content-type': 'image/jpeg' }) });
   await assert.rejects(page.clock.run(page.browse.page('stand-in', 'https://stand-in.test/1')), codeOf('changed'));
   assert.equal(page.log.length, 4);
+});
+
+test('a module is handed the picture helper, and its registry entry\'s `site`', async () => {
+  const handed = [];
+  const picture = async (served, arrange) => ({ bytes: served.bytes, type: 'image/webp', moves: arrange(4, 2) });
+  const entry = (id, site) => ({
+    id, name: id, hosts: ['stand-in.test'], lists: [], search: false, signIn: false, pace: { interval: 0, jitter: 0, images: 1 }, ...(site ? { site } : {}),
+    load: async () => ({ default: (tools, given) => {
+      handed.push({ id, tools: Object.keys(tools).sort(), given });
+      return { page: async (url) => tools.picture(await tools.fetch(url, { image: true }), (w, h) => [[0, 0, w, h, 0, 0]]) };
+    } }),
+  });
+  const browse = createBrowse({ registry: [entry('one'), entry('two', { root: 'https://stand-in.test/', list: 'series' })], picture,
+    transport: async () => ok(PNG), now: () => 0, wait: () => new Promise(() => {}) });
+  assert.deepEqual(await browse.page('one', 'https://stand-in.test/1.png'), { bytes: PNG, type: 'image/webp', moves: [[0, 0, 4, 2, 0, 0]] });
+  await browse.page('two', 'https://stand-in.test/1.png');
+  assert.deepEqual(handed, [
+    { id: 'one', tools: ['fetch', 'html', 'picture'], given: undefined },
+    { id: 'two', tools: ['fetch', 'html', 'picture'], given: { root: 'https://stand-in.test/', list: 'series' } },
+  ]);
 });
 
 test('a list\'s and a search\'s answers are kept five minutes, by source, list or query, and cursor', async () => {

@@ -1,0 +1,150 @@
+// gigaviewer.js — the sites on GigaViewer, Hatena's manga viewer, which many Japanese publishers run (README.md:
+// the module interface); each site its own entry in the registry, with what differs as its `site`:
+//   { root (ending in a slash), list (its series list, from the root), weekdays (whether that list groups the
+//     serials by the weekday they update on, which makes its 'latest') }.
+// A series' cards from its series list and its search; a series' title, cover and reading direction from the data
+// one of its episode's pages carries, its episodes from the list the viewer pages through; an episode's pages from
+// that data, each shuffled on a grid where the episode says so, put back as the viewer does (unshuffle). Follows
+// the viewer as read on 2026-11-23 (koharu's reading of it). A ref is the address of an episode's page (a series is
+// known by one of its episodes, as the sites' cards link it); a page value { src, shuffled }; a cover an address.
+const PER_PART = 50;          // episodes the viewer's list gives at once
+const THUMBNAIL = '528';      // a thumbnail template's size when its picture gives none
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+// The viewer's puzzle: a page's 4 × 4 grid of cells, each a multiple of 8 pixels, transposed; what is right of and
+// below the grid stays where it is. The moves that put a `width` × `height` page back, as picture() takes them.
+const DIVIDE = 4, MULTIPLE = 8;
+export function unshuffle(width, height) {
+  const cellWidth = Math.floor(width / (DIVIDE * MULTIPLE)) * MULTIPLE;
+  const cellHeight = Math.floor(height / (DIVIDE * MULTIPLE)) * MULTIPLE;
+  if (!cellWidth || !cellHeight) return [];
+  const moves = [];
+  for (let row = 0; row < DIVIDE; row++) {
+    for (let column = 0; column < DIVIDE; column++) {
+      moves.push([column * cellWidth, row * cellHeight, cellWidth, cellHeight, row * cellWidth, column * cellHeight]);
+    }
+  }
+  return moves;
+}
+
+export default function open({ fetch, html, picture }, site) {
+  const page = async (url) => html((await fetch(url)).text);
+  const absolute = (href) => new URL(href, site.root).href;
+  // A thumbnail the image scaler serves is a reduced copy of the picture its last segment names: that picture.
+  const original = (url) => {
+    const named = URL.canParse(url) ? decodeURIComponent(new URL(url).pathname.split('/').pop()) : '';
+    return named.startsWith('https://') ? named : url;
+  };
+
+  // What an episode's page carries: its #episode-json.
+  async function episode(ref) {
+    if (!URL.canParse(ref) || new URL(ref).origin !== new URL(site.root).origin || !new URL(ref).pathname.includes('/episode/')) {
+      throw Object.assign(new Error(`${ref} is not an episode's page`), { code: 'not-found' });
+    }
+    const data = (await page(ref)).querySelector('script#episode-json')?.getAttribute('data-value');
+    if (!data) throw new Error(`${ref} carries no episode`);
+    return JSON.parse(data).readableProduct;
+  }
+
+  // A card's cover: its thumbnail's lazy or plain source, past spacers and inline placeholders, else the first entry
+  // of a picture's srcset (the copy a Next.js page keeps in <noscript>). A source may be a template whose {width} and
+  // {height} the page's script fills; left unfilled, the image server answers with a sliver of its average colour.
+  function cover(card, thumbnail) {
+    const real = (src) => !!src && src.startsWith('https://') && !src.includes('spacer');
+    const src = thumbnail && [thumbnail.getAttribute('data-src'), thumbnail.getAttribute('src')].find(real);
+    if (src) return src.replace('{width}', thumbnail.getAttribute('width') || THUMBNAIL).replace('{height}', thumbnail.getAttribute('height') || THUMBNAIL);
+    // An entry ends at the space before its density; its address may hold commas.
+    const first = card.querySelector('img[srcset], source[srcset]')?.getAttribute('srcset')?.trim().split(/\s/)[0];
+    return real(first) ? first : null;
+  }
+
+  // The series cards of a series list: each a list item, or an element of class `series-item` or a `…-series-item`,
+  // holding a link to one of its episodes, its thumbnail, and its title (in a data attribute, a heading, or the
+  // thumbnail's alt text). A series listed several times (under several weekdays) is kept where it is first.
+  function cards(doc) {
+    const seen = new Set(), titles = new Set(), items = [];
+    for (const link of doc.querySelectorAll('a[href*="/episode/"]')) {
+      let card = link.parentElement;
+      while (card && card.localName !== 'li' && ![...card.classList].some((c) => c === 'series-item' || c.endsWith('-series-item'))) card = card.parentElement;
+      if (!card || seen.has(card)) continue;
+      seen.add(card);
+      const thumbnail = card.querySelector('a[href*="/episode/"] img') || card.querySelector('img');
+      const naming = '[data-series-title], [data-series-name]';
+      const named = card.matches(naming) ? card : card.querySelector(naming);
+      const title = (named?.getAttribute('data-series-title') ?? named?.getAttribute('data-series-name')
+        ?? card.querySelector('h2, h3, h4')?.textContent.trim() ?? thumbnail?.getAttribute('alt') ?? '').trim();
+      if (!title || titles.has(title)) continue;
+      titles.add(title);
+      items.push({ ref: absolute(link.getAttribute('href')), title, cover: cover(card, thumbnail) });
+    }
+    return items;
+  }
+
+  return {
+    // 'ongoing': the series list, whole. 'latest' (a site whose list groups by weekday): today's in Japan.
+    async list(kind) {
+      const doc = await page(absolute(site.list));
+      if (kind === 'latest') {
+        const day = WEEKDAYS[new Date(Date.now() + 9 * 3600_000).getUTCDay()];
+        const items = [...doc.querySelectorAll(`h2.series-list-date-week.${day} + ul.series-list > li.series-list-item > a`)].flatMap((a) => {
+          const title = a.querySelector('.series-list-title')?.textContent.trim();
+          return title ? [{ ref: absolute(a.getAttribute('href')), title, cover: a.querySelector('.series-list-thumb img')?.getAttribute('data-src') || null }] : [];
+        });
+        if (!items.length) throw new Error(`the series list shows nothing for ${day}`);
+        return { items, next: null };
+      }
+      const items = cards(doc);
+      if (!items.length) throw new Error('the series list shows no series');
+      return { items, next: null };
+    },
+
+    // Each result's thumbnail links its first episode, and its picture is named after the series.
+    async search(query) {
+      const url = new URL('search', site.root);
+      url.searchParams.set('q', query);
+      const items = [...(await page(url.href)).querySelectorAll('.search-container section li a[href*="/episode/"]')].flatMap((a) => {
+        const img = a.querySelector('img');
+        const title = img?.getAttribute('alt');
+        return title ? [{ ref: absolute(a.getAttribute('href')), title, cover: img.getAttribute('data-src') || img.getAttribute('src') || null }] : [];
+      });
+      return { items, next: null };
+    },
+
+    async item(ref) {
+      const product = await episode(ref);
+      const series = product.series;
+      if (!series?.id) throw Object.assign(new Error(`${ref} is no series' episode`), { code: 'not-found' });
+      const chapters = [];
+      for (;;) {
+        const url = new URL('api/viewer/pagination_readable_products', site.root);
+        url.search = new URLSearchParams({ type: 'episode', aggregate_id: series.id, sort_order: 'asc', offset: String(chapters.length) });
+        const part = JSON.parse((await fetch(url.href)).text);
+        // An episode the person can't read (paid, or for its readers signed in) is locked.
+        chapters.push(...part.map((e) => ({ ref: e.viewer_uri, title: e.title, locked: !e.purchase_info.can_read })));
+        if (part.length < PER_PART) break;
+      }
+      const direction = product.pageStructure?.readingDirection;
+      return { title: series.title, cover: series.thumbnailUri ? original(series.thumbnailUri) : null, direction: direction === 'ltr' || direction === 'vertical' ? direction : 'rtl', chapters };
+    },
+
+    async pages(ref) {
+      const product = await episode(ref);
+      if (!product.pageStructure) throw Object.assign(new Error(`${product.title} isn't readable without signing in`), { code: 'sign-in' });
+      const shuffled = product.pageStructure.choJuGiga === 'baku';
+      // The episode's own pages, besides its ads and links.
+      const values = product.pageStructure.pages.filter((p) => p.type === 'main' && p.src).map((p) => ({ src: p.src, shuffled }));
+      if (!values.length) throw new Error(`${product.title} has no pages`);
+      return values;
+    },
+
+    // An episode's own page: its ref is that address.
+    link: (ref) => ref,
+
+    // A page shuffled on the grid put back, encoded without loss; one served whole, as served.
+    async page({ src, shuffled }) {
+      const served = await fetch(src, { image: true });
+      return shuffled ? picture(served, unshuffle) : served;
+    },
+    cover: (value) => fetch(value, { image: true }),
+  };
+}

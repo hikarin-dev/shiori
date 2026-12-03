@@ -1,13 +1,14 @@
 // browse.js — the Browse page's one way to the app's built-in sources (sources/registry.js; the module
 // interface: sources/README.md). Knows no source: it lists the registry's, loads a source's module when first
-// asked, and hands it the two things it may use, a paced fetch and an HTML parser.
+// asked, and hands it the three things it may use, a paced fetch, an HTML parser and a picture put back from
+// pieces (picture.js), with its registry entry's `site` for a module that serves several sites.
 //
 // Each source has one gate for all of its requests (createGate): page loads one at a time, spaced by the
 // source's pace; pictures a few at once; an answer asking for slower requests (429, or 503 with Retry-After)
 // holds every request to the source until the time it names; a timeout, a network failure or a 5xx is tried
-// again three times with back-off, any other 4xx never. A list's and a search's answers are kept five minutes
-// in memory. A source is reached only where this window can fetch for it (platform.js sourceFetch: Shiori
-// Desktop); elsewhere there is none.
+// again three times with back-off, any other 4xx never (a 401: the source wants the person signed in). A list's
+// and a search's answers are kept five minutes in memory. A source is reached only where this window can fetch
+// for it (platform.js sourceFetch: Shiori Desktop); elsewhere there is none.
 //
 // Everything fails with a BackendError whose code the page says a line for:
 //   unavailable  the source can't be reached now (or not from here)
@@ -16,6 +17,7 @@
 //   sign-in      the source wants the person signed in
 //   changed      the source's answer no longer looks as expected
 import { BackendError } from './backend-error.js';
+import { rearrange } from './picture.js';
 import { sourceFetch } from './platform.js';
 import { SOURCES } from './sources/registry.js';
 
@@ -66,7 +68,7 @@ function createGate(id, { interval, jitter, images }, { transport, now, wait, ra
         [code, why] = ['throttled', 'the source asked for slower requests'];
       } else if (answer.status >= 500 || answer.status === 408) [code, why] = ['unavailable', `HTTP ${answer.status}`];
       else if (answer.status < 200 || answer.status > 299) {
-        [code, why, again] = [answer.status === 404 || answer.status === 410 ? 'not-found' : 'unavailable', `HTTP ${answer.status}`, false];
+        [code, why, again] = [{ 401: 'sign-in', 404: 'not-found', 410: 'not-found' }[answer.status] || 'unavailable', `HTTP ${answer.status}`, false];
       } else if (!image) return { url: answer.url, headers: answer.headers || {}, text: new TextDecoder().decode(answer.body) };
       else {
         const type = imageType(answer.body);
@@ -97,7 +99,7 @@ function createGate(id, { interval, jitter, images }, { transport, now, wait, ra
 
 // The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere).
 export function createBrowse({
-  registry, transport, html = (text) => new DOMParser().parseFromString(text, 'text/html'),
+  registry, transport, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
   now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
 }) {
   const opened = new Map();   // source id → its module's calls (a promise)
@@ -112,7 +114,7 @@ export function createBrowse({
   const open = (entry) => {
     if (!opened.has(entry.id)) {
       const fetch = createGate(entry.id, entry.pace, { transport, now, wait, random });
-      const calls = entry.load().then((m) => m.default({ fetch, html }));
+      const calls = entry.load().then((m) => m.default({ fetch, html, picture }, entry.site));
       calls.catch(() => opened.delete(entry.id));
       opened.set(entry.id, calls);
     }

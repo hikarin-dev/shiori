@@ -11,6 +11,7 @@
 // startImport). Runs in a page only (PDF pages are drawn on a canvas).
 
 import { zipCreate } from './zip.js';
+import { LOSSLESS } from './image-util.js';
 import { isValidGalleryId } from './sanitize.js';
 // Static, not lazy: the service worker runs imports too, and a worker can't import() (pdf.js, below,
 // is a page's only).
@@ -242,8 +243,8 @@ const PDFJS = new URL('../../vendor/pdfjs/', import.meta.url).href;
 // A page's size as its long side in pixels. A page that is one scanned image keeps the scan's own
 // size; any other page is drawn at DEFAULT_LONG. The bounds keep a page a sane canvas.
 const DEFAULT_LONG = 2048, MIN_LONG = 1024, MAX_LONG = 5000;
-// Lossless (WebP at quality 1): a drawn page is stored exactly as drawn, never degraded further.
-const PAGE_FORMAT = { type: 'image/webp', quality: 1, ext: 'webp' };
+// Lossless (image-util.js): a drawn page is stored exactly as drawn, never degraded further.
+const PAGE_FORMAT = { ...LOSSLESS, ext: 'webp' };
 
 // A PDF's pages drawn as the import draws them (a page only): Blobs in order. `onProgress({ done,
 // total })` as they are drawn. A library folder's PDF is drawn this way once, into its overlay.

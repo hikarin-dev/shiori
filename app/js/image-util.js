@@ -20,6 +20,10 @@ export async function resizeToWidth(blob, targetW, { format = 'image/jpeg', qual
   return canvas.convertToBlob({ type: format, quality });
 }
 
+// The one lossless encoding the app writes a picture it drew in: WebP at quality 1, which the browser encodes
+// without loss (a drawn PDF page, a source's page put back from pieces). Never re-encodes a stored original.
+export const LOSSLESS = { type: 'image/webp', quality: 1 };
+
 // Image records may hold a Blob (current format) or a legacy base64 data-URL (imported from an
 // old backup). These helpers normalize either to the shape a caller needs, in both the service
 // worker and pages (no FileReader — it is unavailable in a service worker).

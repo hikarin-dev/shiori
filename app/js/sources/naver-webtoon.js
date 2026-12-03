@@ -1,0 +1,72 @@
+// naver-webtoon.js — Naver Webtoon's serials, free episodes (README.md: the module interface), through the API
+// its own pages read: the day's serials by popularity, its search, a series' title, cover, tags and episodes; an
+// episode's pictures from its viewer. The image host serves only requests with the site as the Referer. A ref is
+// the address of a series' episode list or of an episode's viewer; a page value or a cover the picture's address.
+const SITE = 'https://comic.naver.com/';
+const API = (path, query) => `${SITE}api/${path}?${new URLSearchParams(query)}`;
+const SERIES = (id) => `${SITE}webtoon/list?titleId=${id}`;
+const EPISODE = (id, no) => `${SITE}webtoon/detail?titleId=${id}&no=${no}`;
+const PICTURE = { image: true, headers: { referer: SITE } };
+
+// A series as the API lists it.
+const card = (t) => ({ ref: SERIES(t.titleId), title: t.titleName, cover: t.thumbnailUrl || null });
+// The part after `info`'s, while there is one.
+const after = (info) => (info.page < info.totalPages ? String(info.page + 1) : null);
+
+export default function open({ fetch, html }) {
+  const api = async (path, query) => JSON.parse((await fetch(API(path, query))).text);
+  const titleOf = (ref) => {
+    const id = URL.canParse(ref) ? new URL(ref).searchParams.get('titleId') : null;
+    if (!id) throw Object.assign(new Error(`${ref} is not a series' page`), { code: 'not-found' });
+    return id;
+  };
+
+  return {
+    // Its one list, 'popular': the serials of the day (the site's own, in Korea), most read first, as its front
+    // shows them.
+    async list() {
+      const { titleListMap, dayOfWeek } = await api('webtoon/titlelist/weekday', { order: 'user' });
+      if (!Array.isArray(titleListMap?.[dayOfWeek])) throw new Error(`the weekday list has no ${dayOfWeek}`);
+      return { items: titleListMap[dayOfWeek].map(card), next: null };
+    },
+
+    async search(query, next) {
+      const { searchList, pageInfo } = await api('search/webtoon', { keyword: query, page: String(Number(next) || 1) });
+      return { items: searchList.map(card), next: after(pageInfo) };
+    },
+
+    // An adult series is refused to a visitor no one signed in as (the engine's `sign-in`).
+    async item(ref) {
+      const id = titleOf(ref);
+      const info = await api('article/list/info', { titleId: id });
+      if (!info.titleName) throw new Error("the series' info has no title");
+      // Twenty episodes a part, the first first; a paid one (`charge`) is one the person can't read free. The newest,
+      // paid ahead of their free date, come apart from them (`chargeFolderArticleList`), after the last.
+      const chapters = [], ahead = new Map();
+      const episode = (a, locked) => ({ ref: EPISODE(id, a.no), title: a.subtitle, locked });
+      for (let page = '1'; page;) {
+        const { articleList, chargeFolderArticleList, pageInfo } = await api('article/list', { titleId: id, page, sort: 'ASC' });
+        chapters.push(...articleList.map((a) => episode(a, !!a.charge)));
+        for (const a of chargeFolderArticleList || []) ahead.set(a.no, episode(a, true));
+        page = after(pageInfo);
+      }
+      chapters.push(...[...ahead.values()].filter((c) => !chapters.some((d) => d.ref === c.ref)));
+      const tags = (info.curationTagList || []).map((t) => t.tagName).filter(Boolean);
+      return { title: info.titleName, cover: info.thumbnailUrl || null, ...(tags.length ? { tags } : {}), direction: 'vertical', chapters };
+    },
+
+    async pages(ref) {
+      const doc = html((await fetch(ref)).text);
+      // The viewer's first picture is the age rating, which isn't the episode's.
+      const values = [...doc.querySelectorAll('#sectionContWide img[id^="content_image_"]')].map((img) => img.getAttribute('src')).filter(Boolean);
+      if (!values.length) throw new Error("the episode's viewer shows no pictures");
+      return values;
+    },
+
+    // A series' episode list or an episode's viewer: its ref is that address.
+    link: (ref) => ref,
+
+    page: (value) => fetch(value, PICTURE),
+    cover: (value) => fetch(value, PICTURE),
+  };
+}

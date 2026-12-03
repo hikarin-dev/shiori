@@ -1,11 +1,17 @@
 // live.mjs — asks every built-in source's real site once, by hand only (never part of a test run), to notice
-// a site whose pages changed: its first list, a search, the first series, its first chapter's pages, that
-// chapter's first picture and the series' cover. Through the same path as Shiori Desktop: the engine
-// (browse.js) and the source's module in a page (hidden), their requests carried out by the main process
-// (desktop/source-fetch.js, on a session kept in memory only), at the source's pace. About seven requests a
-// source; each is printed with its answer's status and headers.
+// a site whose pages changed: each of its lists, a search, the first series, its first free chapter's pages, that
+// chapter's first picture (put back, for a source whose pages are scrambled) and the series' cover. Through the
+// same path as Shiori Desktop: the engine (browse.js) and the source's module in a page (hidden), their requests
+// carried out by the main process (desktop/source-fetch.js, on a session kept in memory only), at the source's
+// pace. About eight requests a source; each is printed with its answer's status and headers, each step with the
+// time it took.
 //
-// From desktop/, with ELECTRON_RUN_AS_NODE unset:  npx electron ../app/js/sources/tests/live.mjs
+// From desktop/, with ELECTRON_RUN_AS_NODE unset:
+//   npx electron ../app/js/sources/tests/live.mjs [id…] [--save <folder>] [--item <ref>]
+// (--item last: npx loses what follows an address with a query in it.)
+// Only the sources named, when some are; --item reads that series in place of the list's first (one short enough
+// to list in a few requests); --save writes every answer's body there (#<n>-<source>) and each first picture as
+// the engine gave it (<source>-page1.<type>), to look at.
 import { app, BrowserWindow, ipcMain, net, session } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -16,6 +22,15 @@ import { fileURLToPath } from 'node:url';
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const { SOURCES } = await import('../registry.js');
 const { sourceFetcher, netSend } = await import('../../../../desktop/source-fetch.js');
+const args = process.argv.slice(process.argv.findIndex((a) => a.endsWith('live.mjs')) + 1);
+const saveAt = args.includes('--save') ? path.resolve(args[args.indexOf('--save') + 1]) : null;
+const given = args.includes('--item') ? args[args.indexOf('--item') + 1] : null;
+const only = args.filter((a, i) => !a.startsWith('--') && !['--save', '--item'].includes(args[i - 1]));
+if (saveAt) fs.mkdirSync(saveAt, { recursive: true });
+
+// Any failure is printed and ends the run: never Electron's error dialog, which waits for someone to press OK.
+process.on('uncaughtException', (e) => { console.error(`live.mjs failed: ${e?.stack || e}`); process.exit(1); });
+process.on('unhandledRejection', (e) => { console.error(`live.mjs failed: ${e?.stack || e}`); process.exit(1); });
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'shiori-live-'));
 app.setPath('userData', scratch);
@@ -33,32 +48,53 @@ const server = http.createServer((req, res) => {
 });
 
 // In the page: each source's calls, one after the other, with what each gave.
-async function walk() {
+async function walk(only, given) {
   const { createBrowse } = await import('/app/js/browse.js');
   const { SOURCES } = await import('/app/js/sources/registry.js');
   const browse = createBrowse({ registry: SOURCES, transport: window.live });
-  const out = [];
+  const out = [], pictures = [];
   const step = async (what, run, show) => {
-    try { const value = await run(); out.push(`  ${what}: ${show(value)}`); return value; } catch (e) { out.push(`  ${what}: FAILED ${e.code} ${e.message}`); return null; }
+    const started = performance.now();
+    try {
+      const value = await run();
+      out.push(`  ${what} (${Math.round(performance.now() - started)} ms): ${show(value)}`);
+      return value;
+    } catch (e) { out.push(`  ${what}: FAILED ${e.code} ${e.message}`); return null; }
   };
-  for (const source of browse.sources()) {
+  for (const source of browse.sources().filter((s) => !only.length || only.includes(s.id))) {
     out.push(`${source.name} (${source.id})`);
-    const listed = await step(`list ${source.lists[0]}`, () => browse.list(source.id, source.lists[0]),
-      (l) => `${l.items.length} items, next ${l.next}; first: ${l.items.slice(0, 3).map((i) => `${i.title} <${i.ref}> cover ${i.cover}`).join(' | ')}`);
-    const first = listed?.items[0];
+    let listed;
+    for (const kind of source.lists) {
+      const part = await step(`list ${kind}`, () => browse.list(source.id, kind),
+        (l) => `${l.items.length} items, next ${l.next}; first: ${l.items.slice(0, 3).map((i) => `${i.title} <${i.ref}> cover ${i.cover}`).join(' | ')}`);
+      listed ??= part?.items.length ? part.items : null;
+    }
+    const first = listed?.[0];
     if (source.search && first) {
       const word = first.title.split(/\s+/).find((w) => w.length > 3) || first.title;
       await step(`search "${word}"`, () => browse.search(source.id, word), (l) => `${l.items.length} items, next ${l.next}; first: ${l.items[0]?.title}`);
     }
-    if (!first) continue;
-    const item = await step('item', () => browse.item(source.id, first.ref),
-      (i) => `${i.title}, ${i.direction}, cover ${i.cover}, ${i.chapters?.length ?? 0} chapters (${i.chapters?.filter((c) => c.locked).length ?? 0} locked); first: ${JSON.stringify(i.chapters?.[0])}, last: ${JSON.stringify(i.chapters?.at(-1))}`);
+    if (!first && !given) continue;
+    // The series given, else the first anyone may read (one that wants a sign-in, the next: at most three).
+    let item = null;
+    for (const entry of given ? [{ title: 'given', ref: given }] : listed.slice(0, 3)) {
+      let refused = false;
+      item = await step(`item ${entry.title}`, () => browse.item(source.id, entry.ref).catch((e) => { refused = e.code === 'sign-in'; throw e; }),
+        (i) => `${i.title}, ${i.direction}, cover ${i.cover}, ${i.chapters?.length ?? 0} chapters (${i.chapters?.filter((c) => c.locked).length ?? 0} locked); first: ${JSON.stringify(i.chapters?.[0])}, last: ${JSON.stringify(i.chapters?.at(-1))}`);
+      if (!refused) break;
+    }
     const chapter = item?.chapters?.find((c) => !c.locked);
     const values = chapter && await step('pages', () => browse.pages(source.id, chapter.ref), (v) => `${v.length}; first: ${JSON.stringify(v[0])}`);
-    if (values?.length) await step('page 1', () => browse.page(source.id, values[0]), (p) => `${p.type}, ${p.bytes.byteLength} bytes`);
+    const picture = values?.length && await step('page 1', () => browse.page(source.id, values[0]), (p) => `${p.type}, ${p.bytes.byteLength} bytes`);
+    if (picture) {
+      const bytes = new Uint8Array(picture.bytes);
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      pictures.push({ name: `${source.id}-page1.${picture.type.split('/')[1]}`, base64: btoa(text) });
+    }
     if (item?.cover) await step('cover', () => browse.cover(source.id, item.cover), (p) => `${p.type}, ${p.bytes.byteLength} bytes`);
   }
-  return out.join('\n');
+  return { text: out.join('\n'), pictures };
 }
 
 app.whenReady().then(async () => {
@@ -71,6 +107,7 @@ app.whenReady().then(async () => {
     try {
       const answer = await fetchFor(id, request);
       console.log(`#${++n} ${at}s ${request.url} ${JSON.stringify(request.headers || {})} → ${answer.status} ${answer.url === request.url ? '' : `(at ${answer.url}) `}${JSON.stringify(answer.headers)} ${answer.body.byteLength} bytes`);
+      if (saveAt) fs.writeFileSync(path.join(saveAt, `#${n}-${id}`), Buffer.from(answer.body));
       return answer;
     } catch (e) {
       console.log(`#${++n} ${at}s ${request.url} → failed: ${e.message}`);
@@ -79,8 +116,15 @@ app.whenReady().then(async () => {
   });
   const win = new BrowserWindow({ show: false, webPreferences: { preload } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/live.html`);
-  try { console.log(`\n${await win.webContents.executeJavaScript(`(${walk})()`)}`); } catch (e) { console.log(`the walk failed: ${e.message}`); }
+  try {
+    const { text, pictures } = await win.webContents.executeJavaScript(`(${walk})(${JSON.stringify(only)}, ${JSON.stringify(given)})`);
+    console.log(`\n${text}`);
+    for (const p of saveAt ? pictures : []) fs.writeFileSync(path.join(saveAt, p.name), Buffer.from(p.base64, 'base64'));
+  } catch (e) { console.log(`the walk failed: ${e.message}`); }
   server.close();
   app.quit();
 });
-app.on('quit', () => fs.rmSync(scratch, { recursive: true, force: true }));
+// Chromium may still hold files of its folder as the app quits: tried a while, else left in the temp folder.
+app.on('quit', () => {
+  try { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.log(`left ${scratch}: ${e.code}`); }
+});

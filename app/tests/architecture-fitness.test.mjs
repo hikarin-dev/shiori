@@ -567,7 +567,9 @@ test('a built-in source\'s name and hosts appear nowhere in the app, its UI or t
   const words = SOURCES.map((s) => s.name);
   const hosts = SOURCES.flatMap((s) => s.hosts.flatMap((h) => [h, h.split('.').slice(-2).join('.')]));
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const named = new RegExp(`\\b(?:${words.map(escape).join('|')})\\b`);
+  // (Bounded only by Latin letters and digits: \b sees no edge at a Korean or Japanese character, and Japanese
+  // puts no space between words.)
+  const named = new RegExp(`(?<![A-Za-z0-9_])(?:${words.map(escape).join('|')})(?![A-Za-z0-9_])`);
   const hosted = new RegExp(`\\b(?:${hosts.map(escape).join('|')})\\b`, 'i');
   const names = (text) => named.test(text) || hosted.test(text);
   const notRead = new Set(['node_modules', 'dist', 'dist-dev', join('desktop', 'ui'), join('app', 'js', 'sources')]);
