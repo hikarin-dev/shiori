@@ -29,10 +29,13 @@ export default function open({ fetch, html }) → {
   pages(ref)          → [value…]   (one per page)
   page(value)         → { bytes, type }
   cover(value)        → { bytes, type }
+  link(ref)           → the address of the item's or chapter's own page at the source   (optional)
 }
 ```
 
 `list` and `search` are needed only as the registry says. `direction` is `'rtl'`, `'ltr'` or `'vertical'`.
+`link` makes no request: a gallery read from the source keeps the address as its `sourceUrl`, the link its
+library card opens. A source without it has no such link.
 
 What it is handed:
 

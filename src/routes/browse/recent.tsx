@@ -1,11 +1,12 @@
 // The front page's Recently read row: what was read from a source and not kept (api.temporary.list, last read
-// first), each a card with the library card's look and the library's cover for it, when it expires, and a remove
-// button (the library card's delete, asked first as there). Absent when there is none. The page reads the library
-// again whenever it changes (useLibraryChanges): a temporary gallery made, kept, removed or swept changes the row,
-// and a chapter kept changes its mark in an item's view.
+// first), each a card with the library card's look and the library's cover for it, when it expires, and under it
+// Download (the app's own download job, services.js CACHE_ALL_PAGES: the gallery is kept as it starts, so it leaves
+// the row for the library) and a remove button (the library card's delete, asked first as there). Absent when there
+// is none. The page reads the library again whenever it changes (useLibraryChanges): a temporary gallery made, kept,
+// removed or swept changes the row, and a chapter kept changes its mark in an item's view.
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import { Download, X } from 'lucide-react';
 import * as api from '@lib/api.js';
 import * as platform from '@lib/platform.js';
 import { getLang } from '@lib/i18n.js';
@@ -65,9 +66,15 @@ function RecentCard({ t, gallery }: { t: Translate; gallery: Temporary }) {
   const shown = useLibraryCover(String(gallery.id));
   const title = pickTitle(gallery as never, getLang()) || `#${gallery.id}`;
   const href = `reader?g=${encodeURIComponent(String(gallery.id))}`;
+  const [starting, setStarting] = useState(false);
   const remove = async () => {
     if (!(await askDelete(gallery, { detail: galleryDetail(gallery, title), cover: shown?.src ?? '' }))) return;
     await rpc({ type: 'DELETE_GALLERY', galleryId: gallery.id }).catch(() => {});
+  };
+  const download = async () => {
+    setStarting(true);
+    await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gallery.id, source: gallery.source }).catch(() => {});
+    setStarting(false);
   };
   return (
     <div className="browse-run-cell">
@@ -75,8 +82,12 @@ function RecentCard({ t, gallery }: { t: Translate; gallery: Temporary }) {
         <a href={href} className="block no-underline" draggable={false} tabIndex={-1} aria-hidden="true"><CoverFrame shown={shown} /></a>
         <span className="card-body">
           <a href={href} className="card-title no-underline" draggable={false}>{title}</a>
+          <span className="card-meta browse-expires">{expiresIn(t, gallery.expiresAt)}</span>
           <span className="browse-recent-foot">
-            <span className="card-meta browse-expires">{expiresIn(t, gallery.expiresAt)}</span>
+            <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="40" className="browse-download" aria-label={t('browse.download')}
+              data-tip={t('browse.download')} disabled={starting} onClick={download}>
+              <Download />
+            </Button>
             <Button variant="ghost" size="icon" coarse="40" className="browse-remove" aria-label={t('browse.remove')} data-tip={t('browse.remove')} onClick={remove}>
               <X />
             </Button>

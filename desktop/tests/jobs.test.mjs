@@ -1,7 +1,7 @@
 // jobs.test.mjs — a page of the library (the desktop app's window, or a site's tab keeping its library
 // here) hands a job to the app itself (runJob/stopJob), which runs it in its runner: only the kinds
-// the app runs (a translation, and collecting what the translation server has done), and only when
-// the app takes jobs at all.
+// the app runs (a translation, collecting what the translation server has done, and a download of a
+// built-in source's gallery), and only when the app takes jobs at all.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -52,7 +52,9 @@ test('a site\'s tab and the app\'s window hand a translation to the app, and sto
     assert.deepEqual(await call(tab, 'runJob', 'translate', payload), { id: seq, ok: true, result: { ok: true } });
     assert.equal((await call(window, 'runJob', 'poll', {})).ok, true);
     assert.equal((await call(tab, 'stopJob', 'translate', { galleryId: '1790800000001' })).ok, true);
-    assert.deepEqual(handed, [['run', 'translate', payload], ['run', 'poll', {}], ['stop', 'translate', { galleryId: '1790800000001' }]]);
+    assert.equal((await call(window, 'runJob', 'download', { galleryId: '1790800000002', overwrite: false })).ok, true);
+    assert.deepEqual(handed, [['run', 'translate', payload], ['run', 'poll', {}], ['stop', 'translate', { galleryId: '1790800000001' }],
+      ['run', 'download', { galleryId: '1790800000002', overwrite: false }]]);
   } finally { tab.close(); window.close(); }
 });
 
@@ -61,7 +63,7 @@ test('nothing else is run, and an app that takes no jobs refuses them', async ()
   const other = await connect(bare.port, SITE, SITE_TOKEN);
   try {
     const before = handed.length;
-    for (const [kind, payload] of [['download', { galleryId: '1' }], ['upload', { galleryId: '1' }], ['translate', null]]) {
+    for (const [kind, payload] of [['upload', { galleryId: '1' }], ['import', { galleryId: '1' }], ['translate', null], ['download', null]]) {
       const reply = await call(tab, 'runJob', kind, payload);
       assert.equal(reply.ok, false, `${kind} refused`);
       assert.equal(reply.error.code, 'invalid');

@@ -49,9 +49,9 @@ const MAX_ARGS = 8;
 // What a window may hand the library's other windows: control signals and job status.
 const RELAY_CHANNELS = new Set(['control', 'jobs']);
 // The jobs a page may hand the app itself (runJob/stopJob), which runs them in its runner page so
-// they go on whatever the page that asked does next: a translation, and the polling that collects
-// what the translation server has done ('poll').
-const RUN_KINDS = new Set(['translate', 'poll']);
+// they go on whatever the page that asked does next: a translation, the polling that collects what
+// the translation server has done ('poll'), and a download of a built-in source's gallery.
+const RUN_KINDS = new Set(['translate', 'poll', 'download']);
 // A job no longer running — done, failed or cancelled — has its gallery's files brought up to date
 // then (library.js settle), rather than once the gallery has been left alone a while.
 const JOB_ENDED = new Set(['done', 'error', 'cancelled']);

@@ -332,8 +332,10 @@ export const pages = _typed({
     return blob ? URL.createObjectURL(blob) : '';
   },
   releaseUrl: (url) => { if (url) URL.revokeObjectURL(url); },
-  // Page `n` of a gallery; `meta` (its first page's) is committed with it.
-  put:   (gid, n, image, opts) => backend.pagePut(gid, n, image, opts),
+  // Page `n` of a gallery; `meta` (its first page's) is committed with it. With `existing`, only into a gallery the
+  // library has: refused (BackendError 'not-found') in the write itself when it has none — deleted meanwhile — so a
+  // page arriving late for a deleted gallery never makes it again.
+  put:(gid, n, image, opts) => backend.pagePut(gid, n, image, opts),
   // Drop the gallery's pages whose keys aren't in `keepUrls` (the tidy-up after an overwrite).
   prune: (gid, keepUrls) => backend.deleteStaleGalleryImages(_gid(gid), keepUrls),
 });

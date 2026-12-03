@@ -139,6 +139,13 @@ export function createBrowse({
   }
 
   return {
+    // Who supplies a gallery's `source`: one of these built-in sources — { id, name, reachable } (`reachable`: this
+    // window can fetch for it; its name is shown wherever the app runs) — or not (null: a helper's source, or none's).
+    // The one place the app asks it (sites.js, services.js, the download job).
+    builtIn(source) {
+      const entry = registry.find((s) => s.id === String(source ?? ''));
+      return entry ? { id: entry.id, name: entry.name, reachable: !!transport } : null;
+    },
     sources: () => (transport ? registry.map(({ id, name, lists, search, signIn }) => ({ id, name, lists: [...lists], search: !!search, signIn: !!signIn })) : []),
     async list(id, kind, next = null) {
       if (!entryOf(id).lists.includes(kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
@@ -152,7 +159,11 @@ export function createBrowse({
     pages: (id, ref) => call(id, 'pages', ref),
     page: (id, value) => call(id, 'page', value),
     cover: (id, value) => call(id, 'cover', value),
+    // The address of item or chapter `ref`'s own page at the source, or null when its module offers none.
+    async link(id, ref) {
+      return typeof (await open(entryOf(id))).link === 'function' ? (await call(id, 'link', ref)) || null : null;
+    },
   };
 }
 
-export const { sources, list, search, item, pages, page, cover } = createBrowse({ registry: SOURCES, transport: sourceFetch });
+export const { builtIn, sources, list, search, item, pages, page, cover, link } = createBrowse({ registry: SOURCES, transport: sourceFetch });

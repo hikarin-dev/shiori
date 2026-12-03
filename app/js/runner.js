@@ -3,9 +3,10 @@
 // end whatever the window does meanwhile — goes to an overview or the reader, reloads, closes to the
 // tray — as a browser's service worker keeps a browser's going. What it runs, and how what waits
 // shows, is import-queue.js's. A translation a page of the library hands the app (server.js runJob,
-// from the desktop app's own window or a site's tab) runs here too, and is polled from here.
+// from the desktop app's own window or a site's tab) runs here too, and is polled from here; so does a
+// download of a built-in source's gallery (browse-download.js), one left waiting resumed as this opens.
 import * as platform from './platform.js';
-import { RUNNER_CHANNEL, submitJob } from './submit-job.js';
+import { RUNNER_CHANNEL, submitJob, resumeDownloads } from './submit-job.js';
 import { runPoll } from './jobs-runner.js';
 import { enqueue, activeJobs, cancelJobs } from './import-queue.js';
 
@@ -16,10 +17,10 @@ channel.onmessage = ({ data }) => {
   enqueue(data);
 };
 
-// ── Translations ──
+// ── Translations, and downloads ──
 // `translate`: start one (payload as jobs-runner.js runTranslate takes it) — refused while the
 // gallery is translating already when it names pages; `poll`: make sure what is in flight is
-// collected. Resolves { ok, busy }.
+// collected; `download`: start one (browse-download.js run's payload). Resolves { ok, busy }.
 const POLL_EVERY_MS = 3000;
 const _translating = async (gid) => !!(await platform.translateResume.get(gid))
   || (await platform.jobsPending.all()).some((e) => e.key === `${gid}:translate`);
@@ -28,6 +29,8 @@ export async function runJob(kind, payload) {
     const gid = String(payload.galleryId);
     if (payload.pages && await _translating(gid)) return { ok: false, busy: true };
     await submitJob('translate', payload);   // this page has no service worker: it runs here
+  } else if (kind === 'download') {
+    return { ok: (await submitJob('download', payload)) != null };
   } else if (kind !== 'poll') return { ok: false };
   _pollWhileTranslating();
   return { ok: true };
@@ -56,4 +59,5 @@ function _pollWhileTranslating() {
 // For the desktop app's question before it quits, as desktop-shell.js answers for its window.
 export { activeJobs, cancelJobs };
 
+resumeDownloads().catch(() => {});
 globalThis.shioriDesktop?.shell?.('runnerReady').catch(() => {});

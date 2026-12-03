@@ -1,14 +1,16 @@
 // An item of a source (browse?source=…&item=…), as the engine's item() gives it: its cover, title, the
 // source's name, its tags, and its chapters in the source's order, a locked one marked. A single work (no
-// chapters) shows the same less the list, with Read. Laid out as the overview's hero (./browse.css).
+// chapters) shows the same less the list, with Read and Download. Laid out as the overview's hero (./browse.css).
 //
 // A chapter's row (a single work's Read) opens it in the reader: the gallery the library has for it, or one made
 // temporary for it (@lib/browse-read.js open: a request or two to the source), the row showing it is busy meanwhile
-// and the engine's line if it fails. A chapter the library holds as its own is marked In library (the library's
-// lookup, @lib/api.js galleries.findSource), and opens the library's copy. A locked chapter is not pressable.
+// and the engine's line if it fails. A single work's Download starts the app's own download job for that gallery
+// (services.js CACHE_ALL_PAGES), made first as Read makes it; it is the library's from then on. A chapter the library
+// holds as its own is marked In library (the library's lookup, @lib/api.js galleries.findSource), and opens the
+// library's copy. A locked chapter is not pressable.
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Lock } from 'lucide-react';
+import { Download, Lock } from 'lucide-react';
 import { open } from '@lib/browse-read.js';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -16,32 +18,34 @@ import { Card } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
 import { Tag } from '@/components/ui/tag';
 import { Eyebrow } from '@/components/ui/text';
+import { rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { formatCount } from '@lib/format.js';
 import { failureLine, sourceName, useHeld, useItem, type Chapter, type Held, type Item } from './data';
 import { Back, CoverBox, Failure } from './parts';
 
-type Opening = { ref: string | null; failed: { ref: string; error: unknown } | null };
+type Opening = { ref: string | null; what?: 'read' | 'download'; failed: { ref: string; error: unknown } | null };
 const opener = open as unknown as (source: string, item: Item & { ref: string }, chapter?: Chapter) => Promise<string>;
 
-// Opening a chapter (or the work itself: its own ref) in the reader, one at a time.
+// Opening a chapter (or the work itself: its own ref) in the reader, or downloading the work, one at a time.
 function useOpen(source: string, item: (Item & { ref: string }) | undefined, held: Map<string, Held> | undefined) {
   const navigate = useNavigate();
   const [state, setState] = useState<Opening>({ ref: null, failed: null });
-  const read = async (ref: string, chapter?: Chapter) => {
+  const act = (what: 'read' | 'download') => async (ref: string, chapter?: Chapter) => {
     if (!item || state.ref != null) return;
-    setState({ ref, failed: null });
+    setState({ ref, what, failed: null });
     try {
       const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter);
-      goTo(navigate, `reader?g=${encodeURIComponent(gid)}`);
+      if (what === 'read') goTo(navigate, `reader?g=${encodeURIComponent(gid)}`);
+      else await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source });
     } catch (error) {
       setState({ ref: null, failed: { ref, error } });
       return;
     }
     setState({ ref: null, failed: null });
   };
-  return { ...state, read };
+  return { ...state, read: act('read'), download: act('download') };
 }
 
 function InLibrary({ t }: { t: Translate }) {
@@ -101,10 +105,16 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                 )}
                 {!item.chapters && (
                   <div className="flex flex-wrap items-center gap-[10px]">
-                    <Button id="browseRead" variant="solid" size="md" coarse="44" disabled={opening.ref != null} aria-busy={opening.ref != null || undefined}
+                    <Button id="browseRead" variant="solid" size="md" coarse="44" disabled={opening.ref != null} aria-busy={opening.what === 'read' || undefined}
                       onClick={() => opening.read(itemRef)}>
                       {t('browse.read')}
-                      {opening.ref != null && <Spinner size="sm" />}
+                      {opening.what === 'read' && <Spinner size="sm" />}
+                    </Button>
+                    <Button id="browseDownload" variant="secondary" size="md" coarse="44" disabled={opening.ref != null} aria-busy={opening.what === 'download' || undefined}
+                      onClick={() => opening.download(itemRef)}>
+                      <Download />
+                      {t('browse.download')}
+                      {opening.what === 'download' && <Spinner size="sm" />}
                     </Button>
                     {held?.get(itemRef) && !held.get(itemRef)!.temp && <InLibrary t={t} />}
                     {failedOf(itemRef) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(itemRef))}</span>}

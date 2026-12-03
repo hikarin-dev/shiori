@@ -63,6 +63,9 @@ export default function open({ fetch, html }) {
       return values;
     },
 
+    // A series' or an episode's own page: its ref is that address.
+    link: (ref) => ref,
+
     page: (value) => fetch(value, PICTURE),
     cover: (value) => fetch(value, PICTURE),
   };

@@ -2597,9 +2597,13 @@ export async function dbGet(url) {
 // exists replaces the record and adjusts the gallery's size delta — it NEVER double-counts,
 // so gallery counts stay truthful no matter how callers overlap (capture, download, import).
 // `opts.meta`, when given, is the gallery's metadata, written in the same transaction as the page:
-// a gallery's first page and its metadata land together or not at all.
+// a gallery's first page and its metadata land together or not at all. `opts.existing`: only into a
+// gallery the library has (its stat record), refused 'not-found' otherwise — asked before anything is
+// written and again in the transaction, so a page late for a gallery deleted meanwhile never makes it again.
 export async function dbPut(url, src, mediaId, galleryId, opts = {}) {
   const life = await _life(galleryId || mediaId);   // the gallery it is for (_writing)
+  const missing = () => new BackendError('not-found', `gallery ${galleryId || mediaId} is not in the library`);
+  if (opts.existing && life.born == null) throw missing();
   const db = await openDB();
   const gid = String(galleryId || mediaId);
   const meta = opts.meta ? canonicalMeta({ ...opts.meta, galleryId: gid }) : null;
@@ -2680,6 +2684,9 @@ export async function dbPut(url, src, mediaId, galleryId, opts = {}) {
             }
             tx.objectStore(GALLERY_STORE).put(entry);
             _logIn(tx, gid);
+          } else if (opts.existing) {
+            tx._refused = missing();
+            try { tx.abort(); } catch {}
           } else {
             // First page of a gallery: seed addedAt from the gid (creation time) and the published
             // date from metadata (0 = unknown → sorts last under "Published date").
@@ -3506,7 +3513,7 @@ export async function pageList(galleryId) {
 // number, or without one under `local://<gid>/<pageNum>.<type>`. With no number given, the key's
 // is the page's. Resolves the page number it was stored as.
 const _EXT_OF_TYPE = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' };
-export async function pagePut(galleryId, pageNum, image, { key, mediaId, meta } = {}) {
+export async function pagePut(galleryId, pageNum, image, { key, mediaId, meta, existing = false } = {}) {
   const gid = String(galleryId);
   const n = pageNum == null && key != null ? _keyPage(key) : Number(pageNum);
   if (!Number.isSafeInteger(n) || n < 1) throw new BackendError('invalid', `not a page number: ${pageNum ?? key}`);
@@ -3514,7 +3521,7 @@ export async function pagePut(galleryId, pageNum, image, { key, mediaId, meta } 
   if (!blob) throw new BackendError('invalid', 'no image');
   const url = key ?? `local://${gid}/${n}.${_EXT_OF_TYPE[blob.type] || 'jpg'}`;
   if (_keyPage(url) !== n) throw new BackendError('invalid', `key ${url} is not page ${n}`);
-  await dbPut(url, blob, mediaId ?? gid, gid, meta ? { meta } : {});
+  await dbPut(url, blob, mediaId ?? gid, gid, { ...(meta ? { meta } : {}), ...(existing ? { existing: true } : {}) });
   return n;
 }
 

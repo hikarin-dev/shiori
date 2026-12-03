@@ -4,7 +4,13 @@
 // times out to null and the app degrades gracefully (downloads and on-site capture need it;
 // everything else works without). The one-way facts this window broadcasts (send) are also told to
 // whoever in this window observes them (onSent), as they are sent: the app's own modules read the same
-// facts an independent observer would.
+// facts an independent observer would. A message about one of the app's own sources (its `source`:
+// browse.js builtIn) never goes out: the app alone supplies those, so a request about one is answered
+// null at once, and a fact about one is told only to this window's observers.
+
+import { builtIn } from './browse.js';
+
+const _own = (msg) => !!builtIn(msg?.source);
 
 let _seq = 0;
 const _pending = new Map();
@@ -27,6 +33,7 @@ window.addEventListener('message', (e) => {
 
 // Send a message to the extension SW; resolves with its response, or null if no extension answered.
 export function request(msg, timeoutMs = 8000) {
+  if (_own(msg)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const id = ++_seq;
     _pending.set(id, resolve);
@@ -37,8 +44,9 @@ export function request(msg, timeoutMs = 8000) {
 
 // Send a one-way bridge message without tracking a reply.
 export function send(msg) {
-  _lastSent = msg;
-  window.postMessage({ __shiori: 'to-ext', msg }, location.origin);
+  const out = !_own(msg);
+  _lastSent = out ? msg : null;
+  if (out) window.postMessage({ __shiori: 'to-ext', msg }, location.origin);
   for (const observe of _observers) { try { observe(msg); } catch {} }
 }
 

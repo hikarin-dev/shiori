@@ -3,7 +3,9 @@
 // PWA service worker so they survive the tab closing; anything needing cross-domain access
 // (downloads, source-site metadata) is delegated to the extension over the bridge — the
 // extension's agent runs it against this same database and progress comes back live via
-// platform.jobs / the change feed.
+// platform.jobs / the change feed. A gallery of one of the app's own sources (browse.js builtIn)
+// is the app's alone: its download is the app's own job (browse-download.js), and nothing about it
+// goes over the bridge.
 
 import * as platform from './platform.js';
 import * as api from './api.js';
@@ -12,6 +14,7 @@ import { resolveSeries } from './series.js';
 import { pingServer, revertGallery, followGallerySettings, serverUrlFromSettings, hasConfiguredServer } from './translate.js';
 import { request as extRequest } from './ext-bridge.js';
 import { helperAvailable } from './sites.js';
+import { builtIn } from './browse.js';
 import { submitJob, cancelJob } from './submit-job.js';
 
 const _coverWork = new Map();
@@ -215,6 +218,15 @@ export const services = {
           platform.jobs.publish({ gid, kind, status: 'cancelled' });
           return { ok: true };
         }
+        // A download of a built-in source's gallery stops where it runs, after the page it is storing,
+        // and says so; one whose runner is gone is ended here. It isn't resumed.
+        if (kind === 'download' && builtIn((await api.meta.get(gid).catch(() => null))?.source)) {
+          const asked = Date.now();
+          await platform.jobsPending.remove(`${gid}:download`);
+          platform.jobs.signal({ type: 'STOP_DOWNLOAD', galleryId: gid });
+          endIfSilent(gid, kind, asked);
+          return { ok: true };
+        }
         // The rest (a download) is the helper's: it stops its run and says so on the job channel.
         const resp = helperAvailable() ? await extRequest({ type: 'EXT_STOP_JOB', galleryId: gid, kind }, 4000) : null;
         if (!resp?.stopped) platform.jobs.publish({ gid, kind, status: 'cancelled' });
@@ -229,6 +241,13 @@ export const services = {
 
       case 'CACHE_ALL_PAGES': {                                          // download → external helper
         const gid = String(msg.galleryId);
+        // A built-in source's gallery: the app's own job, where this window can fetch for it (it keeps the
+        // gallery first). A series' chapters aren't gone through yet: the gallery asked for alone.
+        const own = builtIn(msg.source ?? (await api.meta.get(gid).catch(() => null))?.source);
+        if (own) {
+          const routed = own.reachable ? await submitJob('download', { galleryId: gid, overwrite: !!msg.overwrite }) : null;
+          return { ok: routed != null, started: routed != null };
+        }
         // A download is lasting work: a temporary gallery is kept first (storage/temporary.js).
         await api.galleries.keep(gid).catch(() => {});
         platform.jobs.publish({ gid, kind: 'download', status: 'started', labelKey: 'prog.contacting_helper', runner: { kind: 'helper', host: platform.helperHost } });

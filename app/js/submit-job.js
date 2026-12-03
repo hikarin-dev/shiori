@@ -1,11 +1,21 @@
 // submit-job.js — route a job to the most durable runner available. With the library in the desktop
-// app, a translation runs in the app itself (its runner page), which keeps it going whatever this page
-// does next. With a controlling PWA service worker the job runs there and survives this tab closing;
-// otherwise it runs in this tab and leaves a durable replay entry if the tab closes. Either way
-// status broadcasts everywhere.
-import { RUNNERS, cancelJobRun, runPoll } from './jobs-runner.js';
+// app, a translation or a download runs in the app itself (its runner page), which keeps it going
+// whatever this page does next. With a controlling PWA service worker the job runs there and survives
+// this tab closing; otherwise it runs in this tab and leaves a durable replay entry if the tab closes.
+// Either way status broadcasts everywhere.
+//
+// A download of a built-in source's gallery (browse-download.js) runs only where the engine can fetch for
+// it: the desktop's runner, else the page itself — never the service worker, which can't (nor, built as
+// one file, load the sources' modules), and a waiting one is left for a context that can.
+import { RUNNERS as WORKER_RUNNERS, cancelJobRun, runPoll } from './jobs-runner.js';
 import * as platform from './platform.js';
 import { capabilities, galleries, keeperJobs } from './api.js';
+import { sources } from './browse.js';
+
+// (The download's module loaded only once one runs: it brings the reader's fetching and the bridge with it.)
+const RUNNERS = { ...WORKER_RUNNERS, download: (payload) => import('./browse-download.js').then((m) => m.run(payload)) };
+// Whether this context can run a job of `kind` (a download: where the engine reaches a built-in source).
+const _runs = (kind) => kind !== 'download' || sources().length > 0;
 
 // The desktop app's runner itself routes nothing back to the app.
 const _inDesktopRunner = platform.runner.kind === 'desktop-background';
@@ -51,10 +61,10 @@ async function _runInTab(kind, payload, existingKey = null) {
 // that gallery already (a few pages asked for meanwhile), or null for a kind nothing runs. A translation
 // is lasting work: a temporary gallery it is for is kept first (storage/temporary.js), before it goes anywhere.
 export async function submitJob(kind, payload) {
-  if (!RUNNERS[kind]) return null;
+  if (!RUNNERS[kind] || !_runs(kind)) return null;
   if (kind === 'translate') await galleries.keep(payload?.galleryId).catch(() => {});
-  if (kind === 'translate' && !_inDesktopRunner) {
-    const answer = await keeperJobs.run('translate', payload);
+  if ((kind === 'translate' || kind === 'download') && !_inDesktopRunner) {
+    const answer = await keeperJobs.run(kind, payload);
     if (answer?.ok) return 'desktop';
     if (answer?.busy) return 'busy';
   }
@@ -63,7 +73,7 @@ export async function submitJob(kind, payload) {
   // the gap between the "started" reply and the runner's own (idempotent) re-add can no longer
   // lose the job. Recovery replays it: the SW's resumePending or the next tab's poll tick.
   await platform.jobsPending.add({ key, kind, payload });
-  const sw = _sw();
+  const sw = kind === 'download' ? null : _sw();
   if (sw) { try { sw.postMessage({ __shioriJob: true, kind, payload }); return 'sw'; } catch {} }
   _runInTab(kind, payload, key);
   return 'tab';
@@ -143,10 +153,17 @@ export function cancelJob(kind, payload) {
 let _pendingRecovery = null;
 function _recoverPendingInTab(entries) {
   if (_pendingRecovery) return _pendingRecovery;
-  _pendingRecovery = Promise.all((entries || []).map((entry) =>
+  _pendingRecovery = Promise.all((entries || []).filter((entry) => _runs(entry.kind)).map((entry) =>
     _runInTab(entry.kind, entry.payload, entry.key)
   )).finally(() => { _pendingRecovery = null; });
   return _pendingRecovery;
+}
+
+// The desktop app's runner, as it opens: the downloads waiting to be resumed (the app quit, or a runner
+// went, while they ran) carried on.
+export async function resumeDownloads() {
+  const waiting = (await platform.jobsPending.all()).filter((entry) => entry.kind === 'download' && _runs(entry.kind));
+  for (const entry of waiting) _runInTab(entry.kind, entry.payload, entry.key);
 }
 
 // Poll tick: collect the latest chunks for every in-flight translation and broadcast them. Prefer

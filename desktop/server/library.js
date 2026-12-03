@@ -1759,7 +1759,9 @@ export class Library {
   }
 
   // Page `n` of a gallery, under `key` (which must carry that number) or `local://<gid>/<n>.<type>`.
-  async pagePut(galleryId, pageNum, image, { key, mediaId, meta } = {}) {
+  // `existing`: only into a gallery the library has (its stat record), refused 'not-found' otherwise, in the same
+  // transaction: a page late for a gallery deleted meanwhile never makes it again.
+  async pagePut(galleryId, pageNum, image, { key, mediaId, meta, existing = false } = {}) {
     const gid = String(galleryId);
     const life = this.files.life(gid);
     const n = pageNum == null && key != null ? keyPage(key) : Number(pageNum);
@@ -1768,7 +1770,7 @@ export class Library {
     if (!blob) throw new BackendError('invalid', 'no image');
     const url = key ?? `local://${gid}/${n}.${EXT_OF_TYPE[blob.type] || 'jpg'}`;
     if (keyPage(url) !== n) throw new BackendError('invalid', `key ${url} is not page ${n}`);
-    await this._dbPut(url, blob, mediaId ?? gid, gid, { ...(meta ? { meta } : {}), life });
+    await this._dbPut(url, blob, mediaId ?? gid, gid, { ...(meta ? { meta } : {}), life, ...(existing ? { existing: true } : {}) });
     return n;
   }
 
@@ -1786,7 +1788,8 @@ export class Library {
     const orig = await this._stage(gid, n, bytes, type);
     let coverChanged = false, aggParent = null, aggSelf = null, movedFrom = null, aggMovedParent = null;
     this._tx(() => {
-      if (!this.files.still(life)) throw new BackendError('aborted', `gallery ${gid} was deleted while its page ${n} was stored`);
+      if (!this.files.still(life)) throw new BackendError(opts.existing ? 'not-found' : 'aborted', `gallery ${gid} was deleted while its page ${n} was stored`);
+      if (opts.existing && !this._statGet(gid)) throw new BackendError('not-found', `gallery ${gid} is not in the library`);
       if (meta) this._metaPutRaw(meta);
       const prev = this._pageRowByKey(url);
       const sameGallery = !!prev && prev.gid === gid;

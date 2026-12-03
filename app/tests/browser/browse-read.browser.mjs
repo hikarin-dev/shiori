@@ -199,10 +199,11 @@ test('the layout checklist on what reading added: phone widths, nothing darker u
     const gid = await open('alpha', { ref: 'alpha-popular-0', title: 'alpha-popular-0', cover: null }, { ref: 'alpha-popular-0#1', title: 'Chapter 2' });
     await api.galleries.keep(gid);
   });
-  const views = ['/browse', '/browse?source=alpha&item=alpha-popular-0', '/settings'];
+  const views = ['/browse', '/browse?source=alpha&item=alpha-popular-0', '/browse?source=alpha&item=single-1', '/settings'];
   const ready = (path) => (path === '/settings' ? !!document.getElementById('browseKeepFor')
     : path === '/browse' ? document.querySelectorAll('[data-row="recent"] .browse-card img.card-thumb').length === 1
-      : !!document.querySelector('.browse-held'));
+      : path.endsWith('single-1') ? !!document.getElementById('browseDownload')
+        : !!document.querySelector('.browse-held'));
   for (const width of [390, 320]) {
     for (const path of views) {
       const { page } = await open(t, path, { context, viewport: { width, height: 844, hasTouch: true, isMobile: true } });
@@ -224,12 +225,13 @@ test('the layout checklist on what reading added: phone widths, nothing darker u
     if (path === '/settings') await storage(page);
     await until(page, ready, path, { what: path });
     if (path === '/browse') {
-      // The card's foot: its words and its button on one line, inside the card.
+      // The card's foot: its words on a line of their own, then Download and remove side by side at its end, inside it.
       const foot = await page.$eval('[data-row="recent"] .browse-card', (c) => {
-        const [card, words, button] = [c, c.querySelector('.browse-expires'), c.querySelector('.browse-remove')].map((e) => e.getBoundingClientRect());
-        return [button.right <= card.right - 1 && words.left >= card.left + 1, Math.abs((words.top + words.bottom) / 2 - (button.top + button.bottom) / 2) < 1];
+        const [card, words, download, button] = [c, c.querySelector('.browse-expires'), c.querySelector('.browse-download'), c.querySelector('.browse-remove')].map((e) => e.getBoundingClientRect());
+        return [button.right <= card.right - 1 && words.left >= card.left + 1 && words.right <= card.right - 1, download.right <= button.left && Math.abs(download.top - button.top) < 0.5,
+          words.bottom <= download.top];
       });
-      assert.deepEqual(foot, [true, true]);
+      assert.deepEqual(foot, [true, true, true]);
     }
     await page.mouse.move(2, 2);
     await page.setViewport({ width: 700, height: 900 });

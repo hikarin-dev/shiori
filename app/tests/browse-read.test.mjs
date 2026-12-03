@@ -40,6 +40,7 @@ function standIn({ pages = 20 } = {}) {
       return { bytes: new Uint8Array([Number(value.split('|')[1]), 7]).buffer, type: 'image/webp' };
     },
     cover: async (source, value) => { asked.cover.push(value); return { bytes: new Uint8Array([9, 9]).buffer, type: 'image/png' }; },
+    link: async (source, ref) => (ref.startsWith('single') ? null : `https://example.com/${ref}`),
   };
   return {
     engine, asked,
@@ -71,9 +72,9 @@ test('open: a temporary gallery with a source\'s metadata and the item\'s cover;
   const gallery = await api.galleries.get(a);
   assert.equal(gallery.temp, true);
   const meta = await api.meta.get(a);
-  assert.deepEqual({ source: meta.source, sourceId: meta.sourceId, numPages: meta.numPages, title: meta.title, tags: meta.tags.map((t) => [t.type, t.name]),
+  assert.deepEqual({ source: meta.source, sourceId: meta.sourceId, sourceUrl: meta.sourceUrl, numPages: meta.numPages, title: meta.title, tags: meta.tags.map((t) => [t.type, t.name]),
     seriesSourceId: meta.seriesSourceId, seriesTitle: meta.seriesTitle, seriesSourceCover: meta.seriesSourceCover, stub: !!meta.isStub }, {
-    source: 'alpha', sourceId: 'open-1#1', numPages: 12, title: { english: 'Series open-1 - Chapter 1', japanese: '', pretty: '' }, tags: [['tag', 'Action']],
+    source: 'alpha', sourceId: 'open-1#1', sourceUrl: 'https://example.com/open-1#1', numPages: 12, title: { english: 'Series open-1 - Chapter 1', japanese: '', pretty: '' }, tags: [['tag', 'Action']],
     seriesSourceId: 'open-1', seriesTitle: { english: 'Series open-1', japanese: '', pretty: '' }, seriesSourceCover: 'cover:open-1', stub: false,
   });
   assert.deepEqual(s.asked.cover, ['cover:open-1']);
@@ -85,7 +86,8 @@ test('open: a temporary gallery with a source\'s metadata and the item\'s cover;
   const single = { ref: 'single-1', title: 'One Shot', cover: null };
   const one = await open('alpha', single);
   const oneMeta = await api.meta.get(one);
-  assert.deepEqual([oneMeta.sourceId, oneMeta.title.english, oneMeta.numPages, 'seriesSourceId' in oneMeta], ['single-1', 'One Shot', 12, false]);
+  assert.deepEqual([oneMeta.sourceId, oneMeta.title.english, oneMeta.numPages, 'seriesSourceId' in oneMeta, 'sourceUrl' in oneMeta], ['single-1', 'One Shot', 12, false, false],
+    'a source that gives no link for it: none');
 });
 
 test('a gallery the library holds is opened as it is: not made temporary, nothing asked of the source', async () => {

@@ -11,8 +11,9 @@
 // "Drama"; its chapters are "Chapter <i + 1>" (ref "<item ref>#<i>"). A chapter or a single work has `pages`
 // pages (12 unless said), each a picture asked for at ".../page/<ref>/<n>".
 // spec.fail: keys ("<id>:list:<kind>", "<id>:search", "<id>:item") that fail as unavailable while listed in
-// window.__standIn.fail; spec.delays: { <key>: ms } before a key's answer; spec.holds (keys), or
-// window.__standIn.held(key), holds a key's answers until window.__standIn.release(key).
+// window.__standIn.fail; spec.delays: { <key>: ms } before a key's answer (a page's picture too: "<id>:page");
+// spec.holds (keys), or window.__standIn.held(key), holds a key's answers until window.__standIn.release(key).
+// Each source's module gives a link: "https://example.com/<id>/<ref>".
 export const STAND_IN = 'globalThis.__standIn.wiring';
 
 export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
@@ -38,10 +39,10 @@ function install(spec) {
     const [, id, what, ...rest] = new URL(url).pathname.split('/');
     const arg = decodeURIComponent(rest.join('/'));
     const part = Number(new URL(url).searchParams.get('part') || 0);
-    if (what === 'cover' || what === 'page') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(what === 'cover' && arg.includes('wide')) };
     const key = what === 'list' ? `${id}:list:${arg}` : `${id}:${what}`;
     if (state.delays[key]) await new Promise((r) => setTimeout(r, state.delays[key]));
     if (holds.has(key)) await holds.get(key).promise;
+    if (what === 'cover' || what === 'page') return { status: 200, url, headers: { 'content-type': 'image/png' }, body: await picture(what === 'cover' && arg.includes('wide')) };
     if (state.fail.has(key)) return json(url, { fail: 'unavailable' });
     const cover = (ref) => `standin://x/${id}/cover/${encodeURIComponent(ref)}`;
     if (what === 'list') {
@@ -84,6 +85,7 @@ function install(spec) {
       pages: async (ref) => (await read(at('pages', ref))).values,
       page: (value) => fetch(value, { image: true }),
       cover: (value) => fetch(value, { image: true }),
+      link: (ref) => `https://example.com/${id}/${encodeURIComponent(ref)}`,
     };
   };
   state.wiring = {

@@ -8,8 +8,9 @@
 //
 // open(source, item, chapter?) → the gallery's id, ready for the reader: the gallery the library has for it as it is
 // (its own, or a temporary one); else a temporary gallery made with the metadata a gallery from a source carries
-// (source, sourceId: the ref, numPages, title, tags; a chapter also what its series is at the source: seriesSourceId,
-// seriesTitle, seriesSourceCover) and the item's cover as served. `item` is the engine's item() with its `ref`.
+// (source, sourceId: the ref, sourceUrl: its own page when the source's module gives one, numPages, title, tags; a
+// chapter also what its series is at the source: seriesSourceId, seriesTitle, seriesSourceCover) and the item's cover
+// as served. `item` is the engine's item() with its `ref`.
 //
 // follow() → stop: while a reader in this window shows a gallery of a source the engine lists, the pages around the
 // one shown that aren't stored (BEHIND before it, AHEAD after it, nearest first, within its numPages) are fetched
@@ -20,6 +21,9 @@
 // session, and asked for only when a page near is missing; a page the source no longer finds, its values kept a
 // while, is asked once more with fresh values. A gallery of a source the engine doesn't list is left to whoever
 // supplies it.
+//
+// values(source, ref) and fetchPage(gid, source, ref, n) are the same page values and the same storing for the
+// download job (browse-download.js).
 import * as api from './api.js';
 import * as platform from './platform.js';
 import * as browse from './browse.js';
@@ -78,20 +82,46 @@ export function createReading({ engine, library = api, signal = (event) => platf
     const [found] = await library.galleries.findSource([ref], source);
     if (found) return found.gid;
     if (!chapter && Array.isArray(item.pages) && !kept.has(keyOf(source, ref))) kept.set(keyOf(source, ref), { at: now(), values: Promise.resolve(item.pages) });
-    const [values, cover] = await Promise.all([valuesOf(source, ref).values, item.cover ? engine.cover(source, item.cover).catch(() => null) : null]);
+    const [values, cover, link] = await Promise.all([valuesOf(source, ref).values, item.cover ? engine.cover(source, item.cover).catch(() => null) : null,
+      engine.link(source, ref).catch(() => null)]);
     if (!values.length) throw new BackendError('changed', `${source} ${ref}: no pages`);
     const gid = await library.galleries.resolveSource(ref, source);
     const [meta, stat] = await Promise.all([library.meta.get(gid), library.galleries.get(gid)]);
     if (meta && !meta.isStub && stat) return gid;   // made meanwhile, in another window
     await library.galleries.create(gid, {
       isStub: false,   // (the placeholder resolveSource made is the gallery now)
-      source, sourceId: ref, numPages: values.length,
+      source, sourceId: ref, ...(link ? { sourceUrl: String(link) } : {}), numPages: values.length,
       title: titleOf(chapter ? `${item.title} - ${chapter.title}` : item.title),
       tags: (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
       ...(chapter ? { seriesSourceId: String(item.ref), seriesTitle: titleOf(item.title), seriesSourceCover: item.cover ?? null } : {}),
     }, { temp: true });
     if (cover) await library.covers.put(gid, new Blob([cover.bytes], { type: cover.type }), { role: 'gallery' }).catch(() => {});
     return gid;
+  }
+
+  // Page `n` of gallery `gid` (item `ref` of `source`) fetched through the engine and stored as any page arriving is
+  // (api.pages.put under local://<gid>/<n>.<type>, then PAGE_STORED): resolves its key, or null when `live()` says
+  // no more once the picture came, or the gallery is gone (deleted meanwhile: the put is refused, `existing`, so a
+  // page late for it never makes it again). A page not found with values kept FRESH or longer is asked once more
+  // with fresh ones.
+  async function fetchPage(gid, source, ref, n, live = () => true) {
+    let entry = valuesOf(source, ref);
+    let picture;
+    try { picture = await engine.page(source, (await entry.values)[n - 1]); } catch (e) {
+      if (e?.code !== 'not-found' || now() - entry.at < FRESH) throw e;
+      entry = valuesOf(source, ref, entry);
+      picture = await engine.page(source, (await entry.values)[n - 1]);
+    }
+    if (!live()) return null;
+    const url = `local://${gid}/${n}.${extOfType(picture.type) || 'jpg'}`;
+    try {
+      await library.pages.put(gid, n, new Blob([picture.bytes], { type: picture.type }), { key: url, mediaId: gid, existing: true });
+    } catch (e) {
+      if (e?.code === 'not-found') return null;
+      throw e;
+    }
+    signal({ type: 'PAGE_STORED', galleryId: gid, pageNum: n, url });
+    return url;
   }
 
   // The gallery `chapter` of `item` (or `item` itself, a single work) is, made temporary when the library has none.
@@ -123,18 +153,8 @@ export function createReading({ engine, library = api, signal = (event) => platf
     async function fetchOne({ gid, source, ref, n }, g) {
       const stored = await g.stored;
       if (await library.pages.has(gid, n)) { stored.add(n); return; }
-      let entry = valuesOf(source, ref);
-      let picture;
-      try { picture = await engine.page(source, (await entry.values)[n - 1]); } catch (e) {
-        if (e?.code !== 'not-found' || now() - entry.at < FRESH) throw e;
-        entry = valuesOf(source, ref, entry);
-        picture = await engine.page(source, (await entry.values)[n - 1]);
-      }
-      if (stopped) return;
-      const url = `local://${gid}/${n}.${extOfType(picture.type) || 'jpg'}`;
-      const pageNum = await library.pages.put(gid, n, new Blob([picture.bytes], { type: picture.type }), { key: url, mediaId: gid });
-      stored.add(pageNum);
-      signal({ type: 'PAGE_STORED', galleryId: gid, pageNum, url });
+      const url = await fetchPage(gid, source, ref, n, () => !stopped);
+      if (url) stored.add(n);
     }
     function pump() {
       while (!stopped && busy < AT_ONCE && queue.length) {
@@ -166,7 +186,7 @@ export function createReading({ engine, library = api, signal = (event) => platf
     return () => { stopped = true; queue = []; off(); };
   }
 
-  return { open, follow };
+  return { open, follow, fetchPage, values: (source, ref) => valuesOf(String(source), String(ref)).values };
 }
 
-export const { open, follow } = createReading({ engine: browse });
+export const { open, follow, fetchPage, values } = createReading({ engine: browse });

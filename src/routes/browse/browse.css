@@ -33,9 +33,10 @@
   }
   .browse-chapter:disabled { cursor: default; }
 
-  /* A card of Recently read: under its title, when it expires and its remove button. */
-  .browse-recent-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 6px; }
-  .browse-recent-foot .card-meta { min-width: 0; margin-top: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A card of Recently read: under its title, when it expires, then its buttons (Download, remove) at its end, on a
+     line of their own, so the words keep the card's width at a finger's sizes too. */
+  .browse-expires { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .browse-recent-foot { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 4px; }
 
   @media (max-width: 600px) {
     .browse-page { padding: 12px 12px 32px; }

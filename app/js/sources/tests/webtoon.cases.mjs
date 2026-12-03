@@ -115,4 +115,11 @@ export default [
     expect: { bytes: JPEG, type: 'image/jpeg' },
     requests: [{ url: 'https://swebtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=crop540_540', headers: PICTURE_HEADERS }],
   },
+  {
+    name: 'an episode\'s own page is its viewer, asked of no one',
+    call: 'link', args: [VIEWER],
+    answers: {},
+    expect: VIEWER,
+    requests: [],
+  },
 ];

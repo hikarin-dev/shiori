@@ -9,8 +9,9 @@ import { getLang } from './i18n.js';
 
 const _gidOf = (entry) => String(entry?.payload?.galleryId ?? String(entry?.key || '').split(':')[0]);
 
-// The galleries an import or a translation is under way for: { count, titles } (a translation the
-// translation server is still working on counts, as does a job waiting to be resumed here).
+// The galleries an import, a translation or a download is under way for: { count, titles } (a
+// translation the translation server is still working on counts, as does a job waiting to be resumed
+// here; a download runs in the app's runner, its entry kept in the jobs waiting, which this page reads).
 export async function activeJobs() {
   const [pending, translating] = await Promise.all([platform.jobsPending.all(), platform.translateResume.all()]);
   const gids = [...new Set([...pending.map(_gidOf), ...translating.map(r => String(r.gid))])].filter(Boolean);
@@ -19,14 +20,15 @@ export async function activeJobs() {
   return { count: gids.length, titles };
 }
 
-// Stop every job: a translation is cancelled where it runs, on the translation server too; an
-// import stops with the window and isn't picked up again next time.
+// Stop every job: a translation is cancelled where it runs, on the translation server too; a
+// download is stopped where it runs; an import stops with the window and isn't picked up again next time.
 export async function cancelJobs() {
   for (const rec of await platform.translateResume.all()) {
     await services.handle({ type: 'CANCEL_TRANSLATE', galleryId: rec.gid }).catch(() => {});
   }
   for (const entry of await platform.jobsPending.all()) {
     if (entry.kind === 'translate') await services.handle({ type: 'CANCEL_TRANSLATE', galleryId: _gidOf(entry) }).catch(() => {});
+    if (entry.kind === 'download') platform.jobs.signal({ type: 'STOP_DOWNLOAD', galleryId: _gidOf(entry) });
     await platform.jobsPending.remove(entry.key);
     platform.jobs.publish({ gid: _gidOf(entry), kind: entry.kind, status: 'cancelled' });
   }

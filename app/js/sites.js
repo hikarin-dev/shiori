@@ -2,7 +2,9 @@
 // The app is site-agnostic: what sites exist, whether they support downloads, and how their
 // gallery links look is runtime knowledge handed over by an external helper (EXT_SITES);
 // nothing here is hard-coded. Without a helper the app still links to whatever exact
-// sourceUrl a gallery carries and simply never offers downloads.
+// sourceUrl a gallery carries and simply never offers downloads. A gallery of one of the app's own
+// sources (browse.js builtIn) is the app's alone: its name is the source's, it downloads where this
+// window can fetch for it, and it links only to the sourceUrl it was made with.
 //
 // Availability is seeded from the last confirmed probe (the localStorage warm start) so the
 // very first render already shows the right download/upload affordances — without this every
@@ -10,6 +12,7 @@
 // first paint) finally answered. Do not regress this (ARCHITECTURE.md §5).
 
 import { request as extRequest, available as probeAvailable } from './ext-bridge.js';
+import { builtIn } from './browse.js';
 
 let _siteMap = {};
 let _available = false;
@@ -24,19 +27,22 @@ try {
 
 export const siteMap = () => _siteMap;
 export const helperAvailable = () => _available;
-export const siteName = (source) => (_siteMap[source]?.name) || source || '';
+export const siteName = (source) => builtIn(source)?.name || (_siteMap[source]?.name) || source || '';
 
-// Downloading (and source-site metadata) needs the helper. When its bridge isn't answering,
-// the download action is not offered at all — the button falls back to its upload/replace
-// role, exactly like a gallery from a non-downloadable source.
-export const canDownload = (g) => _siteMap[g?.source]?.canDownload === true && _available;
+// Downloading (and source-site metadata) needs the helper — a built-in source's, a window that can
+// fetch for it. When neither is there, the download action is not offered at all — the button falls
+// back to its upload/replace role, exactly like a gallery from a non-downloadable source.
+export const canDownload = (g) => {
+  const own = builtIn(g?.source);
+  return own ? own.reachable : _siteMap[g?.source]?.canDownload === true && _available;
+};
 
 // The visit link for a gallery: the exact URL it was registered with, or the site's link
-// template (runtime data) filled with its source id. `displayId` overrides the id used in the
+// template (runtime data) filled with its source id — never a helper's for a built-in source. `displayId` overrides the id used in the
 // template (the reader shows chapters under their own source ids).
 export function galleryLink(g, page = 1, displayId = null) {
   if (g?.sourceUrl) return g.sourceUrl;
-  const t = g?.source != null && _siteMap[g.source]?.galleryUrl;
+  const t = g?.source != null && !builtIn(g.source) && _siteMap[g.source]?.galleryUrl;
   const id = displayId ?? (g?.sourceId || g?.id);
   return (t && id) ? String(t).replace('{id}', id).replace('{page}', page) : '';
 }

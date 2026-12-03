@@ -19,7 +19,7 @@ export type JobNews = {
   kind?: string;
   status?: string;
   label?: string; labelKey?: string; labelArgs?: Record<string, string | number>;
-  error?: string; errorKey?: string;
+  error?: string; errorKey?: string; errorArgs?: Record<string, string | number>;
   done?: number; total?: number; pct?: number;
   downloaded?: number; pages?: number;
   skipped?: number; stale?: number; failed?: number; costNote?: string;
@@ -51,7 +51,7 @@ const view = (pct: number | null | undefined, label: string, done = false): JobV
 const folderCounts = (job: JobNews, { t, count }: JobFormat) => ([['lf.task_updated', job.updated], ['lf.task_problems', job.problems], ['lf.task_left', job.left]] as const)
   .filter(([, n]) => (n ?? 0) > 0).map(([key, n]) => t(key, { n: count(n!) })).join(' · ');
 
-const errorLabel = (job: JobNews, { t }: JobFormat) => `${t('prog.error')}: ${(job.errorKey ? t(job.errorKey) : job.error) || 'unknown'}`;
+const errorLabel = (job: JobNews, { t }: JobFormat) => `${t('prog.error')}: ${(job.errorKey ? t(job.errorKey, job.errorArgs) : job.error) || 'unknown'}`;
 
 export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'task'): JobView | null {
   const { t, count, bytes } = f;
