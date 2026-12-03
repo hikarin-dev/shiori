@@ -142,6 +142,39 @@ The rules:
 - **Failures.** Throw an `Error`; one with a `code` of `not-found` or `sign-in` says so, anything
   else reaches the page as `changed` ("the source's page no longer looks as expected").
 
+## What every source gives
+
+A checklist for adding a source or extending one, each point with what guards it. "Required" is every source's;
+"where the site has it" is owed wherever the site serves it at the cost the point names, and left out (said in the
+source's row below) where it doesn't. A case is one of the source's `tests/<id>.cases.mjs`, run by
+`sources.browser.mjs`; a flag is `tests/live.mjs`'s, run by hand.
+
+| | What | Owed | Guarded by |
+|---|---|---|---|
+| 1 | Its registry entry: `id`, `name` (`names` where its name is written otherwise), `hosts`, `load` | required | `sources.browser.mjs` (`<id>: has cases`), `browse-engine.test.mjs` |
+| 2 | Its pace, from its published limits or what established readers use, said beside the numbers | required | review; the gate's own tests (`browse-engine.test.mjs`) |
+| 3 | Lists (`lists`, `list(kind, next)`): at least one, its parts by `next` | required | a `list` case; `--list` |
+| 4 | Search (`search`, `search(query, next)`) | where the site has one | a `search` case; a whole run of `live.mjs` |
+| 5 | Filters and orders (`filters`, `sorts`, `how`) | where the site's search takes them in its one request | a `search` case with `how`; `browse-filters.browser.mjs` for the page |
+| 6 | Details on its lists' and searches' items (`details`) | where their answer already carries them | a `list` or `search` case expecting them; `--list` says what they carry |
+| 7 | The item (`item`: chapters or a single work, `direction`; one lasting `ref`), and its `details` in the library's terms | required; `details` where its answer already carries them | `item` cases (by each ref it is reached by); `browse-item.browser.mjs` for the page |
+| 8 | A single work's page thumbnails (`thumbs: true`, `thumbs(ref, next)`) | where the site serves them, a part a request | a `thumbs` case; `browse-item.browser.mjs` |
+| 9 | Pages and pictures (`pages`, `page`, `cover`), as served; locked chapters said, never fetched | required | `pages` and `picture` cases; `--short` |
+| 10 | The item's link (`link`) and a pasted address read (`reads`) | where its items have lasting addresses | `reads` cases; the item's Source button (`browse-item.browser.mjs`) |
+| 11 | Its icon (`icon()`) | where the site links one from a lasting address | an `icon` case; `--icon`; `browse-icons.browser.mjs` |
+| 12 | Sign-in (`signIn`, `account()`) | where the site has accounts | `account` cases; `--sign-in`; `browse-sign-in.browser.mjs` |
+
+What comes from the app, with nothing written for it: the source's switch and place in Settings → Browse
+(`settings-browse.browser.mjs`), paging and Continuous (`browse-pages.browser.mjs`), the header's menus of sources and
+lists (`browse-place.browser.mjs`), a search of one source (`browse-source-search.browser.mjs`), the five-minute
+keeping and the errors' words (`browse-engine.test.mjs`), Read and Download (`browse-read.browser.mjs`,
+`browse-download.browser.mjs`), and the grid's cards growing under the pointer (`browse-grid-expand.browser.mjs`).
+
+Built-in sources and a helper's are separate. This folder is the app's own sources, and only these, on the owner's
+word; nothing outside it names a site, and the app has no code for any helper's source: it shows those by the names
+the helper gives, forwards what the person pressed and consumes what comes back (`browse-helper.js`). Each source's
+status against this list, built-in or a helper's, is kept in `plans/browse-sources.md`.
+
 ## Tests
 
 `tests/<id>.cases.mjs` holds a source's cases, over small hand-written pages in `tests/fixtures/<id>/`
