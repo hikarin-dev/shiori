@@ -43,7 +43,7 @@ export default function open({ fetch, html, picture }, site) → {
 **Details.** An item of a list or a search may carry `details: { numPages?, tags? }`, in the library's own terms: its
 page count, and tags `{ type, name }` of the library's types (`category`, `artist`, `group`, `parody`, `character`,
 `language`, `tag`, `tag:female`, `tag:male`, `rating`). Only what the list's or the search's own answer already carries:
-never a request more for them. The page shows them on a list's grid alone (its cards as the library's: the page count,
+never a request more for them. The page shows them on a grid alone (a list's, or a search's of one source) (its cards as the library's: the page count,
 the language's flag, the category, the artists and tags), never on the front's rows; a card with none is a plain card.
 A helper's source is told when the page shows them (browse-helper.js), and may spend one request a part on them.
 

@@ -215,17 +215,19 @@ export function createBrowse({
       const offs = [helper?.watch(cb), fetching?.watch(cb)];
       return () => { for (const off of offs) off?.(); };
     },
-    // `details`: the page shows its items' details (a list's grid). A helper is told so, and may spend one request a
-    // part on them; a built-in module gives what its answer carries whether or not, so it is never asked twice.
+    // `details`: the page shows its items' details (a list's or a search's grid). A helper is told so, and may spend one
+    // request a part on them; a built-in module gives what its answer carries whether or not, so it is never asked twice.
     async list(id, kind, next = null, details = false) {
       const source = await described(id);
       if (!listsOf(source).some((l) => l.id === kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
       const told = details && theirs(source.id) ? [true] : [];
       return remembered(JSON.stringify([id, 'list', kind, next, ...told]), () => ask(id, 'list', kind, next, ...told));
     },
-    async search(id, query, next = null) {
-      if (!(await described(id)).search) throw new BackendError('not-found', `${id} has no search`);
-      return remembered(JSON.stringify([id, 'search', query, next]), () => ask(id, 'search', query, next));
+    async search(id, query, next = null, details = false) {
+      const source = await described(id);
+      if (!source.search) throw new BackendError('not-found', `${id} has no search`);
+      const told = details && theirs(source.id) ? [true] : [];
+      return remembered(JSON.stringify([id, 'search', query, next, ...told]), () => ask(id, 'search', query, next, ...told));
     },
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
     async item(id, ref) {
