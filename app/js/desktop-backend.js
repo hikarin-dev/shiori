@@ -32,7 +32,7 @@ const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery'
   'listGalleryStudyRecords', 'putPageData', 'coverGet', 'coverThumbnailGet', 'coverPreviewGet', 'coverThumbnailPut', 'coverPut',
   'sourceIconGet', 'sourceIconsAll', 'sourceIconPut', 'transferIds', 'transferRead', 'transferWrite',
   'changeRevision', 'changesSince', 'integritySnapshot', 'clearAll', 'archiveGallery', 'diskWrites', 'resetDiskWrites',
-  'runJob', 'stopJob', 'foldersList', 'folderAdd', 'folderRemove', 'folderSetDefault', 'folderHide', 'folderShow', 'folderClaim', 'folderScan', 'folderDismiss', 'moveGallery', 'pdfsWaiting', 'pdfSource', 'addRendered', 'pdfFailed'];
+  'runJob', 'stopJob', 'sourceFetch', 'foldersList', 'folderAdd', 'folderRemove', 'folderSetDefault', 'folderHide', 'folderShow', 'folderClaim', 'folderScan', 'folderDismiss', 'moveGallery', 'pdfsWaiting', 'pdfSource', 'addRendered', 'pdfFailed'];
 
 // A unique id. (A page at an address that isn't a secure one — another device reaching the desktop
 // app over its network — has no randomUUID.)
@@ -328,6 +328,14 @@ export const moveGallery = (gid, to, { series = true } = {}) => ownCall('moveGal
 // A job handed to the desktop app itself (server.js runJob), which runs it whatever this page does next.
 export const runJob = ownCall('runJob');
 export const stopJob = ownCall('stopJob');
+// A request of one of the app's built-in sources (browse.js), carried out by the desktop app (server.js
+// sourceFetch) for a page at its own address that it lets in as its own: one opened there in a browser. Null for
+// any other page: the app's window asks the app itself (platform.js sourceFetch), and a site's page, or one a
+// site's token was handed to, is not given it.
+export const sourceFetch = own && config.own && !config.token ? async (sourceId, request) => {
+  const answer = await own.sourceFetch(sourceId, request);
+  return { ...answer, body: await answer.body.arrayBuffer() };
+} : null;
 export function publishFeed(galleryId) { own?.publishFeed(galleryId); }
 export function reading(galleryId) { own?.reading(galleryId); }
 export function onReconnect(cb) { return own ? own.onReconnect(cb) : () => {}; }

@@ -12,7 +12,7 @@
 // and its class `open`); a press anywhere else closes it, as 1.3's did (not Escape: 1.3 had no key for
 // it), and it is closed again whenever the page shows.
 import { useEffect, useState, type SVGProps } from 'react';
-import { Compass, Menu, Settings, Upload } from 'lucide-react';
+import { Menu, Settings, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { TIERS, describePage } from '@lib/page-size.js';
 import { formatBytes, formatCount } from '@lib/format.js';
@@ -126,15 +126,11 @@ export function LibraryHeader({ t, query, onQueryChange, totals, showTotals, onI
         <Button id="pinBtn" variant="ghost" size="icon" coarse="40" className="btn-pin" aria-label={pinTip} data-tip={pinTip} onClick={onPin}>
           {pinned ? <PinIcon /> : <UnpinIcon />}
         </Button>
-        {/* Browse: a link, no frame, a fill under the pointer; its word where Import shows its own (wider than
-            1400px), its icon alone at 1400px or less, 28 square (40 under a finger), as Import. */}
+        {/* Browse: a link of its word alone at every width, in the page menu's size, no frame, a fill under the
+            pointer; 28 tall (40 under a finger). */}
         {browsable() && (
-          <Button id="browseBtn" variant="ghost" size="compact" coarse="40" href="browse" aria-label={t('nav.browse')} data-tip={t('nav.browse')}
-            className={cn('btn-browse gap-[5px] font-semibold',
-              '[@media(max-width:1400px)]:w-[28px] [@media(max-width:1400px)]:gap-0 [@media(max-width:1400px)]:px-0',
-              '[@media(pointer:coarse)_and_(max-width:1400px)]:size-[40px]')}>
-            <Compass className="size-[13px] [@media(max-width:1400px)]:size-[15px]" />
-            <span className={WIDE_ONLY}>{t('nav.browse')}</span>
+          <Button id="browseBtn" variant="ghost" size="compact" coarse="40" href="browse" className="btn-browse text-13 font-semibold">
+            {t('nav.browse')}
           </Button>
         )}
       </HeaderSlot>

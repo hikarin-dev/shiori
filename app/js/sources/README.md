@@ -11,7 +11,8 @@ reads it):
 
 | Field | What it is |
 |---|---|
-| `id`, `name` | Its key, and the name the page shows. |
+| `id`, `name` | Its key, and the name the page shows: in Latin letters, readable in every language. |
+| `names` | Its name in the languages that write it otherwise (`{ ja: '…' }`, by the app's language codes): shown in place of `name` while the app is in that language (`browse.js`). |
 | `hosts` | Every host its requests reach. Only these, over https, are fetched for it (`desktop/source-fetch.js`); a redirect elsewhere is refused. |
 | `lists`, `search` | The lists it has (`'popular'`, `'latest'`, …) and whether it searches. |
 | `signIn` | Whether the site has accounts to sign in with. No sign-in is built yet: the page offers none, and an answer that wants one shows the engine's `sign-in` line. |

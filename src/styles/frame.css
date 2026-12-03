@@ -59,10 +59,13 @@
     .app-header:has(.search-wrap) .header-left { display: contents; }
     .app-header:has(.search-wrap) :is(.brand-text, .brand-sep) { display: none; }
     .app-header .search-wrap { order: 9; flex: 1 1 100%; width: auto; }
-    /* The library's Browse button, where there is something to browse: on the search's row, after it (no
-       wider than 48px with its gap), so the first row is as it is without it. */
-    .app-header .search-wrap:has(~ .btn-browse) { flex: 1 1 0; min-width: calc(100% - 56px); }
-    .app-header .search-wrap ~ .btn-browse { order: 10; }
+    /* The library's Browse, where there is something to browse: on the search's row, after it, as wide as its
+       word, the search taking the rest. That row starts at a break of no height (the search, no longer a row
+       wide, would otherwise start beside the buttons above wherever they left room); the two take back the
+       gap the break's own row adds, so every row is where it is without Browse. */
+    .app-header:has(.btn-browse)::after { content: ''; order: 8; flex: 0 0 100%; }
+    .app-header .search-wrap:has(~ .btn-browse) { flex: 1 1 0; min-width: 0; margin-top: -8px; }
+    .app-header .search-wrap ~ .btn-browse { order: 10; margin-top: -8px; }
     .app-header:has(.search-wrap) .header-right { margin-left: auto; gap: 6px; }
   }
 }

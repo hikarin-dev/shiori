@@ -45,8 +45,8 @@ export const runner = (() => {
 })();
 
 // How this context fetches for the app's built-in sources (browse.js): `sourceFetch(sourceId, { url, headers })`
-// → { status, url, headers, body }, carried out by the desktop app's main process. Null where it can't: anywhere
-// but a window of the desktop app (a browser tab using the desktop's library too).
+// → { status, url, headers, body }, carried out by the desktop app's main process. Null anywhere but a window of the
+// desktop app (a page the app serves, opened in a browser, asks over its library connection instead: api.js sourceFetch).
 export const sourceFetch = typeof globalThis.shioriDesktop?.sourceFetch === 'function' ? globalThis.shioriDesktop.sourceFetch : null;
 
 // ── Change feed ──────────────────────────────────────────────────────────────────────────

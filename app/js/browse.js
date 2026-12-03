@@ -9,7 +9,9 @@
 // again three times with back-off, any other 4xx never (a 401: the source wants the person signed in). Page loads of
 // the same address with the same headers asked while one is out share it and its answer (or failure); one asked
 // after it answered is asked anew. A list's and a search's answers are kept five minutes in memory. A source is
-// reached only where this window can fetch for it (platform.js sourceFetch: Shiori Desktop); elsewhere there is none.
+// reached only where Shiori Desktop fetches for this page: its own window (platform.js sourceFetch), or a page it
+// serves at its own address, opened in a browser (api.js sourceFetch); elsewhere there is none. A source is named
+// in the app's language where its registry entry has a name for it (`names`), else by its `name`.
 //
 // Everything fails with a BackendError whose code the page says a line for:
 //   unavailable  the source can't be reached now (or not from here)
@@ -19,7 +21,8 @@
 //   changed      the source's answer no longer looks as expected
 import { BackendError } from './backend-error.js';
 import { rearrange } from './picture.js';
-import { sourceFetch } from './platform.js';
+import { sourceFetch as windowFetch } from './platform.js';
+import { sourceFetch as servedFetch } from './api.js';
 import { SOURCES } from './sources/registry.js';
 
 const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'changed']);
@@ -103,13 +106,16 @@ function createGate(id, { interval, jitter, images }, { transport, now, wait, ra
   };
 }
 
-// The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere).
+// The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere). `lang()`:
+// the app's language now (the one its page says: i18n.js; where there is no page, none).
 export function createBrowse({
   registry, transport, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
   now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
+  lang = () => globalThis.document?.documentElement.lang || '',
 }) {
   const opened = new Map();   // source id → its module's calls (a promise)
   const kept = new Map();     // list or search key → { at, answer }
+  const nameOf = (entry) => entry.names?.[lang()] ?? entry.name;
 
   const entryOf = (id) => {
     if (!transport) throw new BackendError('unavailable', 'no built-in source can be reached from here');
@@ -152,9 +158,9 @@ export function createBrowse({
     // The one place the app asks it (sites.js, services.js, the download job).
     builtIn(source) {
       const entry = registry.find((s) => s.id === String(source ?? ''));
-      return entry ? { id: entry.id, name: entry.name, reachable: !!transport } : null;
+      return entry ? { id: entry.id, name: nameOf(entry), reachable: !!transport } : null;
     },
-    sources: () => (transport ? registry.map(({ id, name, lists, search, signIn }) => ({ id, name, lists: [...lists], search: !!search, signIn: !!signIn })) : []),
+    sources: () => (transport ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: [...entry.lists], search: !!entry.search, signIn: !!entry.signIn })) : []),
     async list(id, kind, next = null) {
       if (!entryOf(id).lists.includes(kind)) throw new BackendError('not-found', `${id} has no list ${kind}`);
       return remembered(JSON.stringify([id, 'list', kind, next]), () => call(id, 'list', kind, next));
@@ -192,4 +198,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, sources, list, search, item, pages, page, cover, link, reads } = createBrowse({ registry: SOURCES, transport: sourceFetch });
+export const { builtIn, sources, list, search, item, pages, page, cover, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch });

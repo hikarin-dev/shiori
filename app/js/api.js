@@ -280,6 +280,12 @@ export const keeperJobs = {
   stop: (kind, payload = {}) => Promise.resolve(backend.stopJob?.(kind, payload)).then((r) => r ?? null, () => null),
 };
 
+// ── What the library's keeper fetches for this page ──
+// A request of one of the app's built-in sources (browse.js), where the desktop app carries them out for this page
+// over its library connection: `sourceFetch(sourceId, { url, headers })` → { status, url, headers, body }. Null
+// where it does not (desktop-backend.js says which pages).
+export const sourceFetch = backend.sourceFetch ?? null;
+
 // ── A gallery's metadata record ──
 export const meta = _typed({
   get: (gid) => backend.metaGet(gid),

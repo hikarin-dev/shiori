@@ -92,6 +92,20 @@ test('no built-in source where this context can\'t fetch for one', async () => {
   assert.deepEqual(browse.sources(), [{ id: 'stand-in', name: 'Stand-in', lists: ['popular'], search: true, signIn: false }]);
 });
 
+test('a source is named in the app\'s language where its entry has a name for it, else by its name', () => {
+  const registry = [{ ...standIn().entry, names: { ja: 'スタンドイン' } }, { ...standIn().entry, id: 'plain', name: 'Plain' }];
+  let lang = 'en';
+  const browse = createBrowse({ registry, transport: async () => ok(text('')), lang: () => lang });
+  const names = () => [browse.sources().map((s) => s.name), browse.builtIn('stand-in').name, browse.builtIn('plain').name];
+  assert.deepEqual(names(), [['Stand-in', 'Plain'], 'Stand-in', 'Plain']);
+  lang = 'ja';
+  assert.deepEqual(names(), [['スタンドイン', 'Plain'], 'スタンドイン', 'Plain'], 'as the language changes, with no reload');
+  lang = 'zh-CN';
+  assert.deepEqual(names(), [['Stand-in', 'Plain'], 'Stand-in', 'Plain']);
+  // Where there is no page to say a language (a worker), its name.
+  assert.equal(createBrowse({ registry, transport: null }).builtIn('stand-in').name, 'Stand-in');
+});
+
 test('page loads go one at a time, spaced by the source\'s pace; pictures share its slots, unspaced', async () => {
   const { browse, clock, log } = engine({
     answer: (request) => (request.url.endsWith('.png') ? ok(PNG) : ok(text(`page ${request.url}`))),

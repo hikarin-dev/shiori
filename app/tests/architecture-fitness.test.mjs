@@ -561,10 +561,10 @@ test('the app never names a source site or the companion helper', () => {
 });
 
 test('a built-in source\'s name and hosts appear nowhere in the app, its UI or the desktop app but in its own folder', () => {
-  // Read from the registry, so nothing here names one: its name as the registry writes it (a word that is also a
+  // Read from the registry, so nothing here names one: its name in each language as the registry writes it (a word that is also a
   // kind of comic may stand in lower case), its hosts and the domain each is under, in any case. Every text file of
   // app/ (its tests too), src/ and desktop/, and the built bundle; not what is installed or built there.
-  const words = SOURCES.map((s) => s.name);
+  const words = SOURCES.flatMap((s) => [s.name, ...Object.values(s.names || {})]);
   const hosts = SOURCES.flatMap((s) => s.hosts.flatMap((h) => [h, h.split('.').slice(-2).join('.')]));
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // (Bounded only by Latin letters and digits: \b sees no edge at a Korean or Japanese character, and Japanese

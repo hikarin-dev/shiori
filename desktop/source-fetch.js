@@ -1,6 +1,7 @@
 // source-fetch.js — the requests of the app's built-in sources (app/js/browse.js), which a page can't make
-// itself (the sources' sites don't let other sites read them), carried out here for the app's own pages
-// (main.js: 'shiori:source-fetch'). Never a general way out: a request goes only to an https host the
+// itself (the sources' sites don't let other sites read them), carried out here for the app's own pages: its
+// windows (main.js: 'shiori:source-fetch') and a page at its address in a browser (server/server.js
+// 'sourceFetch'). Never a general way out: a request goes only to an https host the
 // registry (app/js/sources/registry.js) lists for the source asking, a redirect only to another of them, and
 // only a few request headers may be set. Its answer: { status, url (after any redirect), headers (a few, by
 // lower-case name), body: ArrayBuffer }. A request the rules refuse, or that fails, throws.

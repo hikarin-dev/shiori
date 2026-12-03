@@ -327,13 +327,14 @@ ipcMain.on('shiori:lang', (event, value) => {
   useLanguage(value);
 });
 
-// A built-in source's request (app/js/browse.js), for the app's own pages only: to the hosts the registry
-// lists for that source (source-fetch.js), on a session of the sources' own, whose cookies a source's
-// sign-in will share.
-let fetchForSource = null;
+// A built-in source's request (app/js/browse.js), for the app's own pages only — its windows here, a page at
+// its address through the local server (server.js sourceFetch): to the hosts the registry lists for that
+// source (source-fetch.js), on a session of the sources' own, whose cookies a source's sign-in will share.
+let sourceFetching = null;
+const fetchForSource = (sourceId, request) =>
+  (sourceFetching ??= sourceFetcher({ sources: sourceRegistry.SOURCES, send: netSend(net, session.fromPartition('persist:sources')) }))(sourceId, request);
 ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
   if (!fromApp(event)) throw new Error('not available');
-  fetchForSource ??= sourceFetcher({ sources: sourceRegistry.SOURCES, send: netSend(net, session.fromPartition('persist:sources')) });
   return fetchForSource(sourceId, request);
 });
 
@@ -671,7 +672,7 @@ async function start() {
   }
   token = crypto.randomBytes(24).toString('base64url');
   const ports = settings.port ? [settings.port, ...PORTS.filter(p => p !== settings.port), 0] : [...PORTS, 0];
-  server = await startServer({ library, token, ports, webRoot: UI_ROOT, version: app.getVersion(), origins: [APP_ORIGIN], clients, lan: !!settings.lan, jobs });
+  server = await startServer({ library, token, ports, webRoot: UI_ROOT, version: app.getVersion(), origins: [APP_ORIGIN], clients, lan: !!settings.lan, jobs, sourceFetch: fetchForSource });
   // The address used until 1.0.14, served by the local server (prepareAddress reads it once).
   protocol.handle(APP_SCHEME, async (request) => {
     const url = new URL(request.url);

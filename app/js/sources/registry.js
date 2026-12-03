@@ -1,5 +1,6 @@
 // registry.js — the app's built-in sources for the Browse page, as data (README.md: the module interface).
-// Each: its id and name; the hosts its requests may reach (https only: Shiori Desktop's main process
+// Each: its id and name (in Latin letters, as every language but its own shows it; `names`: its name in the
+// languages that write it otherwise, by the app's language codes); the hosts its requests may reach (https only: Shiori Desktop's main process
 // refuses any other, desktop/source-fetch.js); its lists and whether it searches; whether the site has accounts
 // to sign in with (no sign-in is built yet, and the page offers none);
 // its pace (browse.js's gate: page loads one at a time `interval` ms apart plus up to `jitter`, `images`
@@ -21,7 +22,8 @@ export const SOURCES = [
   },
   {
     id: 'naver-webtoon',
-    name: '네이버 웹툰',
+    name: 'Naver Webtoon',
+    names: { ko: '네이버 웹툰' },
     hosts: ['comic.naver.com', 'image-comic.pstatic.net'],
     lists: ['popular'],
     search: true,
@@ -35,19 +37,20 @@ export const SOURCES = [
   // cards' thumbnails come from. Each checked live (2026-12-03): its series list, its first series, that series'
   // first free episode's pages and first picture; none but the first has a weekday list.
   ...[
-    ['shonen-jump-plus', '少年ジャンプ＋', 'shonenjumpplus.com', { weekdays: true, cdn: ['cdn-ak-img'] }],
-    ['tonarinoyj', 'となりのヤングジャンプ', 'tonarinoyj.jp', { signIn: false }],
-    ['comic-days', 'コミックDAYS', 'comic-days.com'],
-    ['sunday-webry', 'サンデーうぇぶり', 'www.sunday-webry.com', { signIn: false }],
-    ['comic-action', 'webアクション', 'comic-action.com'],
-    ['comic-zenon', 'ゼノンプラス', 'comic-zenon.com'],
-    ['magcomi', 'マグコミ', 'magcomi.com'],
-    ['kuragebunch', 'くらげバンチ', 'kuragebunch.com', { list: 'series/kuragebunch' }],
-    ['comic-gardo', 'コミックガルド', 'comic-gardo.com'],
-    ['comic-earthstar', 'コミック アース・スター', 'comic-earthstar.com'],
-    ['comic-trail', 'コミックトレイル', 'comic-trail.com', { signIn: false }],
-  ].map(([id, name, host, { weekdays = false, signIn = true, list = 'series', cdn = ['cdn-img'] } = {}]) => ({
+    ['shonen-jump-plus', 'Shonen Jump+', '少年ジャンプ＋', 'shonenjumpplus.com', { weekdays: true, cdn: ['cdn-ak-img'] }],
+    ['tonarinoyj', 'Tonari no Young Jump', 'となりのヤングジャンプ', 'tonarinoyj.jp', { signIn: false }],
+    ['comic-days', 'Comic Days', 'コミックDAYS', 'comic-days.com'],
+    ['sunday-webry', 'Sunday Webry', 'サンデーうぇぶり', 'www.sunday-webry.com', { signIn: false }],
+    ['comic-action', 'Web Action', 'webアクション', 'comic-action.com'],
+    ['comic-zenon', 'Zenon Plus', 'ゼノンプラス', 'comic-zenon.com'],
+    ['magcomi', 'MAGCOMI', 'マグコミ', 'magcomi.com'],
+    ['kuragebunch', 'Kurage Bunch', 'くらげバンチ', 'kuragebunch.com', { list: 'series/kuragebunch' }],
+    ['comic-gardo', 'Comic Gardo', 'コミックガルド', 'comic-gardo.com'],
+    ['comic-earthstar', 'Comic Earth Star', 'コミック アース・スター', 'comic-earthstar.com'],
+    ['comic-trail', 'Comic Trail', 'コミックトレイル', 'comic-trail.com', { signIn: false }],
+  ].map(([id, name, ja, host, { weekdays = false, signIn = true, list = 'series', cdn = ['cdn-img'] } = {}]) => ({
     id, name,
+    names: { ja },
     hosts: [host, ...cdn.map((prefix) => `${prefix}.${host}`), 'cdn-scissors.gigaviewer.com'],
     lists: weekdays ? ['latest', 'ongoing'] : ['ongoing'],
     search: true,
