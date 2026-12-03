@@ -20,6 +20,7 @@ import { HeaderSlot } from '@/components/header-slot';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { PageMenu } from '@/components/ui/page-menu';
+import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
@@ -30,7 +31,7 @@ import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Back, Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
 import { Heading, Trail } from './browse/place';
-import { prefs } from './browse/prefs';
+import { prefs, usePref } from './browse/prefs';
 
 // The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front. A
 // pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
@@ -128,26 +129,64 @@ function Ahead({ onNear }: { onNear: () => void }) {
 // One list, whole: GRID_STEP cards more each time its end comes near, of what was read, then the next part asked for
 // (a list that came whole is shown in steps, asking nothing more). With `q`, the source's search for it, the same way;
 // one that found nothing says so.
+//
+// In pages (browsePerPage: N cards a page, ./browse/prefs.ts): page `page` (the address's) shows its N cards, asking for
+// the parts it needs one after another and no more (a list that came whole pages with nothing asked); stand-ins hold
+// its places while they come, so nothing moves. Its buttons go back and on, and to any page read so far or the next
+// (none further: its cards aren't known yet); each a new entry, at the page's top. A page past the list's end is its
+// last. The setting changed while the grid shows lays it out again from what was read: the page holding the first card
+// of the one shown (continuous: its start).
 const GRID_STEP = 60;
-function Whole({ t, source, list, q }: { t: Translate; source: string; list: string; q?: string }) {
-  const { data, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isPending } = useListAll(source, list, q);
+function Whole({ t, source, list, q, page = 1 }: { t: Translate; source: string; list: string; q?: string; page?: number }) {
+  const navigate = useNavigate();
+  const per = usePref<string>('browsePerPage');
+  const size = per === 'continuous' ? 0 : Number(per);
+  const { data, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, isPending } = useListAll(source, list, q);
   const [shown, setShown] = useState(GRID_STEP);
   const parts = data?.pages.length ?? 0;
   const entries = data?.pages.flatMap((p) => p.items) ?? [];
   const held = shown < entries.length;
+  const detailed = entries.some((e) => e.details);
+  const whole = !!data && !hasNextPage;
+  const from = size ? (page - 1) * size : 0;
+  const pages = !size ? 0 : whole ? Math.max(1, Math.ceil(entries.length / size)) : Math.max(page, Math.floor(entries.length / size) + 1);
+  const toPage = (to: number, replace = false) => {
+    const path = `/${addressOf({ kind: 'list', source, list, q, page: to })}`;
+    if (replace) navigate(path, { replace: true }); else { navigate(path); scrollTo({ top: 0 }); }
+  };
+  // The parts this page needs, one after another (none while a changed setting's page is still to be gone to).
+  const laid = useRef(size);
+  const relaying = laid.current !== size && page > 1;
+  const needed = size > 0 && !relaying && entries.length < from + size && hasNextPage && !isFetchingNextPage && !isFetchNextPageError;
+  useEffect(() => { if (needed) fetchNextPage(); }, [needed, entries.length]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (size && whole && page > pages) toPage(pages, true); });
+  useEffect(() => {
+    const before = laid.current;
+    laid.current = size;
+    if (before !== size && page > 1) toPage(size && before ? Math.floor(((page - 1) * before) / size) + 1 : 1, true);
+  }, [size]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const cards = size ? entries.slice(from, from + size) : entries.slice(0, shown);
+  const holding = isPending ? size || 12 : size && !whole ? size - cards.length : 0;
   return (
     <>
       <Back t={t}><Heading t={t} source={source} list={list} q={q} /></Back>
       {error && !data
         ? <Failure t={t} error={error} onRetry={() => refetch()} />
-        : data && !entries.length && !hasNextPage ? <EmptyState id="browseNone">{t('browse.no_results')}</EmptyState>
+        : whole && !entries.length ? <EmptyState id="browseNone">{t('browse.no_results')}</EmptyState>
         : (
-          <Grid source={source} entries={entries.slice(0, shown)} loading={isPending}>
-            <div className="browse-more">
-              {isFetchingNextPage ? <div className="flex justify-center"><Spinner size="sm" /></div>
-                : error ? <Failure t={t} error={error} onRetry={() => fetchNextPage()} className="justify-center" />
-                : (held || hasNextPage) && <Ahead key={`${parts}:${shown}`} onNear={() => (held ? setShown((n) => n + GRID_STEP) : fetchNextPage())} />}
-            </div>
+          <Grid source={source} entries={cards} holding={holding} detailed={detailed}>
+            {size ? (
+              <div className="browse-pager">
+                {isFetchNextPageError && <Failure t={t} error={error} onRetry={() => fetchNextPage()} className="justify-center" />}
+                <Pagination page={page} count={pages} onPage={(n) => toPage(n)} />
+              </div>
+            ) : (
+              <div className="browse-more">
+                {isFetchingNextPage ? <div className="flex justify-center"><Spinner size="sm" /></div>
+                  : error ? <Failure t={t} error={error} onRetry={() => fetchNextPage()} className="justify-center" />
+                  : (held || hasNextPage) && <Ahead key={`${parts}:${shown}`} onNear={() => (held ? setShown((n) => n + GRID_STEP) : fetchNextPage())} />}
+              </div>
+            )}
           </Grid>
         )}
     </>
@@ -161,7 +200,7 @@ function Shown({ t, view, swept }: { t: Translate; view: View; swept: Promise<un
     return (
       <>
         <SearchBox t={t} q={view.q ?? ''} scope={{ source: view.source, list: view.list }} />
-        <Whole key={`${view.source}:${view.list}:${view.q ?? ''}`} t={t} source={view.source} list={view.list} q={view.q} />
+        <Whole key={`${view.source}:${view.list}:${view.q ?? ''}`} t={t} source={view.source} list={view.list} q={view.q} page={view.page} />
       </>
     );
   }

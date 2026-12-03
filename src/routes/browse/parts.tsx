@@ -174,12 +174,17 @@ function GridCard({ source, entry, detailed }: { source: string; entry: Entry; d
 }
 
 // The stand-in for a card whose list is still loading: its frame (a front row's: none) and empty cover box, nothing
-// to press.
-export function Placeholder({ hidden = false, tile = false }: { hidden?: boolean; tile?: boolean }) {
+// to press; `detailed`, a grid card's details' lines held empty.
+export function Placeholder({ hidden = false, tile = false, detailed = false }: { hidden?: boolean; tile?: boolean; detailed?: boolean }) {
   return (
     <div className={cn('browse-card browse-placeholder', tile ? 'browse-tile' : 'card', hidden && 'invisible')} aria-hidden="true">
       <span className="card-thumb-wrap" />
-      {tile ? <span className="card-title" /> : <span className="card-body"><span className="card-title" /></span>}
+      {tile ? <span className="card-title" /> : (
+        <span className="card-body">
+          <span className="card-title" />
+          {detailed && <><span className="card-meta">{' '}</span><span className="card-tags" /></>}
+        </span>
+      )}
     </div>
   );
 }
@@ -244,16 +249,18 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, link,
   );
 }
 
-// A whole list as a grid; `children` after it (what loads the next part, or its failure). Where any of its items has
-// details, every card has their lines (an item without, held empty).
-export function Grid({ source, entries, loading, children }: { source: string; entries: Entry[]; loading: boolean; children?: ReactNode }) {
-  const detailed = entries.some((e) => e.details);
+// A list as a grid, `entries` its cards and `holding` stand-ins after them for cards still to come; `children` after it
+// (what loads the next part, or its failure; a page's buttons). `detailed` (any item of the list read so far has
+// details): every card, and every stand-in, has their lines (an item without, held empty).
+export function Grid({ source, entries, holding, detailed, children }: {
+  source: string; entries: Entry[]; holding: number; detailed: boolean; children?: ReactNode;
+}) {
   const showCategory = usePref<boolean>('libShowCategoryTag');
   return (
     <>
       <div className="browse-grid" data-card-modes={showCategory ? undefined : 'hide-category'}>
         {entries.map((e, i) => <GridCard key={`${i}:${e.ref}`} source={source} entry={e} detailed={detailed} />)}
-        {loading && Array.from({ length: 12 }, (_, i) => <div key={i} className="browse-grid-cell"><Placeholder /></div>)}
+        {Array.from({ length: holding }, (_, i) => <div key={`held:${i}`} className="browse-grid-cell"><Placeholder detailed={detailed} /></div>)}
       </div>
       {children}
     </>

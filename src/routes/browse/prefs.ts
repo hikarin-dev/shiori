@@ -1,6 +1,7 @@
 // The preferences the Browse page follows, read as the library reads its own (src/routes/library/prefs.ts): a grid's
 // detailed cards show the tags as the library's cards do (the app's own language's flag left off, the category shown,
-// as Settings → Library says). Read before the page is first drawn; followed across tabs and Settings while it shows.
+// as Settings → Library says), and a grid is in pages of so many cards or continuous (browsePerPage). Read before the
+// page is first drawn; followed across tabs and Settings while it shows.
 import { useSyncExternalStore } from 'react';
 import * as platform from '@lib/platform.js';
 import { SETTINGS_PREFS } from '@lib/settings-prefs.js';
@@ -10,6 +11,7 @@ const S = SETTINGS_PREFS as unknown as Record<string, Pref>;
 const TABLE: Record<string, Pref> = {
   libHideAppLangFlag: S.libHideAppLangFlag,
   libShowCategoryTag: S.libShowCategoryTag,
+  browsePerPage: S.browsePerPage,   // '25' | '50' | '75' | '100' | 'continuous'
 };
 
 export const prefs = createPrefs(platform.kv, TABLE);
