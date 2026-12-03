@@ -6,9 +6,10 @@
 // Each source has one gate for all of its requests (createGate): page loads one at a time, spaced by the
 // source's pace; pictures a few at once; an answer asking for slower requests (429, or 503 with Retry-After)
 // holds every request to the source until the time it names; a timeout, a network failure or a 5xx is tried
-// again three times with back-off, any other 4xx never (a 401: the source wants the person signed in). A list's
-// and a search's answers are kept five minutes in memory. A source is reached only where this window can fetch
-// for it (platform.js sourceFetch: Shiori Desktop); elsewhere there is none.
+// again three times with back-off, any other 4xx never (a 401: the source wants the person signed in). Page loads of
+// the same address with the same headers asked while one is out share it and its answer (or failure); one asked
+// after it answered is asked anew. A list's and a search's answers are kept five minutes in memory. A source is
+// reached only where this window can fetch for it (platform.js sourceFetch: Shiori Desktop); elsewhere there is none.
 //
 // Everything fails with a BackendError whose code the page says a line for:
 //   unavailable  the source can't be reached now (or not from here)
@@ -46,6 +47,7 @@ function imageType(bytes) {
 function createGate(id, { interval, jitter, images }, { transport, now, wait, random }) {
   let line = Promise.resolve(), next = 0, hold = 0, active = 0;
   const queued = [];
+  const out = new Map();   // a page load's address and headers → its answer, while it is out
   const retryAt = (value) => {
     const seconds = Number(value);
     const at = value != null && value !== '' && Number.isFinite(seconds) ? now() + seconds * 1000 : Date.parse(value ?? '');
@@ -82,8 +84,12 @@ function createGate(id, { interval, jitter, images }, { transport, now, wait, ra
 
   return function request(url, { image = false, headers = {} } = {}) {
     if (!image) {
+      const key = JSON.stringify([url, Object.entries(headers).sort()]);
+      if (out.has(key)) return out.get(key);
       const run = line.then(() => send(url, headers, false));
       line = run.catch(() => {});
+      out.set(key, run);
+      run.finally(() => out.delete(key)).catch(() => {});
       return run;
     }
     return (async () => {
@@ -157,7 +163,11 @@ export function createBrowse({
       if (!entryOf(id).search) throw new BackendError('not-found', `${id} has no search`);
       return remembered(JSON.stringify([id, 'search', query, next]), () => call(id, 'search', query, next));
     },
-    item: (id, ref) => call(id, 'item', ref),
+    // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
+    async item(id, ref) {
+      const answer = await call(id, 'item', ref);
+      return { ...answer, ref: String(answer.ref ?? ref) };
+    },
     pages: (id, ref) => call(id, 'pages', ref),
     page: (id, value) => call(id, 'page', value),
     cover: (id, value) => call(id, 'cover', value),

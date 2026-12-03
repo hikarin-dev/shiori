@@ -59,6 +59,7 @@ export default [
       [`${API}/article/list?titleId=700004&page=2&sort=ASC`]: 'articles-2.json',
     },
     expect: {
+      ref: SERIES,   // (the series' own page, the ref it was asked by: the engine's)
       title: '목요일의 찻집',
       cover: COVER,
       tags: ['일상', '힐링'],

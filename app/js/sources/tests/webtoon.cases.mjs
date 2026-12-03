@@ -55,6 +55,7 @@ export default [
     call: 'item', args: [SERIES],
     answers: { [SERIES]: 'series.html', [EPISODES]: 'episodes.json' },
     expect: {
+      ref: SERIES,   // (the series' own page, the ref it was asked by: the engine's)
       title: 'The Lantern Keeper',
       cover: 'https://swebtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=crop540_540',
       direction: 'vertical',

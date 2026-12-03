@@ -5,9 +5,12 @@
 // A series' cards from its series list and its search; a series' title, cover and reading direction from the data
 // one of its episode's pages carries, its episodes from the list the viewer pages through; an episode's pages from
 // that data, each shuffled on a grid where the episode says so, put back as the viewer does (unshuffle). Follows
-// the viewer as read on 2026-11-23 (koharu's reading of it). A ref is the address of an episode's page (a series is
-// known by one of its episodes, as the sites' cards link it); a page value { src, shuffled }; a cover an address.
+// the viewer as read on 2026-11-23 (koharu's reading of it). A chapter's ref is the address of an episode's page; a
+// series' lasting ref is `series:<id>`, the id the site's episode data gives its series (its cards, its search and a
+// pasted address know a series by one of its episodes, each another, so item() asked by any answers this one); a page
+// value { src, shuffled }; a cover an address.
 const PER_PART = 50;          // episodes the viewer's list gives at once
+const SERIES = 'series:';     // a series' lasting ref, before its id
 const THUMBNAIL = '528';      // a thumbnail template's size when its picture gives none
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
@@ -44,6 +47,19 @@ export default function open({ fetch, html, picture }, site) {
     const data = (await page(ref)).querySelector('script#episode-json')?.getAttribute('data-value');
     if (!data) throw new Error(`${ref} carries no episode`);
     return JSON.parse(data).readableProduct;
+  }
+
+  // A series' episodes, part by part from the list the viewer pages through; one the person can't read (paid, or for its
+  // readers signed in) locked.
+  async function episodes(id) {
+    const chapters = [];
+    for (;;) {
+      const url = new URL('api/viewer/pagination_readable_products', site.root);
+      url.search = new URLSearchParams({ type: 'episode', aggregate_id: id, sort_order: 'asc', offset: String(chapters.length) });
+      const part = JSON.parse((await fetch(url.href)).text);
+      chapters.push(...part.map((e) => ({ ref: e.viewer_uri, title: e.title, locked: !e.purchase_info.can_read })));
+      if (part.length < PER_PART) return chapters;
+    }
   }
 
   // A card's cover: its thumbnail's lazy or plain source, past spacers and inline placeholders, else the first entry
@@ -110,21 +126,23 @@ export default function open({ fetch, html, picture }, site) {
       return { items, next: null };
     },
 
+    // Asked by one of its episodes: that episode's data, then its series' episodes. Asked by its lasting ref: its
+    // episodes, then the first one's data (for its title, cover and direction). As many requests either way.
     async item(ref) {
-      const product = await episode(ref);
-      const series = product.series;
-      if (!series?.id) throw Object.assign(new Error(`${ref} is no series' episode`), { code: 'not-found' });
-      const chapters = [];
-      for (;;) {
-        const url = new URL('api/viewer/pagination_readable_products', site.root);
-        url.search = new URLSearchParams({ type: 'episode', aggregate_id: series.id, sort_order: 'asc', offset: String(chapters.length) });
-        const part = JSON.parse((await fetch(url.href)).text);
-        // An episode the person can't read (paid, or for its readers signed in) is locked.
-        chapters.push(...part.map((e) => ({ ref: e.viewer_uri, title: e.title, locked: !e.purchase_info.can_read })));
-        if (part.length < PER_PART) break;
+      const lasting = ref.startsWith(SERIES);
+      let product = lasting ? null : await episode(ref);
+      const id = lasting ? ref.slice(SERIES.length) : product.series?.id;
+      if (!/^\w+$/.test(id ?? '')) throw Object.assign(new Error(`${ref} is no series, nor a series' episode`), { code: 'not-found' });
+      const chapters = await episodes(id);
+      if (!product) {
+        if (!chapters.length) throw Object.assign(new Error(`series ${id} lists no episode`), { code: 'not-found' });
+        product = await episode(chapters[0].ref);
       }
+      const series = product.series;
+      if (!series?.title) throw new Error(`series ${id}'s episode names no series`);
       const direction = product.pageStructure?.readingDirection;
-      return { title: series.title, cover: series.thumbnailUri ? original(series.thumbnailUri) : null, direction: direction === 'ltr' || direction === 'vertical' ? direction : 'rtl', chapters };
+      return { ref: SERIES + id, title: series.title, cover: series.thumbnailUri ? original(series.thumbnailUri) : null,
+        direction: direction === 'ltr' || direction === 'vertical' ? direction : 'rtl', chapters };
     },
 
     async pages(ref) {
@@ -137,11 +155,10 @@ export default function open({ fetch, html, picture }, site) {
       return values;
     },
 
-    // An episode's own page: its ref is that address.
-    link: (ref) => ref,
+    // An episode's own page: its ref is that address. A series has no page of its own to open.
+    link: (ref) => (ref.startsWith(SERIES) ? null : ref),
 
-    // One of the site's episodes' pages: its series, known by that episode. (A card may link another of its episodes:
-    // the series is the same, by another ref.)
+    // One of the site's episodes' pages: its series, known by that episode (item() answers its lasting ref).
     reads(address) {
       const url = new URL(address), episode = url.pathname.match(/^\/episode\/(\d+)$/)?.[1];
       return url.hostname === new URL(site.root).hostname && episode ? new URL(`episode/${episode}`, site.root).href : null;

@@ -2,7 +2,7 @@
 // its quiet stand-in while a list loads, a row (a heading, See all, and a run of cards that scrolls sideways; a list's row
 // shows at most RUN_CARDS of it), the grid of a whole list, and the line a failure shows. Layout and sizes: ./browse.css.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { Translate } from '@/lib/i18n';
@@ -150,9 +150,9 @@ export function Grid({ source, entries, loading, children }: { source: string; e
 // The back arrow and the view's name, over a list or an item.
 export function Back({ t, title, sub }: { t: Translate; title?: string; sub?: string }) {
   const navigate = useNavigate();
-  const { key } = useLocation();
-  // Back where this document has been somewhere before; else to the front.
-  const back = () => (key !== 'default' ? navigate(-1) : goTo(navigate, 'browse'));
+  // Back where this document has been somewhere before (the router's place in its history, which an address replaced
+  // in place keeps); else to the front.
+  const back = () => ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : goTo(navigate, 'browse'));
   return (
     <div className="mb-[16px] flex min-h-[28px] items-center gap-[8px]">
       <Button id="browseBack" variant="ghost" size="icon" coarse="40" aria-label={t('browse.back')} data-tip={t('browse.back')} onClick={back}>

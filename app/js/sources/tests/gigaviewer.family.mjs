@@ -37,6 +37,7 @@ export function casesFor(id) {
   const LIST = new URL(site.list, root).href;
   const PRODUCTS = (offset) => `${root}api/viewer/pagination_readable_products?type=episode&aggregate_id=S81&sort_order=asc&offset=${offset}`;
   const PAGE = 'https://cdn-img.example/public/page/2/81001-p1';
+  const SERIES = 'series:S81';   // the series' lasting ref: its id in the episodes' data
   const today = WEEKDAYS[new Date(Date.now() + 9 * 3600_000).getUTCDay()];
   const episodes = (from, to, locked) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
     .map((n) => ({ ref: `${origin}/episode/81${String(n).padStart(3, '0')}`, title: `第${n}話`, locked: locked.includes(n) }));
@@ -92,10 +93,11 @@ export function casesFor(id) {
       expect: { items: [], next: null },
     },
     {
-      name: 'a series: its title, the picture its thumbnail is reduced from and its direction from an episode, its episodes part by part, the ones not readable free locked',
+      name: 'a series: its lasting ref and title, the picture its thumbnail is reduced from and its direction from an episode, its episodes part by part, the ones not readable free locked',
       call: 'item', args: [EPISODE],
       answers: { [EPISODE]: F('episode.html'), [PRODUCTS(0)]: F('products-1.json'), [PRODUCTS(50)]: F('products-2.json') },
       expect: {
+        ref: SERIES,
         title: '灯台守の娘',
         cover: 'https://cdn-img.example/public/series-thumbnail/81-made-up?17',
         direction: 'rtl',
@@ -104,10 +106,38 @@ export function casesFor(id) {
       requests: [{ url: EPISODE, headers: {} }, { url: PRODUCTS(0), headers: {} }, { url: PRODUCTS(50), headers: {} }],
     },
     {
-      name: 'an episode reading left to right makes its series so; a thumbnail not reduced is its cover as it is',
+      name: 'the same series asked by another of its episodes: the same lasting ref, title and episodes; reading left to right, a thumbnail not reduced its cover as it is',
       call: 'item', args: [`${origin}/episode/81002`],
-      answers: { [`${origin}/episode/81002`]: F('episode-whole.html'), [PRODUCTS(0)]: F('products-2.json') },
-      expect: { title: '灯台守の娘', cover: 'https://cdn-img.example/public/series-thumbnail/81-made-up', direction: 'ltr', chapters: episodes(51, 52, [52]) },
+      answers: { [`${origin}/episode/81002`]: F('episode-whole.html'), [PRODUCTS(0)]: F('products-1.json'), [PRODUCTS(50)]: F('products-2.json') },
+      expect: { ref: SERIES, title: '灯台守の娘', cover: 'https://cdn-img.example/public/series-thumbnail/81-made-up', direction: 'ltr',
+        chapters: [...episodes(1, 50, [3, 4]), ...episodes(51, 52, [52])] },
+      requests: [{ url: `${origin}/episode/81002`, headers: {} }, { url: PRODUCTS(0), headers: {} }, { url: PRODUCTS(50), headers: {} }],
+    },
+    {
+      name: 'the same series asked by its lasting ref: its episodes first, then the first one\'s data, as many requests',
+      call: 'item', args: [SERIES],
+      answers: { [PRODUCTS(0)]: F('products-1.json'), [PRODUCTS(50)]: F('products-2.json'), [EPISODE]: F('episode.html') },
+      expect: {
+        ref: SERIES,
+        title: '灯台守の娘',
+        cover: 'https://cdn-img.example/public/series-thumbnail/81-made-up?17',
+        direction: 'rtl',
+        chapters: [...episodes(1, 50, [3, 4]), ...episodes(51, 52, [52])],
+      },
+      requests: [{ url: PRODUCTS(0), headers: {} }, { url: PRODUCTS(50), headers: {} }, { url: EPISODE, headers: {} }],
+    },
+    {
+      name: 'a lasting ref whose list holds no episode is not found',
+      call: 'item', args: [SERIES],
+      answers: { [PRODUCTS(0)]: F('products-none.json') },
+      expect: { error: 'not-found' },
+    },
+    {
+      name: 'a lasting ref with no id is not found, and nothing is asked',
+      call: 'item', args: ['series:'],
+      answers: {},
+      expect: { error: 'not-found' },
+      requests: [],
     },
     {
       name: 'an episode of no series is not found',
@@ -171,6 +201,13 @@ export function casesFor(id) {
       call: 'link', args: [EPISODE],
       answers: {},
       expect: EPISODE,
+      requests: [],
+    },
+    {
+      name: 'a series has no page of its own to open',
+      call: 'link', args: [SERIES],
+      answers: {},
+      expect: null,
       requests: [],
     },
     {

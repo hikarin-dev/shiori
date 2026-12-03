@@ -25,8 +25,8 @@ reads it):
 export default function open({ fetch, html, picture }, site) → {
   list(kind, next)    → { items: [{ ref, title, cover }], next }   (next: a cursor of its own, or null)
   search(query, next) → { items, next }
-  item(ref)           → { title, cover, tags?, direction?, chapters: [{ ref, title, locked }] }
-                        or, a single work, { title, cover, tags?, direction?, pages? }
+  item(ref)           → { ref?, title, cover, tags?, direction?, chapters: [{ ref, title, locked }] }
+                        or, a single work, { ref?, title, cover, tags?, direction?, pages? }
   pages(ref)          → [value…]   (one per page)
   page(value)         → { bytes, type }
   cover(value)        → { bytes, type }
@@ -36,19 +36,31 @@ export default function open({ fetch, html, picture }, site) → {
 ```
 
 `list` and `search` are needed only as the registry says. `direction` is `'rtl'`, `'ltr'` or `'vertical'`.
+
+**One item, one ref.** An item may be reached by several refs (a card, a search hit and a pasted address may each give
+another). `item(ref)` then answers a `ref` of its own: the item's one lasting reference, whatever ref it was asked by,
+and `item()` must answer when asked by that ref too, at no more requests than by another. The engine hands every item
+on with its `ref` (`browse.js item`): the module's own, else the one it was asked by (a module whose refs are already one
+per item gives none). Everything that identifies the item uses it: the item's view takes it as its address, in place;
+a chapter read or downloaded keeps it as its series' (`seriesSourceId`), by which its library series is found and
+settled. Chapters' refs are one per chapter and are never replaced. `link` of a lasting ref answers an address a
+person can open, or nothing.
+
 `link` makes no request: a gallery read from the source keeps the address as its `sourceUrl`, the link its
 library card opens. A source without it has no such link.
 
 `reads` makes no request either: given an absolute address someone pasted (the engine hands it only those), it
 says whether it is a page of one of the source's items (a series', or one of its chapters') and, if so, the item's
-ref, as `item(ref)` takes it and as its lists give it where it can. The page's search box opens that item's view
-(`browse.js reads(address)` → `{ source, ref }`, the first module that reads it); anything no source reads is searched as
-text. A source whose items can't be told from their addresses alone leaves it out.
+ref, as `item(ref)` takes it and as its lists give it where it can (the item's view then settles on the item's own
+`ref`, if it answers another). The page's search box opens that item's view (`browse.js reads(address)` →
+`{ source, ref }`, the first module that reads it); anything no source reads is searched as text. A source whose items
+can't be told from their addresses alone leaves it out.
 
 What it is handed:
 
 - `fetch(url, { headers })` → `{ url, headers, text }`: a page, through the source's gate (one at a
-  time, at its pace). `fetch(url, { image: true, headers })` → `{ bytes, type }`: a picture, through
+  time, at its pace; the same page with the same headers asked while it is out shares its answer, nothing kept
+  after). `fetch(url, { image: true, headers })` → `{ bytes, type }`: a picture, through
   its slots, typed by its bytes. Only an answer of 2xx resolves; the gate retries and fails as
   `browse.js` says. `headers` may be only `accept`, `referer` and `x-requested-with`.
 - `html(text)` → a parsed `Document` (the page's `DOMParser`).
@@ -91,6 +103,9 @@ real sites once, by hand only. The `tests/` folder is not part of the built site
 | 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | paid (`charge`), and the newest paid ahead of their free date | a series' episode list or an episode's viewer | 2026-12-03 |
 | The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | an episode's page | 2026-12-03, all eleven |
 
-An adult Naver series answers a visitor 401: it is the engine's `sign-in`. A GigaViewer series is known by one of its
-episodes: the one its card links (mostly its first, not always), so a series opened from another of its
-episodes' addresses is the same series under another ref.
+An adult Naver series answers a visitor 401: it is the engine's `sign-in`. WEBTOON's and Naver's series refs are one
+per series already (the series' own page, in one form, from a card, a search or a pasted address): their `item` gives
+no `ref`. A GigaViewer series is reached by one of its episodes, which differ (a card links mostly its first, not always;
+a pasted address any): its `item` answers `series:<id>`, the id the episode's data gives its series, by which the
+viewer's list is asked; asked by it, the list comes first, then its first episode's data for the title, cover and
+direction. It has no page of its own: its `link` is nothing.

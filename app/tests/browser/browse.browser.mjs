@@ -4,7 +4,7 @@
 // on /browse. Where there is: the button right after the pin (the header's other parts where they stand
 // without it, at every width), the menu's entry on every page, the rows, See all reading part after part until
 // there is no more, a search's rows as each source answers, an item with a locked chapter, Back and Forward
-// through them with nothing asked again, a failing list's line and Try again, covers asked for only near the
+// through them with nothing asked again, an item's address taking its own ref in place, a failing list's line and Try again, covers asked for only near the
 // screen and kept, shown as they stay, with nothing moving as they come. And the layout checklist on the page:
 // phone widths, hover, eased transforms, a resize.
 import test, { before, after } from 'node:test';
@@ -280,6 +280,32 @@ test('Back and Forward: front → search → item and back, each view as it was,
   // Opened at an item's address, the back arrow goes to the front.
   const opened = await open(t, '/browse?source=beta&item=beta-popular-3');
   await until(opened, () => document.querySelectorAll('.browse-item li').length === 5, null, { what: 'the item opened at its address' });
+  await opened.click('#browseBack');
+  await until(opened, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 3, null, { what: 'the front' });
+});
+
+test('an item reached by another ref than its own: its address takes its own in place, nothing asked again, no new entry; Back goes where the person came from', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse');
+  await cardsShown(page, 48);
+  const entries = await page.evaluate(() => history.length);
+  await go(page, '/browse?source=alpha&item=alpha-popular-0~3');
+  await until(page, () => location.search === '?source=alpha&item=alpha-popular-0' && document.querySelectorAll('.browse-item li').length === 6, null, { what: 'the item at its own address' });
+  await sleep(300);
+  assert.deepEqual(await page.evaluate(() => [history.length, document.querySelector('.browse-item h1').textContent, document.querySelector('.browse-item').dataset.item]),
+    [entries + 1, 'alpha-popular-0', 'alpha-popular-0'], 'the entry it was opened with, replaced');
+  assert.deepEqual(await requests(page, '/item/'), ['standin://x/alpha/item/alpha-popular-0~3'], 'asked once, by the ref it was reached by');
+  await page.goBack();
+  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 48, null, { what: 'Back to the front' });
+  await page.goForward();
+  await until(page, () => location.search === '?source=alpha&item=alpha-popular-0' && document.querySelectorAll('.browse-item li').length === 6, null, { what: 'Forward to the item' });
+  await page.click('#browseBack');
+  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 48, null, { what: 'the back arrow' });
+  assert.equal((await requests(page, '/item/')).length, 1, 'nothing asked again');
+  assert.equal(await page.evaluate(() => window.__stayed), true, 'no page load');
+  // Opened at such an address, the document's first entry: its own in place, and the back arrow still to the front.
+  const opened = await open(t, '/browse?source=beta&item=beta-popular-3~x');
+  await until(opened, () => location.search === '?source=beta&item=beta-popular-3' && document.querySelectorAll('.browse-item li').length === 5, null, { what: 'the item at its own address' });
   await opened.click('#browseBack');
   await until(opened, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 3, null, { what: 'the front' });
 });

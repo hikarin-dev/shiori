@@ -8,8 +8,9 @@
 //   browse?q=…                     a search of every source that searches
 //   browse?source=…&list=…         one list, as a grid that loads its next parts
 //   browse?source=…&item=…         an item: its title, cover, tags and chapters
-// (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address).
-import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
+// (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address; an item's
+// address takes the item's own ref, in place, where the engine answers another than it was asked by: ./item.tsx).
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from '@lib/api.js';
 import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
@@ -18,7 +19,7 @@ export type Source = { id: string; name: string; lists: string[]; search: boolea
 export type Entry = { ref: string; title: string; cover?: string | null };
 export type Part = { items: Entry[]; next: unknown };
 export type Chapter = { ref: string; title: string; locked?: boolean };
-export type Item = { title: string; cover?: string | null; tags?: string[]; direction?: string; chapters?: Chapter[] };
+export type Item = { ref: string; title: string; cover?: string | null; tags?: string[]; direction?: string; chapters?: Chapter[] };
 
 // The engine's calls as its contract gives them (app/js/sources/README.md; browse.js, a plain module, says no types).
 export const engine = browse as unknown as {
@@ -99,8 +100,19 @@ export const useSearches = (q: string) => {
   return searching.map((source, i) => ({ source, answer: answers[i] }));
 };
 
-export const useItem = (source: string, ref: string) =>
-  useQuery<Item>({ queryKey: ['browse', 'item', source, ref], queryFn: () => engine.item(source, ref), staleTime: KEPT, gcTime: KEPT });
+// An item; answered under another ref (its own), kept under that one too, so its view at that address asks nothing.
+export const useItem = (source: string, ref: string) => {
+  const client = useQueryClient();
+  return useQuery<Item>({
+    queryKey: ['browse', 'item', source, ref],
+    queryFn: async () => {
+      const item = await engine.item(source, ref);
+      if (item.ref !== ref) client.setQueryData(['browse', 'item', source, item.ref], item);
+      return item;
+    },
+    staleTime: KEPT, gcTime: KEPT,
+  });
+};
 
 // Which of a source's refs the library already has a gallery for (its own, or a temporary one: `temp`), and whether
 // it has every page (`whole`): the library's answer, read again whenever a view shows it and on any change of the

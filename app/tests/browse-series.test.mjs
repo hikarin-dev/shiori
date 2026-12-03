@@ -1,6 +1,7 @@
 // browse-series.test.mjs — a built-in source's chapters the library holds, as one series of the library (browse-series.js),
 // on either library, over a stand-in engine. Kept, a chapter joins its series (made once two are kept), at its place in
-// the source's order whatever the order of keeping; two pages settling at once end in one series; a favorite and a
+// the source's order whatever the order of keeping; a series reached by several refs is one, by the lasting ref its
+// source answers (through the engine itself); two pages settling at once end in one series; a favorite and a
 // translation keep, and join, as a download does; a temporary chapter is in no series; a chapter is titled in its series
 // as the source titles it, the series by the source's title and cover; one that couldn't join (the source unreachable)
 // joins at the next settle; taking one out, deleting, ordering by hand and dissolving work as for any series. A whole
@@ -23,6 +24,7 @@ const platform = await import('../js/platform.js');
 const { createReading } = await import('../js/browse-read.js');
 const { createDownloads } = await import('../js/browse-download.js');
 const { createSeries } = await import('../js/browse-series.js');
+const { createBrowse } = await import('../js/browse.js');
 const { services } = await import('../js/services.js');
 const { submitJob } = await import('../js/submit-job.js');
 const { SOURCES } = await import('../js/sources/registry.js');
@@ -106,6 +108,44 @@ test('a kept chapter makes its series with the next; each joins at its place in 
   assert.equal((await api.meta.get(c[0])).seriesTitle.english, 'Series order');
   await until(() => api.covers.get(c[0], { seriesOnly: true }), 'the new head\'s series cover');
   assert.equal((await api.galleries.get(c[0])).chapterCount, 4, 'its totals');
+});
+
+test('a series reached by two refs that answer one lasting ref is one series: a chapter kept from each joins it', async (t) => {
+  // The engine itself (browse.js) over a module whose series is reached by any of its chapters ("by:<n>") and answers
+  // its own lasting ref ("lasting"), and is asked by it too.
+  const asked = [];
+  const chapters = Array.from({ length: 4 }, (_, i) => ({ ref: `lasting#${i}`, title: `Chapter ${i + 1}`, locked: false }));
+  const engine = createBrowse({
+    registry: [{ id: 'alpha', name: 'Alpha', hosts: [], lists: [], search: false, signIn: false, pace: { interval: 0, jitter: 0, images: 1 },
+      load: async () => ({ default: () => ({
+        item: async (ref) => {
+          asked.push(ref);
+          if (ref !== 'lasting' && !ref.startsWith('by:')) throw Object.assign(new Error('no such series'), { code: 'not-found' });
+          return { ref: 'lasting', title: 'Series lasting', cover: 'cover:lasting', chapters };
+        },
+        pages: async (ref) => [`${ref}|1`, `${ref}|2`],
+        page: async (value) => ({ bytes: new Uint8Array([Number(value.split('|').at(-1))]).buffer, type: 'image/webp' }),
+        cover: async () => ({ bytes: new Uint8Array([9]).buffer, type: 'image/png' }),
+      }) }) }],
+    transport: async () => { throw new Error('nothing is fetched'); },
+  });
+  const p = page(t, engine);
+  const [first, third] = [await engine.item('alpha', 'by:1'), await engine.item('alpha', 'by:3')];
+  assert.deepEqual([first.ref, third.ref], ['lasting', 'lasting'], 'one ref, whichever way it was reached');
+  const a = await p.reading.open('alpha', first, first.chapters[0]);
+  const b = await p.reading.open('alpha', third, third.chapters[2]);
+  assert.deepEqual([(await api.meta.get(a)).seriesSourceId, (await api.meta.get(b)).seriesSourceId], ['lasting', 'lasting']);
+  asked.length = 0;
+  await api.galleries.keep(b);
+  await api.galleries.keep(a);
+  const series = await inSeries(a, [a, b]);
+  assert.deepEqual(series.titles, ['Chapter 1', 'Chapter 3']);
+  assert.ok(asked.length && asked.every((ref) => ref === 'lasting'), `the series settled by its lasting ref (${asked})`);
+  // One more, reached the third way: by the lasting ref itself.
+  const own = await engine.item('alpha', 'lasting');
+  const c = await p.reading.open('alpha', own, own.chapters[1]);
+  await api.galleries.keep(c);
+  await inSeries(a, [a, c, b]);
 });
 
 test('chapters kept at the same moment, settled by two pages at once, end in one series in the source\'s order', async (t) => {

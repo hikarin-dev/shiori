@@ -1,6 +1,8 @@
 // An item of a source (browse?source=…&item=…), as the engine's item() gives it: its cover, title, the
 // source's name, its tags, and its chapters in the source's order, a locked one marked. A single work (no
 // chapters) shows the same less the list, with Read and Download. Laid out as the overview's hero (./browse.css).
+// The item is known by its own ref from then on: answered under another than the address's, the address takes it in
+// place (no new entry; its view drawn from the same answer, ./data.ts useItem).
 //
 // A chapter's row (a single work's Read) opens it in the reader: the gallery the library has for it, or one made
 // temporary for it (@lib/browse-read.js open: a request or two to the source), the row showing it is busy meanwhile
@@ -35,16 +37,16 @@ import { jobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
 import { createChapterJobs, isEnded, type ChapterJobs } from '../overview/jobs';
-import { failureLine, sourceName, useHeld, useItem, type Chapter, type Held, type Item } from './data';
+import { addressOf, failureLine, sourceName, useHeld, useItem, type Chapter, type Held, type Item } from './data';
 import { Back, CoverBox, Failure } from './parts';
 
 type Opening = { ref: string | null; what?: 'read' | 'download'; failed: { ref: string; error: unknown } | null };
-const opener = open as unknown as (source: string, item: Item & { ref: string }, chapter?: Chapter) => Promise<string>;
-const downloader = downloadChapters as unknown as (source: string, item: Item & { ref: string }, chapters?: Chapter[]) => Promise<number>;
+const opener = open as unknown as (source: string, item: Item, chapter?: Chapter) => Promise<string>;
+const downloader = downloadChapters as unknown as (source: string, item: Item, chapters?: Chapter[]) => Promise<number>;
 
 // Opening a chapter (or the work itself: its own ref) in the reader, or downloading the work, a chapter or the whole
 // series (its own ref), one at a time.
-function useOpen(source: string, item: (Item & { ref: string }) | undefined, held: Map<string, Held> | undefined) {
+function useOpen(source: string, item: Item | undefined, held: Map<string, Held> | undefined) {
   const navigate = useNavigate();
   const [state, setState] = useState<Opening>({ ref: null, failed: null });
   const act = (what: 'read' | 'download') => async (ref: string, chapter?: Chapter) => {
@@ -131,9 +133,12 @@ function ChapterRow({ t, chapter, held, jobs, busy, downloading, idle, failed, o
 }
 
 export function ItemView({ t, source, itemRef }: { t: Translate; source: string; itemRef: string }) {
-  const { data, error, refetch } = useItem(source, itemRef);
-  const item = data && { ...data, ref: itemRef };
-  const refs = item ? (item.chapters ? item.chapters.filter((c) => !c.locked).map((c) => c.ref) : [itemRef]) : null;
+  const navigate = useNavigate();
+  const { data: item, error, refetch } = useItem(source, itemRef);
+  useEffect(() => {
+    if (item && item.ref !== itemRef) navigate(`/${addressOf({ kind: 'item', source, ref: item.ref })}`, { replace: true });
+  }, [item, itemRef, source, navigate]);
+  const refs = item ? (item.chapters ? item.chapters.filter((c) => !c.locked).map((c) => c.ref) : [item.ref]) : null;
   const { data: held } = useHeld(source, refs);
   const opening = useOpen(source, item, held);
   const jobs = useChapterJobs();
@@ -141,12 +146,12 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   // A series' Download: every chapter not locked that the library doesn't hold whole, asked first.
   const wanted = item?.chapters?.filter((c) => !c.locked && !(held?.get(c.ref) && !held.get(c.ref)!.temp && held.get(c.ref)!.whole)) ?? [];
   const downloadSeries = async () => {
-    if (opening.ref != null || !wanted.length) return;
+    if (!item || opening.ref != null || !wanted.length) return;
     if (!(await confirmNotice({ title: t('browse.download_series_title'), body: t('browse.download_series_body', { n: formatCount(wanted.length) }), ok: t('browse.download') }))) return;
-    await opening.download(itemRef);
+    await opening.download(item.ref);
   };
   return (
-    <div className="browse-item" data-item={itemRef}>
+    <div className="browse-item" data-item={item?.ref ?? itemRef}>
       <Back t={t} />
       <section className="browse-hero">
         <div className="browse-cover"><CoverBox source={source} value={item?.cover} wanted /></div>
@@ -162,29 +167,29 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                 {item.chapters && (
                   <div className="flex flex-wrap items-center gap-[10px]">
                     <Button id="browseDownload" variant="secondary" size="md" coarse="44" disabled={opening.ref != null || !wanted.length}
-                      aria-busy={opening.ref === itemRef || undefined} onClick={downloadSeries}>
+                      aria-busy={opening.ref === item.ref || undefined} onClick={downloadSeries}>
                       <Download />
                       {t('browse.download')}
-                      {opening.ref === itemRef && <Spinner size="sm" />}
+                      {opening.ref === item.ref && <Spinner size="sm" />}
                     </Button>
-                    {failedOf(itemRef) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(itemRef))}</span>}
+                    {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
                   </div>
                 )}
                 {!item.chapters && (
                   <div className="flex flex-wrap items-center gap-[10px]">
                     <Button id="browseRead" variant="solid" size="md" coarse="44" disabled={opening.ref != null} aria-busy={opening.what === 'read' || undefined}
-                      onClick={() => opening.read(itemRef)}>
+                      onClick={() => opening.read(item.ref)}>
                       {t('browse.read')}
                       {opening.what === 'read' && <Spinner size="sm" />}
                     </Button>
                     <Button id="browseDownload" variant="secondary" size="md" coarse="44" disabled={opening.ref != null} aria-busy={opening.what === 'download' || undefined}
-                      onClick={() => opening.download(itemRef)}>
+                      onClick={() => opening.download(item.ref)}>
                       <Download />
                       {t('browse.download')}
                       {opening.what === 'download' && <Spinner size="sm" />}
                     </Button>
-                    {held?.get(itemRef) && !held.get(itemRef)!.temp && <InLibrary t={t} />}
-                    {failedOf(itemRef) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(itemRef))}</span>}
+                    {held?.get(item.ref) && !held.get(item.ref)!.temp && <InLibrary t={t} />}
+                    {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
                   </div>
                 )}
               </>

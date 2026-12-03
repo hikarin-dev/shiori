@@ -7,8 +7,9 @@
 // spec.sources: [{ id, name, lists: { <kind>: { total, part } }, search: { <query>: count } | false,
 //   chapters?: count, locked?: [index…], pages?: count }]. A list's items are "<name> <kind> <i>" (ref
 // "<id>-<kind>-<i>"), a search's "<name> <query> <i>"; an item's title is its ref's, a ref starting "single" is a
-// single work (no chapters), one holding "wide" has a landscape cover. Every item has the tags "Action" and
-// "Drama"; its chapters are "Chapter <i + 1>" (ref "<item ref>#<i>"). A chapter or a single work has `pages`
+// single work (no chapters), one holding "wide" has a landscape cover; a ref "<own>~<anything>" is another way to item
+// <own>, which answers <own> as its own ref. Every item has the tags "Action" and "Drama"; its chapters are
+// "Chapter <i + 1>" (ref "<item ref>#<i>"). A chapter or a single work has `pages`
 // pages (12 unless said), each a picture asked for at ".../page/<ref>/<n>".
 // spec.fail: keys ("<id>:list:<kind>", "<id>:search", "<id>:item", "<id>:pages") that fail while listed in
 // window.__standIn.fail, as unavailable unless spec.codes names another code for the key; spec.delays: { <key>: ms } before a key's answer (a page's picture too: "<id>:page");
@@ -62,10 +63,10 @@ function install(spec) {
       return json(url, { values: Array.from({ length: source.pages ?? 12 }, (_, i) => `standin://x/${id}/page/${encodeURIComponent(arg)}/${i + 1}`) });
     }
     if (what === 'item') {
-      const single = arg.startsWith('single');
+      const own = arg.split('~')[0], single = own.startsWith('single');
       return json(url, {
-        title: arg, cover: cover(arg), tags: ['Action', 'Drama'],
-        ...(single ? {} : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${arg}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i) })) }),
+        ...(own !== arg ? { ref: own } : {}), title: own, cover: cover(own), tags: ['Action', 'Drama'],
+        ...(single ? {} : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${own}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i) })) }),
       });
     }
     return { status: 404, url, headers: {}, body: new ArrayBuffer(0) };
