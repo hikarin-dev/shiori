@@ -15,6 +15,7 @@ reads it):
 | `names` | Its name in the languages that write it otherwise (`{ ja: '…' }`, by the app's language codes): shown in place of `name` while the app is in that language (`browse.js`). |
 | `hosts` | Every host its requests reach. Only these, over https, are fetched for it (`desktop/source-fetch.js`); a redirect elsewhere is refused. |
 | `lists`, `search` | The lists it has and whether it searches. A list is a kind the page has a word for (`'popular'`, `'latest'`, `'ongoing'`), or `{ id, name }`, one the source names itself (a site's own sort), shown by that name as given; `list(kind)` is asked by the kind or the `id`. The front shows a source's lists in one row, the first chosen until the person picks another. |
+| `filters`, `sorts` | For a source that searches: its search's filters and orders, where the site's search takes them in the same one request (below, **Filters and orders**). None: no control. |
 | `signIn` | `{ page, cookies }` for a site with accounts, none for one without: `page` the site's own sign-in page, opened in a window of Shiori Desktop on the session its requests use (`desktop/source-sign-in.js`), `cookies` the domains whose cookies signing out removes. The engine's `sources()` says only whether there is one. |
 | `pace` | `{ interval, jitter, images }`: page loads one at a time, `interval` ms apart plus up to `jitter`; `images` pictures at once. From the source's published limits, else what established readers use; say which beside the numbers. |
 | `load` | `() => import('./x.js')`, its module, loaded only when first used. |
@@ -25,7 +26,7 @@ reads it):
 ```
 export default function open({ fetch, html, picture }, site) → {
   list(kind, next)    → { items: [{ ref, title, cover, details? }], next }   (next: a cursor of its own, or null)
-  search(query, next) → { items, next }
+  search(query, next, how?) → { items, next }   (how: { filters?, sort? }, where the person chose some)
   item(ref)           → { ref?, title, cover, tags?, details?, direction?, chapters: [{ ref, title, locked }] }
                         or, a single work, { ref?, title, cover, tags?, details?, direction?, length?, thumbs? }
   thumbs(ref, next)   → { items: [{ page, picture }], next }   a single work's page thumbnails, a part at a time (optional)
@@ -47,6 +48,28 @@ page count, and tags `{ type, name }` of the library's types (`category`, `artis
 never a request more for them. The page shows them on a grid alone (a list's, or a search's of one source) (its cards as the library's: the page count,
 the language's flag, the category, the artists and tags), never on the front's rows; a card with none is a plain card.
 A helper's source is told when the page shows them (browse-helper.js), and may spend one request a part on them.
+
+**Filters and orders.** A source that searches may declare, in its registry entry, the filters its search takes and
+the orders it sorts its results in, only where the site does both in the same single request as the search itself
+(never a request more, never filtering what came back). A filter is `{ id, name, kind, options?, default? }` of one
+of four kinds:
+
+| `kind` | The control | Its value | Its default |
+|---|---|---|---|
+| `'one'` | one of `options` (a Select) | an option's id | the first option, unless `default` names one |
+| `'many'` | any of `options` (ticks): the results of those alone; none ticked, any | the options' ids, in their order | none, unless `default` lists some |
+| `'toggle'` | on or off (a switch) | `true` or `false` | `false`, unless `default: true` |
+| `'text'` | words (a field), in the site's own terms | the words, trimmed | `''` |
+
+An option is `{ id, name }`, or a string that is both. `sorts` lists the search's orders as `lists` does (a kind the
+page has a word for, or `{ id, name }`), the first the one the site's search keeps by itself. The engine keeps only
+what it can use (`browse.js filtersOf`, `sortsOf`). The page shows Filters beside a source's grid where it declares
+some, and the order while the grid is a search; both are in the page's address, kept as the words change and dropped
+as the source does. `search(query, next, how)` gets `how: { filters?, sort? }` only where the person chose some that are
+not their defaults (each filter's value as the table says, `sort` one of `sorts` but the first), and may then get an
+empty `query`: the site's list with those filters (a filtered browse). The engine keeps each set's answer apart, as it
+keeps a search's. None of the built-in sources declares any yet: their sites' searches take the words alone
+(`plans/browse-sources.md` tracks each).
 
 **An item's details.** `item(ref)` may carry `details: { numPages?, tags?, japanese?, posted? }`, the same terms
 with its title in Japanese and when it was posted (seconds since 1970). The item's view shows them as the overview

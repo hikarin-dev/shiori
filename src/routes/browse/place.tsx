@@ -3,13 +3,16 @@
 // The source's menu lists every source the front lists (its icon and name) and goes to that source's grid at the list
 // kept for its row (data.ts chosenList), else its first; the list's goes to that list and keeps it for the row. A
 // source with one list names it, with no menu. Each choice is a new entry in the history, as See all is. A search of the
-// source (`q`) is the list's menu's first choice, chosen; the source's menu keeps it, at a source that searches (else
-// that source's list), and a list chosen goes back to the list.
+// source (`q`, or its filters or order chosen: `how`, ./filters.tsx) is the list's menu's first choice, chosen (named
+// by its words, else as filtered); the source's menu keeps the words, at a source that searches (else that source's
+// list), its filters and order dropped; a list chosen goes back to the list. Above the cards, after them, the source's
+// search's order while it is a search, and its Filters (./filters.tsx).
 import { useNavigate } from 'react-router';
 import { Select, type SelectOption } from '@/components/ui/select';
 import type { Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
-import { addressOf, chooseList, chosenList, listName, sourceName, sources } from './data';
+import { addressOf, choosing, chooseList, chosenList, listName, sourceName, sources, type How } from './data';
+import { FiltersButton, SortPick } from './filters';
 import { SourceIcon } from './parts';
 
 type Place = { sources: SelectOption[]; lists: SelectOption[]; listed: string; value: string; toSource: (id: string) => void; toList: (id: string) => void };
@@ -18,22 +21,23 @@ type Place = { sources: SelectOption[]; lists: SelectOption[]; listed: string; v
 const FOUND = 'browse:found';
 
 // The one model of both: what each menu lists and where each choice goes.
-function usePlace(t: Translate, source: string, list: string, q?: string): Place {
+function usePlace(t: Translate, source: string, list: string, q?: string, how?: How): Place {
   const navigate = useNavigate();
   const listing = sources().filter((s) => s.lists.length);
   const own = listing.find((s) => s.id === source);
-  const found = q ? t('browse.found', { q }) : '';
+  const searching = !!q || choosing(how);
+  const found = q ? t('browse.found', { q }) : searching ? t('browse.filtered') : '';
   return {
     sources: listing.map((s) => ({ value: s.id, label: s.name, icon: <SourceIcon source={s.id} /> })),
-    lists: [...(q ? [{ value: FOUND, label: found }] : []), ...(own?.lists ?? []).map((l) => ({ value: l.id, label: listName(t, source, l.id) }))],
-    listed: q ? found : listName(t, source, list),
-    value: q ? FOUND : list,
+    lists: [...(searching ? [{ value: FOUND, label: found }] : []), ...(own?.lists ?? []).map((l) => ({ value: l.id, label: listName(t, source, l.id) }))],
+    listed: searching ? found : listName(t, source, list),
+    value: searching ? FOUND : list,
     toSource: (id) => {
       const to = listing.find((s) => s.id === id);
       if (to && id !== source) goTo(navigate, addressOf({ kind: 'list', source: id, list: chosenList(to), ...(q && to.search ? { q } : {}) }));
     },
     toList: (id) => {
-      if (id === FOUND || (id === list && !q)) return;
+      if (id === FOUND || (id === list && !searching)) return;
       chooseList(source, id);
       goTo(navigate, addressOf({ kind: 'list', source, list: id }));
     },
@@ -41,8 +45,8 @@ function usePlace(t: Translate, source: string, list: string, q?: string): Place
 }
 
 // The header's: the page menu's look (a ghost Select at its size), each after a "/" of its own.
-export function Trail({ t, source, list, q }: { t: Translate; source: string; list: string; q?: string }) {
-  const place = usePlace(t, source, list, q);
+export function Trail({ t, source, list, q, how }: { t: Translate; source: string; list: string; q?: string; how?: How }) {
+  const place = usePlace(t, source, list, q, how);
   return (
     <span className="header-trail">
       <span className="brand-sep">/</span>
@@ -57,8 +61,8 @@ export function Trail({ t, source, list, q }: { t: Translate; source: string; li
 
 // Above the cards: the front rows' Selects (their list's look), the source's with its icon; the view's name for a
 // reader of the page in its heading.
-export function Heading({ t, source, list, q }: { t: Translate; source: string; list: string; q?: string }) {
-  const place = usePlace(t, source, list, q);
+export function Heading({ t, source, list, q, how }: { t: Translate; source: string; list: string; q?: string; how?: How }) {
+  const place = usePlace(t, source, list, q, how);
   return (
     <>
       <h1 className="sr-only">{`${sourceName(source)} · ${place.listed}`}</h1>
@@ -68,6 +72,10 @@ export function Heading({ t, source, list, q }: { t: Translate; source: string; 
         ? <Select key={`${source}:${place.value === FOUND}`} variant="toolbar" size="xs" className="browse-place-pick" id="browseListPick" aria-label={t('browse.list')}
           options={place.lists} value={place.value} onValueChange={place.toList} />
         : <span className="browse-row-sub browse-place-text">{place.listed}</span>}
+      <span className="browse-heading-tools">
+        {(q || choosing(how)) && <SortPick t={t} place={{ source, list, q, how }} />}
+        <FiltersButton t={t} place={{ source, list, q, how }} />
+      </span>
     </>
   );
 }

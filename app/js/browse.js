@@ -18,7 +18,8 @@
 // helper answers. A helper's source is asked through the helper alone, with the same calls, answers, codes and
 // five-minute memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in
 // sources' alone). A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
-// the page says it shows them.
+// the page says it shows them. A source that searches may declare filters and its search's orders (filtersOf,
+// sortsOf); the page asks a search with those it chose, and each set is kept as its own answer.
 //
 // Every source is listed in the order Settings keeps (source-settings.js: those placed first, in that order, then the
 // rest in the engine's own: the built-in ones, then the helper's), the same everywhere the page and Settings list them.
@@ -49,6 +50,52 @@ const BACKOFF = 2000;             // doubled each try
 const HOLD = 30_000;              // a throttle that names no time
 const ICON_MAX = 128 * 1024;      // a source's icon: anything larger is no icon
 const TIMED_OUT = Symbol('timed out');
+
+// A source's filters and its search's orders (sources/README.md), as the page may show them: what its registry entry
+// (or its helper) declares, each filter one of KINDS with what that kind needs, anything else left out. A filter:
+// { id, name, kind, options? ([{ id, name }]: a one-of's or a many-of's), default } (a one-of's an option, its first
+// unless it names one; a many-of's some of them, none unless it names some; a toggle's false unless true; a text's '').
+const KINDS = new Set(['one', 'many', 'toggle', 'text']);
+const named = (o) => (typeof o === 'string' && o ? { id: o, name: null }
+  : o && typeof o === 'object' && o.id != null && o.id !== '' ? { id: String(o.id), name: o.name == null ? null : String(o.name) } : null);
+export function filtersOf(declared) {
+  const out = [];
+  for (const f of Array.isArray(declared) ? declared : []) {
+    if (!f || typeof f !== 'object' || f.id == null || f.id === '' || !KINDS.has(f.kind) || out.some((o) => o.id === String(f.id))) continue;
+    const filter = { id: String(f.id), name: String(f.name ?? f.id), kind: f.kind };
+    if (f.kind === 'one' || f.kind === 'many') {
+      const options = (Array.isArray(f.options) ? f.options : []).map(named).filter(Boolean).map((o) => ({ id: o.id, name: o.name ?? o.id }));
+      const ids = options.map((o) => o.id);
+      if (!options.length || new Set(ids).size !== ids.length) continue;
+      filter.options = options;
+      filter.default = f.kind === 'one' ? (ids.includes(String(f.default)) ? String(f.default) : ids[0])
+        : ids.filter((id) => (Array.isArray(f.default) ? f.default.map(String) : []).includes(id));
+    } else filter.default = f.kind === 'toggle' ? f.default === true : String(f.default ?? '');
+    out.push(filter);
+  }
+  return out;
+}
+// Its search's orders ({ id, name }: name null for a kind the page has a word for, as a list's), the first the one the
+// source's search keeps by itself.
+export const sortsOf = (declared) => (Array.isArray(declared) ? declared : []).map(named).filter(Boolean)
+  .filter((o, i, all) => all.findIndex((x) => x.id === o.id) === i);
+// The values the page gives for `filters` (by a filter's id: a string or a boolean, or a list of strings), kept where
+// they are one of the filter's and not its default: a one-of's option, a many-of's options (in its order), a toggle's
+// boolean, a text's words trimmed. What a search is asked with, and what the page counts as set.
+export function valuesOf(filters, given) {
+  const out = {};
+  for (const f of filters) {
+    const raw = given?.[f.id];
+    if (raw == null) continue;
+    const list = (Array.isArray(raw) ? raw : [raw]).map((v) => (typeof v === 'boolean' ? v : String(v)));
+    const value = f.kind === 'one' ? (f.options.some((o) => o.id === list[0]) ? list[0] : undefined)
+      : f.kind === 'many' ? f.options.map((o) => o.id).filter((id) => list.includes(id))
+      : f.kind === 'toggle' ? list[0] === true || ['1', 'true', 'on'].includes(String(list[0]))
+      : String(list[0] ?? '').trim();
+    if (value !== undefined && JSON.stringify(value) !== JSON.stringify(f.default)) out[f.id] = value;
+  }
+  return out;
+}
 
 // The picture's type, from its first bytes (a source may label one wrongly, or answer a page in its place).
 function imageType(bytes) {
@@ -185,7 +232,9 @@ export function createBrowse({
       throw failure(id, name, e);
     }
   }
-  const reached = () => (here() ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn })) : []);
+  // What a search of it may be asked with: its filters and its search's orders (none where it doesn't search).
+  const asking = (entry) => (entry.search ? { filters: filtersOf(entry.filters), sorts: sortsOf(entry.sorts) } : { filters: [], sorts: [] });
+  const reached = () => (here() ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn, ...asking(entry) })) : []);
   // The helper's sources the page lists (none named as a built-in one is), and whether `id` is one of them.
   const helped = () => (helper ? helper.sources().filter((s) => !registry.some((e) => e.id === s.id)) : []);
   const theirs = (id) => helped().some((s) => s.id === id);
@@ -196,7 +245,7 @@ export function createBrowse({
     const at = (s) => { const i = placed.indexOf(s.id); return i < 0 ? placed.length : i; };
     return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
   };
-  const all = () => ordered([...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false }))]);
+  const all = () => ordered([...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false, ...asking(s) }))]);
   // Source `id`'s entry or the helper's word for it, once the helper's first word is in where it is neither (yet).
   async function described(id) {
     if (helper && !registry.some((e) => e.id === id) && !theirs(id)) await helper.heard();
@@ -242,11 +291,20 @@ export function createBrowse({
       const told = details && theirs(source.id) ? [true] : [];
       return remembered(JSON.stringify([id, 'list', kind, next, ...told]), () => ask(id, 'list', kind, next, ...told));
     },
-    async search(id, query, next = null, details = false) {
+    // `how`: { filters, sort } the page chose (filters' values as valuesOf takes them; sort one of the search's
+    // orders), handed on as { filters?, sort? } where they are the source's and not its defaults: a built-in module's
+    // search(query, next, how), a helper's search(query, next, details, how). The query may be empty where they are not
+    // (a filtered browse). Each set of them kept as an answer of its own.
+    async search(id, query, next = null, details = false, how = {}) {
       const source = isOff(id) ? null : await described(id);
       if (!source?.search) throw new BackendError('not-found', `${id} has no search`);
+      const { filters: declared, sorts } = asking(source);
+      const filters = valuesOf(declared, how?.filters);
+      const sort = sorts.slice(1).some((o) => o.id === how?.sort) ? how.sort : null;
+      const asked = { ...(Object.keys(filters).length ? { filters } : {}), ...(sort ? { sort } : {}) };
       const told = details && theirs(source.id) ? [true] : [];
-      return remembered(JSON.stringify([id, 'search', query, next, ...told]), () => ask(id, 'search', query, next, ...told));
+      const args = !Object.keys(asked).length ? told : theirs(source.id) ? [!!told.length, asked] : [asked];
+      return remembered(JSON.stringify([id, 'search', query, next, ...told, ...(args.length > told.length ? [asked] : [])]), () => ask(id, 'search', query, next, ...args));
     },
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
     async item(id, ref) {

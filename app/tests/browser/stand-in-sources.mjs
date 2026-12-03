@@ -22,6 +22,9 @@
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
 // sheet of four (".../sheet/<ref>/<sheet>").
+// spec.sources[].filters, .sorts: its search's, declared as a registry entry does (app/js/sources/README.md); a search
+// asked with some ({ filters?, sort? }) has them at the end of each title, as "[<JSON>]" (the query may be empty: its
+// count is search['']).
 export const STAND_IN = 'globalThis.__standIn.wiring';
 
 export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
@@ -71,8 +74,8 @@ function install(spec) {
       return json(url, { items, next: to < total ? part + 1 : null });
     }
     if (what === 'search') {
-      const n = source.search[arg.toLowerCase()] ?? 0;
-      return json(url, { items: Array.from({ length: n }, (_, i) => ({ ref: `${id}-found-${i}`, title: `${source.name} ${arg} ${i}`, cover: cover(`${id}-found-${i}`), ...detailed(source, i) })), next: null });
+      const n = source.search[arg.toLowerCase()] ?? 0, how = new URL(url).searchParams.get('how');
+      return json(url, { items: Array.from({ length: n }, (_, i) => ({ ref: `${id}-found-${i}`, title: `${source.name} ${arg} ${i}${how ? ` [${how}]` : ''}`, cover: cover(`${id}-found-${i}`), ...detailed(source, i) })), next: null });
     }
     if (what === 'pages') {
       return json(url, { values: Array.from({ length: source.pages ?? 12 }, (_, i) => `standin://x/${id}/page/${encodeURIComponent(arg)}/${i + 1}`) });
@@ -111,7 +114,7 @@ function install(spec) {
     const at = (what, arg, part) => `standin://x/${id}/${what}/${encodeURIComponent(arg)}${part ? `?part=${part}` : ''}`;
     return {
       list: (kind, next) => read(at('list', kind, next)),
-      search: (query, next) => read(at('search', query, next)),
+      search: (query, next, how) => read(`${at('search', query, next)}${how ? `${next ? '&' : '?'}how=${encodeURIComponent(JSON.stringify(how))}` : ''}`),
       item: (ref) => read(at('item', ref)),
       ...(spec.sources.find((s) => s.id === id).thumbs ? { thumbs: (ref, next) => read(at('thumbs', ref, next)) } : {}),
       pages: async (ref) => (await read(at('pages', ref))).values,
@@ -127,7 +130,7 @@ function install(spec) {
   };
   state.wiring = {
     registry: spec.sources.map((s) => ({
-      id: s.id, name: s.name, hosts: [], lists: Object.keys(s.lists), search: !!s.search, signIn: false,
+      id: s.id, name: s.name, hosts: [], lists: Object.keys(s.lists), search: !!s.search, signIn: false, filters: s.filters, sorts: s.sorts,
       pace: { interval: 0, jitter: 0, images: 4 }, load: async () => ({ default: open(s.id) }),
     })),
     transport: (id, { url }) => {

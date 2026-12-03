@@ -8,6 +8,8 @@
 //   browse?q=…                     a search of every source that searches
 //   browse?source=…&list=…         one list, as a grid that loads its next parts
 //   browse?source=…&list=…&q=…     a search of that source alone, as a grid the same (the list the one it returns to)
+//     …&f.<id>=…&sort=…            that search with the source's filters (a many-of's each its own f.<id>) and an order
+//                                  of its search chosen; with no q, a filtered browse (its search of nothing)
 //     …&page=n                     either grid's page n, where the grid is in pages (none: its first)
 //   browse?source=…&item=…         an item: its title, cover, tags and chapters
 // (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address; an item's
@@ -18,7 +20,10 @@ import * as api from '@lib/api.js';
 import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
 
-export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean };
+// A search's filter and order as the source declares them (app/js/browse.js filtersOf and sortsOf).
+export type Filter = { id: string; name: string; kind: 'one' | 'many' | 'toggle' | 'text'; options?: { id: string; name: string }[]; default: string | string[] | boolean };
+export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean;
+  filters: Filter[]; sorts: { id: string; name: string | null }[] };
 // `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
 // page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
 // grid; an item's on its view, as the overview shows a gallery's.
@@ -38,7 +43,7 @@ export const engine = browse as unknown as {
   listed(): Source[];
   watch(cb: () => void): () => void;
   list(id: string, kind: string, next?: unknown, details?: boolean): Promise<Part>;
-  search(id: string, query: string, next?: unknown, details?: boolean): Promise<Part>;
+  search(id: string, query: string, next?: unknown, details?: boolean, how?: How): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
   thumbs(id: string, ref: string, next?: unknown): Promise<{ items: Thumb[]; next: unknown }>;
   cover(id: string, value: string): Promise<{ bytes: ArrayBuffer; type: string }>;
@@ -46,10 +51,15 @@ export const engine = browse as unknown as {
   reads(address: string): Promise<{ source: string; ref: string } | null>;
 };
 
+// The filters and order a source's search is asked with: filters' values by id (each as the address has it, a list of
+// strings), and the order's id. Empty where none is chosen.
+export type How = { filters?: Record<string, string[]>; sort?: string };
+export const choosing = (how?: How) => !!how && (Object.keys(how.filters ?? {}).length > 0 || !!how.sort);
+
 export type View =
   | { kind: 'front' }
   | { kind: 'search'; q: string }
-  | { kind: 'list'; source: string; list: string; q?: string; page?: number }
+  | { kind: 'list'; source: string; list: string; q?: string; how?: How; page?: number }
   | { kind: 'item'; source: string; ref: string };
 
 export function viewOf(search: string): View {
@@ -57,17 +67,24 @@ export function viewOf(search: string): View {
   const source = query.get('source'), list = query.get('list'), ref = query.get('item'), q = query.get('q')?.trim();
   const page = Math.trunc(Number(query.get('page')));
   if (source && ref != null) return { kind: 'item', source, ref };
-  if (source && list) return { kind: 'list', source, list, ...(q ? { q } : {}), ...(page > 1 ? { page } : {}) };
+  if (source && list) {
+    const filters: Record<string, string[]> = {};
+    for (const [key, value] of query) if (key.startsWith('f.') && key.length > 2) (filters[key.slice(2)] ??= []).push(value);
+    const how: How = { ...(Object.keys(filters).length ? { filters } : {}), ...(query.get('sort') ? { sort: query.get('sort')! } : {}) };
+    return { kind: 'list', source, list, ...(q ? { q } : {}), ...(choosing(how) ? { how } : {}), ...(page > 1 ? { page } : {}) };
+  }
   if (q) return { kind: 'search', q };
   return { kind: 'front' };
 }
 
 // A view's address, from the site's root.
 export function addressOf(view: View): string {
-  const query: Record<string, string> | null = view.kind === 'search' ? { q: view.q }
-    : view.kind === 'list' ? { source: view.source, list: view.list, ...(view.q ? { q: view.q } : {}),
-      ...(view.page && view.page > 1 ? { page: String(view.page) } : {}) }
-    : view.kind === 'item' ? { source: view.source, item: view.ref }
+  const query: [string, string][] | null = view.kind === 'search' ? [['q', view.q]]
+    : view.kind === 'list' ? [['source', view.source], ['list', view.list], ...(view.q ? [['q', view.q]] as [string, string][] : []),
+      ...Object.entries(view.how?.filters ?? {}).flatMap(([id, values]) => values.map((v) => [`f.${id}`, v] as [string, string])),
+      ...(view.how?.sort ? [['sort', view.how.sort]] as [string, string][] : []),
+      ...(view.page && view.page > 1 ? [['page', String(view.page)]] as [string, string][] : [])]
+    : view.kind === 'item' ? [['source', view.source], ['item', view.ref]]
     : null;
   return query ? `browse?${new URLSearchParams(query)}` : 'browse';
 }
@@ -78,10 +95,13 @@ export const sources = (): Source[] => engine.listed();
 export const useSourcesSeen = () => useSyncExternalStore(engine.watch, () => JSON.stringify(sources()));
 export const sourceName = (id: string) => sources().find((s) => s.id === id)?.name ?? '';
 
-// A source's list's name: the one the source gives it, else the page's own word for its kind, else the kind itself.
+// A source's list's name: the one the source gives it, else the page's own word for its kind (kindName).
 export function listName(t: Translate, source: string, kind: string) {
   const given = sources().find((s) => s.id === source)?.lists.find((l) => l.id === kind)?.name;
-  if (given) return given;
+  return given || kindName(t, kind);
+}
+// The page's own word for a kind of list or order ('popular', 'latest', …), else the kind itself.
+export function kindName(t: Translate, kind: string) {
   const key = `browse.list.${kind}`, said = t(key);
   return said !== key ? said : kind.charAt(0).toUpperCase() + kind.slice(1);
 }
@@ -116,11 +136,12 @@ export const useListPart = (source: string, list: string, enabled = true) =>
 
 // A whole list, part after part (See all), with the details its grid shows: a built-in source's first part is the one
 // the engine already keeps for the row (its details are in every answer); a helper's is asked again, told they show.
-// With `q`, the source's search for it, the same way (its first part the one a search of every source showed).
-export const useListAll = (source: string, list: string, q?: string) =>
+// With `q`, the source's search for it, the same way (its first part the one a search of every source showed); with
+// filters or an order chosen (`how`), that search with them, of nothing where there is no `q`.
+export const useListAll = (source: string, list: string, q?: string, how?: How) =>
   useInfiniteQuery({
-    queryKey: q ? ['browse', 'found', source, q] : ['browse', 'all', source, list],
-    queryFn: ({ pageParam }) => (q ? engine.search(source, q, pageParam, true) : engine.list(source, list, pageParam, true)),
+    queryKey: choosing(how) ? ['browse', 'found', source, q ?? '', how] : q ? ['browse', 'found', source, q] : ['browse', 'all', source, list],
+    queryFn: ({ pageParam }) => (q || choosing(how) ? engine.search(source, q ?? '', pageParam, true, how) : engine.list(source, list, pageParam, true)),
     initialPageParam: null as unknown,
     getNextPageParam: (last: Part) => last.next ?? undefined,
     staleTime: KEPT, gcTime: KEPT,

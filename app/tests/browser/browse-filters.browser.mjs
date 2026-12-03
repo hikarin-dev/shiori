@@ -1,0 +1,158 @@
+// browse-filters.browser.mjs — a source's search's filters and order on a grid, over made-up sources
+// (stand-in-sources.mjs): Filters only for a source that declares some, its dialog a section a filter by kind (a
+// one-of's Select, a many-of's options, a toggle, a text), Apply going to the source's search with them (with no words,
+// a filtered browse: its search of nothing), in the address, the button saying how many are set, the list menu naming
+// the view; the search's order while it is a search (the source's own first; another in the address); both kept as
+// the words change, dropped as the source does; Reset and Escape; each set of them asked once; a phone's heading
+// wrapping them to a line of their own.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { STAND_IN, standIn } from './stand-in-sources.mjs';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let server, origin, browser;
+before(async () => {
+  if (!chromePath()) return;
+  ({ server, origin } = await startServer());
+  browser = await launch();
+});
+after(async () => { await browser?.close(); server?.close(); });
+
+const FILTERS = [
+  { id: 'cat', name: 'Category', kind: 'many', options: [{ id: 'manga', name: 'Manga' }, { id: 'doujin', name: 'Doujinshi' }, { id: 'cg', name: 'Artist CG' }] },
+  { id: 'lang', name: 'Language', kind: 'one', options: [{ id: 'any', name: 'Any' }, { id: 'en', name: 'English' }, { id: 'ja', name: 'Japanese' }] },
+  { id: 'gone', name: 'Show removed ones', kind: 'toggle' },
+  { id: 'not', name: 'Leave out tags', kind: 'text' },
+];
+const SPEC = { sources: [
+  { id: 'alpha', name: 'Alpha', lists: { popular: { total: 8, part: 8 } }, search: { cat: 3, '': 5 }, filters: FILTERS, sorts: ['latest', 'popular', { id: 'rated', name: 'Top rated' }] },
+  { id: 'beta', name: 'Beta', lists: { popular: { total: 4, part: 4 } }, search: { cat: 2 } },
+] };
+
+async function open(t, path, viewport = { width: 1280, height: 900 }) {
+  const page = await openPage(browser, origin, { browse: STAND_IN });
+  t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
+  await standIn(page, SPEC);
+  await page.setViewport(viewport);
+  await page.goto(`${origin}${path}`, { waitUntil: 'load' });
+  return page;
+}
+async function choose(page, trigger, pick) {
+  await page.click(trigger);
+  await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
+  await sleep(250);
+  const listed = await page.$$eval('[data-slot="select-list"][data-open] [data-slot="select-option"]', (os) => os.map((o) => `${o.textContent}${o.hasAttribute('data-selected') ? '*' : ''}`));
+  if (pick == null) await page.keyboard.press('Escape');
+  else {
+    // (Found again where the list is drawn anew under it.)
+    for (let tries = 0; tries < 3; tries++) {
+      try {
+        for (const o of await page.$$('[data-slot="select-list"][data-open] [data-slot="select-option"]')) if ((await o.evaluate((e) => e.textContent)) === pick) { await o.click(); break; }
+        break;
+      } catch (e) { if (!String(e.message).includes('detached')) throw e; await sleep(200); }
+    }
+  }
+  await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the menu closed' });
+  await sleep(250);
+  return listed;
+}
+const label = (page, sel) => page.$eval(sel, (el) => (el.querySelector('[aria-hidden="false"]') ?? el.querySelector('.truncate'))?.textContent ?? el.textContent);
+const params = (page) => page.evaluate(() => [...new URLSearchParams(location.search)].map(([k, v]) => `${k}=${v}`));
+const titles = (page) => page.$$eval('.browse-grid .card-title', (ts) => ts.map((x) => x.textContent));
+const button = (page) => page.$eval('#browseFilters', (b) => [b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('aria-label')]);
+const searches = (page) => page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/search/')).length);
+async function openDialog(page) {
+  await page.click('#browseFilters');
+  await until(page, () => !!document.querySelector('#browseFiltersDialog'), null, { what: 'the dialog' });
+  await sleep(300);
+}
+
+test('Filters: a section a filter by kind; Apply goes to the filtered browse, in the address, counted on the button; the list menu names it', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=alpha&list=popular');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 8, null, { what: 'the list' });
+  assert.deepEqual(await button(page), ['Filters', 'false', 'Filters']);
+  assert.equal(await page.$('#browseSort'), null, 'no order on a list');
+  await openDialog(page);
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog .browse-filter', (fs) => fs.map((f) => [f.dataset.kind, f.textContent])), [
+    ['many', 'CategoryMangaDoujinshiArtist CG'], ['one', 'LanguageAny'], ['toggle', 'Show removed ones'], ['text', 'Leave out tags'],
+  ]);
+  await page.click('.browse-filter-option[data-value="manga"]');
+  await page.click('.browse-filter-option[data-value="cg"]');
+  await choose(page, '#browseFilter-lang', 'Japanese');
+  await page.click('.browse-filter[data-kind="toggle"] [role="switch"]');
+  await page.type('#browseFilter-not', ' x y ');
+  await page.click('#browseFiltersApply');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 5, null, { what: 'the filtered browse' });
+  assert.deepEqual(await params(page), ['source=alpha', 'list=popular', 'f.cat=manga', 'f.cat=cg', 'f.lang=ja', 'f.gone=1', 'f.not=x y']);
+  assert.equal((await titles(page))[0], 'Alpha  0 [{"filters":{"cat":["manga","cg"],"lang":"ja","gone":true,"not":"x y"}}]');
+  assert.deepEqual(await button(page), ['Filters4', 'true', 'Filters: 4 on']);
+  assert.equal(await label(page, '#browseListPick'), 'Filtered');
+  assert.equal(await label(page, '#browseSort'), 'Latest', 'the source\'s own order');
+  // Opened again: what is set, shown; Escape changes nothing.
+  await openDialog(page);
+  assert.deepEqual(await page.evaluate(() => [document.querySelectorAll('.browse-filter-option [data-slot="checkbox"][data-checked]').length, (document.querySelector('#browseFilter-lang [aria-hidden="false"]') ?? document.querySelector('#browseFilter-lang .truncate') ?? document.querySelector('#browseFilter-lang')).textContent,
+    document.querySelector('.browse-filter[data-kind="toggle"] [role="switch"]').getAttribute('aria-checked') === 'true', document.querySelector('#browseFilter-not').value]), [2, 'Japanese', true, 'x y']);
+  await page.keyboard.press('Escape');
+  await until(page, () => !document.querySelector('#browseFiltersDialog'), null, { what: 'closed' });
+  assert.equal((await params(page)).length, 7);
+  // Back: the list, asked nothing more; Forward: the filtered browse, from what was read.
+  const asked = await searches(page);
+  await page.goBack();
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 8, null, { what: 'the list again' });
+  await page.goForward();
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 5, null, { what: 'the filtered browse again' });
+  assert.equal(await searches(page), asked, 'each set of filters asked once');
+});
+
+test('the search\'s order and the filters kept as the words change, dropped as the source does; Reset', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=alpha&list=popular&q=cat&f.lang=en');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 3, null, { what: 'the search' });
+  assert.deepEqual(await choose(page, '#browseSort', 'Top rated'), ['Latest*', 'Popular', 'Top rated']);
+  await until(page, () => location.search.includes('sort=rated'), null, { what: 'the order in the address' });
+  await until(page, () => document.querySelector('.browse-grid .card-title')?.textContent.endsWith('"sort":"rated"}]'), null, { what: 'its answer' });
+  assert.equal((await titles(page))[0], 'Alpha cat 0 [{"filters":{"lang":"en"},"sort":"rated"}]');
+  // Other words: the filters and the order kept.
+  await page.$eval('#browseSearch', (e) => { e.focus(); e.select(); });
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  await until(page, () => !location.search.includes('q='), null, { what: 'no words' });
+  assert.deepEqual(await params(page), ['source=alpha', 'list=popular', 'f.lang=en', 'sort=rated']);
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 5, null, { what: 'the filtered browse' });
+  // Reset, then Apply: the search of nothing in its order alone; the source's own order: the list.
+  await openDialog(page);
+  await page.click('#browseFiltersReset');
+  assert.equal(await label(page, '#browseFilter-lang'), 'Any');
+  await page.click('#browseFiltersApply');
+  await until(page, () => !location.search.includes('f.'), null, { what: 'no filters' });
+  assert.deepEqual(await params(page), ['source=alpha', 'list=popular', 'sort=rated']);
+  await until(page, () => document.querySelector('.browse-grid .card-title')?.textContent === 'Alpha  0 [{"sort":"rated"}]', null, { what: 'the search of nothing in its order' });
+  await choose(page, '#browseSort', 'Latest');
+  await until(page, () => !location.search.includes('sort='), null, { what: 'the list' });
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 8, null, { what: 'the list\'s cards' });
+  assert.equal(await page.$('#browseSort'), null);
+  // Another source: its filters and order dropped (the words kept where it searches); it declares none: no button.
+  await page.goto(`${origin}/browse?source=alpha&list=popular&q=cat&f.lang=en&sort=popular`, { waitUntil: 'load' });
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 3, null, { what: 'the search' });
+  await choose(page, '#browseSourcePick', 'Beta');
+  await until(page, () => location.search.includes('source=beta'), null, { what: 'Beta' });
+  assert.deepEqual(await params(page), ['source=beta', 'list=popular', 'q=cat']);
+  assert.deepEqual([await page.$('#browseFilters'), await page.$('#browseSort')], [null, null]);
+});
+
+test('a phone: the heading wraps its order and Filters to a line of their own; the dialog fits', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=alpha&list=popular&q=cat&f.cat=doujin', { width: 390, height: 844, hasTouch: true, isMobile: true });
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 3, null, { what: 'the search' });
+  const fit = await page.evaluate(() => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect();
+    const head = box('.browse-heading'), tools = box('.browse-heading-tools'), back = box('#browseBack');
+    return { inside: tools.right <= head.right + 0.5 && tools.left >= head.left, below: tools.top >= back.bottom, wide: document.documentElement.scrollWidth <= innerWidth,
+      targets: [...document.querySelectorAll('#browseFilters, #browseSort')].map((b) => b.getBoundingClientRect().height >= 40) };
+  });
+  assert.deepEqual(fit, { inside: true, below: true, wide: true, targets: [true, true] });
+  await openDialog(page);
+  assert.ok(await page.$eval('#browseFiltersDialog', (d) => { const r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
+});

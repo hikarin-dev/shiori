@@ -36,6 +36,21 @@
   .browse-heading > :is(.browse-place-pick, [data-slot="select"]:has(> .browse-place-pick)) { flex: none; }
   .browse-heading > :is(.browse-source-pick, [data-slot="select"]:has(> .browse-source-pick)) { flex: 0 1 auto; min-width: 0; }
   .browse-place-pick { field-sizing: content; }
+  /* At the heading's end: the search's order and Filters (./filters.tsx); on a narrow window the heading wraps them to
+     a line of their own, at its end. */
+  .browse-heading-tools { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+  .browse-heading-tools:empty { display: none; }
+  @media (max-width: 600px) { .browse-heading { flex-wrap: wrap; row-gap: 8px; } }
+  .browse-filters-count { margin-left: 2px; font-weight: 600; }
+  /* The Filters dialog: a many-of's options as the library's filter options (36 tall, a frame that comes to the
+     muted foreground under the pointer, nothing darker), a toggle's row its name then its switch. */
+  .browse-filter-option {
+    display: flex; min-width: 0; min-height: 36px; align-items: center; gap: 8px; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--background);
+    color: var(--muted-foreground); font-size: var(--text-12); cursor: pointer;
+  }
+  .browse-filter-option:hover, .browse-filter-option:has([data-checked]) { border-color: var(--muted-foreground); color: var(--foreground); }
+  .browse-filter-toggle { display: flex; min-height: 36px; align-items: center; gap: 12px; color: var(--foreground); font-size: var(--text-12); cursor: pointer; }
   .browse-place-text { flex: none; overflow: hidden; font-size: var(--text-13); text-overflow: ellipsis; white-space: nowrap; }
   /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). */
   .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; }

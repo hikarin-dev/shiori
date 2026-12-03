@@ -5,7 +5,8 @@
 // comes near the window, with See all where the list has more than the row shows), a search (a row per source that
 // found something, each shown as its answer comes, in the order they came; a pasted address of a source's item opens
 // that item), one list as a grid that shows more as its end comes near (its search box searching that source alone, as
-// a grid the same), and an item (./browse/item.tsx). Back, Forward
+// a grid the same, with the source's filters and its search's order where it has them: ./browse/filters.tsx), and an
+// item (./browse/item.tsx). Back, Forward
 // and a reload go between them; a card, See all and a search push an entry, the back arrow goes back.
 // Where nothing can be browsed (no source this window can reach, none a helper adds) it says so and nothing more;
 // while a helper's first word is awaited with nothing known, it shows nothing yet.
@@ -29,7 +30,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useTitle } from '@/lib/title';
-import { addressOf, chooseList, chosenList, engine, listName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type Source, type View } from './browse/data';
+import { addressOf, chooseList, choosing, chosenList, engine, listName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Back, Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
@@ -40,8 +41,9 @@ import { prefs, usePref } from './browse/prefs';
 // pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
 // which asks no source anything); anything else is searched as text. Over a grid (`scope`: its source and the list it
 // shows or returns to) it searches that source alone, as a grid of its own, and an empty box goes back to the list; a
-// source that doesn't search has the box, disabled, saying so.
-function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: { source: string; list: string } }) {
+// source that doesn't search has the box, disabled, saying so. The filters and order chosen (`scope.how`) are kept:
+// an empty box with them is the source's filtered browse.
+function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: { source: string; list: string; how?: How } }) {
   const navigate = useNavigate();
   const [text, setText] = useState(q);
   const [was, setWas] = useState(q);
@@ -55,7 +57,7 @@ function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: { source:
     if (off || query === q) return;
     const read = query ? await engine.reads(query) : null;
     goTo(navigate, addressOf(read ? { kind: 'item', source: read.source, ref: read.ref }
-      : scope ? { kind: 'list', source: scope.source, list: scope.list, ...(query ? { q: query } : {}) }
+      : scope ? { kind: 'list', source: scope.source, list: scope.list, ...(query ? { q: query } : {}), ...(choosing(scope.how) ? { how: scope.how } : {}) }
       : query ? { kind: 'search', q: query } : { kind: 'front' }));
   };
   return (
@@ -131,7 +133,7 @@ function Ahead({ onNear }: { onNear: () => void }) {
 
 // One list, whole: GRID_STEP cards more each time its end comes near, of what was read, then the next part asked for
 // (a list that came whole is shown in steps, asking nothing more). With `q`, the source's search for it, the same way;
-// one that found nothing says so.
+// one that found nothing says so; with filters or an order chosen (`how`), that search with them (of nothing, without q).
 //
 // In pages (browsePerPage: N cards a page, ./browse/prefs.ts): page `page` (the address's) shows its N cards, asking for
 // the parts it needs one after another and no more (a list that came whole pages with nothing asked); stand-ins hold
@@ -140,11 +142,11 @@ function Ahead({ onNear }: { onNear: () => void }) {
 // last. The setting changed while the grid shows lays it out again from what was read: the page holding the first card
 // of the one shown (continuous: its start).
 const GRID_STEP = 60;
-function Whole({ t, source, list, q, page = 1 }: { t: Translate; source: string; list: string; q?: string; page?: number }) {
+function Whole({ t, source, list, q, how, page = 1 }: { t: Translate; source: string; list: string; q?: string; how?: How; page?: number }) {
   const navigate = useNavigate();
   const per = usePref<string>('browsePerPage');
   const size = per === 'continuous' ? 0 : Number(per);
-  const { data, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, isPending } = useListAll(source, list, q);
+  const { data, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, isPending } = useListAll(source, list, q, how);
   const [shown, setShown] = useState(GRID_STEP);
   const parts = data?.pages.length ?? 0;
   const entries = data?.pages.flatMap((p) => p.items) ?? [];
@@ -154,7 +156,7 @@ function Whole({ t, source, list, q, page = 1 }: { t: Translate; source: string;
   const from = size ? (page - 1) * size : 0;
   const pages = !size ? 0 : whole ? Math.max(1, Math.ceil(entries.length / size)) : Math.max(page, Math.floor(entries.length / size) + 1);
   const toPage = (to: number, replace = false) => {
-    const path = `/${addressOf({ kind: 'list', source, list, q, page: to })}`;
+    const path = `/${addressOf({ kind: 'list', source, list, q, how, page: to })}`;
     if (replace) navigate(path, { replace: true }); else { navigate(path); scrollTo({ top: 0 }); }
   };
   // The parts this page needs, one after another (none while a changed setting's page is still to be gone to).
@@ -172,7 +174,7 @@ function Whole({ t, source, list, q, page = 1 }: { t: Translate; source: string;
   const holding = isPending ? size || 12 : size && !whole ? size - cards.length : 0;
   return (
     <>
-      <Back t={t}><Heading t={t} source={source} list={list} q={q} /></Back>
+      <Back t={t}><Heading t={t} source={source} list={list} q={q} how={how} /></Back>
       {error && !data
         ? <Failure t={t} error={error} onRetry={() => refetch()} />
         : whole && !entries.length ? <EmptyState id="browseNone">{t('browse.no_results')}</EmptyState>
@@ -202,8 +204,8 @@ function Shown({ t, view, swept }: { t: Translate; view: View; swept: Promise<un
   if (view.kind === 'list') {
     return (
       <>
-        <SearchBox t={t} q={view.q ?? ''} scope={{ source: view.source, list: view.list }} />
-        <Whole key={`${view.source}:${view.list}:${view.q ?? ''}`} t={t} source={view.source} list={view.list} q={view.q} page={view.page} />
+        <SearchBox t={t} q={view.q ?? ''} scope={{ source: view.source, list: view.list, how: view.how }} />
+        <Whole key={`${view.source}:${view.list}:${view.q ?? ''}:${JSON.stringify(view.how ?? {})}`} t={t} source={view.source} list={view.list} q={view.q} how={view.how} page={view.page} />
       </>
     );
   }
@@ -232,7 +234,7 @@ export default function Browse() {
     <>
       <HeaderSlot side="left">
         <span className="brand-sep">/</span><PageMenu page="browse" away={view.kind !== 'front'} />
-        {canBrowse && view.kind === 'list' && <Trail t={t} source={view.source} list={view.list} q={view.q} />}
+        {canBrowse && view.kind === 'list' && <Trail t={t} source={view.source} list={view.list} q={view.q} how={view.how} />}
       </HeaderSlot>
       <HeaderSlot side="right">
         <Button id="settingsBtn" variant="ghost" size="icon" coarse="40" className="btn-settings" aria-label={t('nav.settings')} data-tip={t('nav.settings')}

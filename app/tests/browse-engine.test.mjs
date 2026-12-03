@@ -90,7 +90,7 @@ test('no built-in source where this context can\'t fetch for one', async () => {
   await assert.rejects(nowhere.list('stand-in', 'popular'), codeOf('unavailable'));
   await assert.rejects(nowhere.item('stand-in', 'https://stand-in.test/a'), codeOf('unavailable'));
   const { browse } = engine();
-  assert.deepEqual(browse.sources(), [{ id: 'stand-in', name: 'Stand-in', lists: [{ id: 'popular', name: null }], search: true, signIn: false }]);
+  assert.deepEqual(browse.sources(), [{ id: 'stand-in', name: 'Stand-in', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [] }]);
 });
 
 test('where the desktop app is still asked whether it fetches for this page: nothing yet, pending; then as it says', async () => {

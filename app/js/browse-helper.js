@@ -3,15 +3,18 @@
 // after its own (browse.js listed), and asks the helper whatever the page asks of one. Two requests, both optional for
 // a helper (one that answers neither adds nothing):
 //
-//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search }] }
+//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts? }] }
 //       What it offers now: `lists` as the built-in sources' registry gives them (a kind the page has a word for,
-//       'popular', 'latest', 'ongoing', or { id, name } shown as given), `search` whether it searches. Asked the first
+//       'popular', 'latest', 'ongoing', or { id, name } shown as given), `search` whether it searches, and a search's
+//       `filters` and `sorts` as a built-in source's entry declares them (sources/README.md). Asked the first
 //       time the page lists sources and again whenever the bridge says it is ready; the last answer is kept in this
 //       browser (`shiori-helper-sources`) so the next page load shows the same at once, and replaced by the next
 //       (an answer of none is not kept: where no helper answers, nothing is written).
 //   EXT_BROWSE { source, call, args }   → { ok: true, answer } | { ok: false, code }
 //       One call of the page's, the person's own action forwarded as it is (a search's text as typed):
 //         list(kind, next) / search(query, next)  → { items: [{ ref, title, cover, details? }], next }
+//                      (a search with filters or an order chosen: search(query, next, details, { filters?, sort? }),
+//                      the query possibly empty)
 //                      (`details` as sources/README.md has them; asked as list(kind, next, true) or search(query,
 //                      next, true) where the page shows them, a grid: one request a part more at most, and none for
 //                      a front row)
@@ -39,7 +42,9 @@ function sourceOf(s) {
   const lists = (Array.isArray(s.lists) ? s.lists : [])
     .filter((l) => (typeof l === 'string' && l) || (l && typeof l === 'object' && l.id != null && l.name != null))
     .map((l) => (typeof l === 'string' ? l : { id: String(l.id), name: String(l.name) }));
-  return { id: String(s.id), name: String(s.name ?? s.id), lists, search: !!s.search };
+  // (Its filters and search orders as it declares them: browse.js filtersOf and sortsOf keep what the page may show.)
+  return { id: String(s.id), name: String(s.name ?? s.id), lists, search: !!s.search,
+    ...(Array.isArray(s.filters) ? { filters: s.filters } : {}), ...(Array.isArray(s.sorts) ? { sorts: s.sorts } : {}) };
 }
 const sourcesOf = (list) => {
   const out = [];
