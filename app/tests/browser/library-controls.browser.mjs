@@ -65,7 +65,7 @@ async function open(path, size = { width: 1500, height: 900 }, storage = {}) {
   return page;
 }
 const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return s.display === 'none' ? 'hidden' : [r.x, r.y, r.width, r.height].map((n) => +n.toFixed(2)); };
-const HEADER = ['header .brand-wrap', '#pageNav', '#searchBox', '#pinBtn', '#burgerBtn', '#hTotalGalleries', '#hImagesStat', '#hSizeStat', '#uploadCbzBtn', '#safeBtn', '#settingsBtn', '#sortSelect', '#filterBtn', '#grid', '#grid > .card'];
+const HEADER = ['header .brand-wrap', '#pageNav', '#searchBox', '#burgerBtn', '#hTotalGalleries', '#hImagesStat', '#hSizeStat', '#uploadCbzBtn', '#safeBtn', '#settingsBtn', '#sortSelect', '#filterBtn', '#grid', '#grid > .card'];
 
 test('the header and the toolbar: where 1.3 has them, wide and folded at 1400px or less', async (t) => {
   if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
@@ -232,7 +232,7 @@ test('the keyboard through the page, and the arrows and A/D paging', async (t) =
     order.push(await page.evaluate(() => { const el = document.activeElement; return el.id || el.closest('[id]')?.id + '>' + (el.className.split(' ').find((c) => /^card-|^page|^brand/.test(c)) || el.getAttribute('data-slot') || el.localName); }));
   }
   const first = (s) => order.indexOf(s);
-  for (const [a, b] of [['pageNav', 'searchBox'], ['searchBox', 'pinBtn'], ['pinBtn', 'uploadCbzBtn'], ['uploadCbzBtn', 'safeBtn'], ['safeBtn', 'settingsBtn'], ['settingsBtn', 'sortSelect'], ['sortSelect', 'filterBtn']]) {
+  for (const [a, b] of [['pageNav', 'searchBox'], ['searchBox', 'uploadCbzBtn'], ['uploadCbzBtn', 'safeBtn'], ['safeBtn', 'settingsBtn'], ['settingsBtn', 'sortSelect'], ['sortSelect', 'filterBtn']]) {
     assert.ok(first(a) >= 0 && first(b) === first(a) + 1, `${a} then ${b}: ${order.join(' ')}`);
   }
   assert.ok(order.slice(first('filterBtn') + 1).some((s) => s.startsWith('grid>card')), `the cards come next: ${order.join(' ')}`);

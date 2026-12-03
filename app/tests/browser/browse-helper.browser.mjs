@@ -37,7 +37,7 @@ async function open(t, path, { own = null, helper = null, context = null } = {})
   await page.evaluateOnNewDocument(() => {
     window.__frames = [];
     const tick = () => {
-      if (document.getElementById('pinBtn') || document.querySelector('main.browse-page')) {
+      if (document.getElementById('safeBtn') || document.querySelector('main.browse-page')) {
         window.__frames.push(`${document.getElementById('browseBtn') ? 'B' : '-'}${document.querySelector('.browse-row') ? 'R' : '-'}${document.getElementById('browseEmpty') ? 'E' : '-'}`);
       }
       requestAnimationFrame(tick);

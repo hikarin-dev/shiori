@@ -52,7 +52,7 @@ before(async () => {
 after(async () => { await browser?.close(); server?.close(); });
 
 async function reader(t, { gallery = SINGLE, at = 1, mode = 'strip', fit = 'height', side = true, sidePinned = true, position = 'bottom',
-  place = 'right-start', autoBar = 'bottom', pauseOnUp = true } = {}) {
+  place = 'right-start', autoBar = 'bottom', pauseOnUp = true, direction = 'ltr' } = {}) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.setViewport({ width: 1400, height: 900 });
@@ -73,7 +73,9 @@ async function reader(t, { gallery = SINGLE, at = 1, mode = 'strip', fit = 'heig
     localStorage.setItem('shiori:readerView', '"off"');
     localStorage.setItem('shiori:readerAutoScrollSpeed', '150');
     localStorage.setItem('shiori:readerDim', '0');
-  }, { side, sidePinned, mode, fit, position, place, autoBar, pauseOnUp });
+    localStorage.setItem('shiori:readerNavDirection', JSON.stringify(o.direction));
+    localStorage.setItem('shiori:readerPageDirection', JSON.stringify(o.direction));
+  }, { side, sidePinned, mode, fit, position, place, autoBar, pauseOnUp, direction });
   await page.goto(`${origin}/reader?g=${gallery}&page=${at}`, { waitUntil: 'load' });
   await page.waitForFunction(() => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some(img => img.naturalWidth > 0));
   return page;
@@ -725,21 +727,50 @@ test('the auto-play bar stands on the progress bar\'s line, and its growing lift
   await page.keyboard.press('k');
 });
 
-test('on a page that fits, the wheel turned down leaves auto-play be, and turned up stops it', { skip: !chromePath() }, async t => {
+test('on a page that fits, the wheel turned down turns the page and leaves auto-play be, and turned up stops it', { skip: !chromePath() }, async t => {
   const page = await reader(t, { mode: 'single' });
   await openSettings(page);
   await setRange(page, 'readerAutoScroll', 900);   // about 7 s a page
   await page.keyboard.press('Escape');
   await page.keyboard.press('k');
   await settle(600);
-  const before = await barFilled(page);
   await page.mouse.move(700, 450);
   await page.mouse.wheel({ deltaY: 600 });
   await settle(300);
-  assert.ok(await barFilled(page) > before, 'turned down, its bar runs on');
+  assert.equal(await counter(page), 2, 'turned down, the page turns');
+  assert.equal(await isOn(page, '#snAuto'), true, 'and it plays on');
   await page.mouse.wheel({ deltaY: -100 });
   await settle(100);
-  assert.equal(await isOn(page, '#snAuto'), false, 'turned up, even with nothing to scroll, it stops');
+  assert.equal(await isOn(page, '#snAuto'), false, 'turned up, it stops');
+});
+
+test('fitted to the height, single and double page turn a page for each notch of the wheel, at once: down reads on and up goes back, whatever the direction', { skip: !chromePath() }, async t => {
+  const text = page => page.$eval('#pageCounter', el => el.textContent.trim());
+  for (const mode of ['single', 'double']) {
+    for (const direction of ['ltr', 'rtl']) {
+      const page = await reader(t, { mode, at: 3, direction });
+      const start = await text(page);
+      await page.mouse.move(700, 450);
+      for (let i = 0; i < 3; i++) await page.mouse.wheel({ deltaY: 100 });   // no wait between notches
+      await settle(300);
+      const down = await text(page);
+      assert.notEqual(down, start, `${mode}, ${direction}: turned down, the pages turn`);
+      for (let i = 0; i < 3; i++) await page.mouse.wheel({ deltaY: -100 });
+      await settle(300);
+      assert.equal(await text(page), start, `${mode}, ${direction}: turned up as far, back where it began`);
+      for (let i = 0; i < 3; i++) await page.keyboard.press(' ');   // Space always reads on
+      await settle(300);
+      assert.equal(down, await text(page), `${mode}, ${direction}: one page (or spread) a notch, onward`);
+      assert.equal(await page.evaluate(() => scrollY), 0, `${mode}, ${direction}: nothing scrolled`);
+    }
+  }
+  // Not fitted to the height, the wheel scrolls the page as before.
+  const page = await reader(t, { mode: 'single', at: 3, fit: 'width' });
+  await page.mouse.move(700, 450);
+  await page.mouse.wheel({ deltaY: 100 });
+  await settle(300);
+  assert.equal(await counter(page), 3, 'fitted to the width, the page stays');
+  assert.ok(await page.evaluate(() => scrollY) > 0, 'and scrolls');
 });
 
 test('auto-play waits while a dialog is open, and goes on once it closes; not the reader settings', { skip: !chromePath() }, async t => {
@@ -794,21 +825,28 @@ test('dim pages darkens the pages by the chosen amount', { skip: !chromePath() }
   assert.equal(await filter(), 'none');
 });
 
-test('the fit button switches fit width and fit height, and zooming turns it off', { skip: !chromePath() }, async t => {
+test('the fit button switches fit width and fit height, fit height first from a zoom, and zooming turns it off', { skip: !chromePath() }, async t => {
   const page = await reader(t, { mode: 'single', fit: 'off' });
   const fit = () => page.evaluate(() => ({
     width: document.body.classList.contains('reader-fit-width'),
     height: document.body.classList.contains('reader-fit-height'),
     lit: document.getElementById('snFit').classList.contains('is-on'),
+    tip: document.getElementById('snFit').dataset.tip,
   }));
-  assert.deepEqual(await fit(), { width: false, height: false, lit: false });
+  const tips = await page.evaluate(async () => {
+    const { t } = await import('/app/js/i18n.js');
+    return { width: t('kb.fit_width'), height: t('kb.fit_height') };
+  });
+  assert.deepEqual(await fit(), { width: false, height: false, lit: false, tip: tips.height }, 'from a zoom it offers fit height');
   await page.click('#snFit');
-  assert.deepEqual(await fit(), { width: true, height: false, lit: true });
+  assert.deepEqual(await fit(), { width: false, height: true, lit: true, tip: tips.height });
   await page.click('#snFit');
-  assert.deepEqual(await fit(), { width: false, height: true, lit: true });
+  assert.deepEqual(await fit(), { width: true, height: false, lit: true, tip: tips.width });
+  await page.click('#snFit');
+  assert.deepEqual(await fit(), { width: false, height: true, lit: true, tip: tips.height });
   const before = await page.$eval('#snZoomValue', el => el.textContent);
   await page.click('#snZoomIn');
-  assert.deepEqual(await fit(), { width: false, height: false, lit: false }, 'zooming turns the fit off');
+  assert.deepEqual(await fit(), { width: false, height: false, lit: false, tip: tips.height }, 'zooming turns the fit off');
   assert.notEqual(await page.$eval('#snZoomValue', el => el.textContent), before);
 });
 

@@ -41,6 +41,8 @@ root.append(pageProbe);
 function syncPageScrollbarSpace() {
   pageProbeBox.style.scrollbarWidth = getComputedStyle(root).scrollbarWidth;
   const nativeWidth = pageProbeBox.getBoundingClientRect().width - pageProbeContent.getBoundingClientRect().width;
+  // Bars that take room (not a system's overlay ones): scrollbars.css draws a box's without arrows.
+  if (root.classList.contains('classic-scrollbars') !== nativeWidth > 0) root.classList.toggle('classic-scrollbars', nativeWidth > 0);
   const custom = root.classList.contains('custom-scrollbars');
   // Whole pixels, each rounded on its own: at a fractional display scale a 15.2px bar reads as 15 or
   // 16, which would leave a sliver of gap beside it. Within a pixel of the native width, it is that bar.

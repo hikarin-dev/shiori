@@ -189,7 +189,7 @@ test('in a browser: the app at the server\'s address, a page handed a site\'s to
   // A site's page whose app makes none (as an app from before it did): nothing to browse, nothing asked.
   const away = await atSite(bare.url);
   await away.goto(`${siteOrigin}/library`, { waitUntil: 'load' });
-  await until(away, () => !!document.getElementById('pinBtn'), null, { what: 'the library' });
+  await until(away, () => !!document.getElementById('safeBtn'), null, { what: 'the library' });
   asked.length = 0;
   assert.equal(await until(away, async () => {
     const [{ browsable }, { sourceFetching }] = await Promise.all([import('/app/js/browsable.js'), import('/app/js/api.js')]);

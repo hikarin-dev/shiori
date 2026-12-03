@@ -2,9 +2,9 @@
 // (/library) gave driven alike: every part's box at every width 1.3's stylesheet has a rule for (above and at
 // 1400px, the folded form; above and at 600px, the phone's two rows; a phone; 320px), and at 125% and
 // 150% scale; the menu button (what its press shows at each width, and what closes it: its own press
-// again and a press anywhere else, not Escape, not a press inside the totals, as 1.3's); the pin (the
-// header staying or scrolling away 2,000px down, its two faces and tips, the choice kept across a
-// reload); the totals' tips in the open menu. And the layout checklist for what the new page adds: the
+// again and a press anywhere else, not Escape, not a press inside the totals, as 1.3's); the pin, now
+// Settings' choice (the header staying or scrolling away 2,000px down, followed from another tab, kept
+// across a reload); the totals' tips in the open menu. And the layout checklist for what the new page adds: the
 // open menu drawn in the frame after the press and after a resize, no motion on it, no keyboard ring
 // after a press, the phone's targets. The new page alone: the menu closed when the page is left.
 // What 1.3's page gave is the record (records/<this file>.<table>.json, records.mjs), 1.3's behaviour as
@@ -70,7 +70,7 @@ async function open(path, viewport, { scale = 1, pin } = {}) {
 }
 
 // Every part of the header, and the header.
-const PARTS = ['header', 'header .brand-wrap', 'header .brand-text', 'header .brand-sep', '#pageNav', 'header .search-wrap', '#searchBox', '#pinBtn', '#burgerBtn', '#collapsibleGroup',
+const PARTS = ['header', 'header .brand-wrap', 'header .brand-text', 'header .brand-sep', '#pageNav', 'header .search-wrap', '#searchBox', '#burgerBtn', '#collapsibleGroup',
   '#hTotalGalleries', '#hImagesStat', '#hSizeStat', '#uploadCbzBtn', '#safeBtn', '#settingsBtn', '#sortSelect', '#filterBtn', '#grid > .card'];
 function boxes(sels) {
   return Object.fromEntries(sels.map((sel) => {
@@ -180,39 +180,42 @@ test('the new page: the menu closed once the page is left, and its look under th
   await page.close();
 });
 
-test('the pin: the header stays or scrolls away 2,000px down; its faces and tips; the choice kept across a reload', async (t) => {
+test("the pin, Settings' choice: pinned with nothing stored; unpinned, the header scrolls away 2,000px down; followed from another tab; kept across a reload", async (t) => {
   if (!browsers[1]) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
-  {
-    const page = await open(NEW, { width: 1280, height: 900 });
-    const look = () => page.evaluate(async () => {
-      window.scrollTo(0, 2000);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const h = document.querySelector('header').getBoundingClientRect();
-      const btn = document.getElementById('pinBtn');
-      const out = { scrolled: scrollY, headerTop: Math.round(h.top), position: getComputedStyle(document.querySelector('header')).position, tip: btn.dataset.tip,
-        icon: [...btn.querySelectorAll('svg *')].map((el) => el.getAttribute('d') ?? [el.localName, ...['x1', 'y1', 'x2', 'y2'].map((a) => el.getAttribute(a))].join(' ')).join('|'), stored: localStorage.getItem('shiori-header-pin') };
-      window.scrollTo(0, 0);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      return out;
-    });
-    const r = { load: await look() };
-    await page.click('#pinBtn'); await sleep(200);
-    r.unpinned = await look();
-    await page.reload({ waitUntil: 'load' });
-    await until(page, () => document.querySelectorAll('#grid > .card').length === 30, null, { what: 'reloaded' });
-    await sleep(300);
-    r.reload = await look();
-    await page.click('#pinBtn'); await sleep(200);
-    r.pinned = await look();
-    const now = r;
-    assert.deepEqual(page.problems, []);
-    await page.close();
-    const was = record(FILE, 'pin');
-    assert.equal(was.load.headerTop, 0);
-    assert.equal(was.unpinned.headerTop, -2000);
-    assert.equal(was.unpinned.stored, '0');
-    assert.deepEqual(now, was);
-  }
+  const page = await open(NEW, { width: 1280, height: 900 });
+  const look = () => page.evaluate(async () => {
+    window.scrollTo(0, 2000);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const out = { scrolled: scrollY, headerTop: Math.round(document.querySelector('header').getBoundingClientRect().top), stored: localStorage.getItem('shiori-header-pin') };
+    window.scrollTo(0, 0);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return out;
+  });
+  assert.deepEqual(await look(), { scrolled: 2000, headerTop: 0, stored: null }, 'a new user: pinned, nothing written');
+  assert.equal(await page.$('#pinBtn'), null, 'no pin in the header');
+  // Settings, in another tab, turns it off: the library follows.
+  const settings = await openPage(browsers[1], origin);
+  await settings.goto(`${origin}/settings`, { waitUntil: 'load' });
+  await settings.waitForSelector('#libPinBar');
+  assert.equal(await settings.$eval('#libPinBar', (el) => el.checked), true, 'Settings: on');
+  // (The switch's control is its role="switch" beside the input that carries the id.)
+  await (await settings.evaluateHandle(() => document.getElementById('libPinBar').parentElement.querySelector('[role="switch"]'))).click();
+  await until(settings, () => localStorage.getItem('shiori-header-pin') === '0', null, { what: 'the choice kept' });
+  assert.deepEqual(settings.problems, []);
+  await settings.close();
+  await page.bringToFront();
+  await until(page, () => document.documentElement.hasAttribute('data-header-unpinned'), null, { what: 'the library following' });
+  assert.deepEqual(await look(), { scrolled: 2000, headerTop: -2000, stored: '0' }, 'unpinned: the header scrolls away');
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => document.querySelectorAll('#grid > .card').length === 30, null, { what: 'reloaded' });
+  await sleep(300);
+  assert.deepEqual(await look(), { scrolled: 2000, headerTop: -2000, stored: '0' }, 'kept across a reload');
+  // Left for another page, the header stays at the top there.
+  await page.evaluate(() => { const a = document.createElement('a'); a.href = '/tasks'; document.body.append(a); a.click(); a.remove(); });
+  await page.waitForSelector('#tkList');
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-header-unpinned')), false);
+  assert.deepEqual(page.problems, []);
+  await page.close();
 });
 
 test('the pin, the menu and the header at 125% and 150%: boxes as 1.3\'s; the layout checklist', async (t) => {
@@ -268,7 +271,7 @@ test('the pin, the menu and the header at 125% and 150%: boxes as 1.3\'s; the la
 test('on a phone the header\'s buttons are a finger\'s size, as 1.3\'s', async (t) => {
   if (!browsers[1]) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
   const page = await open(NEW, PHONE);
-  const now = await page.evaluate(() => ['#pinBtn', '#burgerBtn', '#uploadCbzBtn', '#safeBtn', '#settingsBtn'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [s, r.width, r.height]; }));
+  const now = await page.evaluate(() => ['#burgerBtn', '#uploadCbzBtn', '#safeBtn', '#settingsBtn'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [s, r.width, r.height]; }));
   await page.close();
   const was = record(FILE, 'phone');
   for (const [s, w, h] of now) assert.ok(w >= 40 && h >= 40, `${s} ${w}×${h}`);

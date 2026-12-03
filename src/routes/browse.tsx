@@ -27,7 +27,7 @@ import { useTitle } from '@/lib/title';
 import { addressOf, chooseList, chosenList, engine, listName, sourceName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
-import { Back, Failure, Grid, Row, RUN_CARDS, useNear } from './browse/parts';
+import { Back, Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
 
 // The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front. A
 // pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
@@ -159,6 +159,7 @@ export default function Browse() {
   useLibraryChanges();
   const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
   useSourcesSeen();
+  useRunDrag();
   return (
     <>
       <HeaderSlot side="left"><span className="brand-sep">/</span><PageMenu page="browse" /></HeaderSlot>

@@ -69,7 +69,8 @@ for (const path of ['/library']) {
     // totals are folded behind it). Safe Mode's button keeps its green under the pointer.
     // (Both choices are kept from one page to the next: each pressed only where it is not so yet.)
     if (!(await page.evaluate(() => document.getElementById('safeBtn').matches('.active, [aria-pressed="true"]')))) await page.click('#safeBtn');
-    if (await page.evaluate(() => getComputedStyle(document.querySelector('header')).position === 'sticky')) await page.click('#pinBtn');
+    // (The pin is Settings' choice: set as Settings sets it, seen at once by the page through another tab's word.)
+    await page.evaluate(() => { localStorage.setItem('shiori-header-pin', '0'); dispatchEvent(new StorageEvent('storage', { key: 'shiori-header-pin' })); });
     await page.click('#burgerBtn');
     await until(page, () => document.getElementById('safeBtn').matches('.active, [aria-pressed="true"]') && getComputedStyle(document.querySelector('header')).position === 'relative', null, { what: 'Safe Mode on, the header unpinned' });
     await until(page, () => getComputedStyle(document.getElementById('collapsibleGroup')).display !== 'none', null, { what: 'the menu open' });

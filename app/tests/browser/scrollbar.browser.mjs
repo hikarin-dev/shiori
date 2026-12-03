@@ -359,12 +359,15 @@ test('the long language picker keeps native wheel input and keyboard selection',
   await page.mouse.move(movedThumb.x, movedThumb.y + 10);
   await page.mouse.up();
   assert.ok(await open(), 'dragging the thumb must not close the picker');
-  const down = await center(page, `${track} .scrollbar-arrow.down`);
-  await page.mouse.move(down.x, down.y);
+  // A box's bar has no arrows (only the page's has them): its track runs its whole length.
+  assert.deepEqual(await page.$eval(track, (el) => [[...el.querySelectorAll('.scrollbar-arrow')].map((a) => getComputedStyle(a).display),
+    el.querySelector('.os-scrollbar-track').getBoundingClientRect().height === el.getBoundingClientRect().height]), [['none', 'none'], true]);
+  const end = await page.$eval(track, (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom - 3 }; });
+  await page.mouse.move(end.x, end.y);
   await page.mouse.down();
   await wait(100);
   await page.mouse.up();
-  assert.ok(await open(), 'pressing an arrow must not close the picker');
+  assert.ok(await open(), 'pressing the track must not close the picker');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.getElementById('langSelect').hasAttribute('data-popup-open'));
   await page.click('#langSelect');

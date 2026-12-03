@@ -1,5 +1,5 @@
 // HeaderSlot — how a route fills the common header the frame draws (src/frame.tsx): its parts go into
-// the header's left part, after the brand (the page menu after its "/", a search, a pin), or into its
+// the header's left part, after the brand (the page menu after its "/", a search, Browse), or into its
 // right part (the page's figures and buttons), and leave with the route. The header itself is the
 // frame's and stays as the routes change: it is never drawn again for a route, the brand never moves,
 // and index.html's painted frame is its markup with nothing in it.

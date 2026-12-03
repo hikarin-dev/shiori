@@ -1,12 +1,12 @@
 // AppHeader — the common header every page but the reader stands under: a band 54px high, sticky at
 // the window's top, the brand at its left, then "/" and the page menu, the page's search (the
-// library's), anything else the left holds (the library's pin), and the page's buttons at the right.
+// library's), anything else the left holds (the library's Browse), and the page's buttons at the right.
 // Its look is the frame's (styles/frame.css), which index.html paints before any script has run: drawn
 // with no slots it is that frame's markup to the letter, on the same pixels (first-paint.browser).
 //
 //   page       the page menu (PageMenu), after a "/"
 //   search     the page's search box (SearchField), which stretches the left part to 670px at most
-//   left       what else the left holds, after the search (the library's pin)
+//   left       what else the left holds, after the search (the library's Browse)
 //   right      the page's buttons and figures, 8px apart
 //   translucent  §5.3 F33 (the owner's call): Settings' header in 1.3 is the surface at 94% under a
 //              10px blur; built opaque, as every other page's, and kept one prop away

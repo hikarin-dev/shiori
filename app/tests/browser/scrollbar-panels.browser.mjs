@@ -64,8 +64,10 @@ async function paintedTrack(page, selector) {
 test('settings dialogs share the dropdown native profile and switch to overlays', { skip: !chromePath() }, async t => {
   const page = await fresh(t);
   await page.waitForSelector('#settingsNav');
-  // The dropdown profile: a select's list, 1.3's native one's and the app's drawn one alike.
-  const dropdown = { width: 'thin', color: 'rgb(82, 82, 92) rgba(0, 0, 0, 0)' };
+  // The dropdown profile: a select's list, 1.3's native one's and the app's drawn one alike. In the app, no standard
+  // properties: Chromium draws arrows on a bar they style, so the legacy pseudo-elements draw it thin, with none
+  // (scrollbars.css; its look: ui-scroll-box.browser.mjs).
+  const dropdown = { width: 'auto', color: 'auto' };
   await page.click('#langSelect');
   await page.waitForSelector('[data-slot="select-list"][data-open]');
   assert.deepEqual(await nativeStyle(page, '[data-slot="select-list"][data-open]'), dropdown, 'the language list');
@@ -182,7 +184,7 @@ test('rendered Page properties grids keep their layout inside native and overlay
     return { x: first.x - rect.x, y: first.y - rect.y, columns: getComputedStyle(el.querySelector('dl')).display };
   }));
   const native = await spacing();
-  assert.deepEqual(await nativeStyle(page, selector), { width: 'thin', color: 'rgb(82, 82, 92) rgba(0, 0, 0, 0)' });
+  assert.deepEqual(await nativeStyle(page, selector), { width: 'auto', color: 'auto' }, 'the arrowless thin profile (scrollbars.css)');
   await preference(page, true);
   await page.waitForFunction((sel) => document.querySelectorAll(`${sel} > .scrollbar-host`).length === 2, {}, selector);
   assert.deepEqual(await spacing(), native, 'overlay controls must not consume a grid cell or move the rows');
