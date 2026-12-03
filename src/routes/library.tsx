@@ -1,6 +1,7 @@
 // library.tsx — the library page, as the one page draws it (at / and /library): the header's parts (the
 // page menu, the search, the totals, the buttons), the toolbar (the sort and the filter), the grid of
-// cards, a page at a time (as many as Settings → Library has a page hold), and the paging.
+// cards, a page at a time (as many as Settings → Library has a page hold) and the paging, or, Continuous,
+// steps of 60 cards more as the window nears the grid's end.
 // What a card's buttons do is ./library/actions.ts's (1.3's questions, and its words to the library
 // and to whatever runs things); the jobs on cards are the page's job store's (src/lib/library-jobs.ts),
 // each card reading its own gallery's. Import (the picker, a drop of files or folders, the tracker of
@@ -31,7 +32,10 @@
 // totals are read again 800 ms after the last change.
 //
 // The address: page, q and sort, read once as the page shows and written back (replacing the entry, as
-// 1.3's syncUrl) after each read of the page; Back and Forward land on what they showed.
+// 1.3's syncUrl) after each read of the page; Back and Forward land on what they showed. Continuous, it
+// names no page (one there is dropped as the address is written back); the history's entry keeps how
+// many steps were shown and how far the window was scrolled (history.state.libraryAt, beside the
+// router's own), so Back, Forward and a reload come back to the same place.
 //
 // Drawn on 1.3's sizes (library.css): the toolbar 12px 24px round (10px 12px at 600px or less), its two
 // controls 12 apart; the grid of cards at least 240px wide, 16 apart, 1512px wide at most, 24px in at
@@ -39,7 +43,7 @@
 // 8px under it and 48 above the page's end, its buttons 5 apart (at 600px or less the whole width is
 // theirs, as 1.3's ran past the sides on a phone; wider than the window, they wrap).
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { Funnel } from 'lucide-react';
 import * as api from '@lib/api.js';
@@ -77,7 +81,7 @@ import { useTitle } from '@/lib/title';
 import { cn } from '@/lib/utils';
 import { cardActions } from './library/actions';
 import { askRerun, galleryDetail, type ShownGallery } from '@/lib/gallery-actions';
-import { PAGES, TOTALS, pageCount, pageKey, readPage, readTotals, totalsKey, type PageAsk, type PageData } from './library/data';
+import { PAGES, TOTALS, pageCount, pageKey, readPage, readStep, readTotals, totalsKey, type PageAsk, type PageData } from './library/data';
 import { FilterDialog } from './library/filter-dialog';
 import { LibraryHeader } from './library/header';
 import { prefs, usePref } from './library/prefs';
@@ -105,6 +109,8 @@ const TOTALS_MS = 800;        // the totals read again this long after the last 
 const REVEAL_EVERY_MS = 5000; // a gallery the page shows no card for is looked for once in this at most
 const LISTING_EVERY_MS = 100; // a drop being read is told this often at most (1.3's)
 const SCROLL_SPEED = 22;      // W/S: px a frame with Shift held; half of it without (1.3's)
+const STEP = 60;              // Continuous: the cards a step adds (Browse's lists step alike)
+const KEEP_MS = 200;          // Continuous: where the window is, kept this long after the last scroll
 
 // A raw key of the page's, kept as 1.3 kept it (storage may be refused: a private window).
 const readKey = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -134,6 +140,39 @@ function toAddress(page: number, query: string, sort: string) {
 }
 
 type Gallery = CardGallery & { parentId?: unknown };
+
+// What the page shows of its reads: the page's (or, Continuous, every step's galleries in order, each
+// once), whether the first is still the last ask's stand-in, and whether every one has been read.
+function joined(results: UseQueryResult<PageData>[]) {
+  const first = results[0]?.data;
+  if (!first) return { data: undefined, placeholder: false, whole: false };
+  const whole = results.every((r) => r.data && !r.isPlaceholderData);
+  if (results.length === 1) return { data: first, placeholder: results[0].isPlaceholderData, whole };
+  const ids = new Set<string>();
+  for (const r of results) for (const id of r.data?.ids ?? []) ids.add(id);
+  const data: PageData = { page: 1, total: (results.at(-1)!.data ?? first).total, ids: [...ids] };
+  return { data, placeholder: results[0].isPlaceholderData, whole };
+}
+
+// Continuous: what this entry of the history keeps of the grid, beside the router's own state.
+type At = { steps: number; y: number };
+const keptAt = (): At | null => {
+  const at = (window.history.state as { libraryAt?: At } | null)?.libraryAt;
+  return at && at.steps >= 1 ? at : null;
+};
+const keepAt = (at: At) => { try { window.history.replaceState({ ...window.history.state, libraryAt: at }, ''); } catch { /* kept next time */ } };
+
+// Continuous: under the grid, asks for the next step once the window's bottom comes within 800px of it.
+// One for each step (keyed by it), so each asks once.
+function Ahead({ onNear }: { onNear: () => void }) {
+  const self = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const watch = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) { watch.disconnect(); onNear(); } }, { rootMargin: '0px 0px 800px' });
+    watch.observe(self.current!);
+    return () => watch.disconnect();
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  return <div ref={self} />;
+}
 
 // A card of the grid: its gallery's entry, its cover, its source's icon and its jobs, drawn as the
 // card's view (with Safe Mode's words while it is on). The card is the grid's own child (this draws
@@ -176,7 +215,9 @@ export default function Library() {
   const overviewShown = usePref<boolean>('readerSkipOverview');
   const seriesView = usePref<string>('seriesView');
   const filterJson = usePref<string>('libFilter');
-  const size = Number(usePref<string>('libPerPage')) || 25;
+  const perPage = usePref<string>('libPerPage');
+  const continuous = perPage === 'continuous';
+  const size = continuous ? STEP : Number(perPage);
   const filter = useMemo(() => JSON.parse(filterJson) as LibFilter, [filterJson]);
 
   // ── The header's choices: Safe Mode, read as the page shows, and the pin, Settings' ──
@@ -216,6 +257,18 @@ export default function Library() {
     setSeen({ filterJson, merge, size });
     setPage(1);
   }
+  // Continuous: how many steps show, from the first again when what shows changes (the sort, the
+  // search, the filter, merging), the window then back at the top; from the history's entry at first.
+  const [kept] = useState(() => (continuous ? keptAt() : null));
+  const shownAs = JSON.stringify([sort, query, filterJson, merge, continuous]);
+  const [stepping, setStepping] = useState({ shownAs, steps: kept?.steps ?? 1 });
+  if (stepping.shownAs !== shownAs) setStepping({ shownAs, steps: 1 });
+  const steps = continuous ? stepping.steps : 1;
+  const wasShownAs = useRef(shownAs);
+  useEffect(() => {
+    if (wasShownAs.current !== shownAs && continuous) window.scrollTo(0, 0);
+    wasShownAs.current = shownAs;
+  }, [shownAs]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── The stores of the page's covers and icons, started while it shows ──
   const [icons] = useState(appIconStore);
@@ -277,17 +330,44 @@ export default function Library() {
 
   const { sites, translatorOnline } = useRunners(icons);
 
-  // ── The page ──
+  // ── The page (Continuous: each step shown, a page of STEP each) ──
   const ask: PageAsk = { sort, page, size, query, filter: filterJson, merge };
-  const pageQuery = useQuery({
-    queryKey: pageKey(ask), queryFn: () => readPage(client, ask, iconsReady),
-    placeholderData: keepPreviousData, staleTime: 0,
+  const asks = continuous ? Array.from({ length: steps }, (_, i) => ({ ...ask, page: i + 1 })) : [ask];
+  const { data, placeholder, whole } = useQueries({
+    queries: asks.map((a) => ({ queryKey: pageKey(a), queryFn: () => (continuous ? readStep : readPage)(client, a, iconsReady), placeholderData: keepPreviousData, staleTime: 0 })),
+    combine: joined,
   });
-  const data: PageData | undefined = pageQuery.data;
   // One past the end fell back to the last: the page follows.
   useEffect(() => {
-    if (data && !pageQuery.isPlaceholderData && data.page !== page) setPage(data.page);
-  }, [data, pageQuery.isPlaceholderData, page]);
+    if (!continuous && data && !placeholder && data.page !== page) setPage(data.page);
+  }, [data, placeholder, page, continuous]);
+
+  // Continuous: back where the history's entry was, once every step it kept has been read; from then on
+  // the entry kept up to date (each step, a scroll come to rest, a press that may leave, the page hidden).
+  const [restoring, setRestoring] = useState(() => !!kept);
+  useLayoutEffect(() => {
+    if (!restoring || !whole) return;
+    window.scrollTo(0, kept!.y);
+    setRestoring(false);
+  }, [restoring, whole]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!continuous || restoring) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const keep = () => { clearTimeout(timer); keepAt({ steps, y: Math.round(window.scrollY) }); };
+    const scrolled = () => { clearTimeout(timer); timer = setTimeout(keep, KEEP_MS); };
+    keep();
+    window.addEventListener('scroll', scrolled, { passive: true });
+    document.addEventListener('click', keep, true);
+    window.addEventListener('pagehide', keep);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('scroll', scrolled);
+      document.removeEventListener('click', keep, true);
+      window.removeEventListener('pagehide', keep);
+    };
+  }, [continuous, restoring, steps]);
+  const more = continuous && whole && !restoring && !!data && steps * STEP < data.total;
+  const stepOn = useCallback(() => setStepping((s) => ({ ...s, steps: s.steps + 1 })), []);
 
   // Its galleries, each from its own entry (kept while one is gone, until the page is read again).
   const ids = data?.ids ?? [];
@@ -311,10 +391,10 @@ export default function Library() {
 
   // The address follows each read of the page.
   useEffect(() => {
-    if (!data || pageQuery.isPlaceholderData) return;
+    if (!data || placeholder) return;
     const search = toAddress(data.page, typedRef.current, sort);
     if (search !== window.location.search) navigate({ search }, { replace: true, preventScrollReset: true });
-  }, [data, pageQuery.isPlaceholderData]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, placeholder]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Covers: the page's galleries, each without one asked for; one changed in place, again ──
   const shownBefore = useRef(new Map<string, Gallery>());
@@ -516,8 +596,8 @@ export default function Library() {
     setPage(n);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
-  const pagingRef = useRef({ page: shownPage, pages });
-  pagingRef.current = { page: shownPage, pages };
+  const pagingRef = useRef({ page: shownPage, pages, continuous });
+  pagingRef.current = { page: shownPage, pages, continuous };
   // The library read again in place (1.3's F5: loadAll): the page, its totals, what is under way. Its
   // covers are kept, so none is asked for again.
   const refreshRef = useRef(() => {});
@@ -549,7 +629,8 @@ export default function Library() {
       if (e.key === 's' || e.key === 'S') { e.preventDefault(); hold('down'); return; }
       const fwd = e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D';
       const bck = e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A';
-      if (!fwd && !bck) return;
+      // (Continuous has no pages: the arrows are the browser's, A and D nothing.)
+      if (!fwd && !bck || pagingRef.current.continuous) return;
       e.preventDefault();
       const now = pagingRef.current;
       const next = e.shiftKey ? (fwd ? now.pages : 1) : Math.max(1, Math.min(now.pages, now.page + (fwd ? 1 : -1)));
@@ -685,9 +766,13 @@ export default function Library() {
             <EmptyState loose className="empty">{t('lib.empty_title')}<br />{t('lib.empty_sub')}</EmptyState>
           )}
         </div>
-        <div id="pagination" className="flex items-center justify-center gap-[5px] px-[24px] pt-[8px] pb-[48px] [@media(max-width:600px)]:px-0">
-          <Pagination page={shownPage} count={pages} onPage={goToPage} />
-        </div>
+        {continuous
+          ? <div id="more" className="pb-[48px]">{more && <Ahead key={steps} onNear={stepOn} />}</div>
+          : (
+            <div id="pagination" className="flex items-center justify-center gap-[5px] px-[24px] pt-[8px] pb-[48px] [@media(max-width:600px)]:px-0">
+              <Pagination page={shownPage} count={pages} onPage={goToPage} />
+            </div>
+          )}
       </main>
       <FilterDialog t={t} open={filterOpen} onOpenChange={setFilterOpen} filter={filter}
         onStep={(type: FilterType, value: string) => setFilter(stepFilter(filter, type, value))} onClear={() => setFilter(NO_FILTER)} />

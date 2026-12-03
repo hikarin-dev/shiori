@@ -222,6 +222,11 @@ test('the setting changed lays the library out again at once, from page 1: from 
   await page.click('#settingsBtn');
   await page.waitForSelector('#libPerPage');
   assert.equal(await page.$eval('#libPerPage', (el) => el.dataset.value), '75');
+  if (process.env.SHOTS_DIR) {
+    await page.evaluate(() => document.getElementById('libPerPage').scrollIntoView({ block: 'center' }));
+    await sleep(300);
+    await page.screenshot({ path: `${process.env.SHOTS_DIR}/settings-library-1280.png` });
+  }
   await page.click('#libPerPage');
   await page.waitForSelector('[data-slot="select-list"] [data-slot="select-option"]');
   assert.deepEqual(await page.$$eval('[data-slot="select-list"] [data-slot="select-option"]', (os) => os.map((o) => o.textContent)), ['25', '50', '75', '100', 'Continuous']);
