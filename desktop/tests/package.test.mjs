@@ -36,7 +36,11 @@ test('every module the desktop app loads is in the installer', () => {
 test('start, pack, dist and dev-update each build the site first', () => {
   const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
-  assert.match(scripts.start, /^npm --prefix \.\. run build && electron \.$/);
+  assert.match(scripts.start, /^npm --prefix \.\. run build && node scripts\/start\.mjs$/);
+  // (Electron started by a launcher that takes ELECTRON_RUN_AS_NODE out: under it, set by a terminal or runner that is
+  // itself built on Electron, the app would run as plain Node and not load.)
+  const start = read('scripts/start.mjs');
+  assert.ok(/delete env\.ELECTRON_RUN_AS_NODE/.test(start) && start.indexOf('delete env.ELECTRON_RUN_AS_NODE') < start.indexOf('spawn(electron'), 'start clears it before Electron starts');
   for (const name of ['pack', 'dist']) assert.match(scripts[name], /^node scripts\/stage-ui\.mjs && electron-builder /, name);
   const devUpdate = read('scripts/dev-update.mjs');
   assert.ok(devUpdate.indexOf("'stage-ui.mjs'") > 0 && devUpdate.indexOf("'stage-ui.mjs'") < devUpdate.indexOf("'electron-builder'"), 'dev-update stages before it packs');
