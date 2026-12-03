@@ -117,13 +117,13 @@
   }
 }
 
-/* What the page changes of the library's card: it never grows under the pointer (a run that scrolls sideways
-   can't let it grow below), so its title stays two lines (the whole title is its tip); its body is the title
-   alone; a stand-in answers no pointer. Here, beside the card's own rules' layer, so it outranks them. */
+/* What the page changes of the library's card: its body is its title (and a grid's, its details' lines) alone; a
+   stand-in answers no pointer. A grid's card grows under the pointer as the library's does (gallery-card.css: its
+   whole title and every tag, over the cards below, nothing around it moving; never where nothing hovers); a row's
+   tile is no .card, so it never grows (a run that scrolls sideways can't let it grow below; its whole title is its
+   tip). Here, beside the card's own rules' layer, so it outranks them. */
 @layer utilities {
   .browse-card .card-body { min-height: 0; }
-  .browse-card .card-title { max-height: calc(12px * 1.35 * 2); }
-  .browse-card .card-tags { max-height: 14px; }
   /* A grid's page buttons: their words white at rest and under the pointer (grey reads as off; the frame takes the
      accent under the pointer, the page shown is filled), a finger's 40. */
   .browse-pager nav [data-slot="page-button"]:not([aria-current="page"]) { color: var(--foreground); }

@@ -19,6 +19,7 @@
 // spec.sources[].details: its lists' and searches' items at an even place carry details (a page count of 20 + i;
 // the tags japanese (a language), Manga (a category), "artist <i>" and action), the odd ones none; its single works'
 // item carries details too (its page count, those tags of 0 with a rating, a Japanese title, a time posted).
+// spec.sources[].manyTags: [index…]: those of its lists' detailed items carry 30 more tags ("theme <k>").
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
 // sheet of four (".../sheet/<ref>/<sheet>").
@@ -44,7 +45,12 @@ function install(spec) {
   const DETAILS = (i) => ({ numPages: 20 + i, tags: [
     { type: 'language', name: 'japanese' }, { type: 'category', name: 'Manga' }, { type: 'artist', name: `artist ${i}` }, { type: 'tag', name: 'action' },
   ] });
-  const detailed = (source, i) => (source.details && i % 2 === 0 ? { details: DETAILS(i) } : {});
+  const detailed = (source, i) => {
+    if (!source.details || i % 2) return {};
+    const d = DETAILS(i);
+    if (source.manyTags?.includes(i)) d.tags.push(...Array.from({ length: 30 }, (_, k) => ({ type: 'tag', name: `theme ${k}` })));
+    return { details: d };
+  };
   const holds = new Map();
   const state = {
     requests: [], fail: new Set(spec.fail || []), codes: spec.codes || {}, delays: spec.delays || {},

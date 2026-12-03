@@ -1,7 +1,7 @@
 // The Browse page's pieces: the back arrow, a source's card (the library card's frame, cover box and title: gallery-card.css),
 // its quiet stand-in while a list loads, a row (a heading, See all, and a run of cards that scrolls sideways; a list's row
 // shows at most RUN_CARDS of it), the grid of a whole list, and the line a failure shows. Layout and sizes: ./browse.css.
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { formatCount } from '@lib/format.js';
@@ -147,11 +147,14 @@ function Details({ details }: { details?: Entry['details'] }) {
 // A source's item as a card: the cover, and two lines of its title (its whole title in its tip). It opens the
 // item's view. `wanted`: whether its cover may be asked for (the card is on or near the screen). `tile`: a front row's
 // (browse.css .browse-tile): no frame, the cover alone with its corners rounded, the title under it on the page's ground.
-// `detailed`: a grid's card with its details' lines (Details).
-function SourceCard({ source, entry, wanted, tile = false, detailed = false }: { source: string; entry: Entry; wanted: boolean; tile?: boolean; detailed?: boolean }) {
+// `detailed`: a grid's card with its details' lines (Details). A grid's card is the library's (gallery-card.css): under
+// the pointer it grows to show its whole title and every tag, over the cards below, nothing around it moving.
+function SourceCard({ source, entry, wanted, tile = false, detailed = false, ref, className }: {
+  source: string; entry: Entry; wanted: boolean; tile?: boolean; detailed?: boolean; ref?: Ref<HTMLAnchorElement>; className?: string;
+}) {
   const title = <span className="card-title">{entry.title}</span>;
   return (
-    <a className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card')} href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
+    <a ref={ref} className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card', className)} href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
       data-ref={entry.ref} data-tip={entry.title}>
       <CoverBox source={source} value={entry.cover} wanted={wanted} />
       {tile ? title : <span className="card-body">{title}{detailed && <Details details={entry.details} />}</span>}
@@ -166,18 +169,18 @@ function RunCard({ source, entry, run, rowNear }: { source: string; entry: Entry
   return <div ref={self} className="browse-run-cell"><SourceCard source={source} entry={entry} wanted={rowNear && near} tile /></div>;
 }
 
-// A card of a grid: wanted once it is near the window.
+// A card of a grid, the grid's own child as the library's are (so it grows as theirs do): wanted once it is near the window.
 function GridCard({ source, entry, detailed }: { source: string; entry: Entry; detailed: boolean }) {
-  const self = useRef<HTMLDivElement>(null);
+  const self = useRef<HTMLAnchorElement>(null);
   const near = useNear(self, null, '400px 0px');
-  return <div ref={self} className="browse-grid-cell"><SourceCard source={source} entry={entry} wanted={near} detailed={detailed} /></div>;
+  return <SourceCard ref={self} className="browse-grid-cell" source={source} entry={entry} wanted={near} detailed={detailed} />;
 }
 
 // The stand-in for a card whose list is still loading: its frame (a front row's: none) and empty cover box, nothing
 // to press; `detailed`, a grid card's details' lines held empty.
-export function Placeholder({ hidden = false, tile = false, detailed = false }: { hidden?: boolean; tile?: boolean; detailed?: boolean }) {
+export function Placeholder({ hidden = false, tile = false, detailed = false, className }: { hidden?: boolean; tile?: boolean; detailed?: boolean; className?: string }) {
   return (
-    <div className={cn('browse-card browse-placeholder', tile ? 'browse-tile' : 'card', hidden && 'invisible')} aria-hidden="true">
+    <div className={cn('browse-card browse-placeholder', tile ? 'browse-tile' : 'card', hidden && 'invisible', className)} aria-hidden="true">
       <span className="card-thumb-wrap" />
       {tile ? <span className="card-title" /> : (
         <span className="card-body">
@@ -260,7 +263,7 @@ export function Grid({ source, entries, holding, detailed, children }: {
     <>
       <div className="browse-grid" data-card-modes={showCategory ? undefined : 'hide-category'}>
         {entries.map((e, i) => <GridCard key={`${i}:${e.ref}`} source={source} entry={e} detailed={detailed} />)}
-        {Array.from({ length: holding }, (_, i) => <div key={`held:${i}`} className="browse-grid-cell"><Placeholder detailed={detailed} /></div>)}
+        {Array.from({ length: holding }, (_, i) => <Placeholder key={`held:${i}`} className="browse-grid-cell" detailed={detailed} />)}
       </div>
       {children}
     </>
