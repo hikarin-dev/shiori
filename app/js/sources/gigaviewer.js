@@ -5,7 +5,7 @@
 //     its cards name the magazine a series runs in: that element in a card, which makes its 'ongoing''s `magazine`
 //     filter), icon (the address of the site's icon) }.
 // A series' cards from its series list and its search; a series' title, cover and reading direction from the data
-// one of its episode's pages carries, its episodes from the list the viewer pages through; an episode's pages from
+// one of its episode's pages carries (its authors from that page's header), its episodes from the list the viewer pages through; an episode's pages from
 // that data, each shuffled on a grid where the episode says so, put back as the viewer does (unshuffle); whether
 // anyone is signed in, from the status the site's pages ask for (a site with accounts: its registry entry). Follows
 // the viewer as read on 2026-11-23 (koharu's reading of it). A chapter's ref is the address of an episode's page; a
@@ -43,14 +43,15 @@ export default function open({ fetch, html, picture }, site) {
     return named.startsWith('https://') ? named : url;
   };
 
-  // What an episode's page carries: its #episode-json.
+  // What an episode's page carries: its #episode-json's product, and the authors its series' header names.
   async function episode(ref) {
     if (!URL.canParse(ref) || new URL(ref).origin !== new URL(site.root).origin || !new URL(ref).pathname.includes('/episode/')) {
       throw Object.assign(new Error(`${ref} is not an episode's page`), { code: 'not-found' });
     }
-    const data = (await page(ref)).querySelector('script#episode-json')?.getAttribute('data-value');
+    const doc = await page(ref);
+    const data = doc.querySelector('script#episode-json')?.getAttribute('data-value');
     if (!data) throw new Error(`${ref} carries no episode`);
-    return JSON.parse(data).readableProduct;
+    return { product: JSON.parse(data).readableProduct, authors: doc.querySelector('.series-header-author')?.textContent ?? '' };
   }
 
   // A series' episodes, part by part from the list the viewer pages through; one the person can't read (paid, or for its
@@ -78,10 +79,13 @@ export default function open({ fetch, html, picture }, site) {
     return real(first) ? first : null;
   }
 
-  // A card's authors ('/' between them), its details' artists.
+  // Authors as a site names them ('/' between them, each maybe after its role and a '：'), as artists; a card's, its
+  // details'.
+  const artists = (text) => (text || '').split('/').map((name) => name.replace(/^[^：]*：/, '').trim()).filter(Boolean)
+    .map((name) => ({ type: 'artist', name }));
   const authored = (el) => {
-    const names = (el?.textContent || '').split('/').map((name) => name.trim()).filter(Boolean);
-    return names.length ? { details: { tags: names.map((name) => ({ type: 'artist', name })) } } : {};
+    const tags = artists(el?.textContent);
+    return tags.length ? { details: { tags } } : {};
   };
 
   // The magazines a card names (several, '/' between them).
@@ -154,23 +158,24 @@ export default function open({ fetch, html, picture }, site) {
     // episodes, then the first one's data (for its title, cover and direction). As many requests either way.
     async item(ref) {
       const lasting = ref.startsWith(SERIES);
-      let product = lasting ? null : await episode(ref);
-      const id = lasting ? ref.slice(SERIES.length) : product.series?.id;
+      let read = lasting ? null : await episode(ref);
+      const id = lasting ? ref.slice(SERIES.length) : read.product.series?.id;
       if (!/^\w+$/.test(id ?? '')) throw Object.assign(new Error(`${ref} is no series, nor a series' episode`), { code: 'not-found' });
       const chapters = await episodes(id);
-      if (!product) {
+      if (!read) {
         if (!chapters.length) throw Object.assign(new Error(`series ${id} lists no episode`), { code: 'not-found' });
-        product = await episode(chapters[0].ref);
+        read = await episode(chapters[0].ref);
       }
-      const series = product.series;
+      const { product, authors } = read, series = product.series;
       if (!series?.title) throw new Error(`series ${id}'s episode names no series`);
       const direction = product.pageStructure?.readingDirection;
+      const tags = artists(authors);
       return { ref: SERIES + id, title: series.title, cover: series.thumbnailUri ? original(series.thumbnailUri) : null,
-        direction: direction === 'ltr' || direction === 'vertical' ? direction : 'rtl', chapters };
+        direction: direction === 'ltr' || direction === 'vertical' ? direction : 'rtl', ...(tags.length ? { details: { tags } } : {}), chapters };
     },
 
     async pages(ref) {
-      const product = await episode(ref);
+      const { product } = await episode(ref);
       if (!product.pageStructure) throw Object.assign(new Error(`${product.title} isn't readable without signing in`), { code: 'sign-in' });
       const shuffled = product.pageStructure.choJuGiga === 'baku';
       // The episode's own pages, besides its ads and links.

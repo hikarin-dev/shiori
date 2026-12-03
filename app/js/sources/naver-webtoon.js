@@ -1,5 +1,6 @@
 // naver-webtoon.js — Naver Webtoon's serials, free episodes (README.md: the module interface), through the API
-// its own pages read: the day's serials by popularity, its search, a series' title, cover, tags and episodes; an
+// its own pages read: the day's serials by popularity, its search, a series' title, cover, details (its authors, its
+// genres and tags) and episodes; an
 // episode's pictures from its viewer; whether anyone is signed in. The image host serves only requests with the site as the Referer. A ref is
 // the address of a series' episode list or of an episode's viewer; a page value or a cover the picture's address.
 const SITE = 'https://comic.naver.com/';
@@ -64,8 +65,10 @@ export default function open({ fetch, html }) {
         page = after(pageInfo);
       }
       chapters.push(...[...ahead.values()].filter((c) => !chapters.some((d) => d.ref === c.ref)));
-      const tags = (info.curationTagList || []).map((t) => t.tagName).filter(Boolean);
-      return { title: info.titleName, cover: info.thumbnailUrl || null, ...(tags.length ? { tags } : {}), direction: 'vertical', chapters };
+      // Its authors (`communityArtists`) as artists; its genres and the site's tags for it (`curationTagList`) as tags.
+      const tags = [...(info.communityArtists || []).map((a) => a.name).filter(Boolean).map((name) => ({ type: 'artist', name })),
+        ...(info.curationTagList || []).map((t) => t.tagName).filter(Boolean).map((name) => ({ type: 'tag', name }))];
+      return { title: info.titleName, cover: info.thumbnailUrl || null, ...(tags.length ? { details: { tags } } : {}), direction: 'vertical', chapters };
     },
 
     async pages(ref) {

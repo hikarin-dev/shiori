@@ -4,7 +4,8 @@
 // overview's; none where the source gives no link, a series' too), the same in the gallery Read makes of it; its pages' thumbnails
 // (a tile for each page from the first frame, parts asked only as the grid nears the window, a sheet's part cut out of
 // it, nothing moving as they come), a tile pressed reading from its page; and a work whose source gives no
-// thumbnails, or a series, showing none.
+// thumbnails, or a series, showing none; a series' details (a built-in one's: its authors and genres) drawn the same,
+// over its chapters.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -23,6 +24,7 @@ const SPEC = { sources: [
   { id: 'alpha', name: 'Alpha', lists: L, details: true, thumbs: { part: 10 }, pages: 60 },
   { id: 'beta', name: 'Beta', lists: L, pages: 8, link: false },
   { id: 'gamma', name: 'Gamma', lists: L, thumbs: { part: 20 }, pages: 300 },
+  { id: 'delta', name: 'Delta', lists: L, seriesDetails: true },
 ] };
 
 async function open(t, path, viewport = { width: 1280, height: 900 }) {
@@ -111,4 +113,12 @@ test('no thumbnails where the source gives none, nor for a series; the series vi
   await until(page, () => !!document.querySelector('#browseSource'), null, { what: "the series' Source" });
   assert.deepEqual([await page.$$eval('.browse-thumbs', (g) => g.length), await thumbsAsked(page), await page.$eval('#browseSource', (a) => [a.href, a.target])],
     [0, [], ['https://example.com/alpha/alpha-popular-0', '_blank']]);
+});
+
+test('a series\' details as the overview draws a gallery\'s tags, its chapters under them', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=delta&item=delta-popular-0');
+  await until(page, () => document.querySelectorAll('.browse-item li').length === 5 && !!document.querySelector('.browse-info #ovTags'), null, { what: 'the series and its details' });
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.browse-info .ov-tag-row')].map((r) => [r.querySelector('.ov-tag-label').textContent, ...[...r.querySelectorAll('[data-slot="tag"]')].map((c) => c.textContent)])),
+    [['Artist', 'writer one', 'artist two'], ['Tag', 'Drama', 'Healing']]);
 });

@@ -209,3 +209,8 @@ no `ref`. A GigaViewer series is reached by one of its episodes, which differ (a
 a pasted address any): its `item` answers `series:<id>`, the id the episode's data gives its series, by which the
 viewer's list is asked; asked by it, the list comes first, then its first episode's data for the title, cover and
 direction. It has no page of its own: its `link` is nothing.
+
+A series' `details`, from the answers its `item` already reads: WEBTOON's its authors (its page's meta) as artists and its
+genre (its header's) as a tag; Naver's its authors (`communityArtists`) as artists and its genres and the site's tags
+for it (`curationTagList`) as tags; a GigaViewer site's its authors (the episode page's header, each without its role)
+as artists. None says a status the library has a term for.

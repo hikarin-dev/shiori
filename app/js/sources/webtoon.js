@@ -1,6 +1,7 @@
 // webtoon.js — WEBTOON's English originals, free episodes (README.md: the module interface). Its
 // popularity ranking, a genre's originals most read first (the registry's `genre` filter: the genre's page, by its id
-// as the site's addresses have it) and its search from the site's pages; a series' title and cover from its page, its
+// as the site's addresses have it) and its search from the site's pages; a series' title, cover, authors and genre
+// from its page, its
 // episodes from the list the mobile site reads; an episode's pictures from its viewer. The image host
 // serves only requests with the site as the Referer. A ref is the address of a series' page or of an
 // episode's viewer; a page value or a cover the picture's address.
@@ -50,10 +51,14 @@ export default function open({ fetch, html }) {
       const doc = await page(ref);
       const name = meta(doc, 'og:title');
       if (!name) throw new Error("the series' page has no title");
+      // Its authors (as its page's meta names them, ' / ' or ', ' between them) as artists, its genre (its header's) a tag.
+      const authors = (meta(doc, 'com-linewebtoon:webtoon:author') || '').split(/\s*[/,]\s*/).filter(Boolean);
+      const genre = doc.querySelector('.detail_header h2.genre')?.textContent.trim();
+      const tags = [...authors.map((name) => ({ type: 'artist', name })), ...(genre ? [{ type: 'tag', name: genre }] : [])];
       const { result } = JSON.parse((await fetch(EPISODES(title))).text);
       // The list holds the episodes anyone may read.
       const chapters = result.episodeList.map((e) => ({ ref: new URL(e.viewerLink, SITE).href, title: e.episodeTitle.trim(), locked: false }));
-      return { title: name, cover: meta(doc, 'og:image'), direction: 'vertical', chapters };
+      return { title: name, cover: meta(doc, 'og:image'), direction: 'vertical', ...(tags.length ? { details: { tags } } : {}), chapters };
     },
 
     async pages(ref) {

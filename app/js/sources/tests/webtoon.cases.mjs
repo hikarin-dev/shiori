@@ -80,7 +80,7 @@ export default [
     expect: { items: [], next: null },
   },
   {
-    name: 'a series: its title and cover from its page, its episodes from the mobile list, read top to bottom',
+    name: 'a series: its title, cover, authors (as artists) and genre (a tag) from its page, its episodes from the mobile list, read top to bottom',
     call: 'item', args: [SERIES],
     answers: { [SERIES]: 'series.html', [EPISODES]: 'episodes.json' },
     expect: {
@@ -88,6 +88,7 @@ export default [
       title: 'The Lantern Keeper',
       cover: 'https://swebtoon-phinf.pstatic.net/20260101_1/lantern_JPEG/Thumb_Poster_101.jpg?type=crop540_540',
       direction: 'vertical',
+      details: { tags: [{ type: 'artist', name: 'A. Writer' }, { type: 'artist', name: 'B. Artist' }, { type: 'tag', name: 'Fantasy' }] },
       chapters: [
         { ref: VIEWER, title: 'Episode 1', locked: false },
         { ref: `${SITE}/en/fantasy/the-lantern-keeper/episode-2/viewer?title_no=101&episode_no=2`, title: 'Episode 2', locked: false },

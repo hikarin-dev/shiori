@@ -70,7 +70,7 @@ export default [
     expect: { items: [], next: null },
   },
   {
-    name: 'a series: its title, cover and tags from its info, its episodes part by part, paid ones locked, read top to bottom',
+    name: 'a series: its title, cover and details (its authors as artists, its genres and tags as tags) from its info, its episodes part by part, paid ones locked, read top to bottom',
     call: 'item', args: [SERIES],
     answers: {
       [`${API}/article/list/info?titleId=700004`]: 'info.json',
@@ -81,7 +81,7 @@ export default [
       ref: SERIES,   // (the series' own page, the ref it was asked by: the engine's)
       title: '목요일의 찻집',
       cover: COVER,
-      tags: ['일상', '힐링'],
+      details: { tags: [{ type: 'artist', name: '가상 작가' }, { type: 'tag', name: '일상' }, { type: 'tag', name: '힐링' }] },
       direction: 'vertical',
       chapters: [
         { ref: VIEWER, title: '1화. 첫 손님', locked: false },

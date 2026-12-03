@@ -28,6 +28,8 @@ const BY_MAGAZINE = {
     [['タタン', 'ゼノン'], [['85002', '月の灯'], ['85004', '雨の灯']]],
   ] },
 };
+// The authors episode.html's header names (each after its role), as an item's details give them.
+const ITEM_AUTHORS = { details: { tags: [{ type: 'artist', name: '架空の原作' }, { type: 'artist', name: '架空の作画' }] } };
 const AUTHOR = { details: { tags: [{ type: 'artist', name: '架空の作者' }] } };   // the author the list's cards name
 const THUMB = (id) => `https://cdn-scissors.gigaviewer.com/image/scale/made-up-${id}/enlarge=0;height=216;quality=90;width=216/https%3A%2F%2Fcdn-img.example%2Fpublic%2Fseries-thumbnail%2F${id}-made-up`;
 
@@ -123,7 +125,7 @@ export function casesFor(id) {
       expect: { items: [], next: null },
     },
     {
-      name: 'a series: its lasting ref and title, the picture its thumbnail is reduced from and its direction from an episode, its episodes part by part, the ones not readable free locked',
+      name: 'a series: its lasting ref and title, the picture its thumbnail is reduced from, its direction and its authors (as artists, their roles left out) from an episode, its episodes part by part, the ones not readable free locked',
       call: 'item', args: [EPISODE],
       answers: { [EPISODE]: F('episode.html'), [PRODUCTS(0)]: F('products-1.json'), [PRODUCTS(50)]: F('products-2.json') },
       expect: {
@@ -131,12 +133,13 @@ export function casesFor(id) {
         title: '灯台守の娘',
         cover: 'https://cdn-img.example/public/series-thumbnail/81-made-up?17',
         direction: 'rtl',
+        ...ITEM_AUTHORS,
         chapters: [...episodes(1, 50, [3, 4]), ...episodes(51, 52, [52])],
       },
       requests: [{ url: EPISODE, headers: {} }, { url: PRODUCTS(0), headers: {} }, { url: PRODUCTS(50), headers: {} }],
     },
     {
-      name: 'the same series asked by another of its episodes: the same lasting ref, title and episodes; reading left to right, a thumbnail not reduced its cover as it is',
+      name: 'the same series asked by another of its episodes: the same lasting ref, title and episodes; reading left to right, a thumbnail not reduced its cover as it is; a page naming no authors, no details',
       call: 'item', args: [`${origin}/episode/81002`],
       answers: { [`${origin}/episode/81002`]: F('episode-whole.html'), [PRODUCTS(0)]: F('products-1.json'), [PRODUCTS(50)]: F('products-2.json') },
       expect: { ref: SERIES, title: '灯台守の娘', cover: 'https://cdn-img.example/public/series-thumbnail/81-made-up', direction: 'ltr',
@@ -152,6 +155,7 @@ export function casesFor(id) {
         title: '灯台守の娘',
         cover: 'https://cdn-img.example/public/series-thumbnail/81-made-up?17',
         direction: 'rtl',
+        ...ITEM_AUTHORS,
         chapters: [...episodes(1, 50, [3, 4]), ...episodes(51, 52, [52])],
       },
       requests: [{ url: PRODUCTS(0), headers: {} }, { url: PRODUCTS(50), headers: {} }, { url: EPISODE, headers: {} }],

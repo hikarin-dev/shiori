@@ -19,6 +19,8 @@
 // spec.sources[].details: its lists' and searches' items at an even place carry details (a page count of 20 + i;
 // the tags japanese (a language), Manga (a category), "artist <i>" and action), the odd ones none; its single works'
 // item carries details too (its page count, those tags of 0 with a rating, a Japanese title, a time posted).
+// spec.sources[].seriesDetails: its series' item carries details as a built-in series' does (its authors as artists,
+// its genres as tags: "writer one", "artist two", Drama, Healing).
 // spec.sources[].manyTags: [index…]: those of its lists' detailed items carry 30 more tags ("theme <k>").
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
@@ -105,6 +107,8 @@ function install(spec) {
         ...(single && source.thumbs ? { thumbs: true } : {}),
         ...(single && source.details ? { details: { ...DETAILS(0), numPages: source.pages ?? 12, tags: [...DETAILS(0).tags, { type: 'rating', name: '4.5' }, { type: 'tag:female', name: 'glasses' }],
           japanese: `${own}の題`, posted: 1700000000 } } : {}),
+        ...(!single && source.seriesDetails ? { details: { tags: [{ type: 'artist', name: 'writer one' }, { type: 'artist', name: 'artist two' },
+          { type: 'tag', name: 'Drama' }, { type: 'tag', name: 'Healing' }] } } : {}),
         ...(single ? {} : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${own}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i) })) }),
       });
     }
