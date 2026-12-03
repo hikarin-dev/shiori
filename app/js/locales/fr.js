@@ -1086,6 +1086,8 @@ export default {
   'browse.empty': 'Rien à parcourir.',
   'browse.no_results': 'Aucun résultat.',
   'browse.see_all': 'Tout voir',
+  'browse.source': 'Source',
+  'browse.list': 'Liste',
   'browse.back': 'Retour',
   'browse.retry': 'Réessayer',
   'browse.chapters': 'Chapitres',

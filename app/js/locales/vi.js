@@ -1086,6 +1086,8 @@ export default {
   'browse.empty': 'Không có gì để khám phá.',
   'browse.no_results': 'Không có kết quả.',
   'browse.see_all': 'Xem tất cả',
+  'browse.source': 'Nguồn',
+  'browse.list': 'Danh sách',
   'browse.back': 'Quay lại',
   'browse.retry': 'Thử lại',
   'browse.chapters': 'Chương',

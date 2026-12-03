@@ -162,9 +162,10 @@ export const RUN_CARDS = 20;
 // run as tall as the cards (nothing below moves when it comes). `onNear`: told once the row comes within 400px of
 // the window (a list's row asks for its part only then). `pick`: what chooses among the source's lists, beside its name
 // in place of the list's (`sub`); the run is a new one for each `rowId`, so another list starts at its first card.
-export function Row({ t, source, heading, sub, pick, entries, error, more, onRetry, onNear, rowId }: {
-  t: Translate; source: string; heading: string; sub?: string; pick?: ReactNode; entries: Entry[] | null; error?: unknown; more?: string; onRetry?: () => void;
-  onNear?: () => void; rowId?: string;
+// `link`: where the source's icon and name lead (its list's grid).
+export function Row({ t, source, heading, sub, pick, entries, error, more, link, onRetry, onNear, rowId }: {
+  t: Translate; source: string; heading: string; sub?: string; pick?: ReactNode; entries: Entry[] | null; error?: unknown; more?: string; link?: string;
+  onRetry?: () => void; onNear?: () => void; rowId?: string;
 }) {
   const self = useRef<HTMLElement>(null);
   const run = useRef<HTMLDivElement>(null);
@@ -187,7 +188,10 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, onRet
   return (
     <section ref={self} className="browse-row" data-row={rowId} aria-label={sub ? `${heading} · ${sub}` : heading}>
       <div className="browse-row-head">
-        <div className="browse-row-name"><SourceIcon source={source} />{title}{pick}</div>
+        <div className="browse-row-name">
+          {link ? <a className="browse-row-link" href={link} draggable={false}><SourceIcon source={source} />{title}</a> : <><SourceIcon source={source} />{title}</>}
+          {pick}
+        </div>
         {more && (
           <Button variant="ghost" size="compact" coarse="40" href={more} className="browse-see-all gap-[2px] pr-[6px] font-semibold">
             {t('browse.see_all')}<ChevronRight className="size-[14px]" />
@@ -212,19 +216,18 @@ export function Grid({ source, entries, loading, children }: { source: string; e
   );
 }
 
-// The back arrow and the view's name, over a list (after its source's icon) or an item.
-export function Back({ t, title, sub, source }: { t: Translate; title?: string; sub?: string; source?: string }) {
+// The back arrow, over an item or a list's grid (then what names the grid: place.tsx Heading).
+export function Back({ t, children }: { t: Translate; children?: ReactNode }) {
   const navigate = useNavigate();
   // Back where this document has been somewhere before (the router's place in its history, which an address replaced
   // in place keeps); else to the front.
   const back = () => ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : goTo(navigate, 'browse'));
   return (
-    <div className="mb-[16px] flex min-h-[28px] items-center gap-[8px]">
+    <div className="browse-heading mb-[16px] flex min-h-[28px] items-center gap-[8px]">
       <Button id="browseBack" variant="ghost" size="icon" coarse="40" aria-label={t('browse.back')} data-tip={t('browse.back')} onClick={back}>
         <ArrowLeft className="size-[16px]" />
       </Button>
-      {source && <SourceIcon source={source} />}
-      {title && <h1 className="browse-row-title">{title}{sub && <span className="browse-row-sub"> · {sub}</span>}</h1>}
+      {children}
     </div>
   );
 }

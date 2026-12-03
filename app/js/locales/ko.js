@@ -1086,6 +1086,8 @@ export default {
   'browse.empty': '둘러볼 항목이 없습니다.',
   'browse.no_results': '결과가 없습니다.',
   'browse.see_all': '모두 보기',
+  'browse.source': '소스',
+  'browse.list': '목록',
   'browse.back': '뒤로',
   'browse.retry': '다시 시도',
   'browse.chapters': '챕터',

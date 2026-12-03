@@ -1086,6 +1086,8 @@ export default {
   'browse.empty': 'Здесь пока ничего нет.',
   'browse.no_results': 'Ничего не найдено.',
   'browse.see_all': 'Показать все',
+  'browse.source': 'Источник',
+  'browse.list': 'Список',
   'browse.back': 'Назад',
   'browse.retry': 'Повторить',
   'browse.chapters': 'Главы',

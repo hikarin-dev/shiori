@@ -1086,6 +1086,8 @@ export default {
   'browse.empty': '表示できるものはありません。',
   'browse.no_results': '結果はありません。',
   'browse.see_all': 'すべて表示',
+  'browse.source': 'ソース',
+  'browse.list': 'リスト',
   'browse.back': '戻る',
   'browse.retry': '再試行',
   'browse.chapters': 'チャプター',

@@ -43,6 +43,16 @@
      it is the system's select). */
   .brand-sep { flex-shrink: 0; color: var(--input); font-size: var(--text-13); }
   .header-left > :is(.page-nav, [data-slot="select"]:has(> .page-nav)) { flex-shrink: 0; margin-left: -5px; }
+  /* A place within the page after its menu (a trail: each step a menu, or a word, after a "/" of its own), drawn as
+     the page menu is and standing as far into its "/"'s gap. It gives way to the window first: the names of the steps
+     before its last are cut short, never the last one's, the page menu or the right part. */
+  .header-trail { display: flex; min-width: 0; align-items: center; gap: 10px; }
+  .header-trail > :is(.trail-menu, .trail-text, [data-slot="select"]:has(> .trail-menu)) { min-width: 0; margin-left: -5px; }
+  .header-trail > :last-child { flex-shrink: 0; }
+  .header-trail > .trail-text {
+    overflow: hidden; padding: 0 6px; color: var(--foreground); font-size: var(--text-13);
+    text-overflow: ellipsis; white-space: nowrap;
+  }
   /* The search box's place (SearchField): up to 670px, giving way first. */
   .app-header .search-wrap { position: relative; width: 670px; flex-shrink: 1; display: flex; align-items: center; }
 
@@ -58,6 +68,8 @@
     .app-header:has(.search-wrap) { flex-wrap: wrap; height: auto; min-height: 54px; padding: 7px 12px; gap: 8px; }
     .app-header:has(.search-wrap) .header-left { display: contents; }
     .app-header:has(.search-wrap) :is(.brand-text, .brand-sep) { display: none; }
+    /* A header with a trail keeps its band; the brand's word and the page menu's "/" give way to the trail. */
+    .app-header:has(.header-trail) :is(.brand-text, .header-left > .brand-sep) { display: none; }
     .app-header .search-wrap { order: 9; flex: 1 1 100%; width: auto; }
     /* The library's Browse, where there is something to browse: on the search's row, after it, as wide as its
        word, the search taking the rest. That row starts at a break of no height (the search, no longer a row

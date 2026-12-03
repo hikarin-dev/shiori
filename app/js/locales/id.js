@@ -1086,6 +1086,8 @@ export default {
   'browse.empty': 'Tidak ada yang bisa dijelajahi.',
   'browse.no_results': 'Tidak ada hasil.',
   'browse.see_all': 'Lihat semua',
+  'browse.source': 'Sumber',
+  'browse.list': 'Daftar',
   'browse.back': 'Kembali',
   'browse.retry': 'Coba lagi',
   'browse.chapters': 'Bab',

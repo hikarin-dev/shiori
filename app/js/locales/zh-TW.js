@@ -1086,6 +1086,8 @@ export default {
   'browse.empty': '沒有可瀏覽的內容。',
   'browse.no_results': '沒有結果。',
   'browse.see_all': '查看全部',
+  'browse.source': '來源',
+  'browse.list': '列表',
   'browse.back': '返回',
   'browse.retry': '重試',
   'browse.chapters': '章節',

@@ -24,10 +24,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useTitle } from '@/lib/title';
-import { addressOf, chooseList, chosenList, engine, listName, sourceName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type Source, type View } from './browse/data';
+import { addressOf, chooseList, chosenList, engine, listName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Back, Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
+import { Heading, Trail } from './browse/place';
 
 // The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front. A
 // pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
@@ -69,7 +70,7 @@ function SourceRow({ t, source }: { t: Translate; source: Source }) {
   return (
     <Row t={t} source={source.id} heading={source.name} sub={listName(t, source.id, list)} pick={pick || undefined} rowId={`${source.id}:${list}`}
       entries={data?.items.slice(0, RUN_CARDS) ?? null} error={error} onRetry={() => refetch()} onNear={() => setNear(true)}
-      more={more ? addressOf({ kind: 'list', source: source.id, list }) : undefined} />
+      link={addressOf({ kind: 'list', source: source.id, list })} more={more ? addressOf({ kind: 'list', source: source.id, list }) : undefined} />
   );
 }
 
@@ -123,7 +124,7 @@ function Whole({ t, source, list }: { t: Translate; source: string; list: string
   const held = shown < entries.length;
   return (
     <>
-      <Back t={t} title={sourceName(source)} sub={listName(t, source, list)} source={source} />
+      <Back t={t}><Heading t={t} source={source} list={list} /></Back>
       {error && !data
         ? <Failure t={t} error={error} onRetry={() => refetch()} />
         : (
@@ -162,7 +163,10 @@ export default function Browse() {
   useRunDrag();
   return (
     <>
-      <HeaderSlot side="left"><span className="brand-sep">/</span><PageMenu page="browse" /></HeaderSlot>
+      <HeaderSlot side="left">
+        <span className="brand-sep">/</span><PageMenu page="browse" />
+        {canBrowse && view.kind === 'list' && <Trail t={t} source={view.source} list={view.list} />}
+      </HeaderSlot>
       <main className="browse-page" data-view={view.kind}>
         {canBrowse ? <Shown t={t} view={view} swept={swept} /> : canBrowse === false && <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
       </main>
