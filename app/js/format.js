@@ -1,8 +1,10 @@
 // Shared formatting for user-facing counts and byte sizes.
 
-function activeLocale() {
-  return document.documentElement.lang || navigator.language || 'en';
-}
+import { getLang } from './i18n.js';
+
+// Figures are written in the app's language (i18n.js), never in what <html lang> says: a page translator
+// rewrites that (one leaves "auto" when the page is shown in its own language again, which no locale is).
+const activeLocale = getLang;
 
 // One formatter per locale and style: making one costs far more than formatting with it, and the
 // reader's page counter formats on every frame the page moves (a library page, on every card).

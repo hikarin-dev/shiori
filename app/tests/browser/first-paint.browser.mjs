@@ -404,6 +404,10 @@ test('the page says its language from its start, and figures are written in it',
       await until(page, () => !!document.querySelector('#root main, #tkList, #grid'), null, { what: `${path} in ${lang}` });
       const seen = await page.evaluate(async () => ({ lang: document.documentElement.lang, figure: (await import('/app/js/format.js')).formatCount(1234567) }));
       assert.deepEqual(seen, { lang, figure }, `${path} in ${lang}`);
+      // A page translator rewrites <html lang> (one leaves "auto", which no locale is, when the page is shown
+      // as it was again): figures stay in the app's language and nothing throws.
+      const translated = await page.evaluate(async () => { document.documentElement.lang = 'auto'; return (await import('/app/js/format.js')).formatCount(1234567); });
+      assert.equal(translated, figure, `${path} in ${lang}, <html lang> rewritten`);
       await page.close();
     }
   }

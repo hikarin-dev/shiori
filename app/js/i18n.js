@@ -21,12 +21,13 @@ const _words = { en };
 const _load = (lang) => (_words[lang] ? Promise.resolve(_words[lang])
   : import(/* @vite-ignore */ `./locales/${lang}.js`).then((m) => (_words[lang] = m.default)));
 
-let _lang = pickLanguage(localStorage.getItem('shiori-lang'), navigator.languages || [navigator.language || 'en']);
+let _lang = pickLanguage(globalThis.localStorage?.getItem('shiori-lang'), navigator.languages || [navigator.language || 'en']);
 // (Words that can't be had, which the page's own files are, leave it in English.)
 if (_lang !== 'en') { try { await _load(_lang); } catch { _lang = 'en'; } }
-// The page says its language (figures are written in it: format.js; a browser picks letter shapes and
-// breaks words by it), from its start. (1.3's pages each filled their own markup as they started,
-// which set it; the one page fills none, and said "en" in every language until one was changed.)
+// The page says its language (a browser picks letter shapes and breaks words by it), from its start.
+// (1.3's pages each filled their own markup as they started, which set it; the one page fills none, and
+// said "en" in every language until one was changed.) The app reads its language from getLang(), never
+// back from <html lang>: a page translator rewrites that, and may leave a value no locale is ("auto").
 if (typeof document !== 'undefined') document.documentElement.lang = _lang;   // (a test may load this with no page)
 
 export function getLang() { return _lang; }
@@ -70,8 +71,8 @@ export function setLang(lang) {
   return _change(SUPPORTED.includes(lang) ? lang : 'en', true);
 }
 
-// Keep other open tabs in sync when the language is changed elsewhere.
-window.addEventListener('storage', (e) => {
+// Keep other open tabs in sync when the language is changed elsewhere. (A test may load this with no window.)
+globalThis.window?.addEventListener('storage', (e) => {
   if (e.key === 'shiori-lang' && e.newValue && e.newValue !== _lang) {
     _change(SUPPORTED.includes(e.newValue) ? e.newValue : 'en', false).catch(() => {});
   }

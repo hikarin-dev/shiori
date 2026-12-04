@@ -40,6 +40,7 @@ import { sourceFetch as servedFetch, sourceFetching } from './api.js';
 import { SOURCES } from './sources/registry.js';
 import { helper as sideHelper } from './browse-helper.js';
 import { sourcesOff, sourcesOrder } from './source-settings.js';
+import { getLang } from './i18n.js';
 
 const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'changed']);
 const KEPT = 5 * 60_000;          // a list's or a search's answer
@@ -185,13 +186,13 @@ function pictureOf(answer) {
 // The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere), and over
 // `helper`'s sources (browse-helper.js; null: none). `fetching`, where whether `transport` carries requests for this
 // page is learnt later: { offered() → true, false, or null while still asked, watch(cb) → its stop } (api.js
-// sourceFetching); null: it does. `lang()`: the app's language now (the one its page says: i18n.js; where there is
-// no page, none). `off`: the sources turned off, `order`: their order (source-settings.js's: ids() and watch(cb); null:
+// sourceFetching); null: it does. `lang()`: the app's language now (i18n.js; never <html lang>, which a page translator
+// rewrites). `off`: the sources turned off, `order`: their order (source-settings.js's: ids() and watch(cb); null:
 // none).
 export function createBrowse({
   registry, transport, fetching = null, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
   now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
-  lang = () => globalThis.document?.documentElement.lang || '', helper = sideHelper, off = sourcesOff, order = sourcesOrder,
+  lang = getLang, helper = sideHelper, off = sourcesOff, order = sourcesOrder,
 }) {
   const opened = new Map();   // source id → its module's calls (a promise)
   const kept = new Map();     // list or search key → { at, answer }
