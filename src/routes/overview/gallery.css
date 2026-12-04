@@ -1,8 +1,54 @@
 /* gallery.css — what the overview draws of a gallery that Browse's item view (src/routes/browse/item.tsx) draws the
-   same: its title in the other script, its details line, its tags as a table (./details.tsx) and its pages' grid
-   (the overview's tiles made by src/lib/page-thumbs.ts; Browse's by its thumbnails). Moved as they were from
-   overview.css. */
+   same: the page's column, the hero (the cover and the same blurred behind the page, the column of title, actions,
+   details and tags beside it), its title in the other script, its details line, its tags as a table (./details.tsx)
+   and its pages' grid (the overview's tiles made by src/lib/page-thumbs.ts; Browse's by its thumbnails). Moved as
+   they were from overview.css. */
 @layer components {
+  .ov-wrap { max-width: 980px; margin: 0 auto; padding: 24px 20px 80px; }
+
+  /* ── The hero: the cover, and beside it the titles, actions, details and tags ── */
+  .ov-hero {
+    display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 26px; align-items: start;
+    margin-bottom: 30px;
+  }
+  /* The cover, blurred and faint, across the page behind the hero, fading out downward. It hangs off
+     the page itself (no positioned ancestor), so it spans the full width below the top bar. */
+  .ov-backdrop {
+    position: absolute; left: 0; right: 0; top: 54px; z-index: -1; height: 480px;
+    background: center 25% / cover no-repeat;
+    /* Keep the cover's sizing and centring stable while the outer layer reaches the window's edge. */
+    padding-right: var(--page-scrollbar-gap); background-origin: content-box;
+    filter: blur(28px) saturate(1.15); opacity: .16;
+    mask-image: linear-gradient(to bottom, #000 35%, transparent);
+    pointer-events: none;
+  }
+  .series-cover {
+    position: relative; width: 100%; min-width: 0; aspect-ratio: 1 / sqrt(2);
+    border-radius: 8px; overflow: hidden; background: var(--card);
+    border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center; text-decoration: none;
+  }
+  /* A cover's fit, as a library card's: an A4-ratio box, a portrait cover fills it, a landscape one is
+     contained so nothing is cut off (.landscape follows the picture's own size). */
+  .ov-thumb { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
+  .series-cover.landscape { background: transparent; border-color: transparent; }
+  .series-cover.landscape { aspect-ratio: auto; }
+  .ov-thumb.landscape {
+    width: 100%; height: auto; max-height: 100%;
+    object-fit: contain; border: 1px solid var(--border);
+    border-radius: 4px; box-sizing: border-box;
+  }
+  .series-cover .ov-thumb.landscape { max-height: none; border-radius: 6px; }
+  .series-cover .ph { position: relative; z-index: 1; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 34px; opacity: .5; }
+
+  .series-info { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .series-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  @media (max-width: 640px) {
+    .ov-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .ov-hero .series-cover { width: 170px; }
+  }
+
   /* The title in the other script, right under the heading. */
   .ov-subtitle { margin-top: -10px; color: var(--muted-foreground); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 

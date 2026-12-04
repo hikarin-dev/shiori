@@ -12,7 +12,7 @@
 // first paint) finally answered. Do not regress this (ARCHITECTURE.md §5).
 
 import { request as extRequest, available as probeAvailable } from './ext-bridge.js';
-import { builtIn } from './browse.js';
+import { builtIn, shortId } from './browse.js';
 
 let _siteMap = {};
 let _available = false;
@@ -28,6 +28,10 @@ try {
 export const siteMap = () => _siteMap;
 export const helperAvailable = () => _available;
 export const siteName = (source) => builtIn(source)?.name || (_siteMap[source]?.name) || source || '';
+
+// The id a gallery is shown by, wherever the app shows one (a card's, a chapter's row, a job's line): its source's own
+// for it, a built-in source's the short one (browse.js shortId: never a whole address); with none, the library's.
+export const galleryShownId = (g) => (g?.sourceId ? shortId(g.source, g.sourceId) : String(g?.id ?? ''));
 
 // Downloading (and source-site metadata) needs the helper — a built-in source's, a window that can
 // fetch for it. When neither is there, the download action is not offered at all — the button falls

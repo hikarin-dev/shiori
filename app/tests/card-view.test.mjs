@@ -343,7 +343,7 @@ function world(w, words) {
   return {
     t: words, lang: w.lang, count: formatCount, bytes: formatBytes, megapixels: formatMegapixels,
     prefs: { mergeSeries: w.mergeSeries, bypassOverview: w.bypass, seriesView: w.seriesView, hideAppLangFlag: w.hideFlag },
-    site: { canDownload: _canDownload, name: _siteName, link: galleryLink, icon: _siteFavicon },
+    site: { canDownload: _canDownload, name: _siteName, link: galleryLink, icon: _siteFavicon, shownId: (g) => String(g.sourceId || g.id) },
     langName: langDisplayName,
     rules: { pickTitle, pickSeriesTitle, chapterTally, memberKind, safeExternalUrl, LANG_TAG_NAME },
   };

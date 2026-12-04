@@ -18,6 +18,7 @@ reads it):
 | `filters`, `sorts` | Its filters, each of its search or of some of its lists (`on`), and its search's orders: where the site serves the filtered answer in the same one request, or the answer it already fetches carries what filters it (below, **Filters and orders**). None: no control. |
 | `signIn` | `{ page, cookies }` for a site with accounts, none for one without: `page` the site's own sign-in page, opened in a window of Shiori Desktop on the session its requests use (`desktop/source-sign-in.js`), `cookies` the domains whose cookies signing out removes. The engine's `sources()` says only whether there is one. |
 | `pace` | `{ interval, jitter, images }`: page loads one at a time, `interval` ms apart plus up to `jitter`; `images` pictures at once. From the source's published limits, else what established readers use; say which beside the numbers. |
+| `shortId` | `(ref) => string`: the short id shown for one of its items or chapters wherever an id is shown (a card's id line, an overview row, Tasks), in place of its ref: the site's own id for it (a series' number, an episode's id), read from the ref alone, no request. Letters, digits, `-` and `_`, 24 at most; never an address. The ref itself stays what the library keeps (`sourceId`), by which a source's gallery is found. |
 | `load` | `() => import('./x.js')`, its module, loaded only when first used. |
 | `site` | For a module that serves several sites (a family on one platform): what differs between them, as plain data, handed to the module as it is opened. Each site is its own entry. |
 
@@ -171,10 +172,11 @@ source's row below) where it doesn't. A case is one of the source's `tests/<id>.
 | 10 | The item's link (`link`) and a pasted address read (`reads`) | where its items have lasting addresses | `reads` cases; the item's Source button (`browse-item.browser.mjs`) |
 | 11 | Its icon (`icon()`) | where the site links one from a lasting address | an `icon` case; `--icon`; `browse-icons.browser.mjs` |
 | 12 | Sign-in (`signIn`, `account()`) | where the site has accounts | `account` cases; `--sign-in`; `browse-sign-in.browser.mjs` |
+| 13 | A short id for its items and chapters (`shortId`): the site's own, never an address | required | `tests/registry.test.mjs` (every ref its cases expect); `browse-ids.browser.mjs` for the page |
 
 What comes from the app, with nothing written for it: the source's switch and place in Settings → Browse
-(`settings-browse.browser.mjs`), paging and Continuous (`browse-pages.browser.mjs`), the header's menus of sources and
-lists (`browse-place.browser.mjs`), a search of one source (`browse-source-search.browser.mjs`), the five-minute
+(`settings-browse.browser.mjs`), paging and Continuous (`browse-pages.browser.mjs`), the header's menu of sources and
+the toolbar's lists (`browse-place.browser.mjs`), a search of one source (`browse-source-search.browser.mjs`), the five-minute
 keeping and the errors' words (`browse-engine.test.mjs`), Read and Download (`browse-read.browser.mjs`,
 `browse-download.browser.mjs`), and the grid's cards growing under the pointer (`browse-grid-expand.browser.mjs`).
 
@@ -191,15 +193,16 @@ cases and pages (`tests/gigaviewer.family.mjs`, `tests/fixtures/gigaviewer/`, a 
 scrambled page's case is a made-up picture (`tests/png.mjs`), expected back pixel for pixel.
 `app/tests/browser/sources.browser.mjs` runs every source's cases, found through the registry, in
 Chrome. `tests/<name>.test.mjs` are a module's own unit tests (`npm test` runs them). `tests/live.mjs` asks the
-real sites once, by hand only. The `tests/` folder is not part of the built site.
+real sites once, by hand only. `tests/registry.test.mjs` holds the registry to what it owes every source (a short id
+for every ref the cases expect). The `tests/` folder is not part of the built site.
 
 ## The sources
 
-| Source | Lists | Filters (`on`) | `locked` | `reads` | Sign-in (`account`) | Checked live |
-|---|---|---|---|---|---|---|
-| WEBTOON (`webtoon.js`) | popular (the ranking) | genre (popular: the genre's page, most read first; its search takes none) | never (the episode list holds only the free ones) | a series' page or an episode's viewer (English originals) | none | 2026-12-03 (`--filter`: 2026-12-04) |
-| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | weekday (popular: the same answer holds every day's) | paid (`charge`), and the newest paid ahead of their free date | a series' episode list or an episode's viewer | the site's login page (back to the comics' front); `api/login/status`, no name; cookies of `naver.com` | 2026-12-03 (sign-in page and `account`: 2026-12-03; `--filter`: 2026-12-04) |
-| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | weekday (ongoing, where the list groups by weekday: the same answer); magazine (ongoing, where its cards name it: `site.label`) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | an episode's page | where the site has accounts (eight of the eleven), its front page, whose header signs in; `my.json` (`logged_in`), no name; cookies of its own host | 2026-12-03, all eleven (sign-in page and `account` of the eight: 2026-12-03; `--filter`: 2026-12-04) |
+| Source | Lists | Filters (`on`) | `locked` | `reads` | Short id | Sign-in (`account`) | Checked live |
+|---|---|---|---|---|---|---|---|
+| WEBTOON (`webtoon.js`) | popular (the ranking) | genre (popular: the genre's page, most read first; its search takes none) | never (the episode list holds only the free ones) | a series' page or an episode's viewer (English originals) | the series' `title_no`; an episode's `title_no-episode_no` | none | 2026-12-03 (`--filter`: 2026-12-04) |
+| 네이버 웹툰 (`naver-webtoon.js`) | popular (today's serials, most read first) | weekday (popular: the same answer holds every day's) | paid (`charge`), and the newest paid ahead of their free date | a series' episode list or an episode's viewer | the series' `titleId`; an episode's `titleId-no` | the site's login page (back to the comics' front); `api/login/status`, no name; cookies of `naver.com` | 2026-12-03 (sign-in page and `account`: 2026-12-03; `--filter`: 2026-12-04) |
+| The GigaViewer sites (`gigaviewer.js`) | ongoing (the series list); latest (today's, where the list groups by weekday) | weekday (ongoing, where the list groups by weekday: the same answer); magazine (ongoing, where its cards name it: `site.label`) | what a visitor can't read (`can_read` false: paid, rental, or for its readers signed in) | an episode's page | the episode's id (the last part of its page's address); a series' (`series:<id>`) its own | where the site has accounts (eight of the eleven), its front page, whose header signs in; `my.json` (`logged_in`), no name; cookies of its own host | 2026-12-03, all eleven (sign-in page and `account` of the eight: 2026-12-03; `--filter`: 2026-12-04) |
 
 An adult Naver series answers a visitor 401: it is the engine's `sign-in`; signed in, the same request answers (the
 session's cookies). Naver's `charge` marks an episode paid whether or not the account bought it, so a bought episode is

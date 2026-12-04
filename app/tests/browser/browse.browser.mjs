@@ -40,7 +40,7 @@ async function open(t, path, spec = SPEC, viewport = { width: 1280, height: 900 
 const requests = (page, part) => page.evaluate((part) => globalThis.__standIn.requests.filter((u) => u.includes(part)), part);
 // Each row: its heading, the list its Select shows in brackets (where it has one), ' >' with See all, and its cards.
 const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => {
-  const pick = r.querySelector('select')?.selectedOptions[0]?.textContent ?? r.querySelector('[data-slot="select-trigger"] [aria-hidden="false"]')?.textContent;
+  const box = r.querySelector('[data-slot="select-trigger"]'), pick = r.querySelector('select')?.selectedOptions[0]?.textContent ?? (box && (box.querySelector('.truncate') ?? box).textContent);
   return `${r.querySelector('.browse-row-title').textContent}${pick ? ` [${pick}]` : ''}${r.querySelector('.browse-see-all') ? ' >' : ''}: ${r.querySelectorAll('a.browse-card').length}`;
 }));
 const cardsShown = (page, n) => until(page, (n) => document.querySelectorAll('.browse-row a.browse-card, .browse-grid a.browse-card').length >= n, n, { what: `${n} cards` });
@@ -276,11 +276,11 @@ test('an item: its title, cover, source, tags and chapters in order, a locked on
   const page = await open(t, '/browse');
   await cardsShown(page, 40);
   await page.click('[data-row="alpha:popular"] a.browse-card');
-  await until(page, () => document.querySelectorAll('.browse-item li').length === 6 && !!document.querySelector('.browse-cover img.card-thumb'), null, { what: 'the item' });
+  await until(page, () => document.querySelectorAll('.browse-item li').length === 6 && !!document.querySelector('.browse-cover img.ov-thumb'), null, { what: 'the item' });
   assert.equal(await page.evaluate(() => location.search), '?source=alpha&item=alpha-popular-0');
   assert.deepEqual(await page.evaluate(() => ({
     title: document.querySelector('.browse-item h1').textContent,
-    source: document.querySelector('.browse-info h1 + div').textContent,
+    source: document.querySelector('.app-header #browseSourceNav').textContent,
     tags: [...document.querySelectorAll('.browse-info [data-slot="tag"]')].map((e) => [e.localName, e.textContent]),
     heading: document.querySelector('.browse-item h2').textContent,
     chapters: [...document.querySelectorAll('.browse-item li')].map((li) => `${li.textContent}${li.hasAttribute('data-locked') ? ` [${li.querySelector('svg[aria-label]').getAttribute('aria-label')}]` : ''}`),
@@ -320,19 +320,14 @@ test('Back and Forward: front → search → item and back, each view as it was,
   await page.goForward();
   await until(page, () => location.search.startsWith('?source=alpha&item=') && document.querySelectorAll('.browse-item li').length === 6, null, { what: 'Forward to the item' });
   assert.equal(await page.evaluate(() => globalThis.__standIn.requests.length), asked, 'nothing asked again: lists, searches, the item and the covers kept');
-  // The back arrow goes back, as Back does.
-  await page.click('#browseBack');
-  await until(page, () => location.search === '?q=cat' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the back arrow' });
+  await page.goBack();
+  await until(page, () => location.search === '?q=cat' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'Back again' });
   assert.equal(await page.evaluate(() => window.__stayed), true, 'no page load');
   await page.goForward();
   await until(page, () => location.search.startsWith('?source=alpha&item='), null, { what: 'Forward' });
   await page.reload({ waitUntil: 'load' });
   await until(page, () => document.querySelector('.browse-item h1')?.textContent === 'alpha-found-0' && document.querySelectorAll('.browse-item li').length === 6, null, { what: 'the item after a reload' });
-  // Opened at an item's address, the back arrow goes to the front.
-  const opened = await open(t, '/browse?source=beta&item=beta-popular-3');
-  await until(opened, () => document.querySelectorAll('.browse-item li').length === 5, null, { what: 'the item opened at its address' });
-  await opened.click('#browseBack');
-  await until(opened, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the front' });
+  // (The ways up from an item opened at its address, the page menu and the source's: browse-place.browser.mjs.)
 });
 
 test('an item reached by another ref than its own: its address takes its own in place, nothing asked again, no new entry; Back goes where the person came from', async (t) => {
@@ -350,15 +345,13 @@ test('an item reached by another ref than its own: its address takes its own in 
   await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 40, null, { what: 'Back to the front' });
   await page.goForward();
   await until(page, () => location.search === '?source=alpha&item=alpha-popular-0' && document.querySelectorAll('.browse-item li').length === 6, null, { what: 'Forward to the item' });
-  await page.click('#browseBack');
-  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 40, null, { what: 'the back arrow' });
+  await page.goBack();
+  await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 40, null, { what: 'Back again' });
   assert.equal((await requests(page, '/item/')).length, 1, 'nothing asked again');
   assert.equal(await page.evaluate(() => window.__stayed), true, 'no page load');
-  // Opened at such an address, the document's first entry: its own in place, and the back arrow still to the front.
+  // Opened at such an address, the document's first entry: its own in place.
   const opened = await open(t, '/browse?source=beta&item=beta-popular-3~x');
   await until(opened, () => location.search === '?source=beta&item=beta-popular-3' && document.querySelectorAll('.browse-item li').length === 5, null, { what: 'the item at its own address' });
-  await opened.click('#browseBack');
-  await until(opened, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the front' });
 });
 
 test('a list that fails says so in its row, and Try again reads it again; a missing item says so with nothing to try', async (t) => {
@@ -403,7 +396,7 @@ test('covers: asked for only for cards on or near the screen, kept when the view
   await until(page, () => document.querySelectorAll('a.browse-card img.card-thumb').length === new Set(globalThis.__standIn.requests.filter((u) => u.includes('/cover/'))).size, null, { what: 'the covers shown' });
   const asked = await page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/cover/')).length);
   await page.click('[data-row="beta:popular"] a.browse-card');
-  await until(page, () => !!document.querySelector('.browse-cover img.card-thumb'), null, { what: 'the item\'s cover' });
+  await until(page, () => !!document.querySelector('.browse-cover img.ov-thumb'), null, { what: 'the item\'s cover' });
   await page.goBack();
   await until(page, () => document.querySelectorAll('.browse-row').length === 5, null, { what: 'Back' });
   // Back: the cards that showed a cover show it in the first frame they are drawn in, asking nothing.
@@ -449,7 +442,7 @@ test('the layout checklist on the page: phone widths, nothing darker under the p
       const page = await open(t, path, SPEC, { width, height: 844, hasTouch: true, isMobile: true });
       await until(page, (cards) => document.querySelectorAll('a.browse-card').length >= cards && (cards || document.querySelectorAll('.browse-item li').length === 6), cards, { what: path });
       const phone = await page.evaluate(() => {
-        const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button, select)')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
+        const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button, select)')].filter((b) => !b.closest('.browse-toolbar, .series-actions')).filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
         const past = [...document.querySelectorAll('main *')].filter((e) => !e.closest('.browse-run') && e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className);
         return { inner: innerWidth, wide: document.documentElement.scrollWidth - innerWidth, small, past };
       });

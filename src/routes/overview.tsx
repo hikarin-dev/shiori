@@ -31,7 +31,7 @@ import { Settings } from 'lucide-react';
 import * as api from '@lib/api.js';
 import * as platform from '@lib/platform.js';
 import { getLang } from '@lib/i18n.js';
-import { canDownload, galleryLink, siteName } from '@lib/sites.js';
+import { canDownload, galleryLink, galleryShownId, siteName } from '@lib/sites.js';
 import { builtIn } from '@lib/browse.js';
 import { canDetachChapter, chapterNumberLabel, chapterTally } from '@lib/series.js';
 import { normalizeTitle, pickSeriesTitle, pickTitle, seriesTitleObject } from '@lib/titles.js';
@@ -353,7 +353,7 @@ export default function Overview() {
 
   const rowDeps = useMemo<RowDeps>(() => ({
     t, covers, jobs, grids, opened: openRows, on: rowOn,
-    view: (ch, idx, e) => rowView(ch, idx, e, { pickTitle: pickTitle as never, chapterNumberLabel: chapterNumberLabel as never, memberKind, safeExternalUrl: safeExternalUrl as never, readerHref }, formats),
+    view: (ch, idx, e) => rowView(ch, idx, e, { pickTitle: pickTitle as never, chapterNumberLabel: chapterNumberLabel as never, memberKind, safeExternalUrl: safeExternalUrl as never, readerHref, shownId: galleryShownId as never }, formats),
     actions: (e, job, held) => rowActions(e, job, !!e && (canDownload(e as never) as boolean), canDetachChapter(e as never) as boolean, formats, held),
     jobView: (job) => chapterJob(job, formats),
   }), [t, covers, jobs, grids, openRows, rowOn, formats, sites]);   // eslint-disable-line react-hooks/exhaustive-deps

@@ -246,11 +246,10 @@ test('the sources sorted by dragging a row\'s grip or by the arrow keys on it: k
   assert.deepEqual((await order(settings))[0], 'beta side alpha', 'at the top it stays');
   assert.equal(await settings.$eval('[data-slot="source-moved"]', (s) => s.textContent), 'Beta Comics: 1 of 3');
 
-  // The open Browse page follows: its menus, then its front's rows.
+  // The open Browse page follows: its menu, then its front's rows.
   await browse.bringToFront();
   await until(browse, () => document.querySelector('#browseSourceNav') && true, null, { what: 'the header' });
   assert.equal(await menuOf(browse, '#browseSourceNav'), 'Beta Comics, Side Shelf, Alpha');
-  assert.equal(await menuOf(browse, '#browseSourcePick'), 'Beta Comics, Side Shelf, Alpha');
   await browse.goto(`${origin}/browse`, { waitUntil: 'load' });
   await until(browse, () => document.querySelectorAll('.browse-row[data-row]').length === 3, null, { what: 'the front' });
   assert.deepEqual(await frontRows(browse), ['beta', 'side', 'alpha']);

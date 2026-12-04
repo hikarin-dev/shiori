@@ -7,7 +7,8 @@
 // each with its subdomains) } (a site without accounts has none);
 // its pace (browse.js's gate: page loads one at a time `interval` ms apart plus up to `jitter`, `images`
 // pictures at once); its filters, where its search or a list of it takes some (README.md: Filters and orders); its
-// module, loaded only when first used; and, for a module that serves several sites, the `site` it is opened with. Imports nothing: the desktop's main process reads it for the hosts and the sign-ins,
+// module, loaded only when first used; its `shortId(ref)`, the short id shown for one of its items or chapters in
+// place of its ref (a whole address): the site's own id for it, read from the ref alone; and, for a module that serves several sites, the `site` it is opened with. Imports nothing: the desktop's main process reads it for the hosts and the sign-ins,
 // where there is no page to run a module in.
 // Each GigaViewer site's icon: the apple-touch icon its pages link from a lasting address, else (where they link one
 // whose name changes as the site is rebuilt) the one at its root, where phones ask for it (its favicon there is a
@@ -25,6 +26,9 @@ const FAMILY_ICONS = {
   'comic-earthstar': 'https://comic-earthstar.com/apple-touch-icon.png',
   'comic-trail': 'https://cdn.comic-trail.com/images/apple-touch-icon.png',
 };
+
+// A ref that is an address, shown by these of its query's values (a series' id, then an episode's number), joined.
+const byQuery = (...names) => (ref) => { const query = new URL(ref).searchParams; return names.map((n) => query.get(n)).filter(Boolean).join('-'); };
 
 // A `weekday` filter of a list (`on`): the serials of the days ticked; none, the list as it is. Its options' names the
 // page's (each weekday's in the app's language).
@@ -48,6 +52,8 @@ export const SOURCES = [
     // No published limit. Mihon's reader for it holds the episodes API to one request a second; every page
     // load here goes at that pace.
     pace: { interval: 1000, jitter: 250, images: 3 },
+    // A series' title number; an episode's, that and its own.
+    shortId: byQuery('title_no', 'episode_no'),
     load: () => import('./webtoon.js'),
   },
   {
@@ -63,6 +69,8 @@ export const SOURCES = [
     filters: [weekday('popular')],
     // No published limit, and Mihon's reader for it sets none: the first source's one page load a second.
     pace: { interval: 1000, jitter: 250, images: 3 },
+    // A series' title id; an episode's, that and its number.
+    shortId: byQuery('titleId', 'no'),
     load: () => import('./naver-webtoon.js'),
   },
   // The sites on GigaViewer, one module (gigaviewer.js) with what differs as each one's `site`. Their hosts: the
@@ -96,6 +104,8 @@ export const SOURCES = [
     // No published limit, and Mihon's readers for these sites set none: the first source's one page load a second.
     pace: { interval: 1000, jitter: 250, images: 3 },
     site: { root: `https://${host}/`, list, weekdays, label, icon: FAMILY_ICONS[id] },
+    // An episode's id, the last part of its page's address; a series' (`series:<id>`), its own.
+    shortId: (ref) => (ref.startsWith('series:') ? ref.slice(7) : new URL(ref).pathname.split('/').filter(Boolean).pop()),
     load: () => import('./gigaviewer.js'),
   })),
 ];

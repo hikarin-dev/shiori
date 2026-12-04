@@ -32,6 +32,7 @@ const site = (helper: boolean): CardEnv['site'] => ({
   name: (source) => (helper && SITES[source ?? '']?.name) || source || '',
   link: (g, page) => (g.sourceUrl as string) || (helper && SITES[g.source ?? '']?.galleryUrl.replace('{id}', String(g.sourceId || g.id)).replace('{page}', String(page))) || '',
   icon: () => '',
+  shownId: (g) => String(g.sourceId || g.id),
 });
 
 type EnvOptions = { helper?: boolean; seriesView?: 'chapters' | 'volumes' };

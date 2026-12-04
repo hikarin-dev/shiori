@@ -1,56 +1,19 @@
 /* overview.css — the overview (src/routes/overview.tsx), as 1.3's overview.css draws it, on the app's
-   tokens: the page's column, the hero (the backdrop, the cover, the title, the actions), the heading over
-   the list, a chapter's row (what it holds and what shows under the pointer), the add-a-chapter bar, and
-   the phone and finger forms (the other-script title, the details, the tags and the page grids:
-   ./gallery.css, which Browse's item view draws too). The pieces the page
+   tokens: the title's link, the heading over the list, a chapter's row (what it holds and what shows under the
+   pointer), the add-a-chapter bar, and the phone and finger forms (the page's column, the hero with its backdrop,
+   cover and actions, the other-script title, the details, the tags and the page grids: ./gallery.css, which
+   Browse's item view draws too). The pieces the page
    is made of (Button, Tag, InlineEdit, Card, DragHandle, Progress, Tabs, Eyebrow, Input, EmptyState)
    bring their own looks; what is here is where they stand and what the page itself draws. Sizes are
    1.3's to the pixel. Edit mode is #ovContent.ov-editing; a row being dragged is [data-dragging] in a
    list that says data-sorting (@/lib/row-drag.ts). */
 @layer components {
-  .ov-wrap { max-width: 980px; margin: 0 auto; padding: 24px 20px 80px; }
-
-  /* ── The hero: the cover, and beside it the titles, actions, details and tags ── */
-  .ov-hero {
-    display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 26px; align-items: start;
-    margin-bottom: 30px;
-  }
-  /* The cover, blurred and faint, across the page behind the hero, fading out downward. It hangs off
-     the page itself (no positioned ancestor), so it spans the full width below the top bar. */
-  .ov-backdrop {
-    position: absolute; left: 0; right: 0; top: 54px; z-index: -1; height: 480px;
-    background: center 25% / cover no-repeat;
-    /* Keep the cover's sizing and centring stable while the outer layer reaches the window's edge. */
-    padding-right: var(--page-scrollbar-gap); background-origin: content-box;
-    filter: blur(28px) saturate(1.15); opacity: .16;
-    mask-image: linear-gradient(to bottom, #000 35%, transparent);
-    pointer-events: none;
-  }
-  .series-cover {
-    position: relative; width: 100%; min-width: 0; aspect-ratio: 1 / sqrt(2);
-    border-radius: 8px; overflow: hidden; background: var(--card);
-    border: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: center; text-decoration: none;
-  }
-  /* A cover's fit, as a library card's: an A4-ratio box, a portrait cover fills it, a landscape one is
-     contained so nothing is cut off (.landscape follows the picture's own size). */
-  .ov-thumb { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
-  .series-cover.landscape, .ch-thumb.landscape { background: transparent; border-color: transparent; }
-  .series-cover.landscape { aspect-ratio: auto; }
-  .ov-thumb.landscape {
-    width: 100%; height: auto; max-height: 100%;
-    object-fit: contain; border: 1px solid var(--border);
-    border-radius: 4px; box-sizing: border-box;
-  }
-  .series-cover .ov-thumb.landscape { max-height: none; border-radius: 6px; }
-  .series-cover .ph { position: relative; z-index: 1; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 34px; opacity: .5; }
-
-  .series-info { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  /* (A landscape cover in a chapter's row, as the hero's: ./gallery.css.) */
+  .ch-thumb.landscape { background: transparent; border-color: transparent; }
   .series-title-wrap { position: relative; }
   /* The title is text until edit mode: the pointer passes to the link over it, which opens the reader. */
   .series-title-open { position: absolute; inset: 0; z-index: 2; border-radius: 6px; cursor: pointer; }
 
-  .series-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .ov-btn.fav.on svg { fill: currentColor; }
 
   /* The heading over the chapter list or the page grid (an Eyebrow, placed by the page), with its count. */
@@ -58,11 +21,6 @@
   /* The chapters/volumes switch takes the heading's words, at the normal weight (1.3's rule for the
      heading's spans reached it). */
   .ov-section-title .ov-view-toggle { color: inherit; font-size: inherit; letter-spacing: inherit; }
-
-  @media (max-width: 640px) {
-    .ov-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-    .ov-hero .series-cover { width: 170px; }
-  }
 
   /* ── The chapter list ── */
   .ch-list { display: flex; flex-direction: column; gap: 6px; }

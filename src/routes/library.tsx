@@ -51,7 +51,7 @@ import * as platform from '@lib/platform.js';
 import * as store from '@lib/store.js';
 import { getLang } from '@lib/i18n.js';
 import { appendSearchToken, searchQuery } from '@lib/search-field.js';
-import { canDownload, galleryLink, siteName } from '@lib/sites.js';
+import { canDownload, galleryLink, galleryShownId, siteName } from '@lib/sites.js';
 import { GalleryCard, cardModes, type CardHandlers } from '@/components/gallery-card';
 import { Button } from '@/components/ui/button';
 import { DropOverlay } from '@/components/ui/drop-overlay';
@@ -470,7 +470,7 @@ export default function Library() {
   const env = useMemo<CardEnv>(() => ({
     t, lang: getLang(), ...CARD_FORMATS,
     prefs: { mergeSeries: merge, bypassOverview: !overviewShown, seriesView, hideAppLangFlag },
-    site: { canDownload: canDownload as CardEnv['site']['canDownload'], name: siteName, link: galleryLink as CardEnv['site']['link'], icon: (source) => icons.get(source) },
+    site: { canDownload: canDownload as CardEnv['site']['canDownload'], name: siteName, link: galleryLink as CardEnv['site']['link'], icon: (source) => icons.get(source), shownId: galleryShownId as CardEnv['site']['shownId'] },
   }), [t, merge, overviewShown, seriesView, hideAppLangFlag, sites, icons]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // A word added to the search (1.3's _addSearchToken): the search applied at once from page 1; the

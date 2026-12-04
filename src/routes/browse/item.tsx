@@ -1,10 +1,13 @@
-// An item of a source (browse?source=…&item=…), as the engine's item() gives it: its cover, title, the
-// source's name, its details as the overview shows a gallery's (its title in Japanese under it; the details line: the
-// category, rating, pages and when it was posted; the tags as a table: ../overview/details.tsx, from its `details` in
-// the library's terms, or its tags as plain tags), and its chapters in the source's order, a locked one marked. A
-// single work (no chapters) shows the same less the list, with Read and Download, and its pages' thumbnails where its
-// source gives them (./thumbs.tsx: a tile pressed reads from that page). Source, beside its buttons, opens its page at
-// the source in a new tab, as the overview's does. Laid out as the overview's hero (./browse.css).
+// An item of a source (browse?source=…&item=…), as the engine's item() gives it, drawn as the overview draws a
+// gallery, with the overview's own pieces (../overview/gallery.css: the page's column, the hero, the cover blurred
+// behind the page; the title's box; the buttons; ../overview/details.tsx: the details line and the tags' table), in
+// the overview's order: the title (its title in Japanese under it), the buttons, the details (the category, rating,
+// pages, In library where the library holds it, as the overview says Translated; when it was posted), the tags (from
+// its `details` in the library's terms, or its tags as plain tags); then its chapters in the source's order, a locked
+// one marked. The buttons are the overview's: Read from start (a series': its first chapter not locked), Download,
+// and Source, which opens its page at the source in a new tab. A single work (no chapters) shows the same less the
+// list, and its pages' thumbnails where its source gives them (./thumbs.tsx: a tile pressed reads from that page).
+// Its source is named in the header (./place.tsx Trail), nowhere else.
 // The item is known by its own ref from then on: answered under another than the address's, the address takes it in
 // place (no new entry; its view drawn from the same answer, ./data.ts useItem).
 //
@@ -20,8 +23,8 @@
 // lacks pages (@lib/browse-series.js download). A row follows its chapter's job as the overview's rows do (their store,
 // ../overview/jobs.ts): its bar over its line (JobBar: the overview rows' own) while it runs or has just ended, its
 // Download a Stop meanwhile; a chapter the library holds whole has no Download (its place kept, so the rows' ends line
-// up). A single work's download shows the same bar beside its buttons, its Download its Stop meanwhile (as wide either
-// way, so nothing beside it moves).
+// up). A single work's download shows the same bar right after its buttons (after Source), its Download its Stop
+// meanwhile (as wide either way, so nothing beside it moves).
 //
 // Where the source answers that it wants the person signed in (the item, a chapter, a download) and this window can
 // sign in to it (the desktop app's), Sign in stands beside the line: the source's sign-in window; once it is closed,
@@ -39,6 +42,7 @@ import { StopIcon } from '@/components/stop-icon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { InlineEdit } from '@/components/ui/inline-edit';
 import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
 import { Eyebrow } from '@/components/ui/text';
@@ -48,12 +52,13 @@ import { jobView, type JobNews, type JobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { cn } from '@/lib/utils';
 import { MetaLine, TagTable } from '../overview/details';
-import { OpenIcon } from '../overview/icons';
+import { DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
 import { createChapterJobs, isEnded, type ChapterJobs } from '../overview/jobs';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
 import { accounts, useSignedChange } from '@/lib/source-accounts';
 import { addressOf, codeOf, failureLine, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
-import { Back, CoverBox, Failure } from './parts';
+import { useCover } from './covers';
+import { Failure } from './parts';
 import { Thumbs } from './thumbs';
 
 type Act = 'read' | 'download';
@@ -146,14 +151,16 @@ function JobBar({ view, className }: { view: JobView; className?: string }) {
 // The item's tags in the library's terms: its details', else its tags as plain tags.
 const tagsOf = (item: Item): Tagged[] => item.details?.tags ?? (item.tags ?? []).map((name) => ({ type: 'tag', name }));
 // The details line as the overview's (../overview/view.ts heroMeta, the same items, words and tips): the category and
-// rating, the page count; when it was posted on a line of its own. Nothing to edit or press.
-function detailsLine(t: Translate, item: Item, tags: Tagged[]): MetaItem[][] {
+// rating, the page count, and In library (`inLibrary`: the library holds it with pages) where the overview says
+// Translated, in its look; when it was posted on a line of its own. Nothing to edit or press.
+function detailsLine(t: Translate, item: Item, tags: Tagged[], inLibrary: boolean): MetaItem[][] {
   const names = (type: string) => tags.filter((tg) => tg.type === type).map((tg) => tg.name).join(', ');
   const line: MetaItem[] = [];
   if (names('category')) line.push({ icon: 'category', text: names('category'), tip: t('filter.category'), cls: 'cap' });
   if (names('rating')) line.push({ icon: 'rating', text: names('rating'), tip: t('filter.rating'), cls: 'cap' });
   const pages = item.chapters ? 0 : Number(item.details?.numPages ?? item.length) || 0;
   if (pages) line.push({ icon: 'pages', text: `${formatCount(pages)} ${t('card.pages')}` });
+  if (inLibrary) line.push({ icon: 'library', text: t('browse.in_library'), cls: 'done browse-held' });
   const posted = Number(item.details?.posted) || 0;
   const dates: MetaItem[] = posted ? [{ icon: 'posted', text: stampOf(posted * 1000), tip: `${t('ov.posted')} · ${relTime(posted, getLang(), Date.now())}` }] : [];
   return [line, dates].filter((l) => l.length);
@@ -170,9 +177,23 @@ function SourceLink({ t, source, itemRef }: { t: Translate; source: string; item
   const { data: href } = useLink(source, itemRef);
   if (!href) return null;
   return (
-    <Button id="browseSource" variant="secondary" size="md" coarse="44" href={href} target="_blank" rel="noopener noreferrer" data-tip={`${sourceName(source)}: ${href}`}>
+    <Button id="browseSource" variant="secondary" size="md" className="ov-btn" href={href} target="_blank" rel="noopener noreferrer" data-tip={`${sourceName(source)}: ${href}`}>
       <OpenIcon /><span>{t('page.source')}</span>
     </Button>
+  );
+}
+
+// The item's cover in the overview's box, and the same blurred behind the page (the overview's backdrop).
+function Cover({ source, value }: { source: string; value?: string | null }) {
+  const shown = useCover(source, value, true);
+  const landscape = !!shown?.fit.landscape;
+  return (
+    <>
+      <div className="ov-backdrop" aria-hidden="true" style={shown ? { backgroundImage: `url("${shown.src}")` } : undefined} />
+      <div className={cn('series-cover browse-cover', landscape && 'landscape')}>
+        {shown && <img className={cn('ov-thumb', landscape && 'landscape')} alt="" draggable={false} src={shown.src} />}
+      </div>
+    </>
   );
 }
 
@@ -248,12 +269,17 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
     if (picked === 'all') await opening.download(item.ref);
     else if (picked) { const c = picked === 'first' ? first : latest; await opening.download(c.ref, c); }
   };
+  // Read from start: a series' first chapter not locked, a single work itself.
+  const startRef = item ? (item.chapters ? unlocked[0]?.ref : item.ref) : undefined;
+  const reading = opening.what === 'read' && opening.ref != null && opening.ref === startRef;
+  const own = item && !item.chapters ? held?.get(item.ref) : undefined;
+  const meta = item ? detailsLine(t, item, tagsOf(item), !!own && !own.temp && !!own.pages) : [];
+  const tags = item ? tableOf(t, tagsOf(item)) : null;
   return (
-    <div className="browse-item" data-item={item?.ref ?? itemRef}>
-      <Back t={t} />
-      <section className="browse-hero">
-        <div className="browse-cover"><CoverBox source={source} value={item?.cover} wanted /></div>
-        <div className="browse-info">
+    <div className="ov-wrap browse-item" data-item={item?.ref ?? itemRef}>
+      <section className="ov-hero browse-hero">
+        <Cover source={source} value={item?.cover} />
+        <div className="series-info browse-info">
           {error ? (
             <div className="flex flex-wrap items-center gap-[10px]">
               <Failure t={t} error={error} onRetry={() => refetch()} />
@@ -261,52 +287,45 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
             </div>
           ) : item && (
               <>
-                <h1 className="m-0 text-20 leading-[1.2] font-bold [overflow-wrap:anywhere] text-foreground">{item.title}</h1>
+                {/* (The overview's title: its box, not edited here; the page's heading for a reader of the page.) */}
+                <div className="series-title-wrap">
+                  <h1 className="sr-only">{item.title}</h1>
+                  <InlineEdit size="title" readOnly value={item.title} id="browseTitle" />
+                </div>
                 {altTitle({ japanese: item.details?.japanese }, item.title, getLang()) && <div className="ov-subtitle">{item.details!.japanese}</div>}
-                <div className="text-12 text-muted-foreground">{sourceName(source)}</div>
-                {detailsLine(t, item, tagsOf(item)).length > 0 && (
-                  <div className="ov-meta">{detailsLine(t, item, tagsOf(item)).map((line, i) => <MetaLine key={i} items={line} />)}</div>
-                )}
-                {tableOf(t, tagsOf(item)) && <TagTable t={t} rows={tableOf(t, tagsOf(item))} />}
-                {item.chapters && (
-                  <div className="flex flex-wrap items-center gap-[10px]">
-                    <Button id="browseDownload" variant="secondary" size="md" coarse="44" disabled={opening.ref != null || !wanted.length}
+                <div className="series-actions">
+                  <Button id="browseRead" variant="solid" size="md" className="ov-btn primary" disabled={opening.ref != null || startRef == null} aria-busy={reading || undefined}
+                    onClick={() => (item.chapters ? opening.read(unlocked[0].ref, unlocked[0]) : opening.read(item.ref))}>
+                    <ReadIcon /><span>{t('ov.read_start')}</span>
+                    {reading && <Spinner size="sm" />}
+                  </Button>
+                  {item.chapters ? (
+                    <Button id="browseDownload" variant="secondary" size="md" className="ov-btn" disabled={opening.ref != null || !wanted.length}
                       aria-busy={opening.ref === item.ref || undefined} onClick={downloadSeries}>
-                      <Download />
-                      {t('browse.download')}
+                      <DownloadIcon /><span>{t('ov.download')}</span>
                       {opening.ref === item.ref && <Spinner size="sm" />}
                     </Button>
-                    <SourceLink t={t} source={source} itemRef={item.ref} />
-                    {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
-                    {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
-                  </div>
-                )}
-                {!item.chapters && (
-                  <div className="flex flex-wrap items-center gap-[10px]">
-                    <Button id="browseRead" variant="solid" size="md" coarse="44" disabled={opening.ref != null} aria-busy={opening.what === 'read' || undefined}
-                      onClick={() => opening.read(item.ref)}>
-                      {t('browse.read')}
-                      {opening.what === 'read' && <Spinner size="sm" />}
-                    </Button>
-                    {/* Download, its Stop while its download runs: both faces in one place, the button as wide as the wider. */}
-                    <Button id="browseDownload" variant="secondary" size="md" coarse="44" className={cn(singleRuns && 'cancelling')}
+                  ) : (
+                    // Download, its Stop while its download runs: both faces in one place, the button as wide as the wider.
+                    <Button id="browseDownload" variant="secondary" size="md" className={cn('ov-btn', singleRuns && 'cancelling')}
                       disabled={!singleRuns && opening.ref != null} aria-busy={opening.what === 'download' || undefined}
                       data-tip={singleRuns ? t('card.tip_stop_dl') : undefined}
                       onClick={() => (singleRuns ? intent.stopDownload(single!).catch(() => {}) : opening.download(item.ref))}>
                       <span className="browse-faces">
                         <span className={cn(singleRuns && 'invisible')} aria-hidden={singleRuns || undefined}>
-                          <Download />{t('browse.download')}{opening.what === 'download' && <Spinner size="sm" />}
+                          <DownloadIcon /><span>{t('ov.download')}</span>{opening.what === 'download' && <Spinner size="sm" />}
                         </span>
-                        <span className={cn(!singleRuns && 'invisible')} aria-hidden={!singleRuns || undefined}><StopIcon className="size-[13px]" />{t('tasks.stop')}</span>
+                        <span className={cn(!singleRuns && 'invisible')} aria-hidden={!singleRuns || undefined}><StopIcon className="size-[13px]" /><span>{t('tasks.stop')}</span></span>
                       </span>
                     </Button>
-                    <SourceLink t={t} source={source} itemRef={item.ref} />
-                    {singleJob && <JobBar view={singleJob} className="browse-item-job" />}
-                    {held?.get(item.ref) && !held.get(item.ref)!.temp && held.get(item.ref)!.pages && <InLibrary t={t} />}
-                    {failedOf(item.ref) != null && <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
-                    {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
-                  </div>
-                )}
+                  )}
+                  <SourceLink t={t} source={source} itemRef={item.ref} />
+                  {singleJob && <JobBar view={singleJob} className="browse-item-job" />}
+                  {failedOf(item.ref) != null && <span className="browse-failure self-center text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
+                  {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
+                </div>
+                {meta.length > 0 && <div className="ov-meta">{meta.map((line, i) => <MetaLine key={i} items={line} />)}</div>}
+                {tags && <TagTable t={t} rows={tags} />}
               </>
             )}
         </div>

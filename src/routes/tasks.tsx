@@ -22,6 +22,7 @@ import * as platform from '@lib/platform.js';
 import { confirmDialog } from '@lib/notice.js';
 import { formatBytes, formatCount } from '@lib/format.js';
 import { getLang } from '@lib/i18n.js';
+import { galleryShownId } from '@lib/sites.js';
 import { pickSeriesTitle, pickTitle } from '@lib/titles.js';
 import { HeaderSlot } from '@/components/header-slot';
 import { ImportTracker, RunnerTag } from '@/components/import-tracker';
@@ -87,7 +88,7 @@ const Row = memo(function Row({ row, store }: { row: TaskRow; store: TaskStore }
   const read = gallery !== undefined && (!ownerId || owner.data !== undefined) ? gallery : undefined;
   const lang = getLang();
   const title = folder ? (job.titleKey ? t(job.titleKey as string) : (job.title as string) || '') : (read && pickTitle(read, lang)) || `#${job.gid}`;
-  const sub = read ? [`#${read.sourceId || job.gid}`, owner.data ? pickSeriesTitle(owner.data.seriesTitle as never, owner.data, lang) : ''].filter(Boolean).join(' · ') : '';
+  const sub = read ? [`#${read.sourceId ? (galleryShownId as (g: unknown) => string)(read) : job.gid}`, owner.data ? pickSeriesTitle(owner.data.seriesTitle as never, owner.data, lang) : ''].filter(Boolean).join(' · ') : '';
   const cover = useCover(job.gid, folder ? null : read);
 
   const running = isRunning(job);

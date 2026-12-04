@@ -48,7 +48,7 @@ async function open(t, path, { own = null, helper = null, context = null } = {})
   return { page, context: ctx };
 }
 const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => {
-  const pick = r.querySelector('[data-slot="select-trigger"] [aria-hidden="false"]')?.textContent;
+  const box = r.querySelector('[data-slot="select-trigger"]'), pick = box && (box.querySelector('.truncate') ?? box).textContent;
   return `${r.querySelector('.browse-row-title').textContent}${pick ? ` [${pick}]` : ''}: ${r.querySelectorAll('a.browse-card').length}`;
 }));
 const said = (page, type) => page.evaluate((type) => globalThis.__helper.asked.filter((m) => m.type === type), type);

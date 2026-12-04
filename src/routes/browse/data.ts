@@ -48,11 +48,16 @@ export const engine = browse as unknown as {
   list(id: string, kind: string, next?: unknown, details?: boolean, how?: How): Promise<Part>;
   search(id: string, query: string, next?: unknown, details?: boolean, how?: How): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
+  shortId(source: string, ref: string): string;
   thumbs(id: string, ref: string, next?: unknown): Promise<{ items: Thumb[]; next: unknown }>;
   cover(id: string, value: string): Promise<{ bytes: ArrayBuffer; type: string }>;
   link(id: string, ref: string): Promise<string | null>;
   reads(address: string): Promise<{ source: string; ref: string } | null>;
 };
+
+// The id a card shows for an item, as the library's card shows a gallery's: its source's own short one for its ref
+// (the engine's shortId: a built-in source's; a helper's ref is its site's short id already, shown as it is).
+export const idOf = (source: string, entry: Entry) => engine.shortId(source, entry.ref);
 
 // The filters and order a source's search is asked with: filters' values by id (each as the address has it, a list of
 // strings), and the order's id. Empty where none is chosen.

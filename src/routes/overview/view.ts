@@ -77,7 +77,7 @@ export function altTitle(titles: { english?: string; japanese?: string; pretty?:
   return alt && alt !== heading ? alt : '';
 }
 
-export type MetaIcon = 'category' | 'rating' | 'chapters' | 'pages' | 'size' | 'resolution' | 'posted' | 'added' | 'translate' | null;
+export type MetaIcon = 'category' | 'rating' | 'chapters' | 'pages' | 'size' | 'resolution' | 'posted' | 'added' | 'translate' | 'library' | null;
 export type MetaItem = { icon: MetaIcon; text: string; tip?: string; badge?: string; cls?: string; tag?: { type: string; name: string } };
 export type Member = Ref & { entity: Entity | null };
 
@@ -149,7 +149,7 @@ export type RowView = {
 
 export function rowView(ch: Ref, idx: number, e: Entity | null, deps: {
   pickTitle: (e: unknown, lang: string) => string; chapterNumberLabel: (ch: unknown) => string | null; memberKind: (m: unknown) => string;
-  safeExternalUrl: (u: unknown) => string | null; readerHref: (gid: string) => string;
+  safeExternalUrl: (u: unknown) => string | null; readerHref: (gid: string) => string; shownId: (g: unknown) => string;
 }, f: Pick<Formats, 't' | 'lang' | 'count'>): RowView {
   const { t } = f;
   const title = deps.pickTitle(e, f.lang) || '';
@@ -161,7 +161,7 @@ export function rowView(ch: Ref, idx: number, e: Entity | null, deps: {
   return {
     num, href: deps.readerHref(ch.id), custom, fallback, title: custom.trim() || fallback,
     // The id opens the chapter's source page, as a library card's id does.
-    id: { text: `#${e?.sourceId || ch.id}`, href: sourceHref },
+    id: { text: `#${e ? deps.shownId(e) : ch.id}`, href: sourceHref },
     pages: ch.locked ? t('ov.locked') : e ? `${f.count(e.count || 0)}${e.numPages ? ` / ${f.count(e.numPages)}` : ''} ${t('card.pages')}` : t('ov.missing'),
     translated: !!e?.translated,
     missing: !!e?.missing,

@@ -10,6 +10,7 @@ import { memo, type CSSProperties } from 'react';
 import * as api from '@lib/api.js';
 import * as store from '@lib/store.js';
 import { getLang } from '@lib/i18n.js';
+import { galleryShownId } from '@lib/sites.js';
 import { pickTitle } from '@lib/titles.js';
 import { Listbox, ListboxOption } from '@/components/ui/listbox';
 import type { Translate } from '@/lib/i18n';
@@ -47,7 +48,7 @@ export function AddResults({ t, covers, items, style, onPick, ...rest }: Props) 
   return (
     <Listbox variant="rich" id="addResults" className="add-results open z-page-popup overflow-y-auto" style={style} {...rest}>
       {items.length ? items.map((g) => {
-        const id = String(g.sourceId || g.id);
+        const id = (galleryShownId as (g: Entity) => string)(g);
         return (
           <ListboxOption key={String(g.id)} className="add-res" data-gallery-id={String(g.id)} onPick={() => onPick(g)}>
             <Thumb covers={covers} g={g} />

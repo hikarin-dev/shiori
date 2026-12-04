@@ -150,7 +150,11 @@ function Chevron({ className }: { className?: string }) {
 // The chosen label, or every label in one cell with only the chosen one showing (width widest).
 function Label({ options, value, width }: { options: SelectOption[]; value: string | undefined; width: Props['width'] }) {
   const chosen = options.find((o) => o.value === value);
-  if (width !== 'widest') return <>{chosen?.icon}<span className={cn('min-w-0 truncate', chosen?.className)}>{chosen?.label ?? ''}</span></>;
+  if (width !== 'widest') {
+    const label = <span className={cn('min-w-0 truncate', chosen?.className)}>{chosen?.label ?? ''}</span>;
+    // Its icon 8px before it, as in the list, whatever the box's own gap (the ghost's 5 is its chevron's).
+    return chosen?.icon ? <span className="flex min-w-0 items-center gap-[8px]">{chosen.icon}{label}</span> : label;
+  }
   return (
     <span className="grid min-w-0">
       {options.map((o) => (

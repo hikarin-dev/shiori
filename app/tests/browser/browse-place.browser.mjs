@@ -1,10 +1,11 @@
-// browse-place.browser.mjs — where a list's grid is, said in the header ("/ source ▾ / list ▾" after the page menu) and
-// in the heading above its cards (the front rows' Selects), over made-up sources (stand-in-sources.mjs): what each
-// menu lists, where each choice goes (a source at the list kept for its row, else its first; a list kept for its row),
-// a source with one list named with no menu, Back and Forward through the choices, the header's geometry at a
-// desktop's and a phone's widths (the page menu where it stands on the front, nothing past the window, the names cut
-// short), a front row's source leading to its grid (the pointing hand alone under the pointer), the header's Settings
-// button where the other pages have it, and the page menu's Browse going to the front from a grid, a search's or an item.
+// browse-place.browser.mjs — where a list's grid is, each thing said once: its source in the header ("/ source ▾"
+// after the page menu, then the search box, as the library's header has its search) and its list in the toolbar above
+// its cards (the library's toolbar, where the library's stands), over made-up sources (stand-in-sources.mjs): what
+// each menu lists, where each choice goes (a source at the list kept for its row, else its first; a list kept for its
+// row), a source with one list named with no menu, an item's own source a choice too, Back and Forward through the
+// choices, the header's and the toolbar's geometry at a desktop's and a phone's widths (beside the library's own), a
+// front row's source leading to its grid (the pointing hand alone under the pointer), the header's Settings button
+// where the other pages have it, and the page menu's Browse going to the front from a grid, a search's or an item.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -22,7 +23,8 @@ after(async () => { await browser?.close(); server?.close(); });
 const SPEC = { sources: [
   { id: 'alpha', name: 'Alpha', icon: true, lists: { popular: { total: 30, part: 30 }, latest: { total: 12, part: 12 } }, search: { cat: 2 } },
   { id: 'beta', name: 'Beta, a source whose name runs long', lists: { ongoing: { total: 6, part: 6 } }, search: false },
-  { id: 'gamma', name: 'Gamma', lists: { popular: { total: 9, part: 9 }, ongoing: { total: 4, part: 4 } }, search: false },
+  { id: 'gamma', name: 'Gamma', lists: { popular: { total: 9, part: 9 }, ongoing: { total: 4, part: 4 } }, search: false,
+    filters: [{ id: 'weekday', kind: 'many', on: ['popular', 'ongoing'], options: ['mon', 'tue'] }] },
 ] };
 
 async function open(t, path, viewport = { width: 1280, height: 900 }) {
@@ -54,33 +56,33 @@ async function choose(page, trigger, pick = null) {
 }
 const shown = (page) => page.evaluate(() => {
   const label = (sel) => { const el = document.querySelector(sel); return el && ((el.querySelector('[aria-hidden="false"]') ?? el.querySelector('.truncate'))?.textContent ?? el.textContent); };
-  return { header: [label('#browseSourceNav'), label('#browseListNav')], heading: [label('#browseSourcePick'), label('#browseListPick') ?? document.querySelector('.browse-place-text')?.textContent],
-    plain: document.querySelector('#browseListNav')?.localName, h1: document.querySelector('main h1').textContent };
+  return { source: label('#browseSourceNav'), list: label('#browseListPick'), plain: document.querySelector('#browseListPick')?.localName, h1: document.querySelector('main h1').textContent };
 });
 const kept = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('shiori-browse-lists') || '{}'));
 
-test('the header\'s menus and the heading\'s Selects: what each lists, where each goes, the kept list followed; one list named with no menu', async (t) => {
+test('the header\'s source menu and the toolbar\'s list Select: what each lists, where each goes, the kept list followed; one list named with no menu; said once each', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&list=popular');
   await grid(page, '?source=alpha&list=popular', 30);
-  assert.deepEqual(await shown(page), { header: ['Alpha', 'Popular'], heading: ['Alpha', 'Popular'], plain: 'button', h1: 'Alpha · Popular' });
+  assert.deepEqual(await shown(page), { source: 'Alpha', list: 'Popular', plain: 'button', h1: 'Alpha · Popular' });
+  // Each said once: the source in the header alone, the list in the toolbar alone, the search box in the header alone.
+  assert.deepEqual(await page.evaluate(() => ['.app-header #browseSourceNav', 'main #browseSourceNav', '.app-header #browseListPick', 'main .browse-toolbar #browseListPick', '.app-header #browseSearch', 'main #browseSearch', '#browseBack']
+    .map((sel) => document.querySelectorAll(sel).length)), [1, 0, 0, 1, 1, 0, 0]);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('main *')].filter((e) => !e.closest('.sr-only, .browse-grid') && e.children.length === 0 && e.textContent.includes('Alpha')).length), 0, 'the source named nowhere above the cards');
   assert.deepEqual(await choose(page, '#browseSourceNav'), ['Alpha*+', 'Beta, a source whose name runs long+', 'Gamma+'], 'every source, each with its icon');
-  assert.deepEqual(await choose(page, '#browseListNav'), ['Popular*', 'Latest']);
-  assert.deepEqual(await choose(page, '#browseSourcePick'), ['Alpha*+', 'Beta, a source whose name runs long+', 'Gamma+'], 'the heading\'s the same');
   assert.deepEqual(await choose(page, '#browseListPick'), ['Popular*', 'Latest']);
-  // A list from the header: kept for its row.
-  await choose(page, '#browseListNav', 'Latest');
+  // A list: kept for its row.
+  await choose(page, '#browseListPick', 'Latest');
   await grid(page, '?source=alpha&list=latest', 12);
-  assert.deepEqual([await shown(page), await kept(page)], [{ header: ['Alpha', 'Latest'], heading: ['Alpha', 'Latest'], plain: 'button', h1: 'Alpha · Latest' }, { alpha: 'latest' }]);
-  // A source with one list, from the heading: its first, named with no menu.
-  await choose(page, '#browseSourcePick', 'Beta, a source whose name runs long');
+  assert.deepEqual([await shown(page), await kept(page)], [{ source: 'Alpha', list: 'Latest', plain: 'button', h1: 'Alpha · Latest' }, { alpha: 'latest' }]);
+  // A source with one list: its first, named with no menu.
+  await choose(page, '#browseSourceNav', 'Beta, a source whose name runs long');
   await grid(page, '?source=beta&list=ongoing', 6);
-  assert.deepEqual(await shown(page), { header: ['Beta, a source whose name runs long', 'Ongoing'], heading: ['Beta, a source whose name runs long', 'Ongoing'], plain: 'span', h1: 'Beta, a source whose name runs long · Ongoing' });
-  assert.equal(await page.$('#browseListPick'), null);
-  // Back to Alpha from the header: at the list kept for it.
+  assert.deepEqual(await shown(page), { source: 'Beta, a source whose name runs long', list: 'Ongoing', plain: 'span', h1: 'Beta, a source whose name runs long · Ongoing' });
+  // Back to Alpha: at the list kept for it.
   await choose(page, '#browseSourceNav', 'Alpha');
   await grid(page, '?source=alpha&list=latest', 12);
-  // Gamma's other list from the heading, then Gamma kept at it.
+  // Gamma's other list, then Gamma kept at it.
   await choose(page, '#browseSourceNav', 'Gamma');
   await grid(page, '?source=gamma&list=popular', 9);
   await choose(page, '#browseListPick', 'Ongoing');
@@ -95,11 +97,27 @@ test('the header\'s menus and the heading\'s Selects: what each lists, where eac
     await page.goForward();
     await grid(page, search, n);
   }
-  assert.deepEqual((await shown(page)).header, ['Beta, a source whose name runs long', 'Ongoing'], 'the menus show the address\'s place');
+  assert.deepEqual([(await shown(page)).source, (await shown(page)).list], ['Beta, a source whose name runs long', 'Ongoing'], 'the menus show the address\'s place');
   // The front shows each row at its kept list.
   await page.evaluate(() => { const a = document.createElement('a'); a.href = '/browse'; document.body.append(a); a.click(); a.remove(); });
   await until(page, () => document.querySelectorAll('.browse-row[data-row]').length === 3, null, { what: 'the front' });
   assert.deepEqual(await page.$$eval('.browse-row[data-row]', (rs) => rs.map((r) => r.dataset.row)), ['alpha:latest', 'beta:ongoing', 'gamma:ongoing']);
+});
+
+test('over an item: the header names its source, a choice as every other, going to that source\'s grid at its kept list; no search box, no toolbar', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=gamma&list=ongoing');
+  await grid(page, '?source=gamma&list=ongoing', 4);
+  await choose(page, '#browseListPick', 'Popular');
+  await grid(page, '?source=gamma&list=popular', 9);
+  await page.click('.browse-grid a.browse-card');
+  await until(page, () => !!document.querySelector('.browse-item #browseTitle'), null, { what: 'the item' });
+  assert.deepEqual(await page.evaluate(() => ['#browseSourceNav', '#browseSearch', '.browse-toolbar', '#browseBack'].map((sel) => document.querySelectorAll(sel).length)), [1, 0, 0, 0]);
+  assert.equal((await shown(page)).source, 'Gamma');
+  assert.deepEqual(await choose(page, '#browseSourceNav', 'Gamma'), ['Alpha+', 'Beta, a source whose name runs long+', 'Gamma+'], 'none is the one shown: its own is somewhere to go');
+  await grid(page, '?source=gamma&list=popular', 9);
+  await page.goBack();
+  await until(page, () => !!document.querySelector('.browse-item #browseTitle'), null, { what: 'the item again' });
 });
 
 test('a front row\'s source leads to its grid at the row\'s list; the row\'s Select and See all stay', async (t) => {
@@ -121,30 +139,38 @@ test('a front row\'s source leads to its grid at the row\'s list; the row\'s Sel
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#browseSourceNav')).display !== 'none'), true);
 });
 
-// The header's left part, as the window shows it: each part's box, and what of it is past its own box or the window.
+// The header's left part and the toolbar, as the window shows them: each part's box, and what is past the window.
 const header = (page) => page.evaluate(() => {
   const box = (el) => { if (!el || getComputedStyle(el).display === 'none') return null; const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, height: b.height }; };
-  // Whether a step is narrower than it would be given the room (its name cut short).
+  const one = (sel) => box(document.querySelector(sel));
+  // Whether the source's name is cut short: narrower than it would be given the room.
   const cut = (sel) => {
     const el = document.querySelector(sel);
     if (!el) return null;
     const item = el.parentElement.matches('[data-slot="select"]') ? el.parentElement : el;
     const now = el.getBoundingClientRect().width;
-    item.style.flexShrink = '0';
+    const trail = item.parentElement;
+    Object.assign(item.style, { flexShrink: '0', maxWidth: 'none' });
+    Object.assign(trail.style, { flex: 'none' });
     const whole = el.getBoundingClientRect().width;
-    item.style.flexShrink = '';
+    Object.assign(item.style, { flexShrink: '', maxWidth: '' });
+    Object.assign(trail.style, { flex: '' });
     return whole > now + 0.5;
   };
+  const tools = [...document.querySelectorAll('.toolbar > :is(button, [data-slot="select"], select), .browse-toolbar > :is(button, span:not(.sr-only), [data-slot="select"], select)')].map((el) => el.getBoundingClientRect());
   return {
-    header: box(document.querySelector('.app-header')), logo: box(document.querySelector('.brand-icon')), word: box(document.querySelector('.brand-text')),
-    menu: box(document.getElementById('pageNav')), settings: box(document.getElementById('settingsBtn')), source: box(document.getElementById('browseSourceNav')), list: box(document.getElementById('browseListNav')),
-    sourceCut: cut('#browseSourceNav'), listCut: cut('#browseListNav'),
+    header: one('.app-header'), logo: one('.brand-icon'), word: one('.brand-text'), menu: one('#pageNav'), settings: one('#settingsBtn'), source: one('#browseSourceNav'), search: one('.app-header .search-wrap'),
+    sourceCut: cut('#browseSourceNav'),
+    // The toolbar's controls: where they start and end, how far apart, their middle against the window's, and the first card.
+    tools: tools.length ? { top: Math.min(...tools.map((r) => r.top)), bottom: Math.max(...tools.map((r) => r.bottom)), gaps: tools.slice(1).map((r, i) => Math.round((r.left - tools[i].right) * 10) / 10),
+      off: Math.round(((tools[0].left + tools.at(-1).right) / 2 - document.documentElement.clientWidth / 2) * 10) / 10 } : null,
+    cards: document.querySelector('.browse-grid, #grid')?.getBoundingClientRect().top ?? null,
     wide: document.documentElement.scrollWidth - innerWidth, inner: innerWidth,
-    past: [...document.querySelectorAll('.app-header *')].filter((e) => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width && e.getBoundingClientRect().right > innerWidth + 0.5 && !e.closest('.truncate, select')).map((e) => e.className || e.localName),
+    past: [...document.querySelectorAll('.app-header *, .browse-toolbar *')].filter((e) => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 1 && e.getBoundingClientRect().right > innerWidth + 0.5 && !e.closest('.truncate, select')).map((e) => e.className || e.localName),
   };
 });
 
-test('the header\'s geometry: the page menu where it stands on the front at a desktop\'s width; on a phone the names cut short, nothing past the window', async (t) => {
+test('the header\'s and the toolbar\'s geometry: the page menu where it stands on the front, the search after the source, the toolbar where the library\'s stands; on a phone the source\'s name cut short, nothing past the window', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
   await until(page, () => !!document.querySelector('.browse-row[data-row] a.browse-card'), null, { what: 'the front' });
@@ -153,19 +179,45 @@ test('the header\'s geometry: the page menu where it stands on the front at a de
   await grid(page, '?source=beta&list=ongoing', 6);
   const seeAll = await header(page);
   for (const part of ['header', 'logo', 'word', 'menu']) assert.deepEqual(seeAll[part], front[part], `${part} where it stands on the front`);
-  assert.ok(seeAll.source.left > seeAll.menu.right && seeAll.list.left > seeAll.source.right, 'the trail after the page menu');
-  assert.deepEqual([seeAll.sourceCut, seeAll.wide, seeAll.past], [false, 0, []], 'room for it all');
+  assert.ok(seeAll.source.left > seeAll.menu.right && seeAll.search.left > seeAll.source.right && seeAll.search.right < seeAll.settings.left, 'the source after the page menu, the search after it');
+  assert.deepEqual([seeAll.search.top, seeAll.search.height, seeAll.search.right - seeAll.search.left], [front.search.top, front.search.height, 670], 'the search box as on the front, its whole width');
+  assert.deepEqual([seeAll.wide, seeAll.past], [0, []], 'room for it all');
+  // The toolbar where the library's stands: its top, its height, 12 between its controls, in the middle, the cards as far under it.
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 760, height: 900 }, { width: 390, height: 844, hasTouch: true, isMobile: true }]) {
+    const lib = await open(t, '/library', viewport);
+    await until(lib, () => !!document.querySelector('.toolbar #filterBtn'), null, { what: 'the library' });
+    await lib.evaluate(() => document.fonts.ready);
+    const library = await header(lib);
+    const own = await open(t, '/browse?source=gamma&list=popular', viewport);
+    await grid(own, '?source=gamma&list=popular', 9);
+    await own.evaluate(() => document.fonts.ready);
+    const browse = await header(own);
+    assert.deepEqual([browse.tools.top, browse.tools.bottom, browse.tools.gaps, browse.tools.off], [library.tools.top, library.tools.bottom, [12], 0], `${viewport.width}: the toolbar's controls where the library's are`);
+    assert.deepEqual(library.tools.gaps.at(-1), 12);
+    assert.equal(browse.cards - browse.tools.bottom, viewport.isMobile ? 10 : 12, `${viewport.width}: the cards under it`);
+    assert.deepEqual([browse.search.top, browse.search.height, browse.settings], [library.search.top, library.search.height, library.settings], `${viewport.width}: the search box and Settings at the library's height`);
+    assert.deepEqual([browse.wide, browse.past], [0, []]);
+    // A source's one list, named where the Select would stand: in the toolbar's middle, within its height.
+    await own.goto(`${origin}/browse?source=beta&list=ongoing`, { waitUntil: 'load' });
+    await grid(own, '?source=beta&list=ongoing', 6);
+    const named = await header(own);
+    assert.ok(named.tools.top >= browse.tools.top && named.tools.bottom <= browse.tools.bottom && Math.abs(named.tools.off) <= 0.5, `${viewport.width}: the one list's name in the toolbar`);
+    assert.equal(named.cards, browse.cards, `${viewport.width}: the cards where they are under a Select`);
+  }
   for (const width of [390, 320]) {
     const phone = await open(t, '/browse?source=beta&list=ongoing', { width, height: 844, hasTouch: true, isMobile: true });
     await grid(phone, '?source=beta&list=ongoing', 6);
     const h = await header(phone);
     assert.equal(h.inner, width);
-    assert.deepEqual([h.header.height, h.word, h.wide, h.past], [54, null, 0, []], `${width}: one band, the brand's word giving way, nothing past the window`);
-    assert.ok(h.list.right <= h.settings.left && h.source.right <= h.list.left && !h.listCut, `${width}: the list's name kept whole at the end, before Settings`);
+    assert.deepEqual([h.word, h.wide, h.past], [null, 0, []], `${width}: the brand's word giving way, nothing past the window`);
+    assert.ok(h.source.left > h.menu.right && h.source.right <= h.settings.left && h.source.top < h.search.top, `${width}: the source between the page menu and Settings, the search on the row under them`);
     assert.equal(h.sourceCut, true, `${width}: the source's long name cut short`);
-    // The heading's Selects: a finger's size, nothing past the window.
-    const heading = await phone.evaluate(() => [...document.querySelectorAll('.browse-heading :is(button, select)')].map((b) => { const r = b.getBoundingClientRect(); return [r.height >= 40, r.right <= innerWidth + 0.5]; }));
-    assert.deepEqual(heading, heading.map(() => [true, true]), `${width}: the heading's controls`);
+    // Over an item (no search box): one band, the same.
+    await phone.goto(`${origin}/browse?source=beta&item=beta-ongoing-1`, { waitUntil: 'load' });
+    await until(phone, () => !!document.querySelector('.browse-item #browseTitle'), null, { what: 'the item' });
+    const item = await header(phone);
+    assert.deepEqual([item.header.height, item.word, item.wide, item.past, item.sourceCut], [54, null, 0, [], true], `${width}, an item: one band`);
+    assert.ok(item.source.right <= item.settings.left);
   }
 });
 
@@ -177,15 +229,17 @@ const settingsAt = async (page, path, ready) => {
   return page.evaluate(() => { const r = document.getElementById('settingsBtn').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
 };
 
-// (On a phone the library's header is two rows, its search the second: there the Tasks page's one band is the measure.)
+// (On a phone a header with a search is two rows, its search the second: the library's, the front's and a grid's;
+// one with none is one band: the Tasks page's and an item's.)
 test('the header\'s Settings button where the Tasks page and the library have it; it opens Settings', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844, hasTouch: true, isMobile: true }]) {
     const page = await open(t, '/browse', viewport);
     const tasks = await settingsAt(page, '/tasks', () => !!document.getElementById('stopAllBtn'));
-    if (!viewport.isMobile) assert.deepEqual(await settingsAt(page, '/library', () => !!document.getElementById('safeBtn')), tasks, 'the library\'s and the Tasks page\'s');
-    for (const path of ['/browse', '/browse?source=beta&list=ongoing', '/browse?source=alpha&item=alpha-popular-1']) {
-      assert.deepEqual(await settingsAt(page, path, () => !!document.querySelector('main.browse-page') && !!document.getElementById('settingsBtn')), tasks, `${viewport.width} ${path}: where the other pages have it`);
+    const library = await settingsAt(page, '/library', () => !!document.getElementById('safeBtn'));
+    if (!viewport.isMobile) assert.deepEqual(library, tasks, 'the library\'s and the Tasks page\'s');
+    for (const [path, as] of [['/browse', library], ['/browse?source=beta&list=ongoing', library], ['/browse?source=alpha&item=alpha-popular-1', tasks]]) {
+      assert.deepEqual(await settingsAt(page, path, () => !!document.querySelector('main.browse-page') && !!document.getElementById('settingsBtn')), as, `${viewport.width} ${path}: where the other pages have it`);
     }
     await page.click('#settingsBtn');
     await until(page, () => location.pathname === '/settings', null, { what: 'Settings' });
@@ -203,7 +257,7 @@ test('the page menu\'s Browse goes to the front from a grid, a search\'s grid or
     ['pointer', 'none', 'none']);
   for (const [path, ready] of [['/browse?source=beta&list=ongoing', () => document.querySelectorAll('.browse-grid a.browse-card').length === 6],
     ['/browse?source=alpha&list=popular&q=cat', () => document.querySelectorAll('.browse-grid a.browse-card').length === 2],
-    ['/browse?source=alpha&item=alpha-popular-1', () => !!document.querySelector('.browse-item h1')]]) {
+    ['/browse?source=alpha&item=alpha-popular-1', () => !!document.querySelector('.browse-item #browseTitle')]]) {
     await page.goto(`${origin}${path}`, { waitUntil: 'load' });
     await until(page, ready, null, { what: path });
     assert.equal(await page.evaluate(() => document.querySelector('#pageNav').textContent), 'Browse', `${path}: the menu says Browse`);

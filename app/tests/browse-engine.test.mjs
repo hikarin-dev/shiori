@@ -405,6 +405,18 @@ test('a pasted address is the item of the first source whose module reads it, as
   assert.equal(await nowhere.reads('https://one.test/item/42'), null, 'nothing read where no source can be reached');
 });
 
+test('the short id shown for a ref: the source\'s own reading of it, the ref itself where it reads none or is not built in', () => {
+  // (Each built-in source's own: app/js/sources/tests/registry.test.mjs.)
+  const made = (id, more = {}) => ({ id, name: id, hosts: [], lists: [], search: false, pace: { interval: 0, jitter: 0, images: 1 }, load: async () => ({ default: () => ({}) }), ...more });
+  const registry = [made('alpha', { shortId: (ref) => new URL(ref).searchParams.get('n') }), made('plain')];
+  const browse = createBrowse({ registry, transport: async () => ({ status: 200, headers: {}, body: new ArrayBuffer(0) }), helper: null });
+  assert.equal(browse.shortId('alpha', 'https://alpha.example/item?n=4821'), '4821');
+  assert.equal(browse.shortId('alpha', 'https://alpha.example/item'), 'https://alpha.example/item', 'none read from it: the ref');
+  assert.equal(browse.shortId('alpha', 'not an address'), 'not an address', 'a ref it can\'t read: the ref');
+  assert.equal(browse.shortId('plain', 'abc'), 'abc');
+  assert.equal(browse.shortId('nowhere', '77'), '77');
+});
+
 test('who is signed in: the module asks through the gate, for a source with a sign-in only; the page sees whether it has one', async () => {
   const SIGN_IN = { page: 'https://stand-in.test/sign-in', cookies: ['stand-in.test'] };
   let answer = { name: 'reader' };

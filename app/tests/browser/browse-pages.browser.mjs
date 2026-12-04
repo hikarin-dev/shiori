@@ -116,7 +116,7 @@ test('the page in the address: Back, Forward and a reload keep it; another list,
   await settled(page, '?source=alpha&list=popular&page=3', 25);
   const again = await state(page);
   assert.deepEqual([again.first, again.asked, again.pager], ['Alpha popular 50', 2, '← 1 2 3* 4 →'], 'reloaded: the parts it needs, one after another');
-  await page.click('#browseListNav');
+  await page.click('#browseListPick');
   await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
   await sleep(250);
   for (const o of await page.$$('[data-slot="select-list"][data-open] [data-slot="select-option"]')) if ((await o.evaluate((e) => e.textContent)) === 'Latest') { await o.click(); break; }

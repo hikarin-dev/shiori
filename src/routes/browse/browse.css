@@ -1,11 +1,13 @@
-/* browse.css — the Browse page (src/routes/browse.tsx): its column, the search box's place, a row (its heading,
-   See all, the run of cards that scrolls sideways; Recently read's cards), a list's grid (the library grid's
-   columns), an item's view (the overview's hero: the cover beside the title, tags and chapters, each chapter's
-   row a button), and their phone forms (600px or less, as the library's; the item's at 640, as the overview's).
-   The cards are the library's (gallery-card.css): what the page changes of them is at the end. */
+/* browse.css — the Browse page (src/routes/browse.tsx): its column, a row (its heading, See all, the run of cards
+   that scrolls sideways; Recently read's cards), a list's toolbar and grid (the library's toolbar, where the
+   library's stands; the library grid's columns), what an item's view adds to the overview's hero it is drawn with
+   (../overview/gallery.css: a download's bar, a chapter's row a button), and their phone forms (600px or less, as
+   the library's). The cards are the library's (gallery-card.css): what the page changes of them is at the end.
+   The search box is the header's (styles/frame.css .search-wrap), as the library's is. */
 @layer components {
   .browse-page { max-width: 1512px; margin: 0 auto; padding: 20px 24px 48px; }
-  .browse-search { width: 670px; max-width: 100%; margin: 0 auto 24px; }
+  /* An item's view is the overview's column (.ov-wrap), with nothing of this page's round it. */
+  .browse-page[data-view="item"] { max-width: none; padding: 0; }
 
   .browse-row + .browse-row { margin-top: 28px; }
   .browse-row-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 10px; }
@@ -16,13 +18,13 @@
     color: var(--foreground); font-size: var(--text-14); font-weight: 600; line-height: 1.4;
   }
   .browse-row-sub { color: var(--muted-foreground); font-weight: 400; }
-  /* The source's icon and name, then the Select of its lists: the name gives way first. */
+  /* The source's icon and name, then the menu of its lists: the name gives way first. */
   .browse-row-name { display: flex; min-width: 0; align-items: center; gap: 8px; }
   /* A source's icon, the library card's 16px, its box there from the first frame: a quiet ground until it comes. */
   .browse-source-icon { flex: none; width: 16px; height: 16px; border-radius: 4px; }
   .browse-source-icon:empty { background: var(--muted); }
   .browse-source-icon > img { display: block; width: 100%; height: 100%; object-fit: contain; }
-  .browse-row-name > .browse-list-pick, .browse-row-name > [data-slot="select"] { flex: none; }
+  .browse-row-name > .browse-row-pick, .browse-row-name > [data-slot="select"] { flex: none; }
   /* A source's row: its icon and name lead to its list's grid (under the pointer the pointing hand, nothing else; the
      keyboard's ring), the row's head tall (a finger's 40 too, as the head is). */
   .browse-row-link {
@@ -30,18 +32,14 @@
     color: inherit; text-decoration: none; cursor: pointer;
   }
   @media (pointer: coarse) { .browse-row-link { min-height: 40px; } }
-  /* A grid's heading, the library's toolbar (its Selects and its filter button, 34 tall, 12 apart): the back arrow,
-     then its source's and its list's Selects (or its one list named), each as wide as its choice (the system's picker
-     too, where the browser sizes it so); the source's gives way to a narrow window first, its name cut short. */
-  .browse-heading:has(> .browse-heading-tools) { gap: 12px; }
-  .browse-heading > :is(.browse-place-pick, [data-slot="select"]:has(> .browse-place-pick)) { flex: none; }
-  .browse-heading > :is(.browse-source-pick, [data-slot="select"]:has(> .browse-source-pick)) { flex: 0 1 auto; min-width: 0; }
-  .browse-place-pick { field-sizing: content; }
-  /* At the heading's end: the search's order and Filters (./filters.tsx); on a narrow window the heading wraps them to
-     a line of their own, at its end. */
-  .browse-heading-tools { display: flex; flex: none; align-items: center; gap: 12px; margin-left: auto; }
-  .browse-heading-tools:empty { display: none; }
-  @media (max-width: 600px) { .browse-heading { flex-wrap: wrap; row-gap: 8px; } }
+  /* A grid's toolbar (./place.tsx Toolbar): the library's, its sort's Select and its filter button, 34 tall, 12
+     apart, centred, and where the library's stands: 12px under the header and 12 over the cards (10 and 10 on a
+     phone), the page's own padding taken back. Its Selects give way to a narrow window, their words cut short. */
+  .browse-toolbar { display: flex; min-height: 34px; align-items: center; justify-content: center; gap: 12px; margin: -8px 0 12px; }
+  .browse-toolbar > .filter-btn { flex: none; }
+  /* A source's one list, named where its lists' Select would stand. */
+  .browse-list-name { overflow: hidden; color: var(--muted-foreground); font-size: var(--text-12); text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 600px) { .browse-toolbar { margin: -2px 0 10px; } }
   /* The Filters dialog: a many-of's options as the library's filter options (36 tall, a frame that comes to the
      muted foreground under the pointer, nothing darker), a toggle's row its name then its switch. */
   .browse-filter-option {
@@ -51,7 +49,6 @@
   }
   .browse-filter-option:hover, .browse-filter-option:has([data-checked]) { border-color: var(--muted-foreground); color: var(--foreground); }
   .browse-filter-toggle { display: flex; min-height: 36px; align-items: center; gap: 12px; color: var(--foreground); font-size: var(--text-12); cursor: pointer; }
-  .browse-place-text { flex: none; overflow: hidden; font-size: var(--text-13); text-overflow: ellipsis; white-space: nowrap; }
   /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). */
   .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; }
   /* Dragged by the mouse (parts.tsx useRunDrag): the grabbing hand over all of it, and nothing selects. */
@@ -82,14 +79,6 @@
   .browse-pager { display: flex; min-height: calc(20px + 28px); flex-direction: column; gap: 12px; padding-top: 20px; }
   @media (pointer: coarse) { .browse-pager { min-height: calc(20px + 40px); } }
 
-  /* An item: the cover beside its title, source, tags and chapters. */
-  .browse-item { max-width: 980px; margin: 0 auto; }
-  .browse-hero { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 26px; align-items: start; margin-bottom: 30px; }
-  .browse-cover { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-8); background: var(--card); }
-  .browse-cover .card-thumb-wrap { border-radius: 0; }
-  .browse-info { display: flex; min-width: 0; flex-direction: column; gap: 10px; }
-  /* Its title in Japanese right under the title, as the overview's (whose column's gap is 14px). */
-  .browse-info .ov-subtitle { margin-top: -6px; }
   /* A single work's pages (./thumbs.tsx): the overview's tiles (../overview/gallery.css), each a button, its picture
      drawn whole in its box as the overview's are; the part not answered yet holds what asks for the next. */
   .browse-thumbs { margin-bottom: 8px; }
@@ -98,10 +87,11 @@
   .browse-thumb-next { position: absolute; inset: 0; pointer-events: none; }
   /* A download's state (item.tsx JobBar), as the overview's rows show a job: its bar over its line, in a box of a
      width of its own (the line cut short past it), so the words changing as it goes move nothing beside it. On a
-     chapter's row, at the row's end before its marks; beside a single work's buttons, on their line where it fits. */
+     chapter's row, at the row's end before its marks; a single work's, right after its buttons (the overview's
+     .series-actions), in the middle of their height. */
   .browse-job-bar { display: flex; flex: none; width: 160px; min-width: 0; flex-direction: column; gap: 3px; }
   .browse-job { overflow: hidden; color: var(--muted-foreground); font-size: 10.5px; line-height: 1.2; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
-  .browse-item-job { width: 220px; max-width: 100%; }
+  .browse-item-job { width: 220px; max-width: 100%; align-self: center; }
   /* A button's two faces in one place (Download and its Stop), the one not shown kept for its width. */
   .browse-faces { display: inline-grid; }
   .browse-faces > * { display: inline-flex; grid-area: 1 / 1; align-items: center; justify-content: center; gap: 7px; }
@@ -123,24 +113,22 @@
     .browse-run-cell { width: 128px; }
     .browse-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   }
-  @media (max-width: 640px) {
-    .browse-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-    .browse-cover { width: 170px; }
-  }
 }
 
-/* What the page changes of the library's card: its body is its title (and a grid's, its details' lines) alone; a
-   stand-in answers no pointer. A grid's card grows under the pointer as the library's does (gallery-card.css: its
+/* What the page changes of the library's card: its body is its id line, its title (and a grid's, its details' lines)
+   alone; its id line is as tall as the library card's, whose buttons (28px) it has none of; a stand-in answers no
+   pointer. A grid's card grows under the pointer as the library's does (gallery-card.css: its
    whole title and every tag, over the cards below, nothing around it moving; never where nothing hovers); a row's
    tile is no .card, so it never grows (a run that scrolls sideways can't let it grow below; its whole title is its
    tip). Here, beside the card's own rules' layer, so it outranks them. */
 @layer utilities {
   .browse-card .card-body { min-height: 0; }
+  .browse-card .card-id-row { min-height: 28px; }
   /* A grid's page buttons: their words white at rest and under the pointer (grey reads as off; the frame takes the
      accent under the pointer, the page shown is filled), a finger's 40. */
   .browse-pager nav [data-slot="page-button"]:not([aria-current="page"]) { color: var(--foreground); }
   @media (pointer: coarse) { .browse-pager [data-slot="page-button"] { min-width: 40px; min-height: 40px; } }
   .browse-placeholder { pointer-events: none; }
-  /* A row's Select of lists: the head's 28 at rest (its box 26), a finger's 40. */
-  @media (pointer: coarse) { .browse-row-name .browse-list-pick, .browse-heading .browse-place-pick { height: 40px; } }
+  /* A row's menu of lists: the head's 28 at rest (its box 26), a finger's 40. */
+  @media (pointer: coarse) { .browse-row-name .browse-row-pick { height: 40px; } }
 }

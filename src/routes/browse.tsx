@@ -1,13 +1,17 @@
 // browse.tsx — the Browse page (/browse): the sources the app can read (app/js/browse.js), looked through
 // without storing anything. Under the common header as "/ Browse" (its entry going to the front from anywhere
 // below it), with the Settings button at the right as the other pages have it. Its state is its address
-// (./browse/data.ts): the front (a search box, then a row per source showing a list of it, each asking for its list only as it
+// (./browse/data.ts): the front (a row per source showing a list of it, each asking for its list only as it
 // comes near the window, with See all where the list has more than the row shows), a search (a row per source that
 // found something, each shown as its answer comes, in the order they came; a pasted address of a source's item opens
-// that item), one list as a grid that shows more as its end comes near (its search box searching that source alone, as
+// that item), one list as a grid that shows more as its end comes near (the search box searching that source alone, as
 // a grid the same, with the source's filters and its search's order where it has them: ./browse/filters.tsx), and an
 // item (./browse/item.tsx). Back, Forward
-// and a reload go between them; a card, See all and a search push an entry, the back arrow goes back.
+// and a reload go between them; a card, See all and a search push an entry, an item's back arrow goes back.
+//
+// Laid out as the library is, each thing said once: the header holds where the page is (the page menu, then over a
+// grid or an item its source's menu: ./browse/place.tsx Trail) and the search box, where the library's is; a grid
+// has the library's toolbar above its cards (the list where the library's sort is, the filter button: Toolbar).
 // Where nothing can be browsed (no source this window can reach, none a helper adds) it says so and nothing more;
 // while a helper's first word is awaited with nothing known, it shows nothing yet.
 //
@@ -33,11 +37,12 @@ import { useTitle } from '@/lib/title';
 import { addressOf, chooseList, chosenList, engine, kept, whereOf, listName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
-import { Back, Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
-import { Heading, Trail } from './browse/place';
+import { Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
+import { Toolbar, Trail } from './browse/place';
 import { prefs, usePref } from './browse/prefs';
 
-// The search box: what the address searches for; Enter searches (a new entry), an empty box goes to the front. A
+// The search box, in the header where the library's is (its place and size: styles/frame.css .search-wrap): what the
+// address searches for; Enter searches (a new entry), an empty box goes to the front. A
 // pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
 // which asks no source anything); anything else is searched as text. Over a grid (`scope`: its source and the list it
 // shows or returns to) it searches that source alone, as a grid of its own, and an empty box goes back to the list; a
@@ -63,7 +68,7 @@ function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: { source:
       : query ? { kind: 'search', q: query } : { kind: 'front' }));
   };
   return (
-    <form role="search" className="browse-search" onSubmit={submit}>
+    <form role="search" className="search-wrap" onSubmit={submit}>
       <Input id="browseSearch" type="search" variant="inset" size="xl" value={text} placeholder={said} aria-label={said} disabled={off}
         autoComplete="off" spellCheck={false} onChange={(e) => setText(e.currentTarget.value)} />
     </form>
@@ -71,7 +76,8 @@ function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: { source:
 }
 
 // A source's row of the front page: the list chosen for it (data.ts chosenList; a source with more than one has them in
-// a Select beside its name, one with one names it), its first part asked for once the row comes near the window (one
+// a menu beside its name, drawn as the header's page menu is: as wide as the list chosen, its list standing off it;
+// one with one names it), its first part asked for once the row comes near the window (one
 // already read is shown at once), at most RUN_CARDS of it; See all, opening that list, where it has more than that, by
 // a cursor or whole. Another list chosen keeps the run's height while it loads (its stand-ins).
 function SourceRow({ t, source }: { t: Translate; source: Source }) {
@@ -80,7 +86,7 @@ function SourceRow({ t, source }: { t: Translate; source: Source }) {
   const { data, error, refetch } = useListPart(source.id, list, near);
   const more = !!data && (data.next != null || data.items.length > RUN_CARDS);
   const pick = source.lists.length > 1 && (
-    <Select variant="toolbar" size="xs" className="browse-list-pick" aria-label={source.name} value={list}
+    <Select variant="ghost" className="browse-row-pick" aria-label={source.name} value={list}
       options={source.lists.map((l) => ({ value: l.id, label: listName(t, source.id, l.id) }))}
       onValueChange={(v) => { chooseList(source.id, v); setList(v); }} />
   );
@@ -176,7 +182,7 @@ function Whole({ t, source, list, q, how, page = 1 }: { t: Translate; source: st
   const holding = isPending ? size || 12 : size && !whole ? size - cards.length : 0;
   return (
     <>
-      <Back t={t}><Heading t={t} source={source} list={list} q={q} how={how} /></Back>
+      <Toolbar t={t} source={source} list={list} q={q} how={how} />
       {error && !data
         ? <Failure t={t} error={error} onRetry={() => refetch()} />
         : whole && !entries.length ? <EmptyState id="browseNone">{t('browse.no_results')}</EmptyState>
@@ -202,21 +208,10 @@ function Whole({ t, source, list, q, how, page = 1 }: { t: Translate; source: st
 
 function Shown({ t, view, swept }: { t: Translate; view: View; swept: Promise<unknown> }) {
   if (view.kind === 'item') return <ItemView t={t} source={view.source} itemRef={view.ref} />;
-  // (The search box first in either: the same box, kept as a grid's address changes and from the front to a grid.)
   if (view.kind === 'list') {
-    return (
-      <>
-        <SearchBox t={t} q={view.q ?? ''} scope={{ source: view.source, list: view.list, how: view.how }} />
-        <Whole key={`${view.source}:${view.list}:${view.q ?? ''}:${JSON.stringify(view.how ?? {})}`} t={t} source={view.source} list={view.list} q={view.q} how={view.how} page={view.page} />
-      </>
-    );
+    return <Whole key={`${view.source}:${view.list}:${view.q ?? ''}:${JSON.stringify(view.how ?? {})}`} t={t} source={view.source} list={view.list} q={view.q} how={view.how} page={view.page} />;
   }
-  return (
-    <>
-      <SearchBox t={t} q={view.kind === 'search' ? view.q : ''} />
-      {view.kind === 'search' ? <Results key={view.q} t={t} q={view.q} /> : <Front t={t} swept={swept} />}
-    </>
-  );
+  return view.kind === 'search' ? <Results key={view.q} t={t} q={view.q} /> : <Front t={t} swept={swept} />;
 }
 
 export default function Browse() {
@@ -236,7 +231,13 @@ export default function Browse() {
     <>
       <HeaderSlot side="left">
         <span className="brand-sep">/</span><PageMenu page="browse" away={view.kind !== 'front'} />
-        {canBrowse && view.kind === 'list' && <Trail t={t} source={view.source} list={view.list} q={view.q} how={view.how} />}
+        {canBrowse && (view.kind === 'list' || view.kind === 'item') && (
+          <Trail t={t} source={view.source} list={view.kind === 'list' ? view.list : undefined} q={view.kind === 'list' ? view.q : undefined} />
+        )}
+        {/* (The same box from the front to a grid and as a grid's address changes: one place in the header.) */}
+        {canBrowse && view.kind !== 'item' && (
+          <SearchBox t={t} q={view.kind === 'front' ? '' : view.q ?? ''} scope={view.kind === 'list' ? { source: view.source, list: view.list, how: view.how } : undefined} />
+        )}
       </HeaderSlot>
       <HeaderSlot side="right">
         <Button id="settingsBtn" variant="ghost" size="icon" coarse="40" className="btn-settings" aria-label={t('nav.settings')} data-tip={t('nav.settings')}

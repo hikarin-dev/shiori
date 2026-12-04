@@ -65,7 +65,7 @@ const listAsks = (page) => page.evaluate(() => {
   return out;
 });
 const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => {
-  const pick = r.querySelector('[data-slot="select-trigger"] [aria-hidden="false"]')?.textContent;
+  const box = r.querySelector('[data-slot="select-trigger"]'), pick = box && (box.querySelector('.truncate') ?? box).textContent;
   return `${r.querySelector('.browse-row-title').textContent}${pick ? ` [${pick}]` : ''}${r.querySelector('.browse-see-all') ? ' >' : ''}: ${r.querySelectorAll('a.browse-card').length}`;
 }));
 const go = (page, path) => page.evaluate((path) => { const a = document.createElement('a'); a.href = path; document.body.append(a); a.click(); a.remove(); }, path);

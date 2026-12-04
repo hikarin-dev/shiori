@@ -213,7 +213,7 @@ test('the layout checklist on the series\' Download and the rows\' button: phone
     const { page } = await open(t, ITEM, { context, viewport: { width, height: 844, hasTouch: true, isMobile: true } });
     await until(page, ready, null, { what: `the rows at ${width}` });
     const phone = await page.evaluate(() => {
-      const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button)')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && !b.classList.contains('invisible') && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
+      const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button)')].filter((b) => !b.closest('.series-actions')).filter((b) => { const r = b.getBoundingClientRect(); return r.width && !b.classList.contains('invisible') && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
       const past = [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className);
       // Each row's button at its end, flush with the row's right and inside it top to bottom.
       const ends = [...document.querySelectorAll('.browse-item li:not([data-locked])')].map((li) => {

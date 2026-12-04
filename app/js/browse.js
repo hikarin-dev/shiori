@@ -293,6 +293,14 @@ export function createBrowse({
       const entry = registry.find((s) => s.id === String(source ?? ''));
       return entry ? { id: entry.id, name: nameOf(entry), reachable: here() } : null;
     },
+    // What stands for a built-in source's item or chapter `ref` wherever the app shows an id (a card's `#…`, a
+    // chapter's row, a job's line): the source's own short one (its registry entry's `shortId`), never a whole
+    // address; the ref itself where the source reads none from it, or is not built in (a helper's refs are short
+    // already, or its items say an `id`). Asks nothing, and needs no module loaded.
+    shortId(source, ref) {
+      const text = String(ref ?? '');
+      try { return String(registry.find((s) => s.id === String(source ?? ''))?.shortId?.(text) || text); } catch { return text; }
+    },
     // The built-in sources this window reaches (what the app's own reading and downloading work on).
     sources: reached,
     // Every source the page could list, turned off or not: those, then the helper's, in Settings' order (what Settings
@@ -389,4 +397,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });
+export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });

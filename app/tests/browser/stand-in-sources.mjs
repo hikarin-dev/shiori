@@ -25,6 +25,8 @@
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
 // sheet of four (".../sheet/<ref>/<sheet>").
+// spec.sources[].shortId: its registry entry reads a short id from a ref (a made-up one: the ref's length, then its
+// last three characters; "gamma-popular-0" is "15r-0"), which a card shows in place of the ref.
 // spec.sources[].filters, .sorts: its search's and its lists' (a filter's `on`), declared as a registry entry does
 // (app/js/sources/README.md); a search or a list asked with some ({ filters?, sort? }) has them at the end of each
 // title, as "[<JSON>]" (a search's query may be empty: its count is search['']).
@@ -142,6 +144,7 @@ function install(spec) {
     registry: spec.sources.map((s) => ({
       id: s.id, name: s.name, hosts: [], lists: Object.keys(s.lists), search: !!s.search, signIn: false, filters: s.filters, sorts: s.sorts,
       pace: { interval: 0, jitter: 0, images: 4 }, load: async () => ({ default: open(s.id) }),
+      ...(s.shortId ? { shortId: (ref) => `${String(ref).length}${String(ref).slice(-3)}` } : {}),
     })),
     transport: (id, { url }) => {
       state.requests.push(url);

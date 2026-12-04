@@ -5,7 +5,9 @@
 // (a tile for each page from the first frame, parts asked only as the grid nears the window, a sheet's part cut out of
 // it, nothing moving as they come), a tile pressed reading from its page; and a work whose source gives no
 // thumbnails, or a series, showing none; a series' details (a built-in one's: its authors and genres) drawn the same,
-// over its chapters.
+// over its chapters. And the view as a whole the overview's own: its column, cover, blurred backdrop, title and
+// buttons where the overview of the gallery kept from it has them (a desktop's and a phone's widths), its buttons by
+// the overview's words, In library the details line's last item; a series read from its first chapter not locked.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -25,6 +27,7 @@ const SPEC = { sources: [
   { id: 'beta', name: 'Beta', lists: L, pages: 8, link: false },
   { id: 'gamma', name: 'Gamma', lists: L, thumbs: { part: 20 }, pages: 300 },
   { id: 'delta', name: 'Delta', lists: L, seriesDetails: true },
+  { id: 'epsilon', name: 'Epsilon', lists: L, chapters: 3, locked: [0], pages: 2 },
 ] };
 
 async function open(t, path, viewport = { width: 1280, height: 900 }) {
@@ -121,4 +124,69 @@ test('a series\' details as the overview draws a gallery\'s tags, its chapters u
   await until(page, () => document.querySelectorAll('.browse-item li').length === 5 && !!document.querySelector('.browse-info #ovTags'), null, { what: 'the series and its details' });
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.browse-info .ov-tag-row')].map((r) => [r.querySelector('.ov-tag-label').textContent, ...[...r.querySelectorAll('[data-slot="tag"]')].map((c) => c.textContent)])),
     [['Artist', 'writer one', 'artist two'], ['Tag', 'Drama', 'Healing']]);
+});
+
+// What the item's view and the overview both draw, as the window shows it: each part's left, top (in the page) and
+// width, the first button, and the backdrop (its box and how it is drawn).
+const hero = (page) => page.evaluate(() => {
+  const near = (n) => Math.round(n * 10) / 10;
+  const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return [r.left, r.top + scrollY, r.width].map(near); };
+  const first = document.querySelector('.series-actions > :is(a, button)'), f = first.getBoundingClientRect();
+  const back = document.querySelector('.ov-backdrop'), b = back?.getBoundingClientRect(), drawn = back && getComputedStyle(back);
+  return { wrap: box('.ov-wrap'), hero: box('.ov-hero'), cover: box('.series-cover'), info: box('.series-info'), title: box('.series-title-wrap'), subtitle: box('.ov-subtitle'), actions: box('.series-actions'),
+    first: [near(f.left), near(f.top + scrollY), near(f.height), first.dataset.variant, first.textContent, getComputedStyle(first).fontSize],
+    backdrop: back && [near(b.left), near(b.top + scrollY), near(b.width), near(b.height), drawn.filter, drawn.opacity, drawn.maskImage !== 'none', /^url\(/.test(drawn.backgroundImage), drawn.zIndex],
+    meta: box('.ov-meta'), wide: document.documentElement.scrollWidth - innerWidth };
+});
+
+test('the item\'s view is the overview\'s: its column, cover, backdrop, title and buttons where the overview of the gallery kept from it has them; the overview\'s words; In library in the details line; a series read from its first open chapter', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844, hasTouch: true, isMobile: true }]) {
+    const ctx = await browser.createBrowserContext();
+    t.after(() => ctx.close().catch(() => {}));
+    const page = await openPage(ctx, origin, { browse: STAND_IN });
+    t.after(async () => { await page.close().catch(() => {}); assert.deepEqual(page.problems, []); });
+    await standIn(page, SPEC);
+    await page.setViewport(viewport);
+    await page.goto(`${origin}/browse?source=alpha&item=single-one`, { waitUntil: 'load' });
+    await until(page, () => !!document.querySelector('#browseSource') && !!document.querySelector('.series-cover img.ov-thumb') && /^url\(/.test(getComputedStyle(document.querySelector('.ov-backdrop')).backgroundImage), null, { what: 'the item, its cover and backdrop' });
+    await page.evaluate(() => document.fonts.ready);
+    // Its buttons under its title, by the overview's words; its source named by the header alone.
+    assert.deepEqual(await page.$$eval('.series-actions > :is(a, button)', (bs) => bs.map((b) => [b.id, (b.querySelector('.browse-faces > :not([aria-hidden])') ?? b).textContent, b.dataset.variant])),
+      [['browseRead', 'Read from start', 'solid'], ['browseDownload', 'Download', 'secondary'], ['browseSource', 'Source', 'secondary']]);
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('.series-info').firstElementChild.className, document.querySelector('.series-title-wrap').nextElementSibling.className,
+      [...document.querySelectorAll('.browse-item *')].filter((e) => e.children.length === 0 && e.textContent.trim() === 'Alpha').length, document.querySelectorAll('#browseBack').length]),
+    ['series-title-wrap', 'ov-subtitle', 0, 0], 'the title first, then its other script, the buttons after; no source line, no back arrow');
+    const browse = await hero(page);
+    // Kept: In library where the overview says a gallery's states, the last of its details line, in the done colour.
+    await page.click('#browseDownload');
+    await until(page, () => !!document.querySelector('.ov-meta .browse-held'), null, { what: 'In library', timeout: 30000 });
+    assert.deepEqual(await page.evaluate(() => {
+      const line = document.querySelector('.ov-meta-line'), last = line.lastElementChild, done = document.createElement('span');
+      done.className = 'ov-meta-item done';
+      line.append(done);
+      const colour = getComputedStyle(done).color;
+      done.remove();
+      return [last.textContent, last.classList.contains('browse-held'), !!last.querySelector('svg'), getComputedStyle(last).color === colour, document.querySelectorAll('.browse-item .browse-held').length];
+    }), ['In library', true, true, true, 1]);
+    const gid = await until(page, async () => {
+      const api = await import('/app/js/api.js');
+      const [found] = await api.galleries.findSource(['single-one'], 'alpha');
+      return found && !found.temp && (await api.pages.list(found.gid)).length === 60 && found.gid;
+    }, null, { what: 'the gallery whole', timeout: 60000 });
+    // The overview of that gallery: every shared part where the item's view had it.
+    await page.goto(`${origin}/overview?g=${gid}`, { waitUntil: 'load' });
+    await until(page, () => !!document.querySelector('#readStart') && !!document.querySelector('.series-cover img.ov-thumb') && /^url\(/.test(getComputedStyle(document.querySelector('.ov-backdrop')).backgroundImage), null, { what: 'the overview' });
+    await page.evaluate(() => document.fonts.ready);
+    const overview = await hero(page);
+    assert.deepEqual(browse, overview, `${viewport.width}: the item's view against the overview`);
+    assert.equal(browse.wide, 0);
+  }
+  // A series: Read from start reads its first chapter that is not locked.
+  const series = await open(t, '/browse?source=epsilon&item=epsilon-popular-0');
+  await until(series, () => document.querySelectorAll('.browse-item li').length === 3 && document.querySelector('#browseRead') && !document.querySelector('#browseRead').disabled, null, { what: 'the series' });
+  assert.deepEqual(await series.$$eval('.series-actions > :is(a, button)', (bs) => bs.map((b) => [b.id, b.textContent])), [['browseRead', 'Read from start'], ['browseDownload', 'Download'], ['browseSource', 'Source']]);
+  await series.click('#browseRead');
+  await until(series, () => location.pathname === '/reader', null, { what: 'the reader' });
+  assert.equal(await series.evaluate(async () => (await (await import('/app/js/api.js')).meta.get(new URLSearchParams(location.search).get('g'))).sourceId), 'epsilon-popular-0#1');
 });

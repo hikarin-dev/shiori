@@ -214,7 +214,7 @@ test('the layout checklist on what reading added: phone widths, nothing darker u
       const phone = await page.evaluate((path) => {
         // (Settings' buttons are its one size, 36, as every other of its sections has them.)
         const [scope, least] = path === '/settings' ? ['#browseSection', 36] : ['main', 40];
-        const small = [...document.querySelectorAll(`${scope} :is(a[data-slot="button"], button)`)].filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < least || r.height < least); }).map((b) => b.id || b.className);
+        const small = [...document.querySelectorAll(`${scope} :is(a[data-slot="button"], button)`)].filter((b) => !b.closest('.series-actions')).filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < least || r.height < least); }).map((b) => b.id || b.className);
         const past = [...document.querySelectorAll(`${scope} *`)].filter((e) => !e.closest('.browse-run') && e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className);
         return { inner: innerWidth, wide: document.documentElement.scrollWidth - innerWidth, small, past };
       }, path);

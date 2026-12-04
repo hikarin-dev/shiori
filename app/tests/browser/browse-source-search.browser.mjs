@@ -1,8 +1,9 @@
-// browse-source-search.browser.mjs — a source searched alone, from its grid's search box (a source's See all), over
-// made-up sources (stand-in-sources.mjs): the box names the source; Enter shows that source's results as a grid with
-// their details, the address saying so, asking that source once and no other; the source's menus keep the search (a
-// source that doesn't search: its list, the box disabled, saying so), the list's goes back to a list; an empty box goes
-// back to the list the grid showed; Back and Forward between them; a pasted address opens its item; the front's box
+// browse-source-search.browser.mjs — a source searched alone, from the header's search box over its grid (a source's
+// See all), over made-up sources (stand-in-sources.mjs): the box names the source; Enter shows that source's results
+// as a grid with their details, the address saying so, asking that source once and no other; the box alone says what
+// is searched (no list is named beside it, nothing repeats the words); the source's menu keeps the search (a source
+// that doesn't search: its list, the box disabled, saying so); an empty box goes back to the list the grid showed,
+// where the lists are chosen again; Back and Forward between them; a pasted address opens its item; the front's box
 // still searches every source, a row of it leading to that source's search grid.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -72,15 +73,15 @@ test('a source\'s grid searches that source alone: its results as a grid with th
   assert.equal(await page.$eval('main h1', (h) => h.textContent), 'Alpha · “cat”');
   assert.deepEqual(await box(page), { value: 'cat', placeholder: 'Search Alpha', disabled: false });
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'browseSearch', 'the box kept, and its focus');
-  // The list's menu: the search first, chosen; then the lists.
-  assert.deepEqual(await choose(page, '#browseListNav'), ['“cat”*', 'Popular', 'Latest']);
-  assert.deepEqual(await choose(page, '#browseListPick'), ['“cat”*', 'Popular', 'Latest']);
+  // The box alone says what is searched: no list named, the words shown nowhere else.
+  assert.equal(await page.$('#browseListPick'), null);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.app-header *, main *')].filter((e) => !e.closest('.sr-only, .browse-grid') && e.children.length === 0 && e.textContent.includes('cat')).length), 0);
   // Nothing found: said so.
   await submit(page, 'none');
   await until(page, () => location.search === '?source=alpha&list=popular&q=none' && !!document.getElementById('browseNone'), null, { what: 'nothing found' });
 });
 
-test('the source\'s menus keep the search (a source that doesn\'t search: its list, the box disabled), the list\'s goes back to a list; an empty box goes back; Back and Forward', async (t) => {
+test('the source\'s menu keeps the search (a source that doesn\'t search: its list, the box disabled); an empty box goes back to the list, where another is chosen; Back and Forward', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&list=latest');
   await grid(page, '?source=alpha&list=latest', 12);
@@ -90,7 +91,7 @@ test('the source\'s menus keep the search (a source that doesn\'t search: its li
   await grid(page, '?source=gamma&list=popular&q=cat', 4);
   assert.deepEqual(await box(page), { value: 'cat', placeholder: 'Search Gamma', disabled: false });
   assert.deepEqual(await searched(page), ['standin://x/alpha/search/cat', 'standin://x/gamma/search/cat']);
-  await choose(page, '#browseSourcePick', 'Beta');
+  await choose(page, '#browseSourceNav', 'Beta');
   await grid(page, '?source=beta&list=ongoing', 6);
   assert.deepEqual(await box(page), { value: '', placeholder: 'Beta has no search', disabled: true });
   // (Alpha at the list kept for its row: none kept, its first.)
@@ -98,24 +99,26 @@ test('the source\'s menus keep the search (a source that doesn\'t search: its li
   await grid(page, '?source=alpha&list=popular', 30);
   await submit(page, 'cat');
   await grid(page, '?source=alpha&list=popular&q=cat', 2);
-  await choose(page, '#browseListNav', 'Latest');
-  await grid(page, '?source=alpha&list=latest', 12);
+  await submit(page, '');
+  await grid(page, '?source=alpha&list=popular', 30);
   assert.equal((await box(page)).value, '', 'a list: the box empty');
+  await choose(page, '#browseListPick', 'Latest');
+  await grid(page, '?source=alpha&list=latest', 12);
   await submit(page, 'cat');
   await grid(page, '?source=alpha&list=latest&q=cat', 2);
   await submit(page, '');
   await grid(page, '?source=alpha&list=latest', 12);
   // Back and Forward through them.
-  const steps = [['?source=alpha&list=latest&q=cat', 2, 'cat'], ['?source=alpha&list=latest', 12, ''], ['?source=alpha&list=popular&q=cat', 2, 'cat']];
+  const steps = [['?source=alpha&list=latest&q=cat', 2, 'cat'], ['?source=alpha&list=latest', 12, ''], ['?source=alpha&list=popular', 30, ''], ['?source=alpha&list=popular&q=cat', 2, 'cat']];
   for (const [search, n, value] of steps) {
     await page.goBack();
     await grid(page, search, n);
     assert.equal((await box(page)).value, value, search);
   }
-  await page.goForward();
-  await grid(page, '?source=alpha&list=latest', 12);
-  await page.goForward();
-  await grid(page, '?source=alpha&list=latest&q=cat', 2);
+  for (const [search, n] of [['?source=alpha&list=popular', 30], ['?source=alpha&list=latest', 12], ['?source=alpha&list=latest&q=cat', 2]]) {
+    await page.goForward();
+    await grid(page, search, n);
+  }
   assert.equal((await searched(page)).filter((u) => u.endsWith('/alpha/search/cat')).length, 1, 'kept: asked once');
 });
 

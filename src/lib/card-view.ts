@@ -60,6 +60,8 @@ export type CardEnv = {
     name: (source: string | undefined) => string;
     link: (g: CardGallery, page: number) => string;
     icon: (source: string) => string;
+    // The id the gallery is shown by (sites.js galleryShownId).
+    shownId: (g: CardGallery) => string;
   };
   langName: (code: string) => string;
   rules: CardRules;
@@ -186,7 +188,7 @@ export function cardView(g: CardGallery, cover: string | null, env: CardEnv): Ca
     badge: !series ? '' : countVolumes ? t('card.volumes_n', { n: count(volumes) }) : t('card.chapters_n', { n: count(tally.chapters) }),
     favorite: !!g.favorite,
     fav: { tip: t(g.favorite ? 'card.tip_fav_remove' : 'card.tip_fav_add'), alt: t(g.favorite ? 'card.tip_search_fav' : 'card.tip_search_unfav') },
-    idText: String(g.sourceId || g.id),
+    idText: site.shownId(g),
     local: !!g.isLocalImport,
     idHref: rules.safeExternalUrl(g.sourceUrl),
     open: {
