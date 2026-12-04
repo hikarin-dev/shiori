@@ -48,7 +48,11 @@ page count, and tags `{ type, name }` of the library's types (`category`, `artis
 `language`, `tag`, `tag:female`, `tag:male`, `rating`). Only what the list's or the search's own answer already carries:
 never a request more for them. The page shows them on a grid alone (a list's, or a search's of one source) (its cards as the library's: the page count,
 the language's flag, the category, the artists and tags), never on the front's rows; a card with none is a plain card.
-A helper's source is told when the page shows them (browse-helper.js), and may spend one request a part on them.
+A helper's source is told when the page shows them (browse-helper.js), and may spend requests more on them, so its
+cards never wait for them: the page asks its part without them first and shows the cards, then asks the same part told
+they show and fills them in where the cards are (the engine lists such a source with `detailsApart`; the page's
+`usePartDetails`). Their lines are held in every card meanwhile, so nothing moves when they come. A built-in source's
+answer carries its details, so it is asked once.
 
 **Filters and orders.** A source may declare, in its registry entry, filters of its search or of its lists, and the
 orders its search sorts its results in: only where the site serves the filtered answer in the same single request as

@@ -16,8 +16,9 @@
 //                      (a search with filters or an order chosen: search(query, next, details, { filters?, sort? }),
 //                      the query possibly empty)
 //                      (`details` as sources/README.md has them; asked as list(kind, next, true) or search(query,
-//                      next, true) where the page shows them, a grid: one request a part more at most, and none for
-//                      a front row)
+//                      next, true) where the page shows them, a grid, after the same part asked without: the cards
+//                      are shown from that answer and wait for nothing, their details filled in when this one comes;
+//                      none for a front row)
 //         item(ref)    → as a built-in module's (sources/README.md), and the page count of what is read: a single
 //                        work's `length`, or each chapter's
 //         thumbs(ref, next) → a single work's page thumbnails, as a built-in module's (sources/README.md: only

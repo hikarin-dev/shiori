@@ -25,8 +25,9 @@ import type { Translate } from '@/lib/i18n';
 // them (app/js/browse.js filtersOf and sortsOf); a name null, the page's own word for it (./filters.tsx).
 export type Filter = { id: string; name: string | null; kind: 'one' | 'many' | 'toggle' | 'text'; on: string[];
   options?: { id: string; name: string | null }[]; default: string | string[] | boolean };
+// (`detailsApart`: its lists' and searches' details come by an ask of their own: usePartDetails.)
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean;
-  filters: Filter[]; sorts: { id: string; name: string | null }[] };
+  filters: Filter[]; sorts: { id: string; name: string | null }[]; detailsApart?: boolean };
 // `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
 // page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
 // grid; an item's on its view, as the overview shows a gallery's.
@@ -160,20 +161,40 @@ const KEPT = 5 * 60_000;
 export const useListPart = (source: string, list: string, enabled = true) =>
   useQuery<Part>({ queryKey: ['browse', 'list', source, list], queryFn: () => engine.list(source, list), staleTime: KEPT, gcTime: KEPT, enabled });
 
-// A whole list, part after part (See all), with the details its grid shows: a built-in source's first part is the one
-// the engine already keeps for the row (its details are in every answer); a helper's is asked again, told they show.
-// With `q`, the source's search for it, the same way (its first part the one a search of every source showed); with
-// filters or an order chosen (`how`), that search with them, of nothing where there is no `q`; with filters of the
-// list's own chosen, the list with them (isSearch).
-export const useListAll = (source: string, list: string, q?: string, how?: How) => {
-  const searching = isSearch(source, list, q, how), chosen = choosing(how) ? [how] : [];
-  return useInfiniteQuery({
-    queryKey: searching ? ['browse', 'found', source, q ?? '', ...chosen] : ['browse', 'all', source, list, ...chosen],
-    queryFn: ({ pageParam }) => (searching ? engine.search(source, q ?? '', pageParam, true, how) : engine.list(source, list, pageParam, true, how)),
+// A grid's part (See all): the source's list, or its search (isSearch: with `q`, or filters or an order of the search
+// chosen in `how`, of nothing where there is no `q`); `details`: asked told that its items' details show.
+const partOf = (source: string, list: string, q: string | undefined, how: How | undefined, next: unknown, details: boolean) =>
+  (isSearch(source, list, q, how) ? engine.search(source, q ?? '', next, details, how) : engine.list(source, list, next, details, how));
+const partKey = (source: string, list: string, q?: string, how?: How) =>
+  [...(isSearch(source, list, q, how) ? ['found', source, q ?? ''] : ['all', source, list]), ...(choosing(how) ? [how] : [])];
+
+// A whole list, part after part (See all): its first part is the one the engine already keeps for the row (a search's,
+// the one a search of every source showed). Its cards wait for nothing but this: a built-in source's answer carries
+// its details; a helper's come apart (usePartDetails).
+export const useListAll = (source: string, list: string, q?: string, how?: How) =>
+  useInfiniteQuery({
+    queryKey: ['browse', ...partKey(source, list, q, how)],
+    queryFn: ({ pageParam }) => partOf(source, list, q, how, pageParam, false),
     initialPageParam: null as unknown,
     getNextPageParam: (last: Part) => last.next ?? undefined,
     staleTime: KEPT, gcTime: KEPT,
   });
+
+// The details of a grid's parts read so far (`cursors`: each part's, useListAll's pageParams), where the source's
+// come apart from its cards (Source.detailsApart): each part asked again, told its details show, and what comes kept
+// by item. `of(entry)`: the entry with its details, once they are in; `pending`: some are still to come. One that
+// fails leaves its part's cards as they are.
+export const usePartDetails = (source: string, list: string, q: string | undefined, how: How | undefined, cursors: unknown[]) => {
+  const apart = !!sources().find((s) => s.id === source)?.detailsApart;
+  const answers = useQueries({
+    queries: (apart ? cursors : []).map((cursor) => ({
+      queryKey: ['browse', 'details', ...partKey(source, list, q, how), cursor],
+      queryFn: () => partOf(source, list, q, how, cursor, true), staleTime: KEPT, gcTime: KEPT,
+    })),
+  });
+  const known = new Map<string, Details>();
+  for (const a of answers) for (const item of a.data?.items ?? []) if (item.details) known.set(item.ref, item.details);
+  return { apart, pending: answers.some((a) => a.isPending), of: (entry: Entry): Entry => (entry.details || !known.has(entry.ref) ? entry : { ...entry, details: known.get(entry.ref) }) };
 };
 
 // The first part of every searching source's answer to `q`, each as it comes.

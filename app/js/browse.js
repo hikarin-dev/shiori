@@ -269,7 +269,8 @@ export function createBrowse({
     const at = (s) => { const i = placed.indexOf(s.id); return i < 0 ? placed.length : i; };
     return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
   };
-  const all = () => ordered([...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false, ...asking(s) }))]);
+  // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below.)
+  const all = () => ordered([...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false, detailsApart: true, ...asking(s) }))]);
   // Source `id`'s entry or the helper's word for it, once the helper's first word is in where it is neither (yet).
   async function described(id) {
     if (helper && !registry.some((e) => e.id === id) && !theirs(id)) await helper.heard();
@@ -295,8 +296,8 @@ export function createBrowse({
     },
     // What stands for a built-in source's item or chapter `ref` wherever the app shows an id (a card's `#…`, a
     // chapter's row, a job's line): the source's own short one (its registry entry's `shortId`), never a whole
-    // address; the ref itself where the source reads none from it, or is not built in (a helper's refs are short
-    // already, or its items say an `id`). Asks nothing, and needs no module loaded.
+    // address; the ref itself where the source reads none from it, or is not built in (a helper's refs are its
+    // site's short ids already). Asks nothing, and needs no module loaded.
     shortId(source, ref) {
       const text = String(ref ?? '');
       try { return String(registry.find((s) => s.id === String(source ?? ''))?.shortId?.(text) || text); } catch { return text; }
@@ -315,8 +316,10 @@ export function createBrowse({
       const offs = [helper?.watch(cb), fetching?.watch(cb), off?.watch(cb), order?.watch(cb)];
       return () => { for (const stop of offs) stop?.(); };
     },
-    // `details`: the page shows its items' details (a list's or a search's grid). A helper is told so, and may spend one
-    // request a part on them; a built-in module gives what its answer carries whether or not, so it is never asked twice.
+    // `details`: the page shows its items' details (a list's or a search's grid). A helper is told so, and may spend
+    // requests more on them, so its part is asked twice where they show (a source listed with `detailsApart`): without,
+    // for its cards, which wait for nothing else (the answer its row was shown from, where one is kept), then with, for
+    // their details. A built-in module gives what its answer carries whether or not, so it is never asked twice.
     // `how`: { filters } the page chose (values as valuesOf takes them), handed on as { filters } where they are the
     // list's own (`on` it) and not their defaults: a built-in module's list(kind, next, how), a helper's
     // list(kind, next, details, how).

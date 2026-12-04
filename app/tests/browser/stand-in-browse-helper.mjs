@@ -10,7 +10,7 @@
 // (`length`), or, a ref starting "series", two chapters of four pages; a cover a made-up 1x1 picture; a link
 // "https://helper.test/<id>/<ref>", and reads that address as <ref>. spec.fail: { "<id>:<call>": code } answered as
 // that code. A list asked with its details (list(kind, next, true)) gives each item details: { numPages: 10 + i, tags:
-// [artist "helper artist"] }. PING, EXT_SITES (its sources, downloadable) and EXT_DOWNLOAD are answered as a helper that runs them;
+// [artist "helper artist"] }, after spec.detailsAfter ms where said (the same list asked without waits for nothing). PING, EXT_SITES (its sources, downloadable) and EXT_DOWNLOAD are answered as a helper that runs them;
 // anything else with nothing.
 export const helperSays = (page, spec) => page.evaluateOnNewDocument(install, spec);
 
@@ -20,7 +20,8 @@ function install(spec) {
   const sources = spec.sources;
   const nameOf = (id) => sources?.find((s) => s.id === id)?.name ?? id;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  function browse({ source, call, args }) {
+  async function browse({ source, call, args }) {
+    if (call === 'list' && args[2] === true && spec.detailsAfter) await wait(spec.detailsAfter);
     const code = spec.fail?.[`${source}:${call}`];
     if (code) return { ok: false, code };
     const ok = (answer) => ({ ok: true, answer });

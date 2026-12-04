@@ -34,7 +34,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useTitle } from '@/lib/title';
-import { addressOf, chooseList, chosenList, engine, kept, whereOf, listName, sources, useListAll, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
+import { addressOf, chooseList, chosenList, engine, kept, whereOf, listName, sources, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
@@ -156,10 +156,12 @@ function Whole({ t, source, list, q, how, page = 1 }: { t: Translate; source: st
   const size = per === 'continuous' ? 0 : Number(per);
   const { data, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, isPending } = useListAll(source, list, q, how);
   const [shown, setShown] = useState(GRID_STEP);
+  const details = usePartDetails(source, list, q, how, data?.pageParams ?? []);
   const parts = data?.pages.length ?? 0;
-  const entries = data?.pages.flatMap((p) => p.items) ?? [];
+  const entries = (data?.pages.flatMap((p) => p.items) ?? []).map(details.of);
   const held = shown < entries.length;
-  const detailed = entries.some((e) => e.details);
+  // (Their lines kept in every card while some are still to come, so the ones that come move nothing.)
+  const detailed = entries.some((e) => e.details) || details.pending || (details.apart && isPending);
   const whole = !!data && !hasNextPage;
   const from = size ? (page - 1) * size : 0;
   const pages = !size ? 0 : whole ? Math.max(1, Math.ceil(entries.length / size)) : Math.max(page, Math.floor(entries.length / size) + 1);
