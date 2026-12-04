@@ -332,7 +332,8 @@ test('a job\'s states one after another on one card: its bar, its line, the Stop
   await news({ gid: S, kind: 'download', status: 'started', total: 4 });
   await news({ gid: S, kind: 'download', status: 'downloading', downloaded: 2048 });
   await news({ gid: S, kind: 'download', status: 'downloading', downloaded: 2048, total: 8192, pages: 4 });
-  await news({ gid: S, kind: 'download', status: 'progress', done: 2, total: 4 });
+  // (Its pages come out of the file fetched first: their part of the bar is after the bytes'.)
+  await news({ gid: S, kind: 'download', status: 'progress', done: 2, total: 4, unpacking: true });
   await news({ gid: S, kind: 'download', status: 'done', done: 4, total: 4 });
   await until(page, () => window.__galleryCardCalls?.some((c) => c[0] === 'jobSettled'), null, { what: 'the last word\'s while over' });
   await sleep(100);
@@ -367,8 +368,8 @@ test('a job\'s states one after another on one card: its bar, its line, the Stop
     [true, '40%', 'Translating…', 'rest', 'stop', 'Stop translating'],
     [true, '0%', 'Cancelled', 'rest', 'rest', 'Translate gallery'],
     [false, '0%', '', 'rest', 'rest', 'Translate gallery'],
-    [true, '89%', '1 / 4', 'stop', 'rest', 'Translate gallery'],
-    [true, '89%', 'Error: Cancelled', 'rest', 'rest', 'Translate gallery'],
+    [true, '25%', '1 / 4', 'stop', 'rest', 'Translate gallery'],
+    [true, '25%', 'Error: Cancelled', 'rest', 'rest', 'Translate gallery'],
     [false, '0%', '', 'rest', 'rest', 'Translate gallery'],
     [true, '0%', 'Interrupted — run again to resume', 'rest', 'rest', 'Translate gallery'],
     [false, '0%', '', 'rest', 'rest', 'Translate gallery'],
