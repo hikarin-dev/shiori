@@ -280,7 +280,11 @@ test('leaving the page five times with a chapter\'s pages open and a job running
   }
   assert.ok(counts.every((c) => c.workers === 0 && c.urls === 0 && c.rows === 0), JSON.stringify(counts));
   // After the first return, nothing grows with each later one.
-  assert.deepEqual(counts.slice(1), Array(5).fill(counts[0]), JSON.stringify(counts));
+  // (A timer the page makes once as it starts, its one ask of who answers the bridge, may still be running at
+  // the first return and has run by a later one: fewer is nothing left behind, more would be.)
+  const rest = ({ timers, ...c }) => c;
+  assert.deepEqual(counts.slice(1).map(rest), Array(5).fill(rest(counts[0])), JSON.stringify(counts));
+  assert.ok(counts.every((c, i) => i === 0 || c.timers <= counts[i - 1].timers), JSON.stringify(counts));
   assert.deepEqual(page.problems, []);
   await page.evaluate(async () => { const platform = await import('/app/js/platform.js'); for (const job of await platform.jobs.current()) await platform.jobs.clear(job.gid, job.kind); });
   await page.close();
@@ -326,7 +330,11 @@ test('leaving the page five times in edit mode, a question open and a job runnin
       dialogs: document.querySelectorAll('[data-notice], [role="dialog"]').length, inputs: document.querySelectorAll('input[type="file"]').length })));
   }
   assert.ok(counts.every((c) => c.workers === 0 && c.urls === 0 && c.rows === 0 && c.dialogs === 0 && c.inputs === 0), JSON.stringify(counts));
-  assert.deepEqual(counts.slice(1), Array(5).fill(counts[0]), JSON.stringify(counts));
+  // (A timer the page makes once as it starts, its one ask of who answers the bridge, may still be running at
+  // the first return and has run by a later one: fewer is nothing left behind, more would be.)
+  const rest = ({ timers, ...c }) => c;
+  assert.deepEqual(counts.slice(1).map(rest), Array(5).fill(rest(counts[0])), JSON.stringify(counts));
+  assert.ok(counts.every((c, i) => i === 0 || c.timers <= counts[i - 1].timers), JSON.stringify(counts));
   // Nothing was deleted: the question left was answered as Cancel.
   assert.equal(await page.evaluate(async (id) => !!(await (await import('/app/js/api.js')).galleries.get(id)), gid(base, 'S3')), true);
   assert.deepEqual(page.problems, []);

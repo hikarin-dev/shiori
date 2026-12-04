@@ -515,7 +515,11 @@ test('leaving the page and coming back five times leaves nothing behind', async 
   for (let i = 0; i < 5; i++) { await away(); await back(); }
   await away();
   const last = await held();
-  assert.deepEqual(last, first, 'the same listeners, timers, observers, object URLs and canvases as after the first time away');
+  // (A timer the page makes once as it starts, its one ask of who answers the bridge, may still be running the
+  // first time away and has run by the last: fewer is nothing left behind, more would be.)
+  const rest = ({ timeouts, ...c }) => c;
+  assert.deepEqual(rest(last), rest(first), 'the same listeners, intervals, observers, object URLs and canvases as after the first time away');
+  assert.ok(last.timeouts <= first.timeouts, `no timer more: ${first.timeouts} after the first time away, ${last.timeouts} after the last`);
   assert.equal(last.canvases, 0, 'no glow\'s canvas kept');
   assert.equal(last.urls, 0, 'no object URL left');
   await cdp.detach();

@@ -193,9 +193,10 @@ test('on a phone, the library header\'s form: the search on a row of its own und
   if (!page) return;
   const form = await page.$eval(spec('app-header', 'library'), (h) => {
     const r = h.getBoundingClientRect(), box = (sel) => { const b = h.querySelector(sel).getBoundingClientRect(); return [+(b.left - r.left).toFixed(2), +(b.top - r.top).toFixed(2), +b.width.toFixed(2), +b.height.toFixed(2)]; };
-    return { header: [r.width, r.height], padding: getComputedStyle(h).padding, text: getComputedStyle(h.querySelector('.brand-text')).display, sep: getComputedStyle(h.querySelector('.brand-sep')).display, brand: box('.brand-wrap'), search: box('.header-search') };
+    return { header: [r.width, r.height], padding: getComputedStyle(h).padding, text: getComputedStyle(h.querySelector('.brand-text')).display, sep: getComputedStyle(h.querySelector('.brand-sep')).display, brand: box('.brand-wrap'), search: box('.header-search'), browse: box('.btn-browse') };
   });
-  // Where 1.3's phone library header has them (baseline: phone/library-default).
-  assert.deepEqual(form, { header: [390, 103], padding: '7px 12px', text: 'none', sep: 'none', brand: [12, 15, 24, 24], search: [12, 55, 366, 40] });
+  // Where 1.3's phone library header has them (baseline: phone/library-default), the search sharing its row with
+  // Browse, which follows it at its word's width (as the library's own header has the two, 8 apart).
+  assert.deepEqual(form, { header: [390, 103], padding: '7px 12px', text: 'none', sep: 'none', brand: [12, 15, 24, 24], search: [12, 55, 289.19, 40], browse: [309.19, 55, 68.81, 40] });
   assert.deepEqual(page.problems, []);
 });
