@@ -10,6 +10,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'fake-indexeddb/auto';
 
+// (Run against a desktop library, the library's connection is a way to the sources: the cases of a context
+// with none are npm test's alone.)
+const nothingFetches = !!globalThis.__desktopLibrary && 'run by npm test';
+
 globalThis.BroadcastChannel = class { postMessage() {} close() {} };
 const posted = [];
 globalThis.window ??= { addEventListener() {}, removeEventListener() {}, postMessage: (m) => posted.push(m.msg) };
@@ -77,7 +81,7 @@ async function temporary(reading, source, ref) {
 }
 const picture = (n) => new Blob([new Uint8Array([n])], { type: 'image/webp' });
 
-test('the one question: a built-in source is the app\'s, by its registry; another is not', () => {
+test('the one question: a built-in source is the app\'s, by its registry; another is not', { skip: nothingFetches }, () => {
   assert.deepEqual(builtIn(OWN), { id: OWN, name: SOURCES[0].name, reachable: false }, 'named wherever the app runs; nothing fetches for it here');
   assert.equal(builtIn('a-helper-source'), null);
   assert.equal(builtIn(undefined), null);
@@ -252,7 +256,7 @@ test('a page for a gallery deleted meanwhile never makes it again: the library r
   } finally { stop(); }
 });
 
-test('a built-in source\'s download is the app\'s: not forwarded, started only where this window can fetch, stopped where it runs', async () => {
+test('a built-in source\'s download is the app\'s: not forwarded, started only where this window can fetch, stopped where it runs', { skip: nothingFetches }, async () => {
   const gid = await api.galleries.resolveSource('own-1', OWN);
   await api.galleries.create(gid, { source: OWN, sourceId: 'own-1', numPages: 2 });
   posted.length = 0;
@@ -296,7 +300,7 @@ test('nothing about a built-in source goes over the bridge; a helper\'s source g
   await answered;   // no helper answers: the job ends as before
 });
 
-test('a download waiting to be resumed is left where nothing can fetch for it', async () => {
+test('a download waiting to be resumed is left where nothing can fetch for it', { skip: nothingFetches }, async () => {
   await platform.jobsPending.add({ key: '1790000000077:download', kind: 'download', payload: { galleryId: '1790000000077' } });
   await pollActiveTranslations();
   await sleep(50);

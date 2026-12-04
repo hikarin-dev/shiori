@@ -9,6 +9,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+// (Run against a desktop library, the library's connection is a way to the sources: the cases of a context
+// with none are npm test's alone.)
+const nothingFetches = !!globalThis.__desktopLibrary && 'run by npm test';
+
 globalThis.BroadcastChannel = class { postMessage() {} close() {} };
 const { createBrowse, sources } = await import('../js/browse.js');
 const { BackendError } = await import('../js/backend-error.js');
@@ -82,7 +86,7 @@ function engine({ answer = () => ok(text('page')), takes = 100, calls } = {}) {
 }
 const codeOf = (code) => (e) => e instanceof BackendError && e.code === code;
 
-test('no built-in source where this context can\'t fetch for one', async () => {
+test('no built-in source where this context can\'t fetch for one', { skip: nothingFetches }, async () => {
   assert.deepEqual(sources(), [], 'node has no desktop main process to fetch for it');
   const { entry } = standIn();
   const nowhere = createBrowse({ registry: [entry], transport: null });
