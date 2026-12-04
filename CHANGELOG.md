@@ -1,5 +1,31 @@
 # Changelog
 
+## v1.4.1 — 2026-12-05
+
+### Added
+
+- **Browse**: a new page for finding, reading and downloading works from their sources without leaving Shiori. It is in the page menu and the library's header wherever there is something to browse. Shiori's own sources work in Shiori Desktop, and on the website while its library is Shiori Desktop's.
+- The Browse page has a row for each source, with its lists (**Popular**, **Latest** and others) in a menu beside its name. **See all** opens a list as a grid of cards like the library's, with the source's search, filters and sort where it has them. The search box searches every source at once, or opens a pasted link.
+- A work on Browse opens on a page like the library's overview: its cover and details, **Read from start**, **Download** and **Source**, and its chapters or its pages' thumbnails. A series lists every chapter its source lists, locked ones in their places.
+- Reading from Browse doesn't add a work to the library. Its pages are kept for a while under **Recently read**, each with the time it has left, and **Download** keeps it in the library.
+- **Settings → Browse**: how long pages read from Browse are kept (1 day unless you change it), the space they use and **Clear**; a switch for each source, their order changed by dragging; and, in Shiori Desktop, **Sign in** for sources with accounts.
+- **Settings → Library → Galleries per page**: 25, 50, 75 or 100, or **Continuous**, which keeps loading as you scroll. Browse has the same choice in its own settings.
+- A series from one of Shiori's own sources has a **Download** on its overview: **First chapter**, **Latest chapter** or **All chapters**.
+- Galleries from Shiori's own sources show the source's icon and a short id on their cards.
+
+### Changed
+
+- Pinning the top bar is a setting, **Settings → Library → Pin the top bar**; the header's pin button is gone.
+- In the reader, the fit button goes to fit height first from a zoom. In single and double page fitted to the window's height, each notch of the mouse wheel turns a page.
+- A download's progress bar follows its pages: 3 of 12 pages is a quarter of the bar.
+- A locked chapter's row on a series' overview is shown quietly and opens nothing, and **Read from start** opens the first chapter that isn't locked.
+- A library page holds 25 galleries unless you choose another number.
+
+### Fixed
+
+- Adding a long series to the library is much faster.
+- Shiori keeps working after a browser's page translation has been used on it: numbers and sizes stay in Shiori's own language.
+
 ## v1.4.0 — 2026-11-27
 
 ### Changed
