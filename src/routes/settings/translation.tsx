@@ -1,5 +1,6 @@
-// Settings → Translation: the server (the account linked to it (account.tsx), its address and token,
-// its status, Check), the config (the
+// Settings → Translation: the server (the account linked to it (account.tsx), its status; its
+// address, token and Check only while a server of one's own is offered, which it is not for now:
+// app/js/translate-server.js), the config (the
 // pipeline's models step by step, the target language, Study data, snapshots, and the advanced window
 // with every option the server offers), and the benchmark for a local server that answers. Everything
 // saves as it changes, said for 2.5 s in the status line of the section (or window) the change came
@@ -20,6 +21,7 @@ import * as platform from '@lib/platform.js';
 import * as rules from '@lib/translate-settings.js';
 import { DEFAULT_PRICES, capsNote, optionLabel, presetChoices, stepLabel, stepTip, targetLanguageParam, unavailableChoice } from '@lib/translate-settings.js';
 import { hasConfiguredServer, pingServer, serverUrlFromSettings } from '@lib/translate.js';
+import { CUSTOM_SERVER, TRANSLATE_SERVER } from '@lib/translate-server.js';
 import { cachedCapabilities, getCapabilities } from '@lib/capabilities.js';
 import { GROUP_HEADING_KEYS, settingsModel } from '@lib/translate-config.js';
 import * as notice from '@lib/notice.js';
@@ -130,16 +132,18 @@ export function TranslationPanel() {
 
   return (
     <>
-      <Section title={t('set.tr_server')} aside={(
+      {/* The server's status, once there is a server to speak of: an account linked, or an address stored. */}
+      <Section title={t('set.tr_server')} aside={(CUSTOM_SERVER || hasConfiguredServer(state.settings)) && (
         <Badge id="translateStatusBadge" variant="status" tone={state.badge === 'online' ? 'success' : 'warning'} role="status" data-state={state.badge}
           className={cn('key-status-badge ml-auto -my-[3px]', state.badge === 'online' ? 'set' : 'unset')}>
           {t(state.badge === 'checking' ? 'set.tr_checking' : state.badge === 'online' ? 'set.tr_online' : 'set.tr_offline')}
         </Badge>
       )}>
         <AccountRow store={store} token={String(state.settings.serverToken ?? '')} show={showServer} />
+        {CUSTOM_SERVER && <>
         <SettingRow label={t('set.tr_server_url')} description={t('set.tr_server_desc')} control={(
           <InputGroup>
-            <InputGroupInput id="translateServerInput" type="text" placeholder="http://127.0.0.1:5003" autoComplete="off" spellCheck={false} aria-label={t('set.tr_server_url')}
+            <InputGroupInput id="translateServerInput" type="text" placeholder={TRANSLATE_SERVER} autoComplete="off" spellCheck={false} aria-label={t('set.tr_server_url')}
               value={fields.serverUrl} onChange={(e) => store.setField('serverUrl', e.currentTarget.value)} ref={commitAddress} />
             <InputGroupButton id="checkTranslateBtn" data-tip={t('set.tr_check')} aria-label={t('set.tr_check')} aria-busy={busy} onClick={() => store.check()}>
               <RefreshCw aria-hidden strokeWidth={2} />
@@ -150,6 +154,7 @@ export function TranslationPanel() {
           <Input id="translateTokenInput" type="password" autoComplete="off" spellCheck={false}
             value={fields.serverToken} onChange={(e) => store.setField('serverToken', e.currentTarget.value)} ref={commitToken} />
         )} />
+        </>}
         <SectionStatus id="translateServerStatus" status={server} />
       </Section>
 

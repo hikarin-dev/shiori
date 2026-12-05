@@ -135,10 +135,6 @@ const presetIndex = (v) => CAPS.presets.findIndex((p) => p.id === v);
 // ── The stored settings, on both pages from one table ────────────────────────────────────────────
 // Each edit: what to do, and the status line that says how it went.
 const EDITS = [
-  ['the server\'s address (a trailing slash)', 'translateServerStatus', (p) => type(p, '#translateServerInput', `${tr.origin}/`)],
-  ['an address that is not a web address', 'translateServerStatus', (p) => type(p, '#translateServerInput', 'ftp://nope')],
-  ['the address put right', 'translateServerStatus', (p) => type(p, '#translateServerInput', tr.origin)],
-  ['the token', 'translateServerStatus', (p) => type(p, '#translateTokenInput', ' secret ')],
   ['Study data', 'translateStatus', (p) => choose(p, '#studyModeGeneration', 'text_and_image', 2)],
   ['save snapshots', 'translateStatus', (p) => flip(p, 'translateSaveSnapshots')],
   ['keep snapshots', 'translateStatus', (p) => flip(p, 'translateKeepSnapshots')],
@@ -171,9 +167,8 @@ async function drive(t, path) {
     try { await edit(page); } catch (e) { throw new Error(`${path}: ${name}: ${e.message}`); }
     await pause(150);
     const after = await raw(page);
-    const said = after !== before || name.includes('not a web') || name.includes('cancelled') ? await status(page, statusId) : '';
+    const said = after !== before || name.includes('cancelled') ? await status(page, statusId) : '';
     seen.push([name, after, said]);
-    if (name.startsWith('the address put right')) await drawnCaps(page);   // (its capabilities asked again)
   }
   assert.deepEqual(page.problems, [], path);
   return seen;
@@ -187,13 +182,10 @@ test('the stored settings: every edit stores the text 1.3\'s page stored, and sa
   for (let i = 0; i < was.length; i++) assert.deepEqual(now[i], was[i], `after ${was[i][0]}`);
   // What the edits came to (the table's own check that each did something).
   const stored = (i) => JSON.parse(was[i][1]);
-  assert.equal(stored(1).serverUrl, '<translator>', 'the trailing slash left off');
-  assert.equal(was[2][2], 'Server URL must start with http:// or https://');
-  assert.equal(stored(4).serverToken, 'secret');
-  assert.equal(stored(14).params['translator.content_screen_prompt'], '  my prompt  ');
-  assert.equal(stored(17).params.kernel_size, 9);
-  assert.equal(stored(19).params['render.font_color'], '#fff');
-  assert.equal(stored(21).batchCaps.gemini, 4);
+  assert.equal(stored(10).params['translator.content_screen_prompt'], '  my prompt  ');
+  assert.equal(stored(13).params.kernel_size, 9);
+  assert.equal(stored(15).params['render.font_color'], '#fff');
+  assert.equal(stored(17).batchCaps.gemini, 4);
   assert.deepEqual(stored(was.length - 1).params, {});
   assert.equal(was.at(-2)[1], was.at(-3)[1], 'a reset cancelled stores nothing');
 });
@@ -224,7 +216,7 @@ test('what is read at load: each stored form shows and stores as 1.3\'s page sho
   for (const form of FORMS) {
     const page = await open(t, NEW, { storage: form ? { 'shiori:translateSettings': form } : {} });
     await pause(400);
-    seen.push({ stored: await raw(page), server: await value(page, '#translateServerInput'), token: await value(page, '#translateTokenInput'),
+    seen.push({ stored: await raw(page),
       study: await value(page, '#studyModeGeneration'),
       snapshots: await page.$eval('#translateSaveSnapshots', (el) => el.checked), keep: await page.$eval('#translateKeepSnapshots', (el) => el.checked),
       refused: page.refused.length });
@@ -244,33 +236,23 @@ test(`the status badge through checking, online and offline`, async (t) => {
   tr.state.delay = 600;
   t.after(() => { tr.state.delay = 0; tr.state.online = true; });
   const page = await open(t, NEW, { storage: configured() });
-  const look = () => page.evaluate(() => ({ text: document.getElementById('translateStatusBadge').textContent, busy: document.getElementById('checkTranslateBtn').getAttribute('aria-busy') }));
-  assert.deepEqual(await until(page, () => document.getElementById('translateStatusBadge').textContent === '○ Checking…' && { text: '○ Checking…', busy: document.getElementById('checkTranslateBtn').getAttribute('aria-busy') }, null, { what: 'checking' }),
-    { text: '○ Checking…', busy: 'true' });
+  await until(page, () => document.getElementById('translateStatusBadge').textContent === '○ Checking…', null, { what: 'checking' });
   await until(page, () => document.getElementById('translateStatusBadge').textContent === '● Server online', null, { what: 'online' });
-  assert.deepEqual(await look(), { text: '● Server online', busy: 'false' });
   assert.equal(await page.$eval('#translationBenchmark', (el) => !el.hidden && getComputedStyle(el).display !== 'none'), true, 'the benchmark, for a local server that answers');
-  // (A server that is down answers at once: "Checking…" may stand for less than one look at the
-  // page, so what the badge says is kept as it changes.)
-  await page.evaluate(() => {
-    const said = window.__badge = [document.getElementById('translateStatusBadge').textContent];
-    new MutationObserver(() => { const text = document.getElementById('translateStatusBadge').textContent; if (said.at(-1) !== text) said.push(text); })
-      .observe(document.body, { childList: true, characterData: true, subtree: true });
-  });
+  // The page shown again is what checks again (the Check button goes with the address it stood in).
   tr.state.online = false;
-  await page.click('#checkTranslateBtn');
-  await until(page, () => document.getElementById('translateStatusBadge').textContent === '○ Server offline', null, { what: 'offline' });
-  assert.deepEqual(await page.evaluate(() => window.__badge), ['● Server online', '○ Checking…', '○ Server offline'], 'checking again, then offline');
-  assert.deepEqual(await look(), { text: '○ Server offline', busy: 'false' });
+  await page.reload({ waitUntil: 'load' });
+  await page.click('#navTranslation');
+  await until(page, () => document.getElementById('translateStatusBadge')?.textContent === '○ Server offline', null, { what: 'offline' });
   assert.equal(await page.$eval('#translationBenchmark', (el) => el.hidden || getComputedStyle(el).display === 'none'), true, 'no benchmark once it stops answering');
   assert.deepEqual(page.problems.filter((p) => !/Failed to load resource/.test(p)), []);
 });
 
-test(`nothing is contacted before a server is configured; Check asks the default address`, async (t) => {
+test(`nothing is contacted before a server is configured, and no address or token is asked for`, async (t) => {
   if (skip(t)) return;
   const asked = tr.state.requests.length;
   const page = await open(t, NEW, { storage: {} });
-  await until(page, () => document.getElementById('translateStatusBadge').textContent === '○ Server offline', null, { what: 'offline at once' });
+  assert.equal(await page.$('#translateStatusBadge'), null, 'no status of a server while none is set up');
   await openWindow(page);
   await pause(1500);
   assert.deepEqual(page.refused, [], 'no request left for any server');
@@ -280,10 +262,8 @@ test(`nothing is contacted before a server is configured; Check asks the default
   assert.equal(await page.$eval('#translateCapsNote', (n) => n.textContent), 'Connect to a translation server to choose models.');
   await page.keyboard.press('Escape');
   await until(page, () => !(document.querySelector('#translateBox[data-open]')), null, { what: 'closed' });
-  await page.click('#checkTranslateBtn');
-  await until(page, () => document.getElementById('translateStatusBadge').textContent === '○ Server offline' && document.getElementById('checkTranslateBtn').getAttribute('aria-busy') === 'false', null, { what: 'checked' });
-  assert.ok(page.refused.includes('http://127.0.0.1:5003/stats'), `Check asked the default address (refused by the harness: ${page.refused})`);
-  assert.equal(await raw(page), null, 'still nothing stored');
+  // A server of one's own is closed (app/js/translate-server.js): the section is the account's row.
+  assert.deepEqual(await page.evaluate(() => ['translateServerInput', 'translateTokenInput', 'checkTranslateBtn', 'translateAccountRow'].map((id) => !!document.getElementById(id))), [false, false, false, true]);
 });
 
 test('the benchmark only for a server on this machine: one elsewhere that answers gets none', async (t) => {
@@ -340,8 +320,9 @@ test(`the window's note: a kept copy while the server is down, a model it no lon
   t.after(() => { tr.state.online = true; });
   await page.keyboard.press('Escape');
   await until(page, () => !(document.querySelector('#translateBox[data-open]')), null, { what: 'closed' });
-  await page.click('#checkTranslateBtn');
-  await until(page, () => document.getElementById('translateStatusBadge').textContent === '○ Server offline', null, { what: 'offline' });
+  await page.reload({ waitUntil: 'load' });
+  await page.click('#navTranslation');
+  await until(page, () => document.getElementById('translateStatusBadge')?.textContent === '○ Server offline', null, { what: 'offline' });
   await pause(300);
   await openWindow(page);
   const note = await page.$eval('#translateCapsNote', (n) => n.textContent);

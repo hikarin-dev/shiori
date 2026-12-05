@@ -3,6 +3,7 @@ import { imageToBlob } from './image-util.js';
 import { kv, jobsPending, translateResume } from './platform.js';
 import { pickTitle } from './titles.js';
 import { buildConfig, migrateTranslateSettings, batchCap, stageOf } from './translate-config.js';
+import { TRANSLATE_SERVER } from './translate-server.js';
 import { BENCHMARK_LOCK, MODEL_STAGES, benchmarkCases, samplePages, parseBenchmarkFrames, benchmarkSummary, distribution } from './benchmark-core.js';
 
 export const DEFAULT_MODELS = { detect: ['default'], ocr: ['hayai', 'mocr_fast', '48px', 'mocr'],
@@ -33,7 +34,7 @@ export async function benchmarkSettings() {
 }
 
 export async function benchmarkCapabilities(settings) {
-  const url = (settings.serverUrl || 'http://127.0.0.1:5003').replace(/\/+$/, '');
+  const url = (settings.serverUrl || TRANSLATE_SERVER).replace(/\/+$/, '');
   const headers = settings.serverToken ? { 'X-Access-Token': settings.serverToken } : {};
   const response = await fetch(url + '/capabilities', { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`Cannot read server capabilities (${response.status})`);
@@ -84,11 +85,11 @@ async function executeBenchmark(options, { signal, onProgress, onReport }) {
   const settings = await benchmarkSettings();
   if (options.serverUrl) {
     // An imported experiment must never forward saved credentials to a different server.
-    if (new URL(options.serverUrl).origin !== new URL(settings.serverUrl || 'http://127.0.0.1:5003').origin) settings.serverToken = '';
+    if (new URL(options.serverUrl).origin !== new URL(settings.serverUrl || TRANSLATE_SERVER).origin) settings.serverToken = '';
     settings.serverUrl = options.serverUrl;
   }
   const caps = await benchmarkCapabilities(settings);
-  const url = (settings.serverUrl || 'http://127.0.0.1:5003').replace(/\/+$/, '');
+  const url = (settings.serverUrl || TRANSLATE_SERVER).replace(/\/+$/, '');
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
   const opts = { mode: 'sweep', repeats: 1, pageLimit: 0, warmupPages: 3, cooldownSeconds: 10,
     minStartIntervalSeconds: local ? 0 : 310, timeoutMinutes: 30, ...options };

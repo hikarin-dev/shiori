@@ -45,7 +45,7 @@ function oracle(stored, caps) {
     const serverUrl = document.getElementById('translateServerInput').value.trim().replace(/\/+$/, '');
     return {
       ..._settings,
-      serverUrl: serverUrl || 'http://127.0.0.1:5003',
+      serverUrl,   // (1.3 stored its local server's address for none; none is now stored as none)
       serverToken: document.getElementById('translateTokenInput').value.trim(),
       studyModeGeneration: document.getElementById('studyModeGeneration').value,
       saveSnapshots: document.getElementById('translateSaveSnapshots').checked,

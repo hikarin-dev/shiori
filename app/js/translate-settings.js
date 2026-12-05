@@ -36,13 +36,14 @@ export function readTranslateSettings(stored) {
   };
 }
 
-// The page's current settings: the stored picks plus the connection and study fields on the panel
-// (a blank address stands for the default server).
+// The page's current settings: the stored picks plus the connection and study fields on the panel.
+// A blank address is stored blank: no server is set up (translate.js hasConfiguredServer), and the
+// default one is used when something is asked for.
 export function gatherTranslateSettings(settings, fields) {
   const serverUrl = fields.serverUrl.trim().replace(/\/+$/, '');
   return {
     ...settings,
-    serverUrl: serverUrl || 'http://127.0.0.1:5003',
+    serverUrl,
     serverToken: fields.serverToken.trim(),
     studyModeGeneration: fields.studyModeGeneration,
     saveSnapshots: fields.saveSnapshots,

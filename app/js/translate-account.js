@@ -6,9 +6,12 @@
 //
 // Pure: no DOM and no storage; the network is handed in (app/tests/translate-account.test.mjs).
 
-// Where the account service is. (A `translateAccountSite` stored beside the settings stands in for
-// it: the tests' stand-in, or the service at another address.)
-export const ACCOUNT_SITE = 'https://translate.shiori.cc/account';
+import { TRANSLATE_SERVER } from './translate-server.js';
+
+// Where the account service is: under the translation server's own address. (A
+// `translateAccountSite` stored beside the settings stands in for it: the tests' stand-in, or the
+// service at another address.)
+export const ACCOUNT_SITE = `${TRANSLATE_SERVER}/account`;
 
 // Whether an access token is an account's key (and not a token a server's owner handed out).
 export const isAccountKey = (token) => typeof token === 'string' && token.trim().startsWith('shiori_');

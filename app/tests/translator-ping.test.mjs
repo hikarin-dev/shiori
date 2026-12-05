@@ -1,5 +1,5 @@
 // translator-ping.test.mjs — a first-time visitor must not trigger a local-network permission
-// prompt. The translation server defaults to http://127.0.0.1:5003, so any *automatic* status
+// prompt. The translation server defaulted to http://127.0.0.1:5003 once, so any *automatic* status
 // poll against that default (library/overview do it on load and every 20s) makes the browser ask
 // the user to "access other apps and services on this device" before they have set anything up.
 // Background polling therefore has to stay silent until a server is actually configured.

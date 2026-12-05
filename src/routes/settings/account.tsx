@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as platform from '@lib/platform.js';
 import { ACCOUNT_SITE, LinkError, createAccountClient, deviceName, isAccountKey } from '@lib/translate-account.js';
+import { CUSTOM_SERVER } from '@lib/translate-server.js';
 import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/ui/setting-row';
 import { useT } from '@/lib/i18n';
@@ -20,8 +21,9 @@ type Show = (text: string, tone?: 'ok' | 'err') => void;
 const WHY: Record<string, string> = { expired: 'set.tr_account_expired', denied: 'set.tr_account_denied', wait: 'set.tr_account_wait' };
 // The row's buttons, the main one last; in the phone form one under the other, the main one first.
 const BUTTONS = 'flex flex-wrap justify-end gap-[8px] @max-[480.02px]/settings-panel:flex-col-reverse @max-[480.02px]/settings-panel:flex-nowrap';
-// An action row among the section's fields: ruled off from the one under it, as they are from each other.
-const ROW = 'border-b';
+// An action row among the section's fields (when there are any: translate-server.js): ruled off from
+// the one under it, as they are from each other.
+const ROW = CUSTOM_SERVER ? 'border-b' : undefined;
 
 export function AccountRow({ store, token, show }: { store: TranslationStore; token: string; show: Show }) {
   const t = useT();

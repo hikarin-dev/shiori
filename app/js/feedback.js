@@ -2,6 +2,7 @@
 // layers, and the page's pipeline data with the config and builds of the translation behind it.
 import * as api from './api.js';
 import { translatedImage } from './page-image.js';
+import { TRANSLATE_SERVER } from './translate-server.js';
 import { zipCreate } from './zip.js';
 
 export const ISSUES = ['placement', 'readability', 'line_breaks', 'overflow', 'grouping', 'ocr', 'translation', 'other'];
@@ -82,7 +83,7 @@ export async function feedbackZip(capture) {
 }
 
 export function feedbackDestination(settings) {
-  const configured = new URL(settings?.serverUrl || 'http://127.0.0.1:5003');
+  const configured = new URL(settings?.serverUrl || TRANSLATE_SERVER);
   const target = configured;
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash) {
     throw new Error('feedback.server_invalid');

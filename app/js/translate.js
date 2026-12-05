@@ -23,6 +23,7 @@ import { translateResume, jobsPending } from './platform.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
 import { getCapabilities } from './capabilities.js';
 import { BENCHMARK_LOCK } from './benchmark-core.js';
+import { TRANSLATE_SERVER } from './translate-server.js';
 import {
   buildConfig, migrateTranslateSettings, languageTag, batchCap, unavailableChoices, stageOf,
 } from './translate-config.js';
@@ -48,14 +49,13 @@ const _polling = new Map();        // gid → {token}; same-token ticks coalesce
 const _controllers = new Map();
 
 export function serverUrlFromSettings(ts) {
-  return ((ts || {}).serverUrl || 'http://127.0.0.1:5003').replace(/\/+$/, '');
+  return ((ts || {}).serverUrl || TRANSLATE_SERVER).replace(/\/+$/, '');
 }
 
-// Has the user actually pointed Shiori at a translation server? Until they have, nothing may
-// contact the default address on its own: reaching 127.0.0.1 from a hosted page makes the
-// browser ask for local-network access, and a first-time visitor should never face that prompt
-// for a feature they haven't set up. Explicit actions (Check, Save, translating) still use the
-// default — there the request is something the user just asked for.
+// Has translation been set up here (an account linked, or a server's address stored)? Until it
+// has, nothing may contact the default address on its own: a first-time visitor's browser asks
+// nothing of a service for a feature they haven't set up. Explicit actions (Check, Save,
+// translating) still use the default — there the request is something the user just asked for.
 export function hasConfiguredServer(ts) {
   return typeof ts?.serverUrl === 'string' && ts.serverUrl.trim() !== '';
 }

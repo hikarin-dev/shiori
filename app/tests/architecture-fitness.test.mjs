@@ -611,7 +611,7 @@ test('no third-party acquisition URLs are constructed in the app', () => {
     .filter((u) => !/^https:\/\/github\.com\/hikarin-dev\/shiori\//.test(u))
     // Nor is this project's own account service, where a device is linked to a translation account
     // (translate-account.js; the owner's decision, 2026-12-05): an address to sign in at.
-    .filter((u) => !/^https:\/\/translate\.shiori\.cc\/account(?:\/|$)/.test(u));
+    .filter((u) => !/^https:\/\/translate\.shiori\.cc(?:\/|$)/.test(u));
   for (const f of modules) {
     if (builtInSource(f)) continue;
     const hits = outside(code(read(f)));

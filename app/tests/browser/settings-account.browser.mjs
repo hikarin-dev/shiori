@@ -66,13 +66,14 @@ test('not linked: Link account and Create account, and the account service is as
   const page = await open(t);
   assert.deepEqual(await row(page), { state: 'unlinked', text: 'Shiori Translate accountLink your account to translate with Shiori Translate.',
     buttons: [['Create account', `${acct.site}/login`], ['Link account', null]] });
+  assert.equal(await page.$('#translateStatusBadge'), null, 'no status of a server while none is set up');
   assert.deepEqual(await page.$eval('#accountCreateBtn', (a) => [a.target, a.rel]), ['_blank', 'noopener noreferrer']);
-  // The row is the section's first, ruled off from the address under it as that one is from the token's.
+  // The row is the section's only one (no address or token is asked for), so nothing rules it off.
   assert.deepEqual(await page.evaluate(() => {
-    const row = document.getElementById('translateAccountRow'), under = row.nextElementSibling, last = under.nextElementSibling;
-    const rule = (el, side) => [getComputedStyle(el)[`border${side}Width`], getComputedStyle(el)[`border${side}Color`]];
-    return { under: !!under.querySelector('#translateServerInput'), same: JSON.stringify(rule(row, 'Bottom')) === JSON.stringify(rule(last, 'Top')), width: rule(row, 'Bottom')[0] };
-  }), { under: true, same: true, width: '1px' });
+    const row = document.getElementById('translateAccountRow');
+    return { rows: row.parentElement.querySelectorAll('[data-slot="setting-control"]').length, fields: document.querySelectorAll('#translateServerInput, #translateTokenInput, #checkTranslateBtn').length,
+      rule: getComputedStyle(row).borderBottomWidth };
+  }), { rows: 1, fields: 0, rule: '0px' });
   assert.deepEqual(acct.state.requests, []);
   assert.deepEqual(page.problems, []);
 });
@@ -96,8 +97,7 @@ test('linking: the code to approve, then the address and the key stored, the con
   const settings = await stored(page);
   assert.deepEqual([settings.serverUrl, settings.serverToken], [tr.origin, key]);
   assert.deepEqual(await stored(page, 'translateAccount'), { name: 'jane@example.org', serverUrl: tr.origin });
-  // The panel's own fields show them, and the server was asked with the key.
-  assert.deepEqual(await page.evaluate(() => [document.getElementById('translateServerInput').value, document.getElementById('translateTokenInput').value]), [tr.origin, key]);
+  // The server was asked with the key.
   await until(page, () => document.getElementById('translateStatusBadge').dataset.state === 'online', null, { what: 'the server online' });
   assert.ok(tr.state.requests.some((r) => r.path === '/stats' && r.token === key));
   const polls = acct.asked('/link/poll').length;
@@ -113,8 +113,8 @@ test('linking: the code to approve, then the address and the key stored, the con
   await inState(page, 'unlinked');
   assert.equal(await status(page), 'Account unlinked.');
   const after = await stored(page);
-  assert.deepEqual([after.serverUrl, after.serverToken], ['http://127.0.0.1:5003', ''], 'the address back to none (stored as the default), the token gone');
-  assert.deepEqual(await page.evaluate(() => [document.getElementById('translateServerInput').value, document.getElementById('translateTokenInput').value]), ['', '']);
+  assert.deepEqual([after.serverUrl, after.serverToken], ['', ''], 'the address and the token gone');
+  assert.equal(await page.$('#translateStatusBadge'), null, 'and with them the status of a server');
   assert.equal(await stored(page, 'translateAccount'), null);
   for (let i = 0; i < 50 && !acct.asked('/link/revoke').length; i++) await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(acct.asked('/link/revoke').map((r) => r.key), [key]);
@@ -154,7 +154,7 @@ test('turned down, cancelled, too many, or no answer: said, and nothing stored',
   assert.equal(await page.$eval('#accountLinkBtn', (b) => b.disabled), false, 'to be tried again');
 });
 
-test('a key removed on the account shows as not linked; a key typed in by hand shows as linked', async (t) => {
+test('a key removed on the account shows as not linked; a token that is no account key is no link', async (t) => {
   if (skip(t)) return;
   // Removed: the stored key is no longer one the account service knows.
   const removed = linkedAs('shiori_removed');
@@ -173,16 +173,6 @@ test('a key removed on the account shows as not linked; a key typed in by hand s
   await inState(offline, 'linked');
   assert.equal((await row(offline)).text, 'Shiori Translate accountLinked as jane@example.org.');
 
-  // Typed in: a key made on the account page, pasted into the token box.
-  const typed = await open(t, { storage: { 'shiori:translateSettings': JSON.stringify({ serverUrl: tr.origin }) } });
-  acct.state.keys.set('shiori_typed', 'john@example.org');
-  assert.equal((await row(typed)).state, 'unlinked');
-  await typed.click('#translateTokenInput');
-  await typed.keyboard.type('shiori_typed');
-  assert.equal((await row(typed)).state, 'unlinked', 'not while it is being typed');
-  assert.deepEqual(acct.asked('/me'), []);
-  await typed.keyboard.press('Tab');
-  await until(typed, () => document.getElementById('accountName')?.textContent === 'Linked as john@example.org.', null, { what: 'the typed key named' });
   // A token that is not an account's key is no link, and the account service hears nothing of it.
   const other = await open(t, { storage: { 'shiori:translateSettings': JSON.stringify({ serverUrl: tr.origin, serverToken: 'a-shared-token' }) } });
   assert.equal((await row(other)).state, 'unlinked');

@@ -6,6 +6,7 @@
 import { MODEL_STAGES, benchmarkCases, benchmarkSummary, benchmarkCoverage } from './benchmark-core.js';
 import { DEFAULT_MODELS } from './benchmark.js';
 import { TIERS } from './page-size.js';
+import { TRANSLATE_SERVER } from './translate-server.js';
 import { formatBytes, formatCount, formatMegapixels } from './format.js';
 
 export const number = (value, digits = 2) => Number.isFinite(value) ? value.toFixed(digits) : '—';
@@ -155,14 +156,14 @@ export function estimateText(plan) {
 // and the saved token goes only to the saved server's origin.
 export function benchmarkServerSettings(settings, typed) {
   if (typed.trim()) {
-    if (new URL(typed).origin !== new URL(settings.serverUrl || 'http://127.0.0.1:5003').origin) settings.serverToken = '';
+    if (new URL(typed).origin !== new URL(settings.serverUrl || TRANSLATE_SERVER).origin) settings.serverToken = '';
     settings.serverUrl = typed.trim();
   }
   return settings;
 }
 
 // A local server needs no pause between job starts; a remote one is paced.
-export const defaultStartInterval = (serverUrl) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(serverUrl || 'http://127.0.0.1:5003').hostname) ? 0 : 310;
+export const defaultStartInterval = (serverUrl) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(serverUrl || TRANSLATE_SERVER).hostname) ? 0 : 310;
 
 // The server's models, stage by stage: the defaults first, those it can't run off (with why).
 export function modelGroups(caps) {

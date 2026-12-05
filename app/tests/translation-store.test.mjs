@@ -47,7 +47,7 @@ test('nothing configured: nothing is asked of any server, the badge says offline
   // Check is a request: it asks the default server.
   store.check();
   await flush(); await flush();
-  assert.deepEqual(calls.filter(([what]) => what !== 'cached').map(([what, url]) => `${what} ${url}`), ['ping http://127.0.0.1:5003', 'caps http://127.0.0.1:5003']);
+  assert.deepEqual(calls.filter(([what]) => what !== 'cached').map(([what, url]) => `${what} ${url}`), ['ping https://translate.shiori.cc', 'caps https://translate.shiori.cc']);
 });
 
 test('a configured local server: checking, then online and the benchmark offered; the capabilities drawn', async () => {

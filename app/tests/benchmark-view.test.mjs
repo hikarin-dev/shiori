@@ -211,7 +211,7 @@ test('the server the card loads from: one typed there replaces the saved, and th
   assert.deepEqual(benchmarkServerSettings({ serverUrl: 'http://127.0.0.1:5003', serverToken: 's' }, ' http://127.0.0.1:5003/x '), { serverUrl: 'http://127.0.0.1:5003/x', serverToken: 's' });
   assert.deepEqual(benchmarkServerSettings({ serverToken: 's' }, 'https://mt.example.test'), { serverUrl: 'https://mt.example.test', serverToken: '' });
   assert.equal(defaultStartInterval('http://localhost:9'), 0);
-  assert.equal(defaultStartInterval(undefined), 0);
+  assert.equal(defaultStartInterval(undefined), 310, 'no address is the default server, which is not on this machine');
   assert.equal(defaultStartInterval('https://mt.example.test'), 310);
 });
 
