@@ -27,7 +27,7 @@ async function serve(t) {
   const library = await new Library({ dataDir: path.join(dir, 'data'), libraryDir: path.join(dir, 'library') }).open();
   const server = await startServer({ library, token: 'window-token-0123456789abcdef', webRoot });
   t.after(async () => { await server.close(); library.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  return (pathname) => fetch(`http://127.0.0.1:${server.port}${pathname}`);
+  return (pathname, init) => fetch(`http://127.0.0.1:${server.port}${pathname}`, init);
 }
 
 test('each of the app\'s addresses is answered with the file the app\'s map names', async (t) => {
@@ -69,4 +69,20 @@ test('the bundle and what the pages load are served; the rest of the web root is
   for (const pathname of ['/sw.js', '/shell-files.js', '/404.html', '/app/tests/x.test.mjs', '/package.json', '/nowhere', '/constructor', '/__proto__', '/assets/missing.js']) {
     assert.equal((await get(pathname)).status, 404, pathname);
   }
+});
+
+// A window's page is cross-origin isolated (server.js `isolated`): a frame of this address embedded
+// elsewhere then never shares its renderer process (on Windows that process's text smoothing is one
+// setting for all its pages). A frame, and what a page loads, are answered as before.
+test('a page opened as a window is cross-origin isolated; a frame of it and what it loads are not', async (t) => {
+  const get = await serve(t);
+  const policies = async (pathname, dest) => {
+    const res = await get(pathname, { headers: { 'sec-fetch-dest': dest } });
+    assert.equal(res.status, 200, pathname);
+    return [res.headers.get('cross-origin-opener-policy'), res.headers.get('cross-origin-embedder-policy')];
+  };
+  for (const segment of Object.keys(PAGES)) assert.deepEqual(await policies(`/${segment}`, 'document'), ['same-origin', 'credentialless'], `/${segment}`);
+  assert.deepEqual(await policies(`/${PAGES.library}`, 'iframe'), [null, null], 'a frame');
+  assert.deepEqual(await policies('/assets/app-abc12345.js', 'script'), [null, null], 'a script');
+  assert.deepEqual(await policies('/assets/app-abc12345.js', 'document'), [null, null], 'a file that is not a page, opened');
 });

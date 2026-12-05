@@ -83,6 +83,14 @@ function errorOf(e) {
   return { code: quota ? 'quota' : 'aborted', message: text };
 }
 
+// A page opened as a window (a document, never a frame) is cross-origin isolated, so Chromium never
+// gives it one renderer process with a frame of this address embedded elsewhere. On Windows a
+// process smooths all its text one way, as the page that last said so asked: a frame whose embedder
+// asks for no ClearType would turn the window's text greyscale. Credentialless: what a page loads
+// from other addresses still loads, without cookies.
+const isolated = (req, file) => (req.headers['sec-fetch-dest'] === 'document' && file.endsWith('.html')
+  ? { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' } : {});
+
 // What a site's page needs to read an answer (its own origin, never a wildcard with credentials).
 const cors = (origin) => (origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {});
 
@@ -132,7 +140,7 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
     if (!stat && !path.extname(file)) { file += '.html'; stat = await fsp.stat(file).catch(() => null); }
     if (!stat?.isFile()) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': stat.size, 'Cache-Control': 'no-cache' });
+      'Content-Length': stat.size, 'Cache-Control': 'no-cache', ...isolated(req, file) });
     if (req.method === 'HEAD') { res.end(); return; }
     res.end(await fsp.readFile(file));
   }
