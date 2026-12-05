@@ -13,8 +13,9 @@
 // `joinsSeries`, the mark of a chapter still to join its series in the library: browse-series.js) and the item's cover
 // as served: `cover`, the picture the page already holds (a Blob, or its promise), else asked for.
 // `item` is the engine's item() with its `ref`. A helper's item (browse-helper.js) is made the same way, its page count
-// the one it gives (`length`: the work's, or the chapter's) and nothing fetched here: its pages are the helper's to
-// supply, as for any gallery of a source that isn't the app's.
+// the one it gives (`length`: the work's, or the chapter's; a chapter that gives none, the one item() of the chapter's
+// own ref gives) and nothing fetched here: its pages are the helper's to supply, as for any gallery of a source that
+// isn't the app's.
 //
 // hold(source, item, chapter) → the id of the library's own gallery for a chapter being downloaded: the one the library
 // has (a temporary one kept), else one made now as a library gallery, never temporary, with the same metadata less its
@@ -93,7 +94,10 @@ export function createReading({ engine, library = api, signal = (event) => platf
     // A helper's item (a source the engine lists that isn't the app's own) gives its page count; its pages are the helper's.
     const own = engine.sources().some((s) => s.id === source);
     if (own && !chapter && Array.isArray(item.pages) && !kept.has(keyOf(source, ref))) kept.set(keyOf(source, ref), { at: now(), values: Promise.resolve(item.pages) });
-    const [count, cover, link] = await Promise.all([own ? valuesOf(source, ref).values.then((v) => v.length) : Number((chapter ?? item).length) || 0,
+    // (a helper's chapter that gives no length — a source whose chapter list doesn't say — is asked by its own ref)
+    const given = Number((chapter ?? item).length) || 0;
+    const [count, cover, link] = await Promise.all([own ? valuesOf(source, ref).values.then((v) => v.length)
+      : given || !chapter ? given : engine.item(source, ref).then((it) => Number(it?.length) || 0),
       Promise.resolve(held).catch(() => null).then((blob) => blob ?? (item.cover ? engine.cover(source, item.cover).then(({ bytes, type }) => new Blob([bytes], { type })) : null)).catch(() => null),
       engine.link(source, ref).catch(() => null)]);
     if (!count) throw new BackendError('changed', `${source} ${ref}: no pages`);

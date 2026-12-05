@@ -295,6 +295,7 @@ test('reading a helper\'s item: its gallery made from what item() said, its cove
     answers: {
       cover: () => ({ ok: true, answer: { dataUrl: PNG } }),
       link: (m) => ({ ok: true, answer: `https://side.test/w/${m.args[0]}` }),
+      item: (m) => ({ ok: true, answer: { title: 'One', length: m.args[0] === 'hu#1' ? 6 : 0 } }),
     },
   });
   const browse = createBrowse({ registry: [], transport: null, helper: s.helper });
@@ -310,6 +311,12 @@ test('reading a helper\'s item: its gallery made from what item() said, its cove
   assert.deepEqual((await api.pages.list(gid)).length, 0, 'no page fetched');
   assert.deepEqual(s.asked.filter((m) => m.type === 'EXT_BROWSE').map((m) => m.call).sort(), ['cover', 'link']);
   await assert.rejects(reading.open('side', { ref: 'hw-2', title: 'No count' }), codeOf('changed'), 'no page count: nothing made');
+  // A chapter its list gives no length: asked by its own ref, once, as it is opened.
+  const before = s.asked.filter((m) => m.call === 'item').length;
+  const unsized = { ref: 'hu', title: 'Series', chapters: [{ ref: 'hu#1', title: 'One' }] };
+  const chapterGid = await reading.open('side', unsized, unsized.chapters[0]);
+  assert.equal((await api.meta.get(chapterGid)).numPages, 6);
+  assert.deepEqual(s.asked.filter((m) => m.call === 'item').slice(before).map((m) => m.args), [['hu#1']]);
   // A helper's chapters downloaded: each made as Read makes it, the intent forwarded, nothing started here.
   const forwarded = [], started = [];
   const series = createSeries({ engine: browse, reading, forward: async (g, source) => { forwarded.push([g, source]); return { ok: true }; }, start: async (g) => { started.push(g); return 'job'; } });

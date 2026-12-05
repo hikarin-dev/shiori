@@ -20,7 +20,8 @@
 //                      are shown from that answer and wait for nothing, their details filled in when this one comes;
 //                      none for a front row)
 //         item(ref)    → as a built-in module's (sources/README.md), and the page count of what is read: a single
-//                        work's `length`, or each chapter's
+//                        work's `length`, or each chapter's; a chapter its list gives none for is asked item() of
+//                        its own ref as it is opened, which answers its `length` (browse-read.js)
 //         thumbs(ref, next) → a single work's page thumbnails, as a built-in module's (sources/README.md: only
 //                        where its item() says `thumbs: true`; asked a part at a time as the grid nears the window)
 //         cover(value) → { dataUrl }  (the picture as served)
