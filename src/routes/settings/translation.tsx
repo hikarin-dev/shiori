@@ -1,4 +1,5 @@
-// Settings → Translation: the server (its address and token, its status, Check), the config (the
+// Settings → Translation: the server (the account linked to it (account.tsx), its address and token,
+// its status, Check), the config (the
 // pipeline's models step by step, the target language, Study data, snapshots, and the advanced window
 // with every option the server offers), and the benchmark for a local server that answers. Everything
 // saves as it changes, said for 2.5 s in the status line of the section (or window) the change came
@@ -39,6 +40,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useT, type Translate } from '@/lib/i18n';
 import { createTranslationStore, type Control, type Fields, type Saved, type TranslationStore } from '@/lib/translation-store';
 import { cn } from '@/lib/utils';
+import { AccountRow } from './account';
 import { BenchmarkSection } from './benchmark';
 import { Section, SectionStatus, useStatus } from './parts';
 
@@ -134,6 +136,7 @@ export function TranslationPanel() {
           {t(state.badge === 'checking' ? 'set.tr_checking' : state.badge === 'online' ? 'set.tr_online' : 'set.tr_offline')}
         </Badge>
       )}>
+        <AccountRow store={store} token={String(state.settings.serverToken ?? '')} show={showServer} />
         <SettingRow label={t('set.tr_server_url')} description={t('set.tr_server_desc')} control={(
           <InputGroup>
             <InputGroupInput id="translateServerInput" type="text" placeholder="http://127.0.0.1:5003" autoComplete="off" spellCheck={false} aria-label={t('set.tr_server_url')}
