@@ -25,12 +25,12 @@ const SPEC = { sources: [
 ] };
 const PHONE = { width: 390, height: 844, hasTouch: true, isMobile: true };
 
-async function open(t, path, per, { context = null, viewport = { width: 1280, height: 900 } } = {}) {
+async function open(t, path, per, { context = null, viewport = { width: 1280, height: 900 }, spec = SPEC } = {}) {
   let ctx = context;
   if (!ctx) { ctx = await browser.createBrowserContext(); t.after(() => ctx.close().catch(() => {})); }
   const page = await openPage(ctx, origin, { browse: STAND_IN });
   t.after(async () => { await page.close().catch(() => {}); assert.deepEqual(page.problems, []); });
-  await standIn(page, SPEC);
+  await standIn(page, spec);
   if (per) await page.evaluateOnNewDocument((v) => { try { if (!localStorage.getItem('shiori:browsePerPage')) localStorage.setItem('shiori:browsePerPage', JSON.stringify(v)); } catch { /* a frame of no origin */ } }, per);
   await page.setViewport(viewport);
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
@@ -187,4 +187,35 @@ test('the buttons\' layout: under the grid, their row held while a page\'s cards
   assert.ok(await page.evaluate(() => document.activeElement.matches(':focus-visible')));
   await page.keyboard.press('Enter');
   await settled(page, '?source=alpha&list=popular&page=2', 25);
+});
+
+// What holds cards is a layer over what follows it in the page (gallery-card.css): the buttons are positioned, and
+// were drawn over a card grown onto them.
+test('a card grown under the pointer is drawn over the page buttons under the grid', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const spec = { sources: [{ ...SPEC.sources[0], manyTags: [20, 22, 24] }, SPEC.sources[1]] };
+  const { page } = await open(t, '/browse?source=alpha&list=popular', '25', { viewport: { width: 1400, height: 900 }, spec });
+  await settled(page, '?source=alpha&list=popular', 25);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await sleep(500);
+  // A card of many tags in the last row that stands over one of the buttons.
+  const at = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.browse-grid a.browse-card')];
+    for (const b of document.querySelectorAll('.browse-pager [data-slot="page-button"]')) {
+      const button = b.getBoundingClientRect(), x = button.left + button.width / 2;
+      const i = cards.findLastIndex((c) => { const r = c.getBoundingClientRect(); return r.left < x && r.right > x; });
+      if (![20, 22, 24].includes(i)) continue;
+      const r = cards[i].getBoundingClientRect();
+      return { i, x, hover: r.top + r.height * 0.4, y: button.top + button.height / 2 };
+    }
+    return null;
+  });
+  assert.ok(at, 'a card of many tags stands over a page button');
+  await page.mouse.move(at.x, at.hover);
+  await sleep(500);
+  const seen = await page.evaluate((at) => {
+    const card = document.querySelectorAll('.browse-grid a.browse-card')[at.i], hit = document.elementFromPoint(at.x, at.y);
+    return { hovered: card.matches(':hover'), reaches: card.getBoundingClientRect().bottom > at.y + 10, drawn: card.contains(hit) ? 'the card' : hit?.dataset.slot ?? hit?.tagName };
+  }, at);
+  assert.deepEqual(seen, { hovered: true, reaches: true, drawn: 'the card' }, 'the card is hovered, reaches past the button, and is what is drawn there');
 });

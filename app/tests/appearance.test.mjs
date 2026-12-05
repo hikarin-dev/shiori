@@ -129,7 +129,7 @@ const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort(
 
 // Classic's own figures for its brand colour (tokens.css): on a surface, and its words on it.
 const classic = Object.fromEntries([...read('src/styles/tokens.css').matchAll(/^\s+(--[\w-]+):\s*(#[0-9a-f]{3,6});/gm)].map((m) => [m[1], m[2].length === 4 ? '#' + [...m[2].slice(1)].map((c) => c + c).join('') : m[2]]));
-const BRAND = { '--primary': Math.min(4.5, contrast(classic['--primary'], classic['--card'])), '--primary-foreground': Math.min(4.5, contrast(classic['--primary-foreground'], classic['--primary'])) };
+const BRAND = { '--primary': Math.min(4.5, contrast(classic['--primary'], classic['--card'])) };
 
 test('in every palette the words can be read on their grounds', () => {
   // Words, then the grounds they are written on.
@@ -139,11 +139,10 @@ test('in every palette the words can be read on their grounds', () => {
     ['--muted-dim', ['--card', '--surface-subtle']],
     ['--muted-faint', ['--card']],
     ['--primary', ['--background', '--card', '--header-ground']],
-    ['--primary-foreground', ['--primary']],
     ['--destructive', ['--background', '--card']],
     ['--warning', ['--card']],
     // A card's tags: a plain one, an artist's (yellow, as the header's Import is filled), a category's
-    // (the brand pair above).
+    // (the brand colour and its words: below).
     ['--tag-foreground', ['--tag-ground']],
     // A female or male tag's mark, coloured, on the plain tag's ground.
     ['--tag-female-mark', ['--tag-ground']],
@@ -159,6 +158,9 @@ test('in every palette the words can be read on their grounds', () => {
       tokens['--warning-fill'] ??= tokens['--warning'];
       tokens['--warning-fill-foreground'] ??= tokens['--warning-foreground'];
       assert.equal(tokens.scheme, mode, `${theme}'s ${mode} palette tells the browser which it is (dark is the document's own)`);
+      // The words on the brand colour are white in every palette, as Classic's are (the owner, 2026-12-05):
+      // a button's, a category tag's, the page shown among the page buttons.
+      assert.equal(tokens['--primary-foreground'], '#ffffff', `${theme} ${mode}: the words on the brand colour`);
       for (const [words, grounds] of PAIRS) {
         for (const ground of grounds) {
           assert.match(tokens[words] ?? '', /^#[0-9a-f]{6}$/, `${theme} ${mode} ${words}`);

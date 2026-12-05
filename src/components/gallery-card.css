@@ -48,8 +48,10 @@
   /* Whatever holds cards keeps their places to itself, so a raised card is never over the header or a
      list of the page. Said of the holder by what it holds, not by a name a grid might not carry
      (Browse's grid carried none, and its hovered card was drawn over the header). A child-only :has:
-     looked at again when a holder's children change, never for the pointer. */
-  :where(:has(> .card)) { isolation: isolate; }
+     looked at again when a holder's children change, never for the pointer.
+     And the holder is a layer of the page: over what comes after it there (a raised card grows over
+     the page buttons under the grid, never under them), under a list of the page and the header. */
+  :where(:has(> .card)) { position: relative; z-index: var(--z-index-cards); isolation: isolate; }
   @media (hover: hover) {
     .card:is(:hover, [data-force~="hover"]) { z-index: var(--card-over-z); border-color: var(--primary); transition: border-color 0.15s; }
     .card:hover:not(:only-child) { margin-bottom: -10000px; }
@@ -148,10 +150,11 @@
     .card:is(:hover, [data-force~="hover"]) .card-tags { max-height: 500px; transition: max-height 0.3s ease; }
   }
 
-  /* A language's flag, first among the tags: a tag's height, the picture framed as one. */
+  /* A language's flag, first among the tags: a tag's height (the row's figure, frame and all), as wide
+     as its own shape makes it, the picture framed as a tag is. */
   .card-tag-flag { display: inline-flex; align-items: center; flex-shrink: 0; height: var(--tag-row); cursor: pointer; }
   .card-tag-flag .flag-img {
-    display: block; height: 14px; width: auto;
+    display: block; height: var(--tag-row); width: auto;
     border: 1px solid var(--border); border-radius: var(--radius-3); transition: border-color 0.12s;
   }
   .card-tag-flag:hover .flag-img { border-color: var(--muted-foreground); }

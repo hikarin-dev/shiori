@@ -336,8 +336,10 @@ test('a card\'s tags are told apart by kind in every theme; hovered, a tag keeps
     for (const [name, tag] of Object.entries(rest.tags)) {
       assert.notEqual(tag.ground, ground, `${at}: ${name} on a ground that is not the card's`);
       assert.equal(channels(tag.frame)[3], 0, `${at}: ${name} has no frame at rest`);
-      // (The brand colour and the words on it: no worse than Classic's own, as appearance.test.mjs holds the palette.)
-      assert.ok(contrast(tag.words, tag.ground) >= (name === 'manga' ? 4 : 4.5), `${at}: ${name}'s words ${tag.words} on ${tag.ground} are ${contrast(tag.words, tag.ground).toFixed(2)}:1`);
+      // (A category's tag is on the brand colour, and the words on that are white in every palette: the owner,
+      // 2026-12-05, as appearance.test.mjs holds the palettes.)
+      if (name === 'manga') assert.equal(tag.words, 'rgb(255, 255, 255)', `${at}: the words on the brand colour`);
+      else assert.ok(contrast(tag.words, tag.ground) >= 4.5, `${at}: ${name}'s words ${tag.words} on ${tag.ground} are ${contrast(tag.words, tag.ground).toFixed(2)}:1`);
     }
     // Under the pointer: the same ground and words, framed in the words' colour.
     for (const name of Object.keys(TEXT)) {

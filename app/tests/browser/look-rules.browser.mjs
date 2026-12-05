@@ -146,20 +146,30 @@ test('what is drawn over a card\'s cover is as far in on both sides, the cover\'
   }
 });
 
-test('a card\'s tag is as high as the row that shows one row of tags, at every zoom', { skip: !chromePath() }, async () => {
+test('a card\'s tag, and a language\'s flag among them (in its own shape), is as high as the row that shows one row of tags, at every zoom', { skip: !chromePath() }, async () => {
   for (const scale of Object.keys(scaled)) {
     for (const theme of ['classic', 'marshmallow']) {
       const page = await open(scaled[scale], '/components', look(theme, 'dark'), null);
       await until(page, () => !!document.querySelector('.card .card-tags .card-tag'), null, { what: 'the cards' });
       await sleep(500);
-      const seen = await page.evaluate(() => {
-        let n = 0, over = 0;
+      const seen = await page.evaluate(async () => {
+        // (The flags' pictures come as they near the window: asked for now, and waited for.)
+        await Promise.all([...document.querySelectorAll('.card-tag-flag .flag-img')].map((img) => { img.loading = 'eager'; return img.decode().catch(() => {}); }));
+        let n = 0, over = 0, flags = 0, flagOver = 0, shape = 0;
         for (const row of document.querySelectorAll('.card:not([data-force]) .card-tags')) { const r = row.getBoundingClientRect(); if (!r.height) continue;
-          for (const tag of row.querySelectorAll('.card-tag')) { const t = tag.getBoundingClientRect(); if (t.top > r.top + 1) continue; n++; over = Math.max(over, Math.abs(t.bottom - r.bottom), Math.abs(t.top - r.top)); } }
-        return { n, over, dpr: devicePixelRatio };
+          for (const tag of row.querySelectorAll('.card-tag')) { const t = tag.getBoundingClientRect(); if (t.top > r.top + 1) continue; n++; over = Math.max(over, Math.abs(t.bottom - r.bottom), Math.abs(t.top - r.top)); }
+          for (const flag of row.querySelectorAll('.card-tag-flag .flag-img')) { const f = flag.getBoundingClientRect(); if (f.top > r.top + 1 || !flag.naturalHeight) continue; flags++;
+            flagOver = Math.max(flagOver, Math.abs(f.bottom - r.bottom), Math.abs(f.top - r.top));
+            // (The picture inside its frame, against the file's own shape.)
+            const frame = parseFloat(getComputedStyle(flag).borderTopWidth) * 2;
+            shape = Math.max(shape, Math.abs((f.width - frame) / (f.height - frame) / (flag.naturalWidth / flag.naturalHeight) - 1)); } }
+        return { n, over, flags, flagOver, shape, dpr: devicePixelRatio };
       });
       assert.ok(seen.n > 20, `the specimens' tags are measured (${seen.n})`);
       assert.ok(seen.over < 0.01, `${theme} at ${seen.dpr} device pixels a pixel: a first-row tag's edges are ${seen.over}px off its row's`);
+      assert.ok(seen.flags > 0, `the specimens' flags are measured (${seen.flags})`);
+      assert.ok(seen.flagOver < 0.01, `${theme} at ${seen.dpr}: a flag's edges are ${seen.flagOver}px off its row's`);
+      assert.ok(seen.shape < 0.02, `${theme} at ${seen.dpr}: a flag keeps its picture's shape (off by ${(seen.shape * 100).toFixed(1)}%)`);
       await page.close();
     }
   }
@@ -220,6 +230,46 @@ test('hovering a card styles that card again and no other, however many come bef
   const [above, under] = await places();
   assert.ok(above > under && under > resting, `a card left for the one above it goes under that one at once: ${above} over ${under}`);
   await page.close();
+});
+
+// What holds cards is a layer over what follows it in the page: a card grown under the pointer covers the
+// page buttons under the grid, in every look (they are positioned, and were drawn over the card).
+test('a card grown under the pointer is drawn over the page buttons under the grid', { skip: !chromePath() }, async () => {
+  const context = await browser.createBrowserContext();
+  const page = await open(context, '/tasks', look('classic', 'dark', { 'shiori:libPerPage': JSON.stringify('25') }), { width: 1400, height: 900 });
+  await page.evaluate(async () => {
+    const api = await import('/app/js/api.js');
+    const c = new OffscreenCanvas(60, 84); c.getContext('2d').fillRect(0, 0, 60, 84);
+    const blob = await c.convertToBlob({ type: 'image/png' });
+    await Promise.all(Array.from({ length: 30 }, async (_, i) => {
+      const gid = String(1790000019001 + i);
+      await api.meta.put({ galleryId: gid, title: { english: `Gallery ${i} with a title long enough to grow when hovered over, over two lines and more`, japanese: '', pretty: '' }, tags: Array.from({ length: 30 }, (_, k) => ({ type: 'tag', name: `tag ${k}`, url: '' })), numPages: 1 });
+      await api.pages.put(gid, 1, blob);
+    }));
+  });
+  for (const [theme, mode] of LOOKS) {
+    await page.evaluate(([theme, mode]) => { localStorage.setItem('shiori-theme', theme); localStorage.setItem('shiori-mode', mode); }, [theme, mode]);
+    await page.goto(`${origin}/library`, { waitUntil: 'load' });
+    await until(page, () => document.querySelectorAll('#grid > .card .card-thumb[src]').length === 25 && !!document.querySelector('#pagination [aria-current="page"]'), null, { what: 'a page of the library' });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await sleep(500);
+    // The last card that stands over the shown page's button.
+    const at = await page.evaluate(() => {
+      const button = document.querySelector('#pagination [aria-current="page"]').getBoundingClientRect(), x = button.left + button.width / 2;
+      const card = [...document.querySelectorAll('#grid > .card')].reverse().find((c) => { const r = c.getBoundingClientRect(); return r.left < x && r.right > x; });
+      const r = card.getBoundingClientRect();
+      return { id: card.dataset.galleryId, x, hover: r.top + r.height * 0.4, y: button.top + button.height / 2 };
+    });
+    await page.mouse.move(at.x, at.hover);
+    await sleep(500);
+    const seen = await page.evaluate((at) => {
+      const card = document.querySelector(`#grid > .card[data-gallery-id="${at.id}"]`), hit = document.elementFromPoint(at.x, at.y);
+      return { hovered: card.matches(':hover'), reaches: card.getBoundingClientRect().bottom > at.y + 10, drawn: card.contains(hit) ? 'the card' : hit?.dataset.slot ?? hit?.tagName };
+    }, at);
+    assert.deepEqual(seen, { hovered: true, reaches: true, drawn: 'the card' }, `${theme} ${mode}: the card is hovered, reaches past the button, and is what is drawn there`);
+    await page.mouse.move(5, 5);
+  }
+  await context.close();
 });
 
 // The sweep for what nobody listed: on the page of every component, each box that scrolls and is itself

@@ -100,7 +100,7 @@
     --popover: #161616;
     --popover-foreground: #ffffff;
     --primary: #ff5c85;
-    --primary-foreground: #22060f;
+    --primary-foreground: #ffffff;
     --secondary: #232323;
     --secondary-foreground: #ffffff;
     --muted: #232323;
@@ -166,7 +166,7 @@
     --popover: #1c1924;
     --popover-foreground: #f5f1f8;
     --primary: #ff5c85;
-    --primary-foreground: #22060f;
+    --primary-foreground: #ffffff;
     --secondary: #2a2533;
     --secondary-foreground: #f5f1f8;
     --muted: #2a2533;
@@ -332,15 +332,14 @@
    Appearance, html[data-accent]). One colour is said, --brand, and everything in the brand's tone is
    worked out from it, so another colour needs one line: its line and its tint on the palette's own
    ground, the focused box's border (lighter on a dark ground, as the palettes' own). The words on
-   it are white on every one (the owner, 2026-12-05). The same figures give the palettes' own tones
-   from their own accent, to a few levels. The header's tile and the tab's icon take --brand too. ── */
+   it are each palette's own, white in every one (the owner, 2026-12-05). The same figures give the
+   palettes' own tones from their own accent, to a few levels. The header's tile and the tab's icon take --brand too. ── */
 :root[data-theme][data-accent="lightcoral"] { --brand: #f07b89; }
 :root[data-theme][data-accent="palevioletred"] { --brand: #fe5c84; }
 :root[data-theme][data-accent="crimson"] { --brand: #d1265f; }
 :root[data-theme][data-accent="classic"] { --brand: #ed2754; }
 :root[data-theme][data-accent]:is([data-mode], [data-reader], [data-frame="reader"]) {
     --primary: var(--brand);
-    --primary-foreground: #ffffff;
     --primary-line: color-mix(in srgb, var(--brand) 30%, var(--background));
     --primary-tint: color-mix(in srgb, var(--brand) 8%, transparent);
     --ring: var(--brand);
