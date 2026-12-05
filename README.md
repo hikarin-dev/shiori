@@ -39,7 +39,7 @@ Shiori stores your galleries in your browser, shows them as a searchable library
 
 ## Translation
 
-With a translation server connected under **Settings → Translation**, Shiori can translate a whole gallery or a single chapter. Each page goes through text detection, text recognition, translation, removal of the original lettering, and typesetting. You choose the target language and the model for each step.
+With a Shiori Translate account linked under **Settings → Translation**, Shiori can translate a whole gallery or a single chapter. Each page goes through text detection, text recognition, translation, removal of the original lettering, and typesetting. You choose the target language and the model for each step.
 
 - Original pages are kept. You can switch between translated and original pages, or remove a translation.
 - With **Save translation snapshots** on, translating again after a settings change only repeats the steps affected by it.
@@ -72,7 +72,7 @@ English, 日本語, Deutsch, Français, 简体中文, 繁體中文, 한국어, E
 
 1. Open [shiori.cc](https://shiori.cc).
 2. Drop `.cbz` or `.zip` files onto the library.
-3. To translate, connect a translation server under **Settings → Translation**.
+3. To translate, link a Shiori Translate account under **Settings → Translation**.
 
 Each browser keeps its own library. To move it, make a full backup and restore it in the other browser.
 
