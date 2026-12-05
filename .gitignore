@@ -1,6 +1,9 @@
 # Backend translator
 manga-image-translator/
 
+# Separate repository
+accounts/
+
 # Private companion extension — the public repo is the app only.
 extension/
 
