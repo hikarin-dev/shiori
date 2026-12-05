@@ -107,7 +107,7 @@ function hinting(file) {
 // as it is given out: 46 and version 0). The themes' faces say both.
 test('the typefaces of the themes are smoothed both ways: no hinting instructions, and a gasp table that says so', () => {
   const files = [...read('app/font-init.js').matchAll(/face\('(?:Nunito|M PLUS Rounded 1c)', '([^']+)'/g)].map((m) => m[1]);
-  assert.equal(files.length, 7);
+  assert.equal(files.length, 9);
   for (const file of files) assert.deepEqual(hinting(readFileSync(join(repo, 'app', 'fonts', `${file}.woff2`))), { instructions: 0, gasp: 1 }, file);
 });
 

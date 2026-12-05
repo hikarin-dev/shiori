@@ -359,9 +359,13 @@ test('the long language picker keeps native wheel input and keyboard selection',
   await page.mouse.move(movedThumb.x, movedThumb.y + 10);
   await page.mouse.up();
   assert.ok(await open(), 'dragging the thumb must not close the picker');
-  // A box's bar has no arrows (only the page's has them): its track runs its whole length.
-  assert.deepEqual(await page.$eval(track, (el) => [[...el.querySelectorAll('.scrollbar-arrow')].map((a) => getComputedStyle(a).display),
-    el.querySelector('.os-scrollbar-track').getBoundingClientRect().height === el.getBoundingClientRect().height]), [['none', 'none'], true]);
+  // A box's bar has no arrows (only the page's has them): its track runs its whole length, but for the
+  // frame's corners where the box is rounded (what the box says of them: --clear-t, --clear-b).
+  assert.deepEqual(await page.$eval(track, (el) => {
+    const box = el.closest('.overlay-scroll-target'), clear = (name) => { const probe = document.createElement('i'); probe.style.cssText = `position:absolute;height:var(${name}, 0px)`; box.append(probe); const h = parseFloat(getComputedStyle(probe).height) || 0; probe.remove(); return h; };
+    const t = el.querySelector('.os-scrollbar-track').getBoundingClientRect(), o = el.getBoundingClientRect();
+    return [[...el.querySelectorAll('.scrollbar-arrow')].map((a) => getComputedStyle(a).display), Math.abs(t.top - o.top - clear('--clear-t')) < 0.01, Math.abs(o.bottom - t.bottom - clear('--clear-b')) < 0.01];
+  }), [['none', 'none'], true, true]);
   const end = await page.$eval(track, (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom - 3 }; });
   await page.mouse.move(end.x, end.y);
   await page.mouse.down();

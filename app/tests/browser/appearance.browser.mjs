@@ -341,12 +341,15 @@ test('a card\'s tags are told apart by kind in every theme; hovered, a tag keeps
       if (name === 'manga') assert.equal(tag.words, 'rgb(255, 255, 255)', `${at}: the words on the brand colour`);
       else assert.ok(contrast(tag.words, tag.ground) >= 4.5, `${at}: ${name}'s words ${tag.words} on ${tag.ground} are ${contrast(tag.words, tag.ground).toFixed(2)}:1`);
     }
-    // Under the pointer: the same ground and words, framed in the words' colour.
+    // Under the pointer: the same ground and words, framed in the plain tag's words whatever its kind (a
+    // tone that shows on the card: a category's white words do not on a white card, nor an artist's dark
+    // ones on a dark card).
+    assert.ok(contrast(plain.words, ground) >= 4.5, `${at}: the hover frame ${plain.words} shows on the card ${ground}`);
     for (const name of Object.keys(TEXT)) {
       await page.hover(`${KINDS} .card-tag[data-original="${name}"]`);
       await sleep(250);
       const now = (await page.evaluate(tagLooks, KINDS)).tags[name], was = rest.tags[name];
-      assert.deepEqual([now.ground, now.words, now.frame, now.mark?.words], [was.ground, was.words, was.words, was.mark?.words], `${at}: ${name} hovered`);
+      assert.deepEqual([now.ground, now.words, now.frame, now.mark?.words], [was.ground, was.words, plain.words, was.mark?.words], `${at}: ${name} hovered`);
     }
     // Shift held: the removal preview, the mark in its colour too.
     await page.keyboard.down('Shift');
@@ -624,4 +627,32 @@ test('Marshmallow, dark: a field is lighter than what it stands on in a soft fra
   await until(page, (selector) => document.querySelectorAll(selector).length >= 3, INSETS, { what: 'the fields of the components page' });
   for (const inset of await page.evaluate(grounds, INSETS, null)) assert.equal(inset.ground, inset.under, 'Mochi: such a field keeps the page\'s ground');
   await page.close();
+});
+
+// Nunito has no arrows, marks or shapes, so M PLUS Rounded 1c answers for them in Marshmallow too: from its two
+// small files of signs alone (app/font-init.js), never its megabyte-sized ones (each of which laid the page out
+// again as it came), unless there is Japanese to draw.
+test('Marshmallow draws a sign (a tag\'s mark, an arrow) from the small files of signs, and asks for no other file of that typeface', { skip: !chromePath() }, async () => {
+  const context = await browser.createBrowserContext();
+  const page = await open(context, '/tasks', { theme: 'marshmallow', mode: 'dark' }, { width: 1440, height: 900 });
+  await seedKinds(page);
+  await page.goto(`${origin}/library`, { waitUntil: 'load' });
+  await until(page, (card) => !!document.querySelector(`${card} .card-thumb[src]`), KINDS, { what: 'the card' });
+  await page.hover(`${KINDS} .card-title`);   // every tag shown, the marks with them
+  await sleep(500);
+  const faces = await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((r) => setTimeout(r, 300));
+    await document.fonts.ready;
+    const mark = document.querySelector('.card-tag-mark');
+    return {
+      mark: mark?.textContent.trim(),
+      used: [...document.fonts].filter((f) => /M PLUS Rounded 1c/.test(f.family) && f.status !== 'unloaded').map((f) => f.unicodeRange).sort(),
+      asked: performance.getEntriesByType('resource').map((r) => r.name.split('/').pop()).filter((n) => /^MPLUSRounded1c/.test(n)).sort(),
+    };
+  });
+  assert.ok(['♀', '♂'].includes(faces.mark), 'a mark is on the page');
+  assert.ok(faces.used.length > 0 && faces.used.every((range) => range === 'U+2000-2BFF'), `only the files of signs are in use: ${faces.used.join(' | ')}`);
+  assert.ok(faces.asked.length > 0 && faces.asked.every((name) => /-Symbols\.woff2$/.test(name)), `only they were asked for: ${faces.asked.join(', ')}`);
+  await context.close();
 });

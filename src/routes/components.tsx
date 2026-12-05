@@ -44,12 +44,14 @@ import { GalleryCardSpecimens } from './specimens/gallery-card';
 import { useT } from '@/lib/i18n';
 import { useTitle } from '@/lib/title';
 
-// The page's style rules for :root, in its stylesheets' order.
+// The page's style rules for :root itself, in its stylesheets' order: the document's own, not a theme's
+// (:root[data-theme]) and not a rule for something inside it (a theme's rule for a field sets --background
+// too and comes first in the built sheet: taken for the palette, it left sixty colours unshown).
 function rootRules(): CSSStyleRule[] {
   const found: CSSStyleRule[] = [];
   const walk = (rules: CSSRuleList) => {
     for (const rule of rules) {
-      if (rule instanceof CSSStyleRule && /(^|,)\s*:root\b/.test(rule.selectorText)) found.push(rule);
+      if (rule instanceof CSSStyleRule && /(^|,)\s*:root\s*(,|$)/.test(rule.selectorText)) found.push(rule);
       if ('cssRules' in rule) walk((rule as CSSGroupingRule).cssRules);
     }
   };
@@ -66,6 +68,8 @@ const GROUPS = [
   { id: 'layer', title: 'Layers', prefix: '--z-index-' },
   { id: 'duration', title: 'Durations', prefix: '--transition-duration-' },
   { id: 'ease', title: 'Easings', prefix: '--ease-' },
+  // What a look may change of a piece (themes.css), each by its own name.
+  { id: 'look', title: 'For a look to change', names: ['--button-radius', '--list-row-radius', '--section-line', '--section-shadow'] },
   // What Settings' optional panel promises whatever is mounted there: colours and radii.
   { id: 'mounted', title: 'For the optional panel', prefix: '--shiori-' },
 ] as const;
@@ -82,7 +86,7 @@ function tokens() {
   return {
     colours: palette ? [...palette.style].filter((name) => name.startsWith('--') && !name.startsWith('--page-scrollbar-')) : [],
     groups: GROUPS.map((g) => {
-      const list = names.filter((name) => name.startsWith(g.prefix));
+      const list = 'names' in g ? g.names.filter((name) => all.has(name)) : names.filter((name) => name.startsWith(g.prefix));
       if (g.id === 'text' || g.id === 'layer') list.sort((a, b) => number(a) - number(b));
       return { ...g, list };
     }),

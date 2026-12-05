@@ -219,3 +219,47 @@ test('a card grown under the pointer is drawn over the page buttons under the gr
   }, at);
   assert.deepEqual(seen, { hovered: true, reaches: true, drawn: 'the card' }, 'the card is hovered, reaches past the button, and is what is drawn there');
 });
+
+// The library's keys (src/lib/grid-keys.ts, the one piece both use): the arrows and A/D turn the page, with Shift to
+// the first or the last there is a button to; not from a text box; W and S scroll; continuous has no pages to turn.
+test('the keyboard turns a list\'s pages as it does the library\'s: the arrows and A/D, Shift to an end; W and S scroll', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const { page } = await open(t, '/browse?source=alpha&list=popular', '25');
+  const at = '?source=alpha&list=popular';
+  await settled(page, at, 25);
+  await page.keyboard.press('ArrowRight');
+  await settled(page, `${at}&page=2`, 25);
+  await page.keyboard.press('d');
+  await settled(page, `${at}&page=3`, 25);
+  await page.keyboard.press('ArrowLeft');
+  await settled(page, `${at}&page=2`, 25);
+  await page.keyboard.press('a');
+  await settled(page, at, 25);
+  assert.equal((await state(page)).first, 'Alpha popular 0', 'back at the first page');
+  // Shift: the last page there is a button to, and the first.
+  const last = await page.$$eval('.browse-pager [data-slot="page-button"]', (bs) => Math.max(...bs.map((b) => Number(b.textContent) || 0)));
+  assert.ok(last > 2, `buttons to ${last} pages`);
+  await page.keyboard.down('Shift'); await page.keyboard.press('ArrowRight'); await page.keyboard.up('Shift');
+  await settled(page, `${at}&page=${last}`, 25);
+  await page.keyboard.down('Shift'); await page.keyboard.press('ArrowLeft'); await page.keyboard.up('Shift');
+  await settled(page, at, 25);
+  // In the search box the keys are the box's.
+  await page.focus('#browseSearch');
+  await page.keyboard.press('ArrowRight'); await page.keyboard.press('d');
+  await sleep(300);
+  assert.equal(await page.evaluate(() => location.search), at, 'a key in the search box turns no page');
+  await page.keyboard.press('Backspace');
+  await page.evaluate(() => document.activeElement.blur());
+  // S scrolls down while held, W back up.
+  await page.keyboard.down('s'); await sleep(300); await page.keyboard.up('s');
+  const down = await page.evaluate(() => scrollY);
+  assert.ok(down > 30, `S held scrolled the page (${down}px)`);
+  await page.keyboard.down('w'); await sleep(150); await page.keyboard.up('w');
+  assert.ok(await page.evaluate(() => scrollY) < down, 'W held scrolled it back up');
+  // Continuous: no pages, so the arrows are the browser's and A and D nothing.
+  const { page: whole } = await open(t, '/browse?source=alpha&list=popular', null);
+  await settled(whole, at, 40);
+  await whole.keyboard.press('ArrowRight'); await whole.keyboard.press('d');
+  await sleep(300);
+  assert.equal(await whole.evaluate(() => location.search), at, 'continuous: no page turned');
+});

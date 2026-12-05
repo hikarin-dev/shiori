@@ -155,21 +155,23 @@ test('a card\'s tag, and a language\'s flag among them (in its own shape), is as
       const seen = await page.evaluate(async () => {
         // (The flags' pictures come as they near the window: asked for now, and waited for.)
         await Promise.all([...document.querySelectorAll('.card-tag-flag .flag-img')].map((img) => { img.loading = 'eager'; return img.decode().catch(() => {}); }));
-        let n = 0, over = 0, flags = 0, flagOver = 0, shape = 0;
+        let n = 0, over = 0, flags = 0, flagOver = 0, shape = 0; const corners = new Set();
         for (const row of document.querySelectorAll('.card:not([data-force]) .card-tags')) { const r = row.getBoundingClientRect(); if (!r.height) continue;
           for (const tag of row.querySelectorAll('.card-tag')) { const t = tag.getBoundingClientRect(); if (t.top > r.top + 1) continue; n++; over = Math.max(over, Math.abs(t.bottom - r.bottom), Math.abs(t.top - r.top)); }
           for (const flag of row.querySelectorAll('.card-tag-flag .flag-img')) { const f = flag.getBoundingClientRect(); if (f.top > r.top + 1 || !flag.naturalHeight) continue; flags++;
+            const tag = row.querySelector('.card-tag'); if (tag) corners.add(`${getComputedStyle(flag).borderTopLeftRadius} beside ${getComputedStyle(tag).borderTopLeftRadius}`);
             flagOver = Math.max(flagOver, Math.abs(f.bottom - r.bottom), Math.abs(f.top - r.top));
             // (The picture inside its frame, against the file's own shape.)
             const frame = parseFloat(getComputedStyle(flag).borderTopWidth) * 2;
             shape = Math.max(shape, Math.abs((f.width - frame) / (f.height - frame) / (flag.naturalWidth / flag.naturalHeight) - 1)); } }
-        return { n, over, flags, flagOver, shape, dpr: devicePixelRatio };
+        return { n, over, flags, flagOver, shape, corners: [...corners], dpr: devicePixelRatio };
       });
       assert.ok(seen.n > 20, `the specimens' tags are measured (${seen.n})`);
       assert.ok(seen.over < 0.01, `${theme} at ${seen.dpr} device pixels a pixel: a first-row tag's edges are ${seen.over}px off its row's`);
       assert.ok(seen.flags > 0, `the specimens' flags are measured (${seen.flags})`);
       assert.ok(seen.flagOver < 0.01, `${theme} at ${seen.dpr}: a flag's edges are ${seen.flagOver}px off its row's`);
       assert.ok(seen.shape < 0.02, `${theme} at ${seen.dpr}: a flag keeps its picture's shape (off by ${(seen.shape * 100).toFixed(1)}%)`);
+      assert.ok(seen.corners.length > 0 && seen.corners.every((pair) => pair.split(' beside ')[0] === pair.split(' beside ')[1]), `${theme}: a flag's corners are its row's tags': ${seen.corners.join(', ')}`);
       await page.close();
     }
   }
@@ -270,6 +272,34 @@ test('a card grown under the pointer is drawn over the page buttons under the gr
     await page.mouse.move(5, 5);
   }
   await context.close();
+});
+
+// The drawn scrollbars' library marks a box it measures by an attribute on it, each time it measures. No rule
+// may answer that attribute for what the box holds: the page's own box is the document's root, and one such rule (in the
+// library's sheet, for a state this build never sets) styled the whole page again twice per change of a page.
+test('a drawn scrollbar\'s measuring styles its box again, never what the box holds', { skip: !chromePath() }, async () => {
+  const page = await open(scaled[1], '/components', look('marshmallow', 'dark', DRAWN));
+  await until(page, () => !!document.querySelector('html[data-overlayscrollbars-viewport]') && !!document.querySelector('.card'), null, { what: 'the page with its drawn scrollbar' });
+  await sleep(800);
+  const cdp = await page.createCDPSession();
+  const styled = [];
+  cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.name === 'UpdateLayoutTree' && e.args?.elementCount != null) styled.push(e.args.elementCount); });
+  await cdp.send('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' });
+  const all = await page.evaluate(async () => {
+    const name = 'data-overlayscrollbars-viewport', box = document.documentElement, was = box.getAttribute(name);
+    for (let i = 0; i < 3; i++) {
+      box.setAttribute(name, `${was} probing`); getComputedStyle(box).overflowY;
+      box.setAttribute(name, was); getComputedStyle(box).overflowY;
+    }
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return document.querySelectorAll('*').length;
+  });
+  const done = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
+  await cdp.send('Tracing.end');
+  await done;
+  assert.ok(styled.length > 0 && all > 1000, `style passes counted (${styled.length}) on a page of ${all} elements`);
+  assert.ok(Math.max(...styled) < 50, `the largest style pass took ${Math.max(...styled)} of the page's ${all} elements`);
+  await page.close();
 });
 
 // The sweep for what nobody listed: on the page of every component, each box that scrolls and is itself

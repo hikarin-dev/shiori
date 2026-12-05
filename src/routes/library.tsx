@@ -63,6 +63,7 @@ import { fitAhead } from '@/lib/cover-fit';
 import { CARD_FORMATS } from '@/lib/card-rules';
 import { coverKeyOf, createCoverStore, type CoverStore } from '@/lib/covers';
 import { galleryQuery } from '@/lib/gallery';
+import { useGridKeys } from '@/lib/grid-keys';
 import { useT } from '@/lib/i18n';
 import { useHeaderPinned } from '@/lib/header-pin';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
@@ -108,17 +109,8 @@ const RELOAD_MS = 250;        // the page read again this long after the last wo
 const TOTALS_MS = 800;        // the totals read again this long after the last change
 const REVEAL_EVERY_MS = 5000; // a gallery the page shows no card for is looked for once in this at most
 const LISTING_EVERY_MS = 100; // a drop being read is told this often at most (1.3's)
-const SCROLL_SPEED = 22;      // W/S: px a frame with Shift held; half of it without (1.3's)
 const STEP = 60;              // Continuous: the cards a step adds (Browse's lists step alike)
 const KEEP_MS = 200;          // Continuous: where the window is, kept this long after the last scroll
-
-// A key the page's own keys leave alone: one an open list took, one in a text box, or one an open list,
-// menu or dialog has.
-const KEYS_TAKEN = '[role="listbox"], [role="menu"], [role="dialog"], [role="alertdialog"]';
-const keysTaken = (e: KeyboardEvent) => {
-  const el = e.target as HTMLElement | null;
-  return e.defaultPrevented || (!!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable || !!el.closest?.(KEYS_TAKEN)));
-};
 
 // The address as 1.3 read it (initFromUrl): a page past the first, a search, a sort.
 function fromAddress(search: string) {
@@ -595,8 +587,7 @@ export default function Library() {
     setPage(n);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
-  const pagingRef = useRef({ page: shownPage, pages, continuous });
-  pagingRef.current = { page: shownPage, pages, continuous };
+  useGridKeys({ page: shownPage, pages, continuous }, goToPage);
   // The library read again in place (1.3's F5: loadAll): the page, its totals, what is under way. Its
   // covers are kept, so none is asked for again.
   const refreshRef = useRef(() => {});
@@ -606,42 +597,6 @@ export default function Library() {
     jobs.refresh();
   };
   useEffect(() => {
-    // W/S: a frame loop from the keydown, skipping the system's repeat delay. Each key held is a
-    // direction; both cancel out.
-    const held = new Set<'up' | 'down'>();
-    let frame = 0, fast = false;
-    const scroll = () => {
-      const dir = (held.has('down') ? 1 : 0) - (held.has('up') ? 1 : 0);
-      if (!dir) { frame = 0; return; }
-      window.scrollBy(0, dir * (fast ? SCROLL_SPEED : SCROLL_SPEED / 2));
-      frame = requestAnimationFrame(scroll);
-    };
-    const hold = (dir: 'up' | 'down') => {
-      if (held.has(dir)) return;
-      held.add(dir);
-      if (!frame) frame = requestAnimationFrame(scroll);
-    };
-    const keys = (e: KeyboardEvent) => {
-      if (keysTaken(e)) return;
-      fast = e.shiftKey;   // Shift held: twice as fast, even mid-hold
-      if (e.key === 'w' || e.key === 'W') { e.preventDefault(); hold('up'); return; }
-      if (e.key === 's' || e.key === 'S') { e.preventDefault(); hold('down'); return; }
-      const fwd = e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D';
-      const bck = e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A';
-      // (Continuous has no pages: the arrows are the browser's, A and D nothing.)
-      if (!fwd && !bck || pagingRef.current.continuous) return;
-      e.preventDefault();
-      const now = pagingRef.current;
-      const next = e.shiftKey ? (fwd ? now.pages : 1) : Math.max(1, Math.min(now.pages, now.page + (fwd ? 1 : -1)));
-      if (next === now.page) return;
-      goToPage(next);
-    };
-    const released = (e: KeyboardEvent) => {
-      fast = e.shiftKey;   // Shift let go: back to the half speed, live
-      if (e.key === 'w' || e.key === 'W') held.delete('up');
-      if (e.key === 's' || e.key === 'S') held.delete('down');
-    };
-    const lost = () => { held.clear(); fast = false; };
     // F5 and Ctrl+R (not Ctrl+Shift+R): read in place, nothing loaded. Before anything else has the key,
     // from a text box too.
     const reload = (e: KeyboardEvent) => {
@@ -650,17 +605,8 @@ export default function Library() {
       refreshRef.current();
     };
     document.addEventListener('keydown', reload, true);
-    document.addEventListener('keydown', keys);
-    document.addEventListener('keyup', released);
-    window.addEventListener('blur', lost);
-    return () => {
-      document.removeEventListener('keydown', reload, true);
-      document.removeEventListener('keydown', keys);
-      document.removeEventListener('keyup', released);
-      window.removeEventListener('blur', lost);
-      cancelAnimationFrame(frame);
-    };
-  }, [goToPage]);
+    return () => document.removeEventListener('keydown', reload, true);
+  }, []);
 
   // ── The filter ──
   const [filterOpen, setFilterOpen] = useState(false);

@@ -34,6 +34,7 @@ import { PageMenu } from '@/components/ui/page-menu';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
+import { useGridKeys } from '@/lib/grid-keys';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useSafeMode } from '@/lib/safe-mode';
@@ -178,6 +179,8 @@ function Whole({ t, source, list, q, how, page = 1 }: { t: Translate; source: st
   const relaying = laid.current !== size && page > 1;
   const needed = size > 0 && !relaying && entries.length < from + size && hasNextPage && !isFetchingNextPage && !isFetchNextPageError;
   useEffect(() => { if (needed) fetchNextPage(); }, [needed, entries.length]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // The library's keys: W and S scroll, the arrows and A/D turn the page (Shift: the first, or the last there is a button to).
+  useGridKeys({ page, pages, continuous: !size }, (to) => toPage(to));
   useEffect(() => { if (size && whole && page > pages) toPage(pages, true); });
   useEffect(() => {
     const before = laid.current;

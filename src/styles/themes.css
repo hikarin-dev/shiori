@@ -428,12 +428,11 @@
   /* Shadows in the theme's own tone (a menu's, a dialog's, the toast's, a dragged row's). */
   :where(:root[data-theme]) :is(.shadow-popover, .shadow-toast, .shadow-dialog, .shadow-lift) { --tw-shadow-color: var(--shadow-color); }
 
-  /* A tag is a pill. A card's: larger, without a frame, and each kind on a ground of its own, so they
+  /* A tag is a pill, and a language's flag among a card's tags with them. A card's: larger, without a frame, and each kind on a ground of its own, so they
      are told apart at a glance: a category in the brand colour, an artist in yellow, a plain tag on
      the theme's tag ground. A female or male tag is a plain one, and its mark alone (♀, ♂:
-     .card-tag-mark) is in pink or blue. --tag-ink is each kind's words, which also frame it under the
-     pointer below. */
-  :where(:root[data-theme]) [data-slot="tag"] { border-radius: var(--radius-pill); }
+     .card-tag-mark) is in pink or blue. --tag-ink is each kind's words. */
+  :where(:root[data-theme]) :is([data-slot="tag"], .card-tag-flag .flag-img) { border-radius: var(--radius-pill); }
   :where(:root[data-theme]) .card-tag { max-width: 120px; padding: 1px 9px; font-size: 11px; line-height: 16px; font-weight: 600; }
   :where(:root[data-theme]) .card-tag:where(:not([data-variant="add"])) { border-color: transparent; color: var(--tag-ink); }
   :where(:root[data-theme]) .card-tag:where([data-variant="neutral"]) { --tag-ink: var(--tag-foreground); background-color: var(--tag-ground); }
@@ -445,9 +444,11 @@
   :where(:root[data-theme] .card-tag[data-type="tag:female"]) > .card-tag-mark { color: var(--tag-female-mark); }
   :where(:root[data-theme] .card-tag[data-type="tag:male"]) > .card-tag-mark { color: var(--tag-male-mark); }
   /* Under the pointer, one that can be pressed (a button: the library's; Browse's only show) keeps its
-     ground and words and is framed in its words' colour: Classic's hover frames are in tones that are
-     these grounds. With Shift held its hover is the removal preview, as everywhere, the mark with it. */
-  :where(:root[data-theme] button).card-tag:hover:where(:not([data-variant="add"], .shift-held *)) { border-color: var(--tag-ink); color: var(--tag-ink); }
+     ground and words and is framed in the plain tag's words, whatever its kind: the one tone sure to
+     show on the card (a frame in a category's white words was lost on a white card, one in an artist's
+     dark words on a dark card, and the tag looked smaller). Classic's hover frames are in tones that
+     are these grounds. With Shift held its hover is the removal preview, as everywhere, the mark with it. */
+  :where(:root[data-theme] button).card-tag:hover:where(:not([data-variant="add"], .shift-held *)) { border-color: var(--tag-foreground); color: var(--tag-ink); }
   :where(.shift-held button).card-tag:hover > .card-tag-mark { color: inherit; }
 
   /* The pages' bordered buttons (a card's, a toolbar's) stand on a ground of their own. */
