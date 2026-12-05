@@ -117,6 +117,7 @@ const DEVICE_SETTINGS = new Set([
   'schemaSteps', 'countsRepaired', 'seriesShellStatsRepaired', 'uploadDateBackfilled', 'storageLayout', 'totalWrittenBytes',
   'agentPairSecret', 'apiKey', 'cacheEnabled',                                             // pairing and an integration's own state
   'sourceAccounts',                                                                        // who this device's sign-ins are, as the sites last said
+  'translateAccount', 'translateAccountSite',                                              // this device's link to a translation account (its key is this device's too)
   'readerDebugLoaded',                                                                     // a debug view of this device's reader
 ]);
 const DEVICE_DASH = new Set(['shiori-ext-status', 'shiori-font', 'shiori-covers', 'shiori-sw-retry',
