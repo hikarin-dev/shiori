@@ -105,11 +105,14 @@ test('the list hangs off the box at its width, eight rows at most, and stays on 
 });
 
 // The owner (2026-11-26), of the browser's own scrollbar in "modals and dropdown": kept to the straight
-// part of the side. The bar runs the whole height of the box that scrolls (the rows'), so that box
-// ends 4px short of the list's rounded end, the list's own space where it was the rows': the corner's
-// curve has left the side by less than a quarter of a pixel there. The end by the box is square, and
-// the rows run to the seam. Nothing moves for it: the list is as tall, its last row as far from its end.
-test('the rows scroll in a box that ends short of the list\'s rounded end, down, up and on the ghost\'s', async (t) => {
+// part of the side; and (2026-12-05) with nothing else moved for it: the rows run to the list's ends.
+// The rows' box is the list's whole height, its 4px at each end inside it, and the scrollbar's track
+// stands 4px off the list's rounded end (corner-clear: scroll-box.css): the corner's curve has left the
+// side by less than a quarter of a pixel where the bar ends. The end by the box is square. Where the
+// bar cannot be shortened (here: the browser's own in forced colours) it is the rows' box that ends
+// there. The rows themselves stand 4px inside the list all round, each a rounded block (the owner,
+// 2026-12-05: a list drawn as a menu is, in every look).
+test('the rows run to the list\'s ends, each a rounded block 4px inside it, and the scrollbar stops short of its rounded end, down, up and on the ghost\'s; a bar that cannot be shortened: the rows\' box does', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
   const read = () => page.evaluate(() => {
@@ -118,12 +121,14 @@ test('the rows scroll in a box that ends short of the list\'s rounded end, down,
     // How far the corner's curve has left the side at the height the rows' box ends: 0 on a square end.
     const leaves = (radius, from) => (radius <= from ? 0 : radius - Math.sqrt(radius * radius - (radius - from) ** 2));
     const top = r.top + parseFloat(rs.borderTopWidth) - l.top, bottom = l.bottom - (r.bottom - parseFloat(rs.borderBottomWidth));
+    const track = getComputedStyle(rows, '::-webkit-scrollbar-track'), bar = [top + parseFloat(track.marginTop), bottom + parseFloat(track.marginBottom)];
     rows.scrollTop = rows.scrollHeight;
-    const options = rows.querySelectorAll('[data-slot="select-option"]'), last = options[options.length - 1].getBoundingClientRect();
+    const options = rows.querySelectorAll('[data-slot="select-option"]'), last = options[options.length - 1].getBoundingClientRect(), bar0 = rows.offsetWidth - rows.clientWidth;
     return { scrolls: rows.scrollHeight > rows.clientHeight, listScrolls: /auto|scroll/.test(ls.overflowY), height: +l.height.toFixed(2),
-      radius: [parseFloat(ls.borderTopRightRadius), parseFloat(ls.borderBottomRightRadius)], ends: [top, bottom],
-      curve: [+leaves(parseFloat(ls.borderTopRightRadius), top).toFixed(3), +leaves(parseFloat(ls.borderBottomRightRadius), bottom).toFixed(3)],
-      lastRowFromEnd: +(l.bottom - last.bottom).toFixed(2), rowsRadius: [rs.borderTopRightRadius, rs.borderBottomRightRadius] };
+      radius: [parseFloat(ls.borderTopRightRadius), parseFloat(ls.borderBottomRightRadius)], ends: [top, bottom], bar,
+      curve: [+leaves(parseFloat(ls.borderTopRightRadius), bar[0]).toFixed(3), +leaves(parseFloat(ls.borderBottomRightRadius), bar[1]).toFixed(3)],
+      lastRowFromEnd: +(l.bottom - last.bottom).toFixed(2), rowsRadius: [rs.borderTopRightRadius, rs.borderBottomRightRadius],
+      row: [+(last.left - l.left).toFixed(2), +(l.right - last.right - bar0).toFixed(2), getComputedStyle(options[0]).borderTopLeftRadius] };
   });
   const open = async (sel) => {
     const at = await centreOf(page, sel);
@@ -134,28 +139,35 @@ test('the rows scroll in a box that ends short of the list\'s rounded end, down,
   };
   const close = async () => { await page.keyboard.press('Escape'); await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), undefined, { what: 'the list closed', timeout: 5000 }); await settled(page); };
 
-  // Down: twelve languages, eight showing. Square by the box, the rows from the seam (1px) to 4px and the line short of the end.
+  // Down: twelve languages, eight showing. Square by the box, the rows from the seam (1px) to the list's line, the bar to 4px short of that.
   const down = await open(FIELD);
-  assert.deepEqual([down.scrolls, down.listScrolls, down.radius, down.ends], [true, false, [0, 6], [1, 5]]);
+  assert.deepEqual([down.scrolls, down.listScrolls, down.radius, down.ends, down.bar], [true, false, [0, 6], [1, 1], [1, 5]]);
   assert.ok(down.curve[1] < 0.25, `the curve ${down.curve[1]}px off the side where the bar ends`);
   // (As tall as it was, and its last row as far from its end: eight rows, 4px above and below, the seam and the frame.)
   const row = await page.$eval('[data-slot="select-list"][data-open] [data-slot="select-option"]', (el) => el.getBoundingClientRect().height);
   assert.ok(Math.abs(down.height - (8 * row + 10)) < 0.01, `${down.height} for eight rows of ${row}`);
   assert.ok(Math.abs(down.lastRowFromEnd - 5) < 1, `the last row ${down.lastRowFromEnd}px from the end`);   // (a scroll offset is a whole pixel)
   assert.deepEqual(down.rowsRadius, ['0px', '0px']);
+  assert.deepEqual(down.row, [5, 5, '5px'], 'a row 4px inside the list\'s line at each side, rounded 5px');
   await close();
 
   // The ghost's: rounded at both ends.
   const ghost = await open(spec('page-nav', 'ghost'));
-  assert.deepEqual([ghost.listScrolls, ghost.radius, ghost.ends], [false, [6, 6], [5, 5]]);
+  assert.deepEqual([ghost.listScrolls, ghost.radius, ghost.ends, ghost.bar], [false, [6, 6], [1, 1], [5, 5]]);
   assert.ok(ghost.curve[0] < 0.25 && ghost.curve[1] < 0.25, `${ghost.curve}`);
   await close();
 
   // Up: the rounded end is the top.
   await page.$eval(FIELD, (el) => { const p = el.parentElement; Object.assign(p.style, { position: 'fixed', bottom: '10px', left: '20px', zIndex: 5 }); });
   const up = await open(FIELD);
-  assert.deepEqual([up.scrolls, up.listScrolls, up.radius, up.ends, up.height], [true, false, [6, 0], [5, 1], down.height]);
+  assert.deepEqual([up.scrolls, up.listScrolls, up.radius, up.ends, up.bar, up.height], [true, false, [6, 0], [1, 1], [5, 1], down.height]);
   assert.ok(up.curve[0] < 0.25, `the curve ${up.curve[0]}px off the side where the bar ends`);
+  await close();
+
+  // Forced colours: the browser's own bar, the box's whole height. There the rows' box ends 4px short, as tall a list.
+  await (await page.createCDPSession()).send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  const forced = await open(FIELD);
+  assert.deepEqual([forced.scrolls, forced.ends, forced.height], [true, [5, 1], down.height], 'the rows\' box ends where the bar must');
   assert.deepEqual(page.problems, []);
 });
 

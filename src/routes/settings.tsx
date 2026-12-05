@@ -1,12 +1,13 @@
-// settings.tsx — the Settings page: a side nav of panels (Library, Reader, Translation, Browse, Storage), each
+// settings.tsx — the Settings page: a side nav of panels (Library, Appearance, Reader, Translation, Browse, Storage), each
 // a column of sections. Every panel stays mounted and the hidden ones are not displayed, so a panel
 // keeps its controls' state while another shows, and choosing one changes no address (as 1.3's).
 //
 // Drawn as 1.3's Settings page on Settings' sizes (shadcn's stock scale:
 // §5.3 S01–S21): the column 1120px wide at most, 36px 28px 88px round; the nav 176px wide and 40px
-// from the panels, sticky 82px from the top; at 760px or less 128px and 20 apart (26px 16px 72px
-// round, sticky at 74), at 520px or less 96px and 10 apart (22px 10px 64px, sticky at 68), at 380px
-// or less 84px and 8 apart (8px at the sides). The page's text on a 1.5 line. The panels' container
+// from the panels; at 760px or less 128px and 20 apart (26px 16px 72px round), at 520px or less 96px and
+// 10 apart (22px 10px 64px), at 380px or less 84px and 8 apart (8px at the sides). The nav sticks where it
+// stands: the header's room (--header-room, 54px) and the page's top padding from the window's top (90, 80, 76), so scrolling never
+// moves it (1.3's 82, 74 and 68 were for its 46px header: under this one the nav rode up 8px first). The page's text on a 1.5 line. The panels' container
 // is named settings-panel: Card and SettingRow answer its width (their narrow forms at 560 and 480).
 // The header takes Settings' form (the route table's 'form'): its parts held apart, the page menu after
 // its "/", About at the right.
@@ -26,6 +27,7 @@ import { useT } from '@/lib/i18n';
 import { useTitle } from '@/lib/title';
 import { cn } from '@/lib/utils';
 import { AboutDialog } from './settings/about';
+import { AppearancePanel } from './settings/appearance';
 import { BrowsePanel, useBrowseOffered } from './settings/browse';
 import { LibraryPanel } from './settings/library';
 import { Mount, OfferSection, useOptionalPanel } from './settings/optional';
@@ -43,6 +45,7 @@ const OPTIONAL = 'panelOptional';
 const BROWSE = 'panelBrowse';
 const PANELS = [
   { id: 'panelLibrary', nav: 'navLibrary', label: 'set.nav_library', Panel: LibraryPanel },
+  { id: 'panelAppearance', nav: 'navAppearance', label: 'set.nav_appearance', Panel: AppearancePanel },
   { id: 'panelReader', nav: 'navReader', label: 'set.nav_reader', Panel: ReaderPanel },
   { id: 'panelTranslation', nav: 'navTranslation', label: 'set.nav_translation', Panel: TranslationPanel },
   { id: BROWSE, nav: 'navBrowse', label: 'nav.browse', Panel: BrowsePanel },
@@ -80,7 +83,7 @@ export default function Settings() {
           '[@media(520px<width<=760px)]:grid-cols-[128px_minmax(0,1fr)] [@media(520px<width<=760px)]:gap-[20px]',
           '[@media(380px<width<=520px)]:grid-cols-[96px_minmax(0,1fr)] [@media(380px<width<=520px)]:gap-[10px]',
           '[@media(width<=380px)]:grid-cols-[84px_minmax(0,1fr)] [@media(width<=380px)]:gap-[8px]')}>
-          <TabsList id="settingsNav" aria-label={t('set.title')} className={cn('settings-nav sticky top-[82px] w-full', '[@media(520px<width<=760px)]:top-[74px]', '[@media(width<=520px)]:top-[68px]')}>
+          <TabsList id="settingsNav" aria-label={t('set.title')} className={cn('settings-nav sticky top-[calc(var(--header-room)+36px)] w-full', '[@media(520px<width<=760px)]:top-[calc(var(--header-room)+26px)]', '[@media(width<=520px)]:top-[calc(var(--header-room)+22px)]')}>
             {/* (The optional panel's entry always has something to show: the mount's content, under the name
                 its filler gives it, or the app's offer, under the app's.) */}
             {PANELS.filter(({ id }) => id !== BROWSE || browse).map(({ id, nav, label }) => (

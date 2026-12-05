@@ -277,3 +277,20 @@ test('on a phone the header\'s buttons are a finger\'s size, as 1.3\'s', async (
   for (const [s, w, h] of now) assert.ok(w >= 40 && h >= 40, `${s} ${w}×${h}`);
   assert.deepEqual(now, was);
 });
+
+test('the brand pressed in a searched library: the search emptied, page 1, every gallery shown again', async (t) => {
+  if (!browsers[1]) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open('/', { width: 1280, height: 900 });
+  t.after(() => page.close());
+  await page.type('#searchBox', 't1');
+  await until(page, () => document.querySelectorAll('#grid > .card').length === 10 && location.search === '?q=t1', null, { what: 'ten galleries found' });
+  await page.click('header .brand-wrap');
+  await until(page, () => document.querySelectorAll('#grid > .card').length === 25 && location.search === '', null, { what: 'every gallery again' });
+  assert.equal(await page.$eval('#searchBox', (b) => b.textContent), '');
+  // Typed and not yet searched: emptied too, and nothing searched for it.
+  await page.type('#searchBox', 'zzz');
+  await page.click('header .brand-wrap');
+  await sleep(400);
+  assert.equal(await page.$eval('#searchBox', (b) => b.textContent), '');
+  assert.equal(await page.$$eval('#grid > .card', (cs) => cs.length), 25);
+});

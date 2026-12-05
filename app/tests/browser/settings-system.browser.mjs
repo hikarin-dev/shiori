@@ -288,6 +288,9 @@ test('System shows in the desktop app\'s window alone, its nav item before Stora
   if (skip(t)) return;
   const page = await open(t, NEW);
   const now = await run(page, () => [...document.querySelectorAll('#settingsNav .nav-item')].map((b) => b.id).filter((id) => id !== 'navExtension' && id !== 'navOptional'));
+  // (Appearance is a panel 1.3's page did not have: among the others, they are in 1.3's order.)
+  assert.equal(now[1], 'navAppearance');
+  now.splice(1, 1);
   const was = record(FILE, 'nav');
   assert.deepEqual(now, was);
   assert.deepEqual(was, ['navLibrary', 'navReader', 'navTranslation', 'navDesktop', 'navStorage']);

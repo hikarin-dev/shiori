@@ -4,7 +4,7 @@
 // the row for the library) and a remove button (the library card's delete, asked first as there). Absent when there
 // is none. The page reads the library again whenever it changes (useLibraryChanges): a temporary gallery made, kept,
 // removed or swept changes the row, and a chapter kept changes its mark in an item's view.
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, X } from 'lucide-react';
 import * as api from '@lib/api.js';
@@ -13,11 +13,13 @@ import { getLang } from '@lib/i18n.js';
 import { pickTitle } from '@lib/titles.js';
 import { Button } from '@/components/ui/button';
 import { fitComing, fitNow } from '@/lib/cover-fit';
+import { ratedSafe } from '@/lib/card-view';
 import { coverTier } from '@/lib/covers';
 import { askDelete, galleryDetail, rpc, type ShownGallery } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import type { Shown } from './covers';
-import { CoverFrame } from './parts';
+import { CoverFrame, SafeWords } from './parts';
 
 type Temporary = ShownGallery & { expiresAt: number };
 const library = api as unknown as {
@@ -66,9 +68,13 @@ function RecentCard({ t, gallery }: { t: Translate; gallery: Temporary }) {
   const shown = useLibraryCover(String(gallery.id));
   const title = pickTitle(gallery as never, getLang()) || `#${gallery.id}`;
   const href = `reader?g=${encodeURIComponent(String(gallery.id))}`;
+  // Safe Mode (./parts.tsx SafeWords): its title in the scrambler's words, its cover blurred unless rated safe or
+  // suggestive, and none in the question about it while it is.
+  const scrambler = useContext(SafeWords);
+  const sfw = ratedSafe(gallery);
   const [starting, setStarting] = useState(false);
   const remove = async () => {
-    if (!(await askDelete(gallery, { detail: galleryDetail(gallery, title), cover: shown?.src ?? '' }))) return;
+    if (!(await askDelete(gallery, { detail: galleryDetail(gallery, title), cover: scrambler && !sfw ? '' : shown?.src ?? '' }))) return;
     await rpc({ type: 'DELETE_GALLERY', galleryId: gallery.id }).catch(() => {});
   };
   const download = async () => {
@@ -78,10 +84,10 @@ function RecentCard({ t, gallery }: { t: Translate; gallery: Temporary }) {
   };
   return (
     <div className="browse-run-cell">
-      <div className="browse-card browse-tile" data-gid={gallery.id} data-tip={title}>
+      <div className={cn('browse-card browse-tile', sfw && 'card-sfw')} data-gid={gallery.id}>
         <a href={href} className="block no-underline" draggable={false} tabIndex={-1} aria-hidden="true"><CoverFrame shown={shown} /></a>
         <span className="flex flex-col">
-          <a href={href} className="card-title no-underline" draggable={false}>{title}</a>
+          <a href={href} className="card-title no-underline" draggable={false}>{scrambler?.words(String(gallery.id), title, '', []).title ?? title}</a>
           <span className="card-meta browse-expires">{expiresIn(t, gallery.expiresAt)}</span>
           <span className="browse-recent-foot">
             <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="40" className="browse-download" aria-label={t('browse.download')}

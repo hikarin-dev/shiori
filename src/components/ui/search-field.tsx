@@ -47,11 +47,12 @@ function place(box: HTMLElement): CSSProperties {
 }
 
 const BOX = cn(
-  'header-search relative h-[40px] w-full cursor-text overflow-x-auto overflow-y-hidden rounded-6 border border-solid border-border bg-background py-0 pr-[34px] pl-[12px]',
+  'header-search relative h-[40px] w-full cursor-text overflow-x-auto overflow-y-hidden rounded-6 border border-solid border-border bg-background py-0 pr-[34px] pl-(--field-pad) [--field-pad:12px]',
   'text-12 leading-[38px] whitespace-pre text-foreground [scrollbar-width:none] transition-[border-color,box-shadow] duration-base',
   FOCUS_BOX,
-  // Empty, it says what it searches.
-  'empty:before:pointer-events-none empty:before:absolute empty:before:left-[12px] empty:before:text-muted-dim empty:before:content-[attr(data-placeholder)]',
+  // Empty, it says what it searches, from where its words would start (--field-pad, said once: a look
+  // that rounds the box more moves both).
+  'empty:before:pointer-events-none empty:before:absolute empty:before:left-(--field-pad) empty:before:text-muted-dim empty:before:content-[attr(data-placeholder)]',
 );
 
 type Props = {

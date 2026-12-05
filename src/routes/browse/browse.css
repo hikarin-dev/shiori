@@ -67,6 +67,8 @@
   .browse-tile { display: flex; min-width: 0; flex-direction: column; border-radius: var(--radius-8); color: inherit; }
   .browse-tile .card-thumb-wrap { border-radius: var(--radius-8); }
   .browse-tile .card-title { margin-top: 6px; }
+  /* Safe Mode: a tile's cover blurred as a grid card's is (gallery-card.css), unless rated safe or suggestive. */
+  [data-card-modes~="safe"] .browse-tile:not(.card-sfw) .card-thumb { filter: blur(22px); transform: scale(1.06); }
   .browse-tile:is(:hover, [data-force~="hover"]) .card-title { opacity: 1; }
 
   /* Its rows all as tall, as the library's grid: a card under the pointer leaves its row's height (gallery-card.css)

@@ -27,7 +27,7 @@ function Switch({ className, ...props }: SwitchPrimitive.Root.Props) {
         className={cn(
           'pointer-events-none absolute top-[2px] left-[2px] size-[14px] rounded-circle bg-switch-knob shadow-knob',
           'transition-[background-color,left] duration-base ease-standard',
-          'data-checked:left-[18px] data-checked:bg-primary-foreground',
+          'data-checked:left-[18px] data-checked:bg-knob-on',
         )}
       />
     </SwitchPrimitive.Root>

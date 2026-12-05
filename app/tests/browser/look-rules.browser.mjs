@@ -1,0 +1,300 @@
+// look-rules.browser.mjs — rules of the app's looks that hold whatever the look, the zoom or the kind
+// of scrollbar, each of which was once a figure written for one case and wrong in another (the owner's
+// list of 2026-12-05). Each is stated as the relation that has to hold, not as that case's numbers:
+//
+//   - A list opened from the header is drawn where layout puts it, also right after the look changed
+//     with the page open (the header's place changed with no scroll: a list laid out against the stuck
+//     header from outside it was drawn 16px off, which only the picture's pixels show).
+//   - The search box's placeholder starts where typed words start, in every look.
+//   - What is drawn over a card's cover (the favourite, the badge) is as far in from the cover's edges
+//     on both sides, in every look; the cover's corners are the card's less its inset; a cover with no
+//     card round it (Browse's) is not set in, and its title starts under its left edge.
+//   - A card's tag is as high as the row that shows one row of tags, at every zoom (zoomed out, a tag's
+//     1px frame is a whole device pixel: a tag taller than its row had its bottom cut off).
+//   - Hovering a card styles that card again and no other, however many cards come before it.
+//   - A switch's knob when on and a slider's thumb are white in every look and mode.
+//   - A suggestion list scrolled to its end leaves its last row as far from its end as its first is
+//     from its start, and the drawn scrollbar's track ends clear of the frame's corner.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import puppeteer from 'puppeteer-core';
+import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+
+const LOOKS = [['classic', 'dark'], ['marshmallow', 'dark'], ['marshmallow', 'light'], ['mochi', 'dark'], ['mochi', 'light']];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let server, origin, browser;
+const scaled = {};
+before(async () => {
+  if (!chromePath()) return;
+  ({ server, origin } = await startServer());
+  browser = await launch();
+  for (const scale of [0.8, 0.9, 1, 1.25]) {
+    scaled[scale] = await puppeteer.launch({ executablePath: chromePath(), headless: true, ignoreDefaultArgs: ['--hide-scrollbars'],
+      args: ['--no-first-run', '--no-default-browser-check', '--disable-extensions', `--force-device-scale-factor=${scale}`] });
+  }
+});
+after(async () => { await browser?.close(); for (const b of Object.values(scaled)) await b.close(); server?.close(); });
+
+// A page of `browserOf` on `path`, with `stored` in its localStorage before it starts.
+async function open(browserOf, path, stored = {}, size = { width: 1280, height: 900 }) {
+  const page = await openPage(browserOf, origin);
+  if (size) await page.setViewport(size);
+  await page.evaluateOnNewDocument((stored) => { if (sessionStorage.getItem('stored-set')) return; sessionStorage.setItem('stored-set', '1'); for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, value); }, stored);
+  await page.goto(origin + path, { waitUntil: 'load' });
+  return page;
+}
+const look = (theme, mode, more = {}) => ({ 'shiori-theme': theme, 'shiori-mode': mode, ...more });
+const DRAWN = { 'shiori:customScrollbar': 'true' };
+// How many of two pictures' pixels differ (by more than a rounding of colour).
+const differing = (page, a, b) => page.evaluate(async (a, b) => {
+  const read = async (png) => { const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()); const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); ctx.drawImage(bmp, 0, 0); return ctx.getImageData(0, 0, bmp.width, bmp.height); };
+  const [x, y] = [await read(a), await read(b)];
+  if (x.width !== y.width || x.height !== y.height) return -1;
+  let n = 0;
+  for (let i = 0; i < x.data.length; i += 4) if (Math.abs(x.data[i] - y.data[i]) + Math.abs(x.data[i + 1] - y.data[i + 1]) + Math.abs(x.data[i + 2] - y.data[i + 2]) > 24) n++;
+  return n;
+}, a, b);
+
+test('a list opened from the header is drawn where layout puts it, right after the look changed with the page open', { skip: !chromePath() }, async () => {
+  const page = await open(browser, '/settings');
+  const ready = () => until(page, () => !!document.getElementById('navAppearance') && !!document.querySelector('.app-header .page-nav'), null, { what: 'Settings' });
+  await ready();
+  const tab = async (i) => { await (await page.$$('#settingsNav [role="tab"]'))[i].click(); await sleep(400); };
+  // The header's menu opened; the picture of where its list begins, and where layout says it is.
+  const menu = async () => {
+    await page.click('.app-header .page-nav');
+    await until(page, () => !!document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the header\'s list' });
+    await sleep(600);
+    const at = await page.evaluate(() => {
+      const t = document.querySelector('.app-header .page-nav').getBoundingClientRect(), list = document.querySelector('[data-slot="select-list"][data-open]'), l = list.getBoundingClientRect();
+      const placed = list.closest('[data-slot="select-positioner"]');
+      let holder = placed.parentElement; while (holder && getComputedStyle(holder).position !== 'sticky') holder = holder.parentElement;
+      return { top: l.top, gap: l.top - t.bottom, inStuck: !!holder, position: getComputedStyle(placed).position, clip: { x: Math.floor(l.left) - 2, y: Math.floor(t.bottom) - 4, width: Math.ceil(l.width) + 4, height: 64 } };
+    });
+    const png = await page.screenshot({ clip: at.clip, encoding: 'base64', captureBeyondViewport: false });
+    await page.keyboard.press('Escape');
+    await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the list closed' });
+    await sleep(300);
+    return { ...at, png };
+  };
+  // Classic, then Marshmallow chosen in Settings (its header moves 16px down with no scroll), then another tab.
+  await tab(1);
+  await page.click('#themeSelect');
+  await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
+  await sleep(300);
+  await (await page.evaluateHandle(() => [...document.querySelectorAll('[data-slot="select-list"][data-open] [data-slot="select-option"]')].find((o) => o.textContent.trim() === 'Marshmallow'))).click();
+  await until(page, () => document.documentElement.dataset.theme === 'marshmallow', null, { what: 'Marshmallow shown' });
+  await sleep(500);
+  await tab(0);
+  const changed = await menu();
+  // The same page loaded in that look: nothing changed under it.
+  await page.reload({ waitUntil: 'load' });
+  await ready();
+  await sleep(600);
+  await tab(0);
+  const loaded = await menu();
+  assert.deepEqual([changed.inStuck, changed.position], [true, 'absolute'], 'a list opened from inside a stuck box is placed inside that box, so it moves with it');
+  assert.equal(changed.top, loaded.top, 'layout puts the list at one place either way');
+  assert.equal(await differing(page, changed.png, loaded.png), 0, 'and it is drawn at that place: the picture after the change is the picture after a load');
+  // Placed in the header, it is still a list to choose from: a page chosen is gone to.
+  await page.click('.app-header .page-nav');
+  await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
+  await sleep(300);
+  await (await page.evaluateHandle(() => [...document.querySelectorAll('[data-slot="select-list"][data-open] [data-slot="select-option"]')].find((o) => o.textContent.trim() === 'Tasks'))).click();
+  await until(page, () => location.pathname === '/tasks', null, { what: 'the Tasks page' });
+  await page.close();
+});
+
+test('the search box\'s placeholder starts where typed words start, in every look', { skip: !chromePath() }, async () => {
+  for (const [theme, mode] of LOOKS) {
+    const page = await open(browser, '/library', look(theme, mode));
+    await until(page, () => !!document.querySelector('#searchBox'), null, { what: 'the search box' });
+    const placeholder = await page.evaluate(() => { const box = document.querySelector('#searchBox'), s = getComputedStyle(box), p = getComputedStyle(box, '::before'); return { content: p.content, left: parseFloat(p.left) + parseFloat(s.borderLeftWidth) }; });
+    assert.ok(placeholder.content && placeholder.content !== 'none', `${theme} ${mode}: the empty box shows its placeholder`);
+    await page.click('#searchBox');
+    await page.keyboard.type('a');
+    await sleep(300);
+    const typed = await page.evaluate(() => { const box = document.querySelector('#searchBox'), r = document.createRange(); r.selectNodeContents(box); return r.getBoundingClientRect().left - box.getBoundingClientRect().left; });
+    assert.ok(Math.abs(typed - placeholder.left) <= 0.5, `${theme} ${mode}: the placeholder starts ${placeholder.left}px in, typed words ${typed}px in`);
+    await page.close();
+  }
+});
+
+test('what is drawn over a card\'s cover is as far in on both sides, the cover\'s corners follow the card\'s, and a cover with no card round it is not set in', { skip: !chromePath() }, async () => {
+  for (const [theme, mode] of LOOKS) {
+    const page = await open(browser, '/components', look(theme, mode));
+    await until(page, () => !!document.querySelector('.card .card-fav') && !!document.querySelector('.card .card-series-badge'), null, { what: 'the cards' });
+    await sleep(500);
+    const seen = await page.evaluate(() => {
+      const card = [...document.querySelectorAll('.card')].find((c) => c.querySelector('.card-fav') && c.querySelector('.card-series-badge'));
+      const cover = card.querySelector('.card-thumb-wrap'), c = cover.getBoundingClientRect(), k = card.getBoundingClientRect(), f = card.querySelector('.card-fav').getBoundingClientRect(), b = card.querySelector('.card-series-badge').getBoundingClientRect();
+      const cs = getComputedStyle(card), inset = c.left - k.left - parseFloat(cs.borderLeftWidth);
+      // A cover and a title as Browse draws them: in a tile that is no card.
+      const tile = document.createElement('div'); tile.className = 'browse-tile'; tile.style.width = '200px';
+      tile.innerHTML = '<a class="card-thumb-wrap" style="height: 120px"></a><div class="card-title">A title</div>'; document.body.append(tile);
+      const ts = getComputedStyle(tile.querySelector('.card-thumb-wrap')), margins = [ts.marginTop, ts.marginRight, ts.marginBottom, ts.marginLeft];
+      tile.hidden = true;
+      return { fav: [f.top - c.top, c.right - f.right], badge: [b.top - c.top, b.left - c.left], inset, radius: [parseFloat(cs.borderTopLeftRadius) - parseFloat(cs.borderLeftWidth), parseFloat(getComputedStyle(cover).borderTopLeftRadius)],
+        tile: margins };
+    });
+    const what = `${theme} ${mode}`;
+    assert.deepEqual(seen.fav, seen.badge, `${what}: the favourite is ${seen.fav} from the cover's top and side, the badge ${seen.badge}`);
+    assert.equal(seen.fav[0], seen.fav[1], `${what}: as far from the top as from the side`);
+    assert.ok(Math.abs(seen.radius[1] - Math.max(0, seen.radius[0] - seen.inset)) <= 0.01, `${what}: a cover set in ${seen.inset}px is rounded ${seen.radius[1]}px inside a card rounded ${seen.radius[0]}px`);
+    assert.deepEqual(seen.tile, ['0px', '0px', '0px', '0px'], `${what}: a cover with no card round it has no margin, so what is under it starts at its edge`);
+    await page.close();
+  }
+});
+
+test('a card\'s tag is as high as the row that shows one row of tags, at every zoom', { skip: !chromePath() }, async () => {
+  for (const scale of Object.keys(scaled)) {
+    for (const theme of ['classic', 'marshmallow']) {
+      const page = await open(scaled[scale], '/components', look(theme, 'dark'), null);
+      await until(page, () => !!document.querySelector('.card .card-tags .card-tag'), null, { what: 'the cards' });
+      await sleep(500);
+      const seen = await page.evaluate(() => {
+        let n = 0, over = 0;
+        for (const row of document.querySelectorAll('.card:not([data-force]) .card-tags')) { const r = row.getBoundingClientRect(); if (!r.height) continue;
+          for (const tag of row.querySelectorAll('.card-tag')) { const t = tag.getBoundingClientRect(); if (t.top > r.top + 1) continue; n++; over = Math.max(over, Math.abs(t.bottom - r.bottom), Math.abs(t.top - r.top)); } }
+        return { n, over, dpr: devicePixelRatio };
+      });
+      assert.ok(seen.n > 20, `the specimens' tags are measured (${seen.n})`);
+      assert.ok(seen.over < 0.01, `${theme} at ${seen.dpr} device pixels a pixel: a first-row tag's edges are ${seen.over}px off its row's`);
+      await page.close();
+    }
+  }
+});
+
+test('hovering a card styles that card again and no other, however many come before it', { skip: !chromePath() }, async () => {
+  const page = await open(browser, '/tasks', look('marshmallow', 'dark', { 'shiori:libPerPage': JSON.stringify('100') }), { width: 1280, height: 900 });
+  await page.evaluate(async () => {
+    const api = await import('/app/js/api.js');
+    const c = new OffscreenCanvas(60, 84); c.getContext('2d').fillRect(0, 0, 60, 84);
+    const blob = await c.convertToBlob({ type: 'image/png' });
+    await Promise.all(Array.from({ length: 60 }, async (_, i) => {
+      const gid = String(1790000009001 + i);
+      await api.meta.put({ galleryId: gid, title: { english: `Gallery ${i} with a title long enough to grow when hovered over, over two lines and more`, japanese: '', pretty: '' }, tags: Array.from({ length: 12 }, (_, k) => ({ type: 'tag', name: `tag ${k}`, url: '' })), numPages: 1 });
+      await api.pages.put(gid, 1, blob);
+    }));
+  });
+  await page.goto(`${origin}/library`, { waitUntil: 'load' });
+  await until(page, () => document.querySelectorAll('#grid > .card .card-thumb[src]').length === 60, null, { what: 'the library' });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await sleep(1500);
+  const counts = await page.evaluate(() => { const cards = [...document.querySelectorAll('#grid > .card')]; return { cards: cards.length, inOne: cards.at(-1).querySelectorAll('*').length + 1 }; });
+  const last = await page.evaluate(() => { const r = [...document.querySelectorAll('#grid > .card')].at(-1).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.4 }; });
+  // The browser's own account of each style pass while the pointer comes onto the last card and leaves it.
+  const cdp = await page.createCDPSession();
+  const styled = [];
+  cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.name === 'UpdateLayoutTree' && e.args?.elementCount != null) styled.push(e.args.elementCount); });
+  await page.mouse.move(5, 5);
+  await sleep(600);
+  await cdp.send('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' });
+  await page.mouse.move(last.x, last.y, { steps: 3 });
+  await sleep(500);
+  await page.mouse.move(5, 5, { steps: 3 });
+  await sleep(700);
+  const done = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
+  await cdp.send('Tracing.end');
+  await done;
+  assert.ok(styled.length > 0, 'the style passes were counted');
+  const most = Math.max(...styled);
+  assert.ok(most <= counts.inOne * 3, `the largest style pass took ${most} elements: one card is ${counts.inOne}, the ${counts.cards} cards ${counts.cards * counts.inOne}`);
+  // And the order kept: a card left for the one under it stays over that one while it shrinks back.
+  const order = await page.evaluate(() => { const cards = [...document.querySelectorAll('#grid > .card')]; const cols = cards.findIndex((c) => c.getBoundingClientRect().top > cards[0].getBoundingClientRect().top + 5); return { cols, isolated: getComputedStyle(document.querySelector('#grid')).isolation }; });
+  assert.equal(order.isolated, 'isolate', 'the cards\' places are the grid\'s own: none is drawn over the header');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await sleep(400);
+  const pts = await page.evaluate((cols) => { const cards = [...document.querySelectorAll('#grid > .card')], a = cards[0].getBoundingClientRect(), b = cards[cols].getBoundingClientRect(); return { a: { x: a.left + a.width / 2, y: a.top + a.height / 2 }, b: { x: b.left + b.width / 2, y: Math.min(b.bottom - 30, innerHeight - 12) }, cols }; }, order.cols);
+  const places = () => page.evaluate((cols) => { const cards = [...document.querySelectorAll('#grid > .card')]; return [cards[0], cards[cols], cards[1]].map((c) => Number(getComputedStyle(c).zIndex)); }, order.cols);
+  await page.mouse.move(pts.a.x, pts.a.y);
+  await sleep(600);
+  await page.mouse.move(pts.b.x, pts.b.y, { steps: 4 });
+  await sleep(60);
+  const [left, hovered, resting] = await places();
+  assert.ok(left > hovered && hovered > resting, `just left for the card under it: the one left ${left}, the hovered ${hovered}, one at rest ${resting}`);
+  await sleep(600);
+  assert.equal((await places())[0], resting, 'shrunk back, it is with the resting cards again');
+  await page.mouse.move(pts.a.x, pts.a.y, { steps: 4 });
+  await sleep(60);
+  const [above, under] = await places();
+  assert.ok(above > under && under > resting, `a card left for the one above it goes under that one at once: ${above} over ${under}`);
+  await page.close();
+});
+
+// The sweep for what nobody listed: on the page of every component, each box that scrolls and is itself
+// a rounded frame says how far its corners curve past its ends (--clear-t, --clear-b: corner-clear keeps
+// the scrollbar that far off them).
+test('every scrolling box that is its own rounded frame keeps its scrollbar out of its corners', { skip: !chromePath() }, async () => {
+  for (const theme of ['classic', 'marshmallow']) {
+    const page = await open(scaled[1], '/components', look(theme, 'dark', DRAWN));
+    await until(page, () => !!document.querySelector('[data-slot="listbox"]') && !!document.querySelector('.card'), null, { what: 'the components' });
+    await sleep(600);
+    const left = await page.evaluate(() => {
+      const out = [];
+      for (const el of document.querySelectorAll('body *')) {
+        const s = getComputedStyle(el);
+        if (!/auto|scroll/.test(s.overflowY) || el.closest('.scrollbar-host')) continue;
+        const ends = [['top', Math.max(parseFloat(s.borderTopRightRadius), parseFloat(s.borderTopLeftRadius)), '--clear-t'], ['bottom', Math.max(parseFloat(s.borderBottomRightRadius), parseFloat(s.borderBottomLeftRadius)), '--clear-b']];
+        for (const [end, radius, clear] of ends) {
+          if (!(radius > 3)) continue;
+          // (The box's own figure, worked out: a length a probe beside it takes as its height.)
+          const probe = document.createElement('i');
+          probe.style.cssText = `position:absolute;height:${s.getPropertyValue(clear).trim() || '0px'}`;
+          document.body.append(probe);
+          const cleared = parseFloat(getComputedStyle(probe).height) || 0;
+          document.body.removeChild(probe);
+          if (!(el.classList.contains('corner-clear') && cleared >= radius - 2.01)) out.push(`${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}.${String(el.className).split(' ').slice(0, 3).join('.')} ${end} rounded ${radius}px, cleared ${cleared}px`);
+        }
+      }
+      return out;
+    });
+    assert.deepEqual(left, [], `${theme}: boxes that scroll in a rounded frame and say nothing of its corners`);
+    await page.close();
+  }
+});
+
+test('a switch\'s knob when on and a slider\'s thumb are white in every look and mode', { skip: !chromePath() }, async () => {
+  for (const [theme, mode] of LOOKS) {
+    const page = await open(browser, '/components', look(theme, mode));
+    await until(page, () => !!document.querySelector('[data-slot="slider-thumb"]') && !!document.querySelector('[data-slot="switch-thumb"][data-checked]'), null, { what: 'the knobs' });
+    const knobs = await page.evaluate(() => ['[data-slot="slider-thumb"]', '[data-slot="switch-thumb"][data-checked]'].map((s) => getComputedStyle(document.querySelector(s)).backgroundColor));
+    assert.deepEqual(knobs, ['rgb(255, 255, 255)', 'rgb(255, 255, 255)'], `${theme} ${mode}`);
+    await page.close();
+  }
+});
+
+test('a suggestion list scrolled to its end is spaced as at its start, and the drawn scrollbar ends clear of its corner', { skip: !chromePath() }, async () => {
+  for (const [theme, mode] of [['classic', 'dark'], ['marshmallow', 'dark'], ['mochi', 'dark']]) {
+    // (The drawn bars are installed only where the browser shows scrollbars: a browser launched with them.)
+    const page = await open(scaled[1], '/tasks', look(theme, mode, DRAWN), { width: 1280, height: 520 });
+    await page.evaluate(async () => {
+      const api = await import('/app/js/api.js');
+      const c = new OffscreenCanvas(30, 42); c.getContext('2d').fillRect(0, 0, 30, 42);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      const gid = '1790000009101';
+      await api.meta.put({ galleryId: gid, title: { english: 'Gallery of many tags', japanese: '', pretty: '' }, tags: Array.from({ length: 40 }, (_, k) => ({ type: 'tag', name: `apple ${k}`, url: '' })), numPages: 1 });
+      await api.pages.put(gid, 1, blob);
+    });
+    await page.goto(`${origin}/library`, { waitUntil: 'load' });
+    await until(page, () => !!document.querySelector('#grid > .card') && !!document.querySelector('#searchBox'), null, { what: 'the library' });
+    await page.click('#searchBox');
+    await page.keyboard.type('a');
+    await until(page, () => { const l = document.querySelector('#searchSuggest'); return !!l && l.scrollHeight > l.clientHeight && !!l.querySelector('.os-scrollbar-track'); }, null, { what: 'a suggestion list that scrolls, its bar drawn' });
+    await sleep(300);
+    // (What the list begins with: a heading or a row.)
+    const start = await page.evaluate(() => { const l = document.querySelector('#searchSuggest'); const r = l.getBoundingClientRect(), o = [...l.children].find((c) => !c.classList.contains('scrollbar-host')).getBoundingClientRect(); return o.top - r.top; });
+    await page.evaluate(() => { const l = document.querySelector('#searchSuggest'); l.scrollTop = l.scrollHeight; });
+    await sleep(300);
+    const end = await page.evaluate(() => { const l = document.querySelector('#searchSuggest'), r = l.getBoundingClientRect(), o = [...l.querySelectorAll('[data-slot="listbox-option"]')].at(-1).getBoundingClientRect(), t = l.querySelector('.os-scrollbar-track').getBoundingClientRect(), s = getComputedStyle(l);
+      return { last: r.bottom - o.bottom, track: [t.top - r.top, r.bottom - t.bottom], radius: parseFloat(s.borderBottomRightRadius), rowRadius: parseFloat(getComputedStyle(l.querySelector('[data-slot="listbox-option"]')).borderTopLeftRadius), inset: parseFloat(s.paddingLeft) }; });
+    const what = `${theme} ${mode}`;
+    // (To half a pixel: where the rows' heights sum to a fraction, the scroll's end is a whole pixel.)
+    assert.ok(Math.abs(end.last - start) <= 0.5, `${what}: the last row ends ${end.last}px from the list's end, the first starts ${start}px from its start`);
+    // How far a corner of that rounding has curved off the straight side, `d` px from the list's end.
+    const curved = (d) => (d >= end.radius ? 0 : end.radius - Math.sqrt(end.radius ** 2 - (end.radius - d) ** 2));
+    assert.ok(Math.max(...end.track.map(curved)) < 0.25, `${what}: the bar's track ends ${end.track}px from the ends of a list rounded ${end.radius}px, where the corner is ${end.track.map((d) => curved(d).toFixed(3))}px off the side`);
+    assert.ok(Math.abs(end.rowRadius - Math.max(5, end.radius - end.inset - 1)) <= 0.01, `${what}: a row ${end.inset}px inside a list rounded ${end.radius}px is rounded ${end.rowRadius}px`);
+    await page.close();
+  }
+});

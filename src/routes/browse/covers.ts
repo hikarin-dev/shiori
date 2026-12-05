@@ -13,15 +13,15 @@ import { fitComing, fitNow, type Fit } from '@/lib/cover-fit';
 import { engine } from './data';
 
 export type Shown = { src: string; fit: Fit };
-type Entry = { url: string | null; fit: Fit | null; asked: Promise<string | null>; users: number };
+type Entry = { url: string | null; blob: Blob | null; fit: Fit | null; asked: Promise<string | null>; users: number };
 
 const KEPT = 150;
 const kept = new Map<string, Entry>();   // in the order last shown
 
 function ask(key: string, source: string, value: string): Entry {
-  const entry: Entry = { url: null, fit: null, users: 0, asked: Promise.resolve(null) };
+  const entry: Entry = { url: null, blob: null, fit: null, users: 0, asked: Promise.resolve(null) };
   entry.asked = engine.cover(source, value).then(
-    ({ bytes, type }) => (entry.url = URL.createObjectURL(new Blob([bytes], { type }))),
+    ({ bytes, type }) => (entry.url = URL.createObjectURL(entry.blob = new Blob([bytes], { type }))),
     () => { if (kept.get(key) === entry) kept.delete(key); return null; },
   );
   kept.set(key, entry);
@@ -42,6 +42,13 @@ function shownOf(entry: Entry | undefined): Shown | null {
   if (!entry?.url) return null;
   entry.fit ??= fitNow(entry.url);
   return entry.fit ? { src: entry.url, fit: entry.fit } : null;
+}
+
+// The picture of cover `value` of `source` the page holds or is asking for (null where it has none), so what it
+// shows isn't asked for again.
+export function heldCover(source: string, value: string | null | undefined): Promise<Blob | null> | null {
+  const entry = value ? kept.get(`${source} ${value}`) : undefined;
+  return entry ? entry.asked.then(() => entry.blob) : null;
 }
 
 // The cover `value` of `source`, once it can be shown as it will stay (null until then, and where there is none).

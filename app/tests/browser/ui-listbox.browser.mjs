@@ -26,13 +26,15 @@ test('the lists: one frame, 1.3\'s sizes', async (t) => {
     return [el.getAttribute('role'), s.padding, s.borderTopLeftRadius, s.borderTopColor, s.backgroundColor, shadow];
   });
   assert.deepEqual(await look(spec('search-suggest', 'search')), ['listbox', '6px', '8px', 'rgb(63, 63, 72)', 'rgb(22, 22, 26)', SHADOW]);
-  assert.deepEqual(await look(spec('tag-ed-list', 'tag')), ['listbox', '0px', '8px', 'rgb(63, 63, 72)', 'rgb(22, 22, 26)', SHADOW]);
-  assert.deepEqual(await look(spec('add-results', 'rich')), ['listbox', '0px', '8px', 'rgb(63, 63, 72)', 'rgb(22, 22, 26)', SHADOW]);
+  // (Each drawn as a menu is, the owner, 2026-12-05: its options 4px inside it all round, rounded with
+  // its corners, their words where they were, 10px in.)
+  assert.deepEqual(await look(spec('tag-ed-list', 'tag')), ['listbox', '4px', '8px', 'rgb(63, 63, 72)', 'rgb(22, 22, 26)', SHADOW]);
+  assert.deepEqual(await look(spec('add-results', 'rich')), ['listbox', '4px', '8px', 'rgb(63, 63, 72)', 'rgb(22, 22, 26)', SHADOW]);
   const opt = (sel) => page.$eval(sel, (el) => { const s = getComputedStyle(el); return [el.getAttribute('role'), s.padding, s.borderTopLeftRadius, s.fontSize, s.gap, +el.getBoundingClientRect().height.toFixed(2)]; });
   assert.deepEqual(await opt(spec('search-suggest', 'option')), ['option', '6px 8px', '5px', '12px', '10px', 34]);
   assert.deepEqual(await opt(spec('search-suggest', 'option-hint')), ['option', '6px 8px', '5px', '12px', '10px', 42]);
-  assert.deepEqual(await opt(spec('tag-ed-list', 'option')), ['option', '6px 10px', '0px', '12px', '10px', 28]);
-  assert.deepEqual(await opt(spec('add-results', 'row')), ['option', '8px 10px', '0px', '12px', '10px', 58.42]);
+  assert.deepEqual(await opt(spec('tag-ed-list', 'option')), ['option', '6px', '5px', '12px', '10px', 28]);
+  assert.deepEqual(await opt(spec('add-results', 'row')), ['option', '8px 6px', '5px', '12px', '10px', 58.42]);
   // The active option and the one under the pointer: the raised surface.
   assert.equal(await page.$eval(spec('search-suggest', 'option-hint', 'on'), (el) => [el.getAttribute('aria-selected'), getComputedStyle(el).backgroundColor].join()), 'true,rgb(28, 28, 33)');
   assert.equal(await page.$eval(spec('search-suggest', 'option', 'rest'), (el) => el.getAttribute('aria-selected')), 'false');

@@ -32,7 +32,7 @@ test('the menus at rest: 1.3\'s sizes, one frame', async (t) => {
   assert.deepEqual(await style(spec('ctx-menu', 'item'), 'padding', 'border-top-left-radius', 'font-size', 'background-color'), ['7px 9px', '5px', '12px', 'rgba(0, 0, 0, 0)']);
   assert.equal((await style(spec('ctx-menu', 'item', 'hover'), 'background-color'))[0], 'rgb(42, 42, 48)');   // F30: the border's grey, as 1.3
   assert.equal((await style(spec('ctx-menu', 'item', 'disabled'), 'opacity'))[0], '0.55');
-  assert.equal((await style(spec('ctx-menu', 'danger'), 'color'))[0], 'rgb(255, 77, 61)');
+  assert.equal((await style(spec('ctx-menu', 'danger'), 'color'))[0], 'rgb(255, 54, 48)');
   const detail = await page.$eval(`${spec('ctx-menu', 'item')} [data-slot="menu-detail"]`, (el) => { const s = getComputedStyle(el); return [s.fontSize, s.lineHeight, s.marginTop, s.color]; });
   assert.deepEqual(detail, ['11px', '14.85px', '2px', 'rgb(161, 161, 170)']);
   // A key cap: 1.3's 17px in its line (F32: its text the text colour, radius 4).
@@ -41,8 +41,10 @@ test('the menus at rest: 1.3\'s sizes, one frame', async (t) => {
   // The folder menu's line: 4px above and below, 2px in.
   assert.deepEqual(await page.$eval(`${spec('ctx-menu', 'folder')} [data-slot="separator"]`, (el) => getComputedStyle(el).margin), '4px 2px');
   // The checklist: 290 wide, 4px above and below, options 7px 11px, under the pointer the raised surface.
-  assert.deepEqual(await style(spec('bench-tier-menu', 'checklist'), 'width', 'padding', 'border-top-left-radius', 'background-color'), ['290px', '4px 0px', '8px', 'rgb(22, 22, 26)']);
-  assert.deepEqual(await style(spec('bench-tier-menu', 'option'), 'padding', 'gap', 'font-size'), ['7px 11px', '8px', '12px']);
+  assert.deepEqual(await style(spec('bench-tier-menu', 'checklist'), 'width', 'padding', 'border-top-left-radius', 'background-color'), ['290px', '4px', '8px', 'rgb(22, 22, 26)']);
+  // (Its options 4px inside it all round, each a rounded block, as every list's: the owner, 2026-12-05.
+  // Their words where they were, 11px in.)
+  assert.deepEqual(await style(spec('bench-tier-menu', 'option'), 'padding', 'gap', 'font-size', 'border-top-left-radius'), ['7px', '8px', '12px', '5px']);
   assert.deepEqual(await textMotion(page, '[data-section="menu"]'), []);
   assert.deepEqual(page.problems, []);
 });

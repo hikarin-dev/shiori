@@ -20,7 +20,18 @@
     --card-radius: 10px;
     --card-border-width: 1px;
     --card-inner-radius: calc(var(--card-radius) - var(--card-border-width));
-    --card-leave-z: linear(0.5, 0.5 50%, 1 50%);
+    /* Which card is drawn over which. The hovered one over all the rest, at once; one that stops being
+       hovered stays above the resting cards while it shrinks back (0.25s). Of two raised cards the one
+       that comes first is over the other: only its body, shrinking, can reach the other's cover. So a
+       raised card's place counts down from its own place among the cards (sibling-index()), which no
+       other card has to be told of: nothing but the card under the pointer is styled again, however
+       many cards the grid holds. (A rule on every card before the hovered one was styled again for
+       each of them: at the end of a long library, a second a move.) The cards' holder keeps these
+       figures to itself (isolation, below).
+       Where the browser cannot count siblings: one raised place, and a card left half way up for that
+       0.25s, so a card left for the one under it is cut by that one at once. */
+    --card-over-z: 16;
+    --card-leave-z: 0.5s linear(0.5, 0.5 50%, 1 50%);
     position: relative;
     display: flex;
     flex-direction: column;
@@ -29,16 +40,19 @@
     border: var(--card-border-width) solid var(--border);
     border-radius: var(--card-radius);
     z-index: 0;
-    transition: border-color 0.15s, z-index 0.5s var(--card-leave-z), margin-bottom 0s 0.3s;
+    transition: border-color 0.15s, z-index var(--card-leave-z), margin-bottom 0s 0.3s;
   }
+  @supports (z-index: sibling-index()) {
+    .card { --card-over-z: calc(1000000 - sibling-index()); --card-leave-z: 0s 0.25s; }
+  }
+  /* Whatever holds cards keeps their places to itself, so a raised card is never over the header or a
+     list of the page. Said of the holder by what it holds, not by a name a grid might not carry
+     (Browse's grid carried none, and its hovered card was drawn over the header). A child-only :has:
+     looked at again when a holder's children change, never for the pointer. */
+  :where(:has(> .card)) { isolation: isolate; }
   @media (hover: hover) {
-    .card:is(:hover, [data-force~="hover"]) { z-index: 16; border-color: var(--primary); transition: border-color 0.15s; }
+    .card:is(:hover, [data-force~="hover"]) { z-index: var(--card-over-z); border-color: var(--primary); transition: border-color 0.15s; }
     .card:hover:not(:only-child) { margin-bottom: -10000px; }
-    /* Which card is drawn over which: the hovered one over all the rest, at once. One that stops being
-       hovered stays above the resting cards while it shrinks back (z 8 for 0.25s, then 0), and when it
-       comes before the card now hovered, above that one too (z 24): only then can its shrinking body
-       reach over it. No other card's order changes. */
-    .card:has(~ .card:hover) { --card-leave-z: linear(-0.5, -0.5 50%, 1 50%); }
   }
 
   .card-thumb-wrap {
@@ -49,7 +63,14 @@
     overflow: hidden;
     background: var(--image-ground);
     text-decoration: none;
-    border-radius: var(--card-inner-radius) var(--card-inner-radius) 0 0;
+    /* Set in from the card's frame by --cover-inset (none, unless a look says so on the card). Its
+       corners are the card's less that inset, so the two curves stay concentric whatever either is;
+       set in, it is rounded below as well (square there otherwise: the body joins it). What is drawn
+       over it from the card's edge (the favourite) moves in by the same figure. */
+    margin: var(--cover-inset, 0px) var(--cover-inset, 0px) 0;
+    --cover-radius: calc(var(--card-inner-radius) - var(--cover-inset, 0px));
+    --cover-low-radius: min(var(--cover-radius), calc(var(--cover-inset, 0px) * 999));
+    border-radius: var(--cover-radius) var(--cover-radius) var(--cover-low-radius) var(--cover-low-radius);
     /* The glow's blur is in the cover's width units (cqw), so it holds at any card size. */
     container-type: inline-size;
   }
@@ -109,21 +130,26 @@
      title stays the brightest line. */
   .card-meta { margin-top: 4px; font-size: var(--text-12); color: var(--muted-faint); }
   .card-missing { color: var(--destructive); }
+  /* One row of the tags shows at rest: the row is as high as a tag, and both take that from one figure
+     (--tag-row). A tag's own height would not do: its 1px frame is drawn a whole device pixel thick, so
+     zoomed out the tag is taller than a figure written beside it, and the row cut its bottom off. */
   .card-tags {
+    --tag-row: 14px;
     display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 3px;
     margin-top: 5px;
-    max-height: 14px;
-    min-height: 14px;
+    max-height: var(--tag-row);
+    min-height: var(--tag-row);
     overflow: hidden;
     transition: max-height 0.25s ease;
   }
+  .card-tags > .card-tag { box-sizing: border-box; height: var(--tag-row); }
   @media (hover: hover) {
     .card:is(:hover, [data-force~="hover"]) .card-title { max-height: 300px; transition: max-height 0.3s ease; }
     .card:is(:hover, [data-force~="hover"]) .card-tags { max-height: 500px; transition: max-height 0.3s ease; }
   }
 
   /* A language's flag, first among the tags: a tag's height, the picture framed as one. */
-  .card-tag-flag { display: inline-flex; align-items: center; flex-shrink: 0; height: 14px; cursor: pointer; }
+  .card-tag-flag { display: inline-flex; align-items: center; flex-shrink: 0; height: var(--tag-row); cursor: pointer; }
   .card-tag-flag .flag-img {
     display: block; height: 14px; width: auto;
     border: 1px solid var(--border); border-radius: var(--radius-3); transition: border-color 0.12s;
@@ -190,7 +216,7 @@
      would be hidden by the cover), and a copy following the pointer over everything, which flies to
      its place when let go. The copy's holder only carries the grid's modes. */
   .card.drag-source { opacity: 0.3; }
-  .card.merge-target { z-index: 16; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary); }
+  .card.merge-target { z-index: var(--card-over-z); border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary); }
   .card-drag-host { display: contents; }
   .card-drag-clone {
     position: fixed; z-index: 9999; margin: 0; pointer-events: none;

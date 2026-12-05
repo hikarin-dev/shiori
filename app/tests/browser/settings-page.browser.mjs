@@ -187,7 +187,7 @@ test('a hidden panel is kept, not drawn again: its nodes and their state stay wh
   const hidden = await page.evaluate(() => ({ library: getComputedStyle(document.getElementById('panelLibrary')).display, reader: getComputedStyle(document.getElementById('panelReader')).display,
     current: [...document.querySelectorAll('#settingsNav .nav-item')].map((b) => [b.dataset.panel, b.getAttribute('aria-current'), b.classList.contains('active')]),
     path: location.pathname }));
-  assert.deepEqual(hidden, { library: 'none', reader: 'block', path: ADDRESS, current: [['panelLibrary', null, false], ['panelReader', 'page', true], ['panelTranslation', null, false], ['panelOptional', null, false], ['panelStorage', null, false]] });
+  assert.deepEqual(hidden, { library: 'none', reader: 'block', path: ADDRESS, current: [['panelLibrary', null, false], ['panelAppearance', null, false], ['panelReader', 'page', true], ['panelTranslation', null, false], ['panelOptional', null, false], ['panelStorage', null, false]] });
   await showPanel(page, 'navLibrary');
   assert.deepEqual(await page.evaluate(() => { const now = [...document.querySelectorAll('#panelLibrary *')]; return { same: now.length === window.__nodes.length && now.every((el, i) => el === window.__nodes[i]), switch: document.getElementById('libMergeSeries') === window.__switch }; }),
     { same: true, switch: true });
@@ -521,4 +521,20 @@ test('the phone form: the nav a column of 96px beside the panels, its items 36 h
   assert.equal(phone.switchRight, 364, 'the switch at the row\'s end, 15px in');
   assert.equal(phone.fits, true);
   assert.deepEqual(page.problems, []);
+});
+
+test('the nav sticks where it stands: scrolling never moves it, at every width step', async (t) => {
+  for (const width of [1280, 700, 450, 360]) {
+    const page = await open(t, ADDRESS, { viewport: { width, height: 600 } });
+    if (!page) return;
+    await drawn(page);
+    const tops = [];
+    for (const y of [0, 3, 8, 40, 400]) {
+      await page.evaluate((y) => scrollTo(0, y), y);
+      tops.push(await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(document.getElementById('settingsNav').getBoundingClientRect().top)))));
+    }
+    assert.ok(await page.evaluate(() => scrollY) > 0, `${width}: the page scrolls`);
+    const at = { 1280: 90, 700: 80, 450: 76, 360: 76 }[width];
+    assert.deepEqual(tops, [at, at, at, at, at], `${width}: the nav's top as the page scrolls`);
+  }
 });

@@ -26,13 +26,25 @@
 // The rows scroll in a box that stops 4px short of the list's rounded end (both ends of the ghost's):
 // that space is the list's own, where it was the rows' before, so the browser's scrollbar, which runs
 // the whole height of what scrolls, stays out of the corners (owner, 2026-11-26). The end by the box
-// is square, and the rows run to the seam there.
+// is square, and the rows run to the seam there. The space follows the rounding (--radius-6 less 2px:
+// the 4px, where it is 6), so a theme's rounder list keeps its bar out of its corners too.
 //
 // Placement is CSS's (rule 10): the box is an anchor (anchor-name) and the list is placed against it
 // with anchor positioning, at the box's bottom edge and width, in the same frame as any scroll or
 // resize. Base UI's positioner still wraps the list (its popup needs it) but its computed place is
 // overridden. The one decision made in script is which way to open, taken once as it opens, as
 // dropdown.js did: a fact the stylesheet reads (data-up).
+//
+// The list is laid out in the box its own box moves with. A list on the window (position: fixed) is
+// placed by layout where its box would be were nothing scrolled or stuck, and the browser then shifts
+// it as it paints by how far the box has scrolled and stuck. That second part is the browser's to keep
+// up to date, and for a box in something stuck (position: sticky: the header) it was not: the
+// header's place changed with no scroll (a theme that floats it 16px down, chosen in Settings) and the
+// page menu's list was drawn 16px up, over its box, while layout reported it in place (the owner,
+// 2026-12-05; Chrome 158, measured from the picture). So a box inside something stuck has its list
+// put in that same stuck box, placed against it (position: absolute): the two then move as one and
+// nothing of the list's place is left to paint. Elsewhere the list is on the window, where the only
+// shift is the page's own scrolling.
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { ChevronDown } from 'lucide-react';
@@ -116,7 +128,13 @@ const JOINED_UP = 'bottom-[calc(round(up,calc(anchor(top)_-_var(--dp)_/_2),var(-
 const devicePixel = () => 1 / (globalThis.devicePixelRatio || 1);
 
 // The list's options line up with the box's text: their side padding is the box's.
-const INSET: Record<Size, string> = { default: 'px-[10px]', toolbar: 'px-[12px]', xs: 'px-[10px]' };
+// The rows' box at a rounded end of the list: how far the list's corner curves past it (--clear), and
+// the room it keeps inside itself there (--end): 4px, less what the box stands off where it is the box
+// that must end short (corner-clear: a bar that cannot be shortened). At the seam's end --end is the 4px.
+const ROUND_TOP = 'list-clear-t mt-(--off-t) [--end-t:max(0px,4px_-_var(--off-t))]';
+const ROUND_BOTTOM = 'list-clear-b mb-(--off-b) [--end-b:max(0px,4px_-_var(--off-b))]';
+// (A row's words keep their place under the box's, 10px in (the toolbar's 12): the row stands 4px in from the list's side.)
+const INSET: Record<Size, string> = { default: 'px-[6px]', toolbar: 'px-[8px]', xs: 'px-[6px]' };
 
 const coarseQuery = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
 const subscribe = (changed: () => void) => { coarseQuery?.addEventListener('change', changed); return () => coarseQuery?.removeEventListener('change', changed); };
@@ -129,6 +147,9 @@ type Props = {
   value?: string;
   defaultValue?: string;
   onValueChange?: (value: string) => void;
+  // The option already chosen picked again from the drawn list (no change of value). The system's picker says
+  // nothing of it: a native <select> tells only a change.
+  onReselect?: (value: string) => void;
   variant?: Variant;
   size?: Size;
   width?: 'fill' | 'widest' | 'content';
@@ -164,7 +185,7 @@ function Label({ options, value, width }: { options: SelectOption[]; value: stri
   );
 }
 
-function Select({ options, value, defaultValue, onValueChange, variant = 'field', size, width, disabled, name, id, className, native, ...rest }: Props) {
+function Select({ options, value, defaultValue, onValueChange, onReselect, variant = 'field', size, width, disabled, name, id, className, native, ...rest }: Props) {
   const s: Size = size ?? (variant === 'toolbar' ? 'toolbar' : variant === 'ghost' ? 'xs' : 'default');
   const w = width ?? (variant === 'toolbar' ? 'widest' : variant === 'ghost' ? 'content' : 'fill');
   const coarse = useSyncExternalStore(subscribe, isCoarse, () => false);
@@ -179,6 +200,8 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
   // the page scrolls; a list of a header's own, wherever that header is drawn, or of a dialog's stays
   // over everything).
   const [inPage, setInPage] = useState(false);
+  // What its box is stuck to the window in, if anything (the header): its list goes in there.
+  const [holder, setHolder] = useState<HTMLElement | null>(null);
   // One device pixel in CSS px, followed while the list shows (the browser's zoom changes it).
   const [dp, setDp] = useState(devicePixel);
   useEffect(() => {
@@ -219,6 +242,15 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
         // Which way it opens, settled as it opens: down, unless only the space above can hold it.
         if (trigger.current) {
           setInPage(!!trigger.current.closest('main') && !trigger.current.closest('header'));
+          let stuck = trigger.current.parentElement;
+          while (stuck && getComputedStyle(stuck).position !== 'sticky') stuck = stuck.parentElement;
+          // (Only a box stuck to the window itself: inside something that cuts off what leaves it, a
+          // list in the stuck box would be cut off too, so there it stays over the page as any other.)
+          for (let el = stuck?.parentElement; stuck && el && el !== document.body; el = el.parentElement) {
+            const { overflowX, overflowY } = getComputedStyle(el);
+            if (overflowX !== 'visible' || overflowY !== 'visible') stuck = null;
+          }
+          setHolder(stuck);
           const r = trigger.current.getBoundingClientRect(), below = innerHeight - r.bottom;
           setUp(variant !== 'ghost' && below < Math.min(options.length, MAX_ROWS) * ROW + 10 && r.top > below);
         }
@@ -244,7 +276,8 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
         <Label options={options} value={current} width={w} />
         <Chevron />
       </SelectPrimitive.Trigger>
-      <SelectPrimitive.Portal>
+      {/* (In a stuck box the portal's own element is no box of its own: it would be an item of the header's row.) */}
+      <SelectPrimitive.Portal container={holder ?? undefined} className={holder ? 'contents' : undefined}>
         <SelectPrimitive.Positioner
           alignItemWithTrigger={false}
           data-slot="select-positioner"
@@ -252,7 +285,7 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
           style={{ positionAnchor: anchor, '--dp': `${dp}px` } as CSSProperties}
           className={cn(
             // Placed by CSS against the box, whatever the positioner computed.
-            'fixed! inset-auto! m-0! transform-none!',
+            holder ? 'absolute!' : 'fixed!', 'inset-auto! m-0! transform-none!',
             inPage ? 'z-page-popup' : 'z-select',
             variant === 'ghost'
               ? 'top-[calc(anchor(bottom)+4px)]! left-[anchor(left)]! w-max! min-w-[anchor-size(width)]!'
@@ -265,9 +298,12 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
               // The outline's three sides (the fourth is the box's): the seam is the rows' own line, inside
               // them, so the sides run from box to list in one colour with nothing crossing them.
               'box-border border border-solid border-border-hover text-foreground shadow-popover outline-none',
+              // (The one list look: lists.css. Its rows follow this rounding.)
+              '[--list-radius:var(--radius-6)]',
               GROUND[variant],
               TEXT[s],
-              variant === 'ghost' ? 'rounded-6 py-[4px]' : up ? 'rounded-t-6 border-b-0 pt-[4px]' : 'rounded-b-6 border-t-0 pb-[4px]',
+              // (Cut at its corners: a row scrolled to a rounded end would stand out of them.)
+              'overflow-hidden', variant === 'ghost' ? 'rounded-6' : up ? 'rounded-t-6 border-b-0' : 'rounded-b-6 border-t-0',
               // It unrolls away from the box (a clip, not a fade: rule 11).
               'transition-[clip-path] duration-open ease-out',
               up ? '[clip-path:inset(-24px_-24px_0_-24px)] data-starting-style:[clip-path:inset(100%_-24px_0_-24px)] data-ending-style:[clip-path:inset(100%_-24px_0_-24px)]'
@@ -277,11 +313,13 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
             <SelectPrimitive.List
               data-slot="select-rows"
               className={cn(
-                // Eight rows at most, then it scrolls; the seam by the box stays where it is.
-                'box-border overflow-y-auto',
-                variant === 'ghost' ? 'max-h-[calc(8*(1lh+12px))]'
-                  : up ? 'max-h-[calc(8*(1lh+12px)+5px)] border-0 border-b border-solid border-border pb-[4px]'
-                    : 'max-h-[calc(8*(1lh+12px)+5px)] border-0 border-t border-solid border-border pt-[4px]',
+                // Eight rows at most, then it scrolls; the seam by the box stays where it is. The rows' box is
+                // the list's whole height, 4px inside it at each end, and the scrollbar keeps out of the
+                // list's rounded corners (corner-clear: scroll-box.css). The list is drawn as a menu is (the
+                // owner, 2026-12-05; lists.css): its rows as far in from its sides, each a rounded block.
+                'corner-clear box-border overflow-y-auto max-h-[calc(8*(1lh+12px)+var(--end-t)+var(--end-b)+var(--seam))] px-[4px] pt-(--end-t) pb-(--end-b)',
+                variant === 'ghost' ? '[--seam:0px]' : cn('[--seam:1px] border-0 border-solid border-border', up ? 'border-b' : 'border-t'),
+                variant === 'ghost' || up ? ROUND_TOP : '[--end-t:4px]', variant === 'ghost' || !up ? ROUND_BOTTOM : '[--end-b:4px]',
               )}
             >
               {options.filter((o) => !o.hidden).map((o) => (
@@ -290,9 +328,10 @@ function Select({ options, value, defaultValue, onValueChange, variant = 'field'
                   value={o.value}
                   title={o.title}
                   disabled={o.disabled}
+                  onClick={onReselect && o.value === current ? () => onReselect(o.value) : undefined}
                   data-slot="select-option"
                   className={cn(
-                    'py-[6px] whitespace-normal text-muted-foreground outline-none transition-[background-color,color] duration-fast ease-standard', cursor,
+                    'list-row py-[6px] whitespace-normal text-muted-foreground outline-none transition-[background-color,color] duration-fast ease-standard', cursor,
                     // Under the pointer, or reached by the keyboard (not merely the one the list
                     // opened on), as 1.3's list showed it.
                     'data-[selected]:font-semibold data-[selected]:text-foreground hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground',

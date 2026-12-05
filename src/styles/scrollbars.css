@@ -14,17 +14,19 @@
      legacy pseudo-elements, a box inside the page (a list, a dialog, a row that scrolls sideways) is
      drawn by those instead: the browser's own bar still, as thick as `thin` (10px), its thumb as `thin`
      draws it, with no arrows. The page's own bar keeps its arrows. Only where bars take room
-     (scrollbar.js: classic-scrollbars), so a system's overlay bars stay overlay ones. A colour set
-     (or inherited from the page) turns the pseudo-elements off, so it is reset here. */
+     (scrollbar.js: classic-scrollbars), so a system's overlay bars stay overlay ones; but a box in a
+     rounded frame (corner-clear: scroll-box.css) has this bar always, the one kind that can be kept
+     out of the frame's corners. A colour set (or inherited from the page) turns the pseudo-elements
+     off, so it is reset here. */
   @supports selector(::-webkit-scrollbar) {
     @media not (forced-colors: active) {
-      :where(:root.classic-scrollbars body *) { scrollbar-width: auto; scrollbar-color: auto; }
-      :where(:root.classic-scrollbars body *)::-webkit-scrollbar { width: 10px; height: 10px; }
-      :where(:root.classic-scrollbars body *)::-webkit-scrollbar-thumb {
+      :where(:root.classic-scrollbars body *, :root:not(.custom-scrollbars) .corner-clear) { scrollbar-width: auto; scrollbar-color: auto; }
+      :where(:root.classic-scrollbars body *, :root:not(.custom-scrollbars) .corner-clear)::-webkit-scrollbar { width: 10px; height: 10px; }
+      :where(:root.classic-scrollbars body *, :root:not(.custom-scrollbars) .corner-clear)::-webkit-scrollbar-thumb {
         background: var(--scrollbar-inner-thumb) padding-box; border: 2px solid transparent; border-radius: 5px;
       }
-      :where(:root.classic-scrollbars body *)::-webkit-scrollbar-track,
-      :where(:root.classic-scrollbars body *)::-webkit-scrollbar-corner { background: transparent; }
+      :where(:root.classic-scrollbars body *, :root:not(.custom-scrollbars) .corner-clear)::-webkit-scrollbar-track,
+      :where(:root.classic-scrollbars body *, :root:not(.custom-scrollbars) .corner-clear)::-webkit-scrollbar-corner { background: transparent; }
     }
   }
 
@@ -90,6 +92,9 @@
   /* Only the page's bar has arrows; a box's bar has none, its thumb travelling the whole of it. */
   .scrollbar-host:not(.page-scrollbar) .scrollbar-arrow { display: none; }
   .scrollbar-host:not(.page-scrollbar) .scrollbar-overlay .os-scrollbar-track { top: 0; bottom: 0; }
+  /* In a rounded frame the bar keeps to the straight part of the side: the box says how far the frame's
+     corners curve past its ends (corner-clear: scroll-box.css), and the track stands that far off them. */
+  .corner-clear > .scrollbar-host .scrollbar-overlay .os-scrollbar-track { top: var(--clear-t, 0px); bottom: var(--clear-b, 0px); }
   .scrollbar-arrow.up { top: 0; }
   .scrollbar-arrow.down { bottom: 0; }
   /* Firefox's Windows overlay outlines, inset 1px within each 12px button. */

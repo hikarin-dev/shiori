@@ -49,10 +49,22 @@ export const textMotion = (page, selector) => page.evaluate((sel) => {
         const props = s.transitionProperty.split(',').map((p) => p.trim());
         const durations = s.transitionDuration.split(',').map((d) => parseFloat(d));
         props.forEach((p, i) => { if ((p === 'all' || p === 'opacity' || p === 'transform' || p === 'translate' || p === 'scale' || p === 'filter') && (durations[i] ?? durations[0]) > 0) bad.push(`${node.localName}.${node.className}: ${p}`); });
-        if (s.animationName !== 'none') bad.push(`${node.localName}.${node.className}: animation ${s.animationName}`);
+        for (const name of s.animationName.split(',').map((n) => n.trim()).filter((n) => n !== 'none')) {
+          if (lifts(name)) bad.push(`${node.localName}.${node.className}: animation ${name}`);
+        }
       }
     }
   }
   return [...new Set(bad)];
+  // Whether the keyframes of that name set a property that lifts text (one not found counts as doing
+  // so). An animation that sets none of them moves and fades nothing: corner-clear's `scrolls` is a
+  // number that says a box scrolls (scroll-box.css).
+  function lifts(name) {
+    const LIFT = ['opacity', 'transform', 'translate', 'scale', 'rotate', 'filter'];
+    const found = [];
+    const walk = (rules) => { for (const rule of rules) { if (rule instanceof CSSKeyframesRule) { if (rule.name === name) found.push(rule); } else if (rule.cssRules) walk(rule.cssRules); } };
+    for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch { /* another origin's */ } }
+    return !found.length || found.some((rule) => [...rule.cssRules].some((frame) => [...frame.style].some((property) => LIFT.includes(property))));
+  }
   function ancestors(el, root) { const out = []; let n = el.parentElement; while (n && n !== root.parentElement) { out.push(n); n = n.parentElement; } return out; }
 }, selector);

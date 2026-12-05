@@ -541,7 +541,7 @@ export default function ReaderSettings() {
   const focusClose = () => { close.current?.focus({ preventScroll: true, focusVisible: byKey.current } as FocusOptions); return false as const; };
   const showTab = (next: string) => { setTab(next); setShownTab(next); pickers.close(); };
   const PIECE = 'pointer-events-auto border border-solid border-input bg-popover shadow-dialog';
-  const PANEL = cn(PIECE, 'max-h-full scroll-box rounded-b-12 border-t-0 px-[20px] pb-[20px] max-[520.02px]:self-stretch max-[520.02px]:rounded-b-10 max-[520.02px]:px-[14px] max-[520.02px]:pb-[14px]');
+  const PANEL = cn(PIECE, 'max-h-full scroll-box corner-clear [--clear-b:calc(var(--radius-12)_-_2px)] max-[520.02px]:[--clear-b:calc(var(--radius-10)_-_2px)] rounded-b-12 border-t-0 px-[20px] pb-[20px] max-[520.02px]:self-stretch max-[520.02px]:rounded-b-10 max-[520.02px]:px-[14px] max-[520.02px]:pb-[14px]');
   return (
     <Dialog
       open={open}

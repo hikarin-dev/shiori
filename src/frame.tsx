@@ -5,6 +5,8 @@ import type { Route } from './routes';
 import { HeaderNodesContext, type HeaderNodes } from './components/header-slot';
 import { NoticeHost } from './components/notice-host';
 import { AppHeader } from './components/ui/app-header';
+// The look chosen in Settings → Appearance: another tab's change of it is followed on every page.
+import './lib/appearance';
 
 // <meta name="shiori-app" content="<page>"> while one of the app's own pages shows, by which an
 // independent observer recognises the app's pages; one element, its content changed with the page,

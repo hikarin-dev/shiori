@@ -8,3 +8,44 @@
     overflow-y: auto;
     overscroll-behavior: contain;
 }
+
+/* corner-clear — on a box that scrolls inside a rounded frame and runs to its ends (a select list's rows).
+   The frame's corners curve past the box's ends by --clear-t and --clear-b (each box says how far: its
+   frame's rounding less the room it already leaves there), and the browser draws a scrollbar the whole
+   height of the box that scrolls. The bar keeps to the straight part of the side (the owner,
+   2026-11-26), and what the box holds is not moved for it (the owner, 2026-12-05: a list's rows run to
+   its ends, whatever the rounding).
+
+   Where the bar is drawn by the legacy pseudo-elements (Chromium, WebKit: scrollbars.css gives these
+   boxes that bar), the bar alone is shortened: its track stands that far off each end, which is what
+   an arrow button of that length would do, with nothing there to see or press. The box is as it was.
+   The bars scrollbar.js draws (Settings → Experimental; only where those pseudo-elements are) are
+   shortened the same way, their track being an element of ours (scrollbars.css).
+   (A dialog's contents and a panel's list need none of this: they end where the curve begins, the room
+   at a dialog's ends being its rounding: dialog.tsx.)
+
+   No other bar can be shortened (the standard properties have nothing for it): a browser's own in
+   forced colours, a browser without the pseudo-elements. There the box
+   itself ends where the curve begins, and only while it does scroll. --scrolls is 1 while the box has
+   more than it shows and 0 otherwise: an animation on the box's own scroll timeline, which has no
+   effect while there is nothing to scroll. It only says so; --off-t and --off-b are the room the box
+   then adds outside itself and takes off its own padding. More room only makes a box scroll sooner, so
+   neither answer undoes itself. A browser with neither keeps the room always. */
+@property --scrolls { syntax: "<number>"; inherits: false; initial-value: 0; }
+@keyframes scrolls { from, to { --scrolls: 1; } }
+@utility corner-clear {
+    animation: scrolls linear both;
+    animation-timeline: scroll(self);
+    --off-t: calc(var(--scrolls) * var(--clear-t, 0px));
+    --off-b: calc(var(--scrolls) * var(--clear-b, 0px));
+    @supports not (animation-timeline: scroll()) { animation: none; --scrolls: 1; }
+    @supports selector(::-webkit-scrollbar) {
+        @media not (forced-colors: active) {
+            animation: none;
+            --scrolls: 0;
+            :root:not(.custom-scrollbars) &::-webkit-scrollbar-track { margin-block: var(--clear-t, 0px) var(--clear-b, 0px); }
+            /* (A text area's bar is the browser's whatever is chosen: nothing can be drawn inside one.) */
+            &:is(textarea)::-webkit-scrollbar-track { margin-block: var(--clear-t, 0px) var(--clear-b, 0px); }
+        }
+    }
+}

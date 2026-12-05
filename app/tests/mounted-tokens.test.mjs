@@ -16,7 +16,11 @@ const PROMISED = [
   '--shiori-border', '--shiori-border-strong',
   '--shiori-text', '--shiori-text-muted', '--shiori-text-dim',
   '--shiori-brand', '--shiori-danger', '--shiori-success', '--shiori-warning', '--shiori-focus',
+  '--shiori-switch-track', '--shiori-switch-border', '--shiori-switch-knob',
   '--shiori-radius-control', '--shiori-radius-section',
+  '--shiori-switch-knob-on', '--shiori-radius-button', '--shiori-radius-popup', '--shiori-radius-item',
+  '--shiori-section-border', '--shiori-section-shadow', '--shiori-shadow-popup', '--shiori-shadow-knob',
+  '--shiori-border-hover', '--shiori-on-brand', '--shiori-focus-ring',
 ];
 
 // Every declaration in the file: [name, value, the block it is in].

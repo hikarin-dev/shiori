@@ -34,7 +34,7 @@
     --muted-foreground: #a1a1aa;      /* secondary text; base.css --muted */
     --accent: #1c1c21;                /* the hover surface; --surface-raised */
     --accent-foreground: #f4f4f5;
-    --destructive: #ff4d3d;           /* --danger. A warm red, oklch(0.671 0.217 29.2): near 1.3's red (#ff4040) in strength, a little further from the brand's (F61) */
+    --destructive: #ff3630;           /* --danger. A deep red, oklch(0.651 0.235 27.9): pure red's hue, as strong as it goes at that lightness (F61) */
     --border: #2a2a30;
     --input: #3f3f48;                 /* controls and dialog frames; --border-strong (absorbs #3a3a44) */
     --ring: #fb7185;                  /* a focused text box's border */
@@ -45,6 +45,9 @@
     --border-hover: #52525c;          /* a control's border under the pointer */
     --warning: #ffd166;               /* base.css --accent2 */
     --warning-foreground: #111;       /* text on it */
+    --warning-fill: var(--warning);   /* a button filled with it (the header's Import), and its words: the colour itself here; a light
+                                         theme writes in a deeper one and still fills with the yellow (themes.css) */
+    --warning-fill-foreground: var(--warning-foreground);
     --muted-dim: #7c7c8c;             /* a step dimmer than secondary text; placeholders */
     --muted-faint: #6b6b80;           /* a card's deepest grey */
     --success: #06d6a0;
@@ -62,16 +65,17 @@
     --primary-tint: rgb(237 39 84 / 8%);
     --warning-tint: rgb(255 209 102 / 8%);
     --success-tint: rgb(6 214 160 / 8%);
-    --destructive-tint: rgb(255 77 61 / 8%);
+    --destructive-tint: rgb(255 54 48 / 8%);
     /* A danger button's ground, as shadcn's destructive button on its dark theme (this project's
        style, base-nova: dark:bg-destructive/20 text-destructive, dark:hover:bg-destructive/30): the
-       colour's own words on its 20%, 30% under the pointer, no line. (4.3:1 over a surface.) */
-    --destructive-fill: rgb(255 77 61 / 20%);
-    --destructive-fill-hover: rgb(255 77 61 / 30%);
-    --destructive-half: rgb(255 77 61 / 50%);   /* a line half the colour: a tag's count divider as its removal is previewed */
+       colour's own words on its 20%, 30% under the pointer, no line. (4.0:1 over a surface.) */
+    --destructive-fill: rgb(255 54 48 / 20%);
+    --destructive-fill-hover: rgb(255 54 48 / 30%);
+    --destructive-half: rgb(255 54 48 / 50%);   /* a line half the colour: a tag's count divider as its removal is previewed */
     --switch-track: #303038;
     --switch-track-border: #4a4a55;
     --switch-knob: #b3b3bf;
+    --knob-on: #ffffff;               /* a switch's knob when on, a slider's thumb: white in every look and mode */
     --check-border: #858585;          /* a checkbox's or radio's frame, as Chromium draws it on the dark theme */
     --check-ground: #3b3b3b;          /* its ground, unchecked */
     --meter-fill: #74b374;            /* a meter's value, as Chromium draws it on the dark theme */
@@ -106,12 +110,26 @@
     --shiori-text-muted: var(--muted-foreground);    /* a description, a quiet control */
     --shiori-text-dim: var(--muted-dim);             /* a placeholder, a step dimmer */
     --shiori-brand: var(--primary);                  /* the brand colour: a primary button, a switch on */
+    --shiori-switch-track: var(--switch-track);      /* a switch that is off: its track, */
+    --shiori-switch-border: var(--switch-track-border);   /* its frame */
+    --shiori-switch-knob: var(--switch-knob);        /* and its knob */
+    --shiori-switch-knob-on: var(--knob-on);         /* its knob when on */
     --shiori-danger: var(--destructive);
     --shiori-success: var(--success);
     --shiori-warning: var(--warning);
     --shiori-focus: var(--ring);                     /* a focused text box's border */
     --shiori-radius-control: var(--radius-6);        /* fields and buttons */
     --shiori-radius-section: var(--radius-10);       /* a section */
+    --shiori-radius-button: var(--button-radius);    /* a button */
+    --shiori-radius-popup: var(--radius-8);          /* a list or a menu that opens, a box of segments, */
+    --shiori-radius-item: var(--list-row-radius);         /* and a row or a segment inside it, 4px in */
+    --shiori-section-border: var(--section-line);    /* a section's frame (may be transparent), */
+    --shiori-section-shadow: var(--section-shadow);  /* and its shadow (may be none) */
+    --shiori-shadow-popup: var(--shadow-popover);    /* under a list or a menu that opens */
+    --shiori-shadow-knob: var(--shadow-knob);        /* under a switch's knob */
+    --shiori-border-hover: var(--border-hover);      /* a control's frame under the pointer */
+    --shiori-on-brand: var(--primary-foreground);    /* words on the brand colour */
+    --shiori-focus-ring: var(--focus-ring);          /* a control's keyboard-focus ring */
 }
 
 @theme inline {
@@ -160,6 +178,7 @@
     --color-switch-track: var(--switch-track);
     --color-switch-track-border: var(--switch-track-border);
     --color-switch-knob: var(--switch-knob);
+    --color-knob-on: var(--knob-on);
     --color-check-border: var(--check-border);
     --color-check-ground: var(--check-ground);
     --color-meter-fill: var(--meter-fill);
@@ -216,6 +235,10 @@
     --radius-10: 10px;                /* cards, the toast, Settings' sections */
     --radius-12: 12px;                /* dialogs */
     --radius-pill: 999px;             /* pills, the switch */
+    --button-radius: var(--radius-6); /* a button (a look may round it more: themes.css) */
+    --list-row-radius: max(5px, calc(var(--radius-8) - 5px));   /* a row 4px inside a list of radius 8 (lists.css works the same out for any list) */
+    --section-line: var(--border);    /* a Settings section's frame, */
+    --section-shadow: none;           /* and its shadow (a look may draw it by one in place of the other) */
     --radius-circle: 50%;             /* knobs, spinners */
 
     /* Shadows. */

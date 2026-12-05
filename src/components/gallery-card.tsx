@@ -163,6 +163,8 @@ const ICON = 'size-[14px]';
 // (Also the Browse page's cards': src/routes/browse/parts.tsx.)
 const TAG_VARIANT = { category: 'category', artist: 'artist' } as const;
 // `shown`: Safe Mode's words, chip by chip (the view's `safe`), in place of each tag's own.
+// A female or male tag's mark (what its text has after its name) is an element of its own, which a theme
+// may colour (src/styles/themes.css).
 // `on` left out (a card that is pressed as a whole, its chips only shown: the Browse page's): no chip
 // answers a press, and there is no "+".
 export const CardTags = memo(function CardTags({ id = '', tags, shown, on }: { id?: string; tags: CardTag[]; shown?: (string | null)[]; on?: CardHandlers }) {
@@ -184,10 +186,12 @@ export const CardTags = memo(function CardTags({ id = '', tags, shown, on }: { i
         const ref = { type: chip.type, name: chip.name };
         const variant = chip.type === 'category' || chip.type === 'artist' ? TAG_VARIANT[chip.type] : 'neutral';
         const look = { size: 'xs', variant, className: cn('card-tag', chip.type === 'category' && 'category', chip.type === 'artist' && 'artist'), 'data-type': chip.type, 'data-original': chip.name } as const;
+        const mark = chip.text.slice(chip.name.length);
+        const words = shown?.[i] ?? (mark ? <>{chip.name}<span className="card-tag-mark">{mark}</span></> : chip.text);
         return on
           ? <Tag key={`${i}:${chip.type}:${chip.name}`} {...look} removable tabIndex={-1}
-            onClick={(e) => { e.preventDefault(); if (e.shiftKey) on.removeTag?.(id, ref); else on.tag?.(id, ref); }}>{shown?.[i] ?? chip.text}</Tag>
-          : <Tag key={`${i}:${chip.type}:${chip.name}`} {...look}>{shown?.[i] ?? chip.text}</Tag>;
+            onClick={(e) => { e.preventDefault(); if (e.shiftKey) on.removeTag?.(id, ref); else on.tag?.(id, ref); }}>{words}</Tag>
+          : <Tag key={`${i}:${chip.type}:${chip.name}`} {...look}>{words}</Tag>;
       })}
     </div>
   );
@@ -264,7 +268,7 @@ const Rest = memo(function Rest({ view, on, shown, bar, done, label, dlForm, trF
 
   return (
     <>
-      <Button variant="overlay" size="icon-sm" coarse="36" type="button" className={cn('card-fav absolute top-[8px] right-[8px] z-[7]', view.favorite && 'on')}
+      <Button variant="overlay" size="icon-sm" coarse="36" type="button" className={cn('card-fav absolute top-[calc(8px+var(--cover-inset,0px))] right-[calc(8px+var(--cover-inset,0px))] z-[7]', view.favorite && 'on')}
         aria-pressed={view.favorite} aria-label={view.fav.tip} data-tip={view.fav.tip} data-tip-alt={view.fav.alt} onClick={onFav}>
         <HeartIcon className={cn(ICON, view.favorite && 'fill-current')} />
       </Button>

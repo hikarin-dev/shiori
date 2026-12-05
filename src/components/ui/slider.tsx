@@ -15,7 +15,7 @@ function Slider({ className, 'aria-label': label, 'aria-labelledby': labelledBy,
       <SliderPrimitive.Control data-slot="slider-control" className="relative flex h-[16px] w-full cursor-pointer items-center data-disabled:cursor-default">
         <SliderPrimitive.Track data-slot="slider-track" className="relative h-[4px] w-full rounded-pill bg-input">
           <SliderPrimitive.Indicator data-slot="slider-fill" className="h-full rounded-pill bg-primary" />
-          <SliderPrimitive.Thumb data-slot="slider-thumb" data-force={force} getAriaLabel={label ? () => label : undefined} aria-labelledby={labelledBy} className="size-[14px] rounded-circle bg-primary-foreground shadow-knob" />
+          <SliderPrimitive.Thumb data-slot="slider-thumb" data-force={force} getAriaLabel={label ? () => label : undefined} aria-labelledby={labelledBy} className="size-[14px] rounded-circle bg-knob-on shadow-knob" />
         </SliderPrimitive.Track>
       </SliderPrimitive.Control>
     </SliderPrimitive.Root>

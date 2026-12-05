@@ -57,14 +57,14 @@ import { createChapterJobs, isEnded, type ChapterJobs } from '../overview/jobs';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
 import { accounts, useSignedChange } from '@/lib/source-accounts';
 import { addressOf, codeOf, failureLine, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
-import { useCover } from './covers';
+import { heldCover, useCover } from './covers';
 import { Failure } from './parts';
 import { Thumbs } from './thumbs';
 
 type Act = 'read' | 'download';
 // (`made`: the gallery a download was started for, by its ref, known here before the library's lookup has it.)
 type Opening = { ref: string | null; what?: Act; failed: { ref: string; what: Act; chapter?: Chapter; error: unknown } | null; made: Record<string, string> };
-const opener = open as unknown as (source: string, item: Item, chapter?: Chapter) => Promise<string>;
+const opener = open as unknown as (source: string, item: Item, chapter?: Chapter, given?: { cover: Promise<Blob | null> | null }) => Promise<string>;
 const downloader = downloadChapters as unknown as (source: string, item: Item, chapters?: Chapter[]) => Promise<number>;
 
 // Opening a chapter (or the work itself: its own ref) in the reader (at page `page`, where one is said), or downloading
@@ -78,7 +78,8 @@ function useOpen(source: string, item: Item | undefined, held: Map<string, Held>
     try {
       if (what === 'download' && item.chapters) await downloader(source, item, chapter ? [chapter] : undefined);
       else {
-        const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter);
+        // (the cover the page shows, not asked for again)
+        const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter, { cover: heldCover(source, item.cover) });
         if (what === 'read') goTo(navigate, `reader?g=${encodeURIComponent(gid)}${page ? `&page=${page}` : ''}`);
         else {
           setState((was) => ({ ...was, made: { ...was.made, [ref]: gid } }));

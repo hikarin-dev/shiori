@@ -194,7 +194,7 @@ export function BenchmarkSection({ offered }: { offered: boolean }) {
         <fieldset className="benchmark-controls my-[18px] min-w-0 border-0 p-0" hidden={!loaded} disabled={running}>
           <div className="benchmark-models grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-[12px]">
             {groups.map((group) => (
-              <fieldset key={group.stage} data-stage={group.stage} className="max-h-[260px] min-w-0 overflow-auto rounded-8 border border-solid border-border px-[10px] py-[8px]">
+              <fieldset key={group.stage} data-stage={group.stage} className="max-h-[260px] min-w-0 overflow-auto corner-clear list-clear-t list-clear-b [--list-radius:var(--radius-8)] rounded-8 border border-solid border-border px-[10px] py-[8px]">
                 <legend>{group.legend}</legend>
                 {group.models.map((model) => (
                   <label key={model.id} className="block py-[5px] text-12 leading-[1.5]">
@@ -228,7 +228,7 @@ export function BenchmarkSection({ offered }: { offered: boolean }) {
               </MenuContent>
             </Menu>
           </div>
-          <div ref={setList} className="benchmark-galleries mb-[12px] max-h-[420px] overflow-auto rounded-8 border border-solid border-border">
+          <div ref={setList} className="benchmark-galleries mb-[12px] max-h-[420px] overflow-auto corner-clear list-clear-t list-clear-b [--list-radius:var(--radius-8)] rounded-8 border border-solid border-border">
             {galleryGroups(galleries).map(({ tier, galleries: inTier }: { tier: { id: string | null; name: string; range: string }; galleries: Gallery[] }) => {
               const showing = inTier.filter((g) => visible.includes(g));
               return [

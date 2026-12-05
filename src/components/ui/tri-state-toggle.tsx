@@ -1,6 +1,8 @@
 // TriStateToggle — a filter option with three states: any (it doesn't filter), show only, hide. A
 // press moves it on: any → show only → hide → any. The library's filter dialog's .fopt: a 14px mark
-// (✓ on success, ✕ on danger) before the name, which is struck through while hidden. It keeps
+// (a tick on success, a cross on danger) before the name, which is struck through while hidden. The
+// tick and the cross are drawn (as Checkbox's tick is), not written: a letter sits where its typeface
+// puts it, off the box's middle in some. It keeps
 // data-state (off | include | exclude), which the page and its tests read. §5.3 S10: 36 tall (34
 // before), a dialog's field and button height.
 import { Button as ButtonPrimitive } from '@base-ui/react/button';
@@ -51,13 +53,18 @@ function TriStateMark({ state, className }: { state: TriState; className?: strin
       data-slot="tri-state-mark"
       data-state={state}
       className={cn(
-        'inline-flex size-[14px] shrink-0 items-center justify-center rounded-3 border border-solid border-border text-10 leading-none font-bold',
+        'inline-flex size-[14px] shrink-0 items-center justify-center rounded-3 border border-solid border-border',
         'data-[state=include]:border-success data-[state=include]:bg-success data-[state=include]:text-background',
         'data-[state=exclude]:border-destructive data-[state=exclude]:bg-destructive-fill data-[state=exclude]:text-destructive',
         className,
       )}
     >
-      {state === 'include' ? '✓' : state === 'exclude' ? '✕' : null}
+      {state !== 'off' && (
+        // On the 12px inside the mark's line, about its middle.
+        <svg viewBox="0 0 12 12" className="size-[12px]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          {state === 'include' ? <polyline points="3.1,6.3 5.1,8.3 8.9,3.9" /> : <path d="M3.7 3.7l4.6 4.6M8.3 3.7l-4.6 4.6" />}
+        </svg>
+      )}
     </span>
   );
 }

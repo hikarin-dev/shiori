@@ -85,9 +85,10 @@ function PopoverHeader({ className, ...props }: ComponentProps<'div'>) {
 }
 
 // (The 8px under the list are the panel's, not the list's: what scrolls, and the browser's scrollbar
-// with it, ends short of the panel's bottom corners, as a dialog's does: dialog.tsx.)
+// with it, ends short of the panel's bottom corners, as a dialog's does: dialog.tsx. They follow the
+// panel's rounding, --radius-12 less 4px, so a theme's rounder panel keeps the same.)
 function PopoverList({ className, ...props }: ComponentProps<'div'>) {
-  return <div data-slot="popover-list" className={cn('scroll-box mb-[8px] min-h-0 px-[8px] pt-[4px]', className)} {...props} />;
+  return <div data-slot="popover-list" className={cn('scroll-box mb-[calc(var(--radius-12)_-_4px)] min-h-0 px-[8px] pt-[4px]', className)} {...props} />;
 }
 
 function PopoverItem({ current, number, className, children, ...props }: ComponentProps<'button'> & { current?: boolean; number: ReactNode }) {

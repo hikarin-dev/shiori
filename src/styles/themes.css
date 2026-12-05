@@ -1,0 +1,471 @@
+/* themes.css — the looks a person may choose in Settings → Appearance, beside the app's first one
+   (Classic: tokens.css as it stands, nothing set on <html>). A theme is html[data-theme], and dark or
+   light html[data-mode]; start.js sets both before the first paint, src/lib/appearance.ts when the
+   choice changes. A theme is three things:
+     - a palette, for each mode: the app's own tokens given other values, so every page follows;
+     - its typeface, type a half pixel larger (these faces are narrower than Classic's) and rounder
+       corners: tokens again;
+     - what it draws differently, piece by piece: the header, a library card, a tag, a button.
+   Marshmallow: a floating round header, cards with a soft shadow and no frame, the cover set in.
+   Mochi: Classic's layout made soft.
+
+   The reader keeps to the dark palette of the theme whatever the mode: its page is read on a dark
+   ground (html[data-reader] while it shows; html[data-frame="reader"] before it has drawn).
+
+   Where the rules stand: a palette on :root, outweighing tokens.css's by its attributes; a piece that
+   has a stylesheet of its own (frame.css, gallery-card.css) in the components layer, outweighing that
+   sheet's rules; a piece made of utility classes in the utilities layer after them, at one class's
+   weight (the theme inside :where()), so it replaces the class at rest and every state's class (hover,
+   pressed, focus) still outweighs it. */
+
+/* ── Palettes ── */
+
+/* Marshmallow, light. */
+:root[data-theme="marshmallow"][data-mode="light"]:not([data-reader], [data-frame="reader"]) {
+    color-scheme: light;
+    --background: #fff1f4;
+    --foreground: #2b2030;
+    --card: #ffffff;
+    --card-foreground: #2b2030;
+    --popover: #ffffff;
+    --popover-foreground: #2b2030;
+    --primary: #d1265f;               /* Mochi's accent, as in its light mode */
+    --primary-foreground: #ffffff;
+    --secondary: #ffe6ed;
+    --secondary-foreground: #2b2030;
+    --muted: #ffe6ed;
+    --muted-foreground: #75667a;
+    --accent: #ffe6ed;
+    --accent-foreground: #2b2030;
+    --destructive: #cf2f2f;
+    --border: #f3d5dd;
+    --input: #e3bfca;
+    --ring: #d1265f;
+    --focus-ring: #2b2030;
+    --surface-subtle: #fff1f4;
+    --border-hover: #c497a6;
+    --warning: #a85a00;
+    --warning-foreground: #ffffff;
+    --warning-fill: #ffc94d;
+    --warning-fill-foreground: #3d2800;
+    --muted-dim: #80667a;
+    --muted-faint: #75667a;
+    --success: #0a7a5c;
+    --debug: #1f66d6;
+    --backdrop: rgb(43 32 48 / 45%);
+    --overlay-ground: rgb(255 255 255 / 90%);
+    --drop-ground: rgb(255 241 244 / 80%);
+    --image-ground: #f7e4e9;
+    --primary-line: #f0b4c8;
+    --warning-line: #e8cfa5;
+    --primary-tint: rgb(209 38 95 / 8%);
+    --warning-tint: rgb(168 90 0 / 8%);
+    --success-tint: rgb(10 122 92 / 8%);
+    --destructive-tint: rgb(207 47 47 / 8%);
+    --destructive-fill: rgb(207 47 47 / 12%);
+    --destructive-fill-hover: rgb(207 47 47 / 20%);
+    --destructive-half: rgb(207 47 47 / 50%);
+    --switch-track: #f3dfe5;
+    --switch-track-border: #dcbcc7;
+    --switch-knob: #a88f9a;
+    --check-border: #9c8791;
+    --check-ground: #ffffff;
+    --meter-fill: #3f9d5c;
+    --tip-background: #2b2030;
+    --tip-foreground: #fff6f8;
+    --tip-border: #2b2030;
+    --tip-muted: #cdbfd2;
+    --chart-original: #5566e8;
+    --scrollbar-track: #fbe4ea;
+    --scrollbar-thumb: #cfa9b6;
+    --scrollbar-thumb-active: #b68999;
+    --header-ground: #ffffff;
+    --quiet-ground: #fff1f4;
+    --tag-ground: #e8dfea;
+    --tag-foreground: #45384d;
+    --tag-female-mark: #b8145a;
+    --tag-male-mark: #1a56c4;
+    --shadow-color: rgb(120 40 70 / 20%);
+    --float-shadow: 0 8px 24px rgb(205 80 115 / 13%);
+}
+
+/* Marshmallow, dark: the greys of the Vesper colour scheme and no others (plain, no tint in them): its
+   near-black page, a section a step lighter, a field a step lighter than its section inside a frame
+   barely lighter again, so nothing is a dark hole with a bright line around it. The accent is Mochi's. */
+:root[data-theme="marshmallow"]:is([data-mode="dark"], [data-reader], [data-frame="reader"]) {
+    --background: #101010;
+    --foreground: #ffffff;
+    --card: #161616;
+    --card-foreground: #ffffff;
+    --popover: #161616;
+    --popover-foreground: #ffffff;
+    --primary: #ff5c85;
+    --primary-foreground: #22060f;
+    --secondary: #232323;
+    --secondary-foreground: #ffffff;
+    --muted: #232323;
+    --muted-foreground: #a0a0a0;
+    --accent: #232323;
+    --accent-foreground: #ffffff;
+    --destructive: #ff6b66;
+    --border: #232323;
+    --input: #282828;
+    --ring: #ff8fab;
+    --focus-ring: #ffffff;
+    --surface-subtle: #1c1c1c;
+    --border-hover: #505050;
+    --warning: #ffd166;
+    --warning-foreground: #2a1a00;
+    --muted-dim: #8b8b8b;
+    --muted-faint: #a0a0a0;
+    --success: #3ddbb0;
+    --debug: #6aa5ff;
+    --backdrop: rgb(0 0 0 / 70%);
+    --overlay-ground: rgb(0 0 0 / 80%);
+    --drop-ground: rgb(0 0 0 / 76%);
+    --image-ground: #0b0b0b;
+    --reader-background: #000000;
+    --primary-line: #5c2437;
+    --warning-line: #4a3d22;
+    --primary-tint: rgb(255 92 133 / 8%);
+    --warning-tint: rgb(255 209 102 / 8%);
+    --success-tint: rgb(61 219 176 / 8%);
+    --destructive-tint: rgb(255 107 102 / 8%);
+    --destructive-fill: rgb(255 107 102 / 20%);
+    --destructive-fill-hover: rgb(255 107 102 / 30%);
+    --destructive-half: rgb(255 107 102 / 50%);
+    --switch-track: #282828;
+    --switch-track-border: #343434;
+    --switch-knob: #a0a0a0;
+    --check-border: #707070;
+    --check-ground: #1c1c1c;
+    --tip-background: #232323;
+    --tip-foreground: #ffffff;
+    --tip-border: #343434;
+    --tip-muted: #a0a0a0;
+    --chart-original: #8e9bff;
+    --scrollbar-track: #161616;
+    --scrollbar-thumb: #707070;
+    --scrollbar-thumb-active: #8b8b8b;
+    --header-ground: #161616;
+    --quiet-ground: #1c1c1c;
+    --tag-ground: #343434;
+    --tag-foreground: #ffffff;
+    --tag-female-mark: #ff8fb3;
+    --tag-male-mark: #7db8ff;
+    --shadow-color: rgb(0 0 0 / 60%);
+    --float-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}
+
+/* Mochi, dark. */
+:root[data-theme="mochi"]:is([data-mode="dark"], [data-reader], [data-frame="reader"]) {
+    --background: #121016;
+    --foreground: #f5f1f8;
+    --card: #1c1924;
+    --card-foreground: #f5f1f8;
+    --popover: #1c1924;
+    --popover-foreground: #f5f1f8;
+    --primary: #ff5c85;
+    --primary-foreground: #22060f;
+    --secondary: #2a2533;
+    --secondary-foreground: #f5f1f8;
+    --muted: #2a2533;
+    --muted-foreground: #9d92ad;
+    --accent: #2a2533;
+    --accent-foreground: #f5f1f8;
+    --destructive: #ff6b66;
+    --border: #2c2735;
+    --input: #3d3649;
+    --ring: #ff8fab;
+    --focus-ring: #f5f1f8;
+    --surface-subtle: #15121a;
+    --border-hover: #5a5169;
+    --warning: #ffd166;
+    --warning-foreground: #1f1500;
+    --muted-dim: #9287a3;
+    --muted-faint: #9d92ad;
+    --debug: #5b9bff;
+    --backdrop: rgb(6 4 10 / 68%);
+    --overlay-ground: rgb(18 16 22 / 84%);
+    --drop-ground: rgb(18 16 22 / 74%);
+    --image-ground: #0e0c12;
+    --reader-background: #0c0a10;
+    --primary-line: #5c2437;
+    --warning-line: #4a4026;
+    --primary-tint: rgb(255 92 133 / 8%);
+    --destructive-tint: rgb(255 107 102 / 8%);
+    --destructive-fill: rgb(255 107 102 / 20%);
+    --destructive-fill-hover: rgb(255 107 102 / 30%);
+    --destructive-half: rgb(255 107 102 / 50%);
+    --switch-track: #2a2533;
+    --switch-track-border: #3d3649;
+    --switch-knob: #b0a5c0;
+    --check-border: #857a94;
+    --check-ground: #2a2533;
+    --tip-background: #2a2533;
+    --tip-foreground: #f5f1f8;
+    --tip-border: #4a4358;
+    --tip-muted: #9d92ad;
+    --chart-original: #8b96ff;
+    --scrollbar-track: #17141d;
+    --scrollbar-thumb: #7d7390;
+    --scrollbar-thumb-active: #9d92ad;
+    --header-ground: #19161f;
+    --quiet-ground: #221e2b;
+    --tag-ground: #3b3449;
+    --tag-foreground: #e9e2f4;
+    --tag-female-mark: #ff8fb8;
+    --tag-male-mark: #7fb5ff;
+    --shadow-color: rgb(0 0 0 / 45%);
+}
+
+/* Mochi, light. */
+:root[data-theme="mochi"][data-mode="light"]:not([data-reader], [data-frame="reader"]) {
+    color-scheme: light;
+    --background: #f5f2f9;
+    --foreground: #231d2c;
+    --card: #ffffff;
+    --card-foreground: #231d2c;
+    --popover: #ffffff;
+    --popover-foreground: #231d2c;
+    --primary: #d1265f;
+    --primary-foreground: #ffffff;
+    --secondary: #ede7f5;
+    --secondary-foreground: #231d2c;
+    --muted: #ede7f5;
+    --muted-foreground: #675c75;
+    --accent: #ede7f5;
+    --accent-foreground: #231d2c;
+    --destructive: #cc2f2f;
+    --border: #e2daec;
+    --input: #cbc1d9;
+    --ring: #d1265f;
+    --focus-ring: #231d2c;
+    --surface-subtle: #f5f2f9;
+    --border-hover: #a79bb8;
+    --warning: #9a5a00;
+    --warning-foreground: #ffffff;
+    --warning-fill: #ffc94d;
+    --warning-fill-foreground: #3d2800;
+    --muted-dim: #756a83;
+    --muted-faint: #6f647d;
+    --success: #0a7a5c;
+    --debug: #1f66d6;
+    --backdrop: rgb(35 29 44 / 45%);
+    --overlay-ground: rgb(255 255 255 / 90%);
+    --drop-ground: rgb(245 242 249 / 80%);
+    --image-ground: #e9e3f1;
+    --primary-line: #f0b4c8;
+    --warning-line: #e6cfa3;
+    --primary-tint: rgb(209 38 95 / 8%);
+    --warning-tint: rgb(154 90 0 / 8%);
+    --success-tint: rgb(10 122 92 / 8%);
+    --destructive-tint: rgb(204 47 47 / 8%);
+    --destructive-fill: rgb(204 47 47 / 12%);
+    --destructive-fill-hover: rgb(204 47 47 / 20%);
+    --destructive-half: rgb(204 47 47 / 50%);
+    --switch-track: #e6dff0;
+    --switch-track-border: #cbc1d9;
+    --switch-knob: #9f93b0;
+    --check-border: #8c8199;
+    --check-ground: #ffffff;
+    --meter-fill: #3f9d5c;
+    --tip-background: #231d2c;
+    --tip-foreground: #f5f2f9;
+    --tip-border: #231d2c;
+    --tip-muted: #c2b8d0;
+    --chart-original: #5566e8;
+    --scrollbar-track: #ece6f3;
+    --scrollbar-thumb: #b3a8c4;
+    --scrollbar-thumb-active: #9588a8;
+    --header-ground: #ffffff;
+    --quiet-ground: #f5f2f9;
+    --tag-ground: #e6def2;
+    --tag-foreground: #3a3049;
+    --tag-female-mark: #b8145a;
+    --tag-male-mark: #1a56c4;
+    --shadow-color: rgb(60 40 90 / 20%);
+}
+
+/* ── Type and corners ── */
+
+/* Half a pixel on every size text is set at: these faces are narrower than Classic's. */
+:root[data-theme] {
+    --text-10: 10.5px;
+    --text-10\.5: 11px;
+    --text-11: 11.5px;
+    --text-11\.5: 12px;
+    --text-12: 12.5px;
+    --text-12\.5: 13px;
+    --text-13: 13.5px;
+    --text-14: 14.5px;
+    --text-15: 15.5px;
+    --text-16: 16.5px;
+}
+/* Marshmallow: Nunito, and M PLUS Rounded 1c for what Nunito has no letters for (Japanese). A segment
+   in its track keeps the track's curve: the track's radius less its 3px. */
+:root[data-theme="marshmallow"] {
+    --font-sans: 'Nunito', 'M PLUS Rounded 1c', sans-serif;
+    --radius-4: 7px;
+    --radius-5: 13px;
+    --radius-6: 14px;
+    --radius-8: 16px;
+    --radius-10: 22px;
+    --radius-12: 26px;
+    --header-room: 72px;              /* its floating header: 16px from the top, 56px high */
+    --button-radius: var(--radius-pill);   /* every button round */
+    --section-line: transparent;      /* a Settings section a card without a frame, on a soft shadow */
+    --section-shadow: var(--float-shadow);
+}
+@media (max-width: 600px) { :root[data-theme="marshmallow"] { --header-room: 62px; } }   /* 8px and 54px */
+:root[data-theme="mochi"] {
+    --font-sans: 'M PLUS Rounded 1c', sans-serif;
+    --radius-4: 6px;
+    --radius-5: 9px;
+    --radius-6: 10px;
+    --radius-8: 12px;
+    --radius-10: 16px;
+    --radius-12: 20px;
+}
+
+/* ── A chosen accent (temporary, while the themes' brand colour is being picked: Settings →
+   Appearance, html[data-accent]). One colour is said, --brand, and everything in the brand's tone is
+   worked out from it, so another colour needs one line: its line and its tint on the palette's own
+   ground, the focused box's border (lighter on a dark ground, as the palettes' own). The words on
+   it are white on every one (the owner, 2026-12-05). The same figures give the palettes' own tones
+   from their own accent, to a few levels. The header's tile and the tab's icon take --brand too. ── */
+:root[data-theme][data-accent="lightcoral"] { --brand: #f07b89; }
+:root[data-theme][data-accent="palevioletred"] { --brand: #fe5c84; }
+:root[data-theme][data-accent="crimson"] { --brand: #d1265f; }
+:root[data-theme][data-accent="classic"] { --brand: #ed2754; }
+:root[data-theme][data-accent]:is([data-mode], [data-reader], [data-frame="reader"]) {
+    --primary: var(--brand);
+    --primary-foreground: #ffffff;
+    --primary-line: color-mix(in srgb, var(--brand) 30%, var(--background));
+    --primary-tint: color-mix(in srgb, var(--brand) 8%, transparent);
+    --ring: var(--brand);
+}
+:root[data-theme][data-accent][data-accent]:is([data-mode="dark"], [data-reader], [data-frame="reader"]) {
+    --ring: color-mix(in srgb, var(--brand), white 31%);
+}
+
+@layer components {
+  /* ── The brand: the bookmark with a face on its pink tile (one icon for both themes, the tab's
+     icons/theme.svg; the tile in a chosen accent), drawn over the logo's place; the name in the
+     theme's heaviest weight. ── */
+  :root[data-theme] .brand-icon {
+    overflow: visible; border-radius: 23%;
+    background: var(--brand, #ff5c85) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Cg transform='rotate(-6 48 48)'%3E%3Cpath d='M28 28c0-10 6-15 15-15h10c9 0 15 5 15 15v44c0 7-5 9-10 5L48 68 38 77c-5 4-10 2-10-5z' fill='%23fff'/%3E%3Ccircle cx='40' cy='42' r='3.4' fill='%230d0d0f'/%3E%3Ccircle cx='56' cy='42' r='3.4' fill='%230d0d0f'/%3E%3Ccircle cx='34.5' cy='49' r='3.8' fill='%23ff9db0'/%3E%3Ccircle cx='61.5' cy='49' r='3.8' fill='%23ff9db0'/%3E%3Cpath d='M45 47q3 3.5 6 0' fill='none' stroke='%230d0d0f' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  :root[data-theme] .brand-icon img { visibility: hidden; }
+  :root[data-theme] .app-header .brand-icon { width: 28px; height: 28px; }
+  :root[data-theme] .brand-text { font-weight: 800; line-height: 24px; }
+  :root[data-theme="marshmallow"] .brand-text { font-size: 19px; letter-spacing: 0; }
+  :root[data-theme="mochi"] .brand-text { font-size: 18px; letter-spacing: .6px; }
+
+  /* ── The header ── */
+  :root[data-theme] .app-header { background: var(--header-ground); }
+  /* Marshmallow's floats: a round bar 16px in from the window's top and 24px from its sides, held
+     there as the page scrolls under it. The 16px is its `top`, pinned or let go (sticky or relative,
+     both set it down by that much), and the room it leaves is given back under it: a margin over it
+     would run together with the body's and make every page 16px taller than its window. It keeps to
+     the body's width (no reaching into the room kept for a page scrollbar), so a scrollbar coming or
+     going moves nothing of it.
+     Nothing of the page shows over it or beside it, and what scrolls up to it fades out under its
+     lower edge: its second shadow is the page's ground, spread far past the window's top and sides and
+     set to end 4px under the bar, 8px soft. (Spread that far its lower edge is flat across the window:
+     a shadow's corners keep the bar's own centres. A shadow, not a box behind the bar: a box of the
+     bar's own would be drawn over the bar's ground.) */
+  :root[data-theme="marshmallow"] .app-header {
+    top: 16px; height: 56px; margin: 0 24px 16px; padding: 0 18px;
+    border: 0; border-radius: var(--radius-pill);
+    box-shadow: var(--float-shadow), 0 -1996px 8px 2000px var(--background);
+  }
+  @media (max-width: 600px) {
+    :root[data-theme="marshmallow"] .app-header { top: 8px; margin: 0 8px 8px; padding: 0 14px; height: 54px; }
+    /* With a search it is two rows: no longer a pill. */
+    :root[data-theme="marshmallow"] .app-header:has(.search-wrap) { height: auto; min-height: 54px; padding: 8px 12px; border-radius: 28px; }
+  }
+  /* The overview's backdrop starts behind the floating bar, so it comes out from under the bar's fade. */
+  :root[data-theme="marshmallow"] .ov-backdrop { top: calc(var(--header-room) - 16px); }
+
+  /* ── A library card: larger words on roomier lines, in both themes. Each line's height is set, so
+     every card is as tall at rest as the next. ── */
+  :root[data-theme] .card-body {
+    padding: 12px 14px 14px;
+    min-height: calc(26px + 28px + 6px + 13.5px * 1.35 * 2 + 6px + 18px + 8px + 20px + 2 * (sqrt(2) - 1) * var(--card-border-width));
+  }
+  :root[data-theme] .card-id { font-size: 15px; }
+  :root[data-theme] .card-title {
+    margin-top: 6px; font-size: 13.5px; font-weight: 700; opacity: 1;
+    max-height: calc(13.5px * 1.35 * 2); min-height: calc(13.5px * 1.35 * 2);
+  }
+  :root[data-theme] .card-meta { margin-top: 6px; font-size: 12px; line-height: 18px; }
+  :root[data-theme] .card-tags { --tag-row: 20px; gap: 5px; margin-top: 8px; }
+  @media (hover: hover) {
+    :root[data-theme] .card:is(:hover, [data-force~="hover"]) .card-title { max-height: 300px; }
+    :root[data-theme] .card:is(:hover, [data-force~="hover"]) .card-tags { max-height: 500px; }
+  }
+  @media (max-width: 600px) { :root[data-theme] .card-body { padding: 10px; } }
+  :root[data-theme] [data-card-modes~="narrow"] .card-body { padding: 10px; }
+
+  :root[data-theme="mochi"] .card { --card-radius: 18px; }
+  /* Marshmallow's has no frame: a soft shadow, the cover set in with corners of its own, and under
+     the pointer a ring in the brand colour where Classic's frame turns. The inset is one figure on the
+     card (--cover-inset: gallery-card.css), which the cover, its corners and the favourite over it all
+     read; a cover with no card round it (Browse's rows) has none. */
+  :root[data-theme="marshmallow"] .card {
+    --card-radius: 26px; --card-border-width: 0px; box-shadow: var(--float-shadow);
+    --cover-inset: 10px;
+  }
+  @media (hover: hover) {
+    :root[data-theme="marshmallow"] .card:is(:hover, [data-force~="hover"]) { box-shadow: 0 0 0 2px var(--primary), var(--float-shadow); }
+  }
+  :root[data-theme="marshmallow"] .card.merge-target { box-shadow: 0 0 0 3px var(--primary); }
+  :root[data-theme="marshmallow"] .card-drag-clone { box-shadow: 0 0 0 2px var(--primary); }
+}
+
+@layer utilities {
+  /* Shadows in the theme's own tone (a menu's, a dialog's, the toast's, a dragged row's). */
+  :where(:root[data-theme]) :is(.shadow-popover, .shadow-toast, .shadow-dialog, .shadow-lift) { --tw-shadow-color: var(--shadow-color); }
+
+  /* A tag is a pill. A card's: larger, without a frame, and each kind on a ground of its own, so they
+     are told apart at a glance: a category in the brand colour, an artist in yellow, a plain tag on
+     the theme's tag ground. A female or male tag is a plain one, and its mark alone (♀, ♂:
+     .card-tag-mark) is in pink or blue. --tag-ink is each kind's words, which also frame it under the
+     pointer below. */
+  :where(:root[data-theme]) [data-slot="tag"] { border-radius: var(--radius-pill); }
+  :where(:root[data-theme]) .card-tag { max-width: 120px; padding: 1px 9px; font-size: 11px; line-height: 16px; font-weight: 600; }
+  :where(:root[data-theme]) .card-tag:where(:not([data-variant="add"])) { border-color: transparent; color: var(--tag-ink); }
+  :where(:root[data-theme]) .card-tag:where([data-variant="neutral"]) { --tag-ink: var(--tag-foreground); background-color: var(--tag-ground); }
+  :where(:root[data-theme]) .card-tag:where([data-variant="category"]) { --tag-ink: var(--primary-foreground); background-color: var(--primary); }
+  :where(:root[data-theme]) .card-tag:where([data-variant="artist"]) { --tag-ink: var(--warning-fill-foreground); background-color: var(--warning-fill); }
+  /* (The marks are drawn in thin lines: a stroke in the same colour thickens them without changing
+     their size, so a tag with one is as tall and as wide as it was.) */
+  :where(:root[data-theme] .card-tag[data-type]) > .card-tag-mark { -webkit-text-stroke: 0.6px; }
+  :where(:root[data-theme] .card-tag[data-type="tag:female"]) > .card-tag-mark { color: var(--tag-female-mark); }
+  :where(:root[data-theme] .card-tag[data-type="tag:male"]) > .card-tag-mark { color: var(--tag-male-mark); }
+  /* Under the pointer, one that can be pressed (a button: the library's; Browse's only show) keeps its
+     ground and words and is framed in its words' colour: Classic's hover frames are in tones that are
+     these grounds. With Shift held its hover is the removal preview, as everywhere, the mark with it. */
+  :where(:root[data-theme] button).card-tag:hover:where(:not([data-variant="add"], .shift-held *)) { border-color: var(--tag-ink); color: var(--tag-ink); }
+  :where(.shift-held button).card-tag:hover > .card-tag-mark { color: inherit; }
+
+  /* The pages' bordered buttons (a card's, a toolbar's) stand on a ground of their own. */
+  :where(:root[data-theme]) [data-variant="quiet"]:where([data-slot="button"]) { background-color: var(--quiet-ground); }
+
+  /* A button's rounding and a Settings section's frame and shadow are the look's tokens
+     (--button-radius, --section-line, --section-shadow: Marshmallow's every button round, its section
+     a card without a frame), which whatever draws its own sections beside the app's reads too
+     (tokens.css, the --shiori-* names). Marshmallow's search box: a pill without a frame, its words
+     and its placeholder further in (--field-pad, search-field.tsx). */
+  :where(:root[data-theme]) [data-slot="button"] { border-radius: var(--button-radius); }
+  :where(:root[data-theme="marshmallow"]) .header-search { border-color: transparent; border-radius: var(--radius-pill); --field-pad: 16px; }
+  :where(:root[data-theme]) [data-slot="card"]:where([data-variant="section"]) { border-color: var(--section-line); box-shadow: var(--section-shadow); }
+  /* Marshmallow, dark: a field that elsewhere takes the page's ground (one in a dialog, the search box) is
+     drawn as every other field here, a step lighter than what it stands on in the fields' own frame, and
+     its list with it: the two tokens it reads are the fields' for it. */
+  :root[data-theme="marshmallow"]:is([data-mode="dark"], [data-reader], [data-frame="reader"]) :is(input, textarea, [data-slot="select-trigger"], [data-slot="select-list"], .header-search).bg-background {
+    --background: var(--surface-subtle); --border: var(--input);
+  }
+}

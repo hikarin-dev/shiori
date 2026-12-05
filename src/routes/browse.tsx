@@ -1,6 +1,8 @@
 // browse.tsx — the Browse page (/browse): the sources the app can read (app/js/browse.js), looked through
 // without storing anything. Under the common header as "/ Browse" (its entry going to the front from anywhere
-// below it), with the Settings button at the right as the other pages have it. Its state is its address
+// below it), with the Settings button at the right as the other pages have it, and before it, over the cards (not an
+// item), the library's Safe Mode (src/lib/safe-mode.ts; one choice for both pages; ./browse/parts.tsx SafeWords and
+// browse.css: the cards' words and covers as the library's). Its state is its address
 // (./browse/data.ts): the front (a row per source showing a list of it, each asking for its list only as it
 // comes near the window, with See all where the list has more than the row shows), a search (a row per source that
 // found something, each shown as its answer comes, in the order they came; a pasted address of a source's item opens
@@ -24,6 +26,7 @@ import { Settings } from 'lucide-react';
 import * as api from '@lib/api.js';
 import { browsable, watchBrowsable } from '@lib/browsable.js';
 import { HeaderSlot } from '@/components/header-slot';
+import { SafeButton } from '@/components/safe-button';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
@@ -33,11 +36,12 @@ import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
+import { useSafeMode } from '@/lib/safe-mode';
 import { useTitle } from '@/lib/title';
 import { addressOf, chooseList, chosenList, engine, kept, whereOf, listName, sources, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
-import { Failure, Grid, Row, RUN_CARDS, useNear, useRunDrag } from './browse/parts';
+import { Failure, Grid, Row, RUN_CARDS, SafeWords, useNear, useRunDrag } from './browse/parts';
 import { Toolbar, Trail } from './browse/place';
 import { prefs, usePref } from './browse/prefs';
 
@@ -227,6 +231,9 @@ export default function Browse() {
   const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
   useSourcesSeen();
   useRunDrag();
+  const { safe, toggle: toggleSafe, scrambler } = useSafeMode();
+  // The search box drawn anew, empty of anything typed, when a grid's own source is picked again (./browse/place.tsx).
+  const [boxDrawn, drawBoxAgain] = useState(0);
   // Other tabs' and Settings' changes of its preferences followed while the page shows.
   useEffect(() => { prefs.start(); return () => prefs.stop(); }, []);
   return (
@@ -234,21 +241,25 @@ export default function Browse() {
       <HeaderSlot side="left">
         <span className="brand-sep">/</span><PageMenu page="browse" away={view.kind !== 'front'} />
         {canBrowse && (view.kind === 'list' || view.kind === 'item') && (
-          <Trail t={t} source={view.source} list={view.kind === 'list' ? view.list : undefined} q={view.kind === 'list' ? view.q : undefined} />
+          <Trail t={t} source={view.source} list={view.kind === 'list' ? view.list : undefined} q={view.kind === 'list' ? view.q : undefined}
+            onReset={() => drawBoxAgain((n) => n + 1)} />
         )}
         {/* (The same box from the front to a grid and as a grid's address changes: one place in the header.) */}
         {canBrowse && view.kind !== 'item' && (
-          <SearchBox t={t} q={view.kind === 'front' ? '' : view.q ?? ''} scope={view.kind === 'list' ? { source: view.source, list: view.list, how: view.how } : undefined} />
+          <SearchBox key={boxDrawn} t={t} q={view.kind === 'front' ? '' : view.q ?? ''} scope={view.kind === 'list' ? { source: view.source, list: view.list, how: view.how } : undefined} />
         )}
       </HeaderSlot>
       <HeaderSlot side="right">
+        {canBrowse && view.kind !== 'item' && <SafeButton t={t} safe={safe} onSafe={toggleSafe} />}
         <Button id="settingsBtn" variant="ghost" size="icon" coarse="40" className="btn-settings" aria-label={t('nav.settings')} data-tip={t('nav.settings')}
           onClick={() => goTo(navigate, 'settings')}>
           <Settings className="size-[16px]" />
         </Button>
       </HeaderSlot>
-      <main className="browse-page" data-view={view.kind}>
-        {canBrowse ? <Shown t={t} view={view} swept={swept} /> : canBrowse === false && <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
+      <main className="browse-page" data-view={view.kind} data-card-modes={safe ? 'safe' : undefined}>
+        <SafeWords.Provider value={safe ? scrambler : null}>
+          {canBrowse ? <Shown t={t} view={view} swept={swept} /> : canBrowse === false && <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
+        </SafeWords.Provider>
       </main>
     </>
   );

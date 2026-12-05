@@ -1,7 +1,7 @@
 // The Browse page's pieces: a source's card (the library card's frame, cover box, id line and title: gallery-card.css),
 // its quiet stand-in while a list loads, a row (a heading, See all, and a run of cards that scrolls sideways; a list's row
 // shows at most RUN_CARDS of it), the grid of a whole list, and the line a failure shows. Layout and sizes: ./browse.css.
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { formatCount } from '@lib/format.js';
 import { LANG_NAME_TO_CODE } from '@lib/gallery-model.js';
@@ -10,9 +10,10 @@ import { CardTags } from '@/components/gallery-card';
 import { Button } from '@/components/ui/button';
 import { appIconStore } from '@/lib/app-icons';
 import { CARD_FORMATS } from '@/lib/card-rules';
-import { cardTags } from '@/lib/card-view';
+import { cardTags, ratedSafe, type CardView } from '@/lib/card-view';
 import type { IconStore } from '@/lib/source-icons';
 import { useT, type Translate } from '@/lib/i18n';
+import type { Scrambler } from '@/lib/safe-mode';
 import { cn } from '@/lib/utils';
 import { useCover, type Shown } from './covers';
 import { addressOf, failureLine, idOf, retries, type Entry } from './data';
@@ -112,45 +113,59 @@ export function CoverFrame({ shown, className }: { shown: Shown | null; classNam
   );
 }
 
-// An item's details as the library's card shows a gallery's: its page count on the meta line, then its languages'
-// flags and its tags on one line, the library card's own chips (gallery-card.tsx CardTags, in the order card-view.ts
-// cardTags lays them; the app's own language's flag and the category as Settings → Library has them: ./prefs.ts, the
-// grid's data-card-modes). Both lines are held where an item has none, so a detailed grid's cards are all as tall.
-// Nothing in them is pressed: the card is.
-function Details({ details }: { details?: Entry['details'] }) {
+// Safe Mode, while it is on: the page's scrambler, whose words the cards show in place of their own (the library's:
+// src/lib/safe-mode.ts); null while it is off. The covers' blur is the stylesheet's (the page's `safe` card mode).
+export const SafeWords = createContext<Scrambler | null>(null);
+
+// An item's tags as the library's card shows a gallery's: its languages' flags and its tags, the library card's own
+// chips (in the order card-view.ts cardTags lays them; the app's own language's flag and the category as Settings →
+// Library has them: ./prefs.ts, the grid's data-card-modes).
+function useChips(details?: Entry['details']): CardView['tags'] {
   const t = useT();
   const hideAppLangFlag = usePref<boolean>('libHideAppLangFlag');
   const tags = details?.tags ?? [];
   const languages = tags.filter((tg) => tg.type === 'language' && tg.name.toLowerCase() !== 'translated')
     .map((tg) => (LANG_NAME_TO_CODE as Record<string, string>)[tg.name.toLowerCase()]).filter(Boolean);
-  const chips = cardTags(tags, [...new Set(languages)], { ...CARD_FORMATS, t, lang: getLang(), prefs: { hideAppLangFlag } });
+  return cardTags(tags, [...new Set(languages)], { ...CARD_FORMATS, t, lang: getLang(), prefs: { hideAppLangFlag } });
+}
+
+// An item's details as the library's card shows a gallery's: its page count on the meta line, then its chips on one
+// line (gallery-card.tsx CardTags; `shown`, Safe Mode's words in place of the tags'). Both lines are held where an
+// item has none, so a detailed grid's cards are all as tall. Nothing in them is pressed: the card is.
+function Details({ details, chips, shown }: { details?: Entry['details']; chips: CardView['tags']; shown?: (string | null)[] }) {
+  const t = useT();
   return (
     <>
       <div className="card-meta">{details?.numPages ? `${formatCount(details.numPages)} ${t('card.pages')}` : ' '}</div>
-      <CardTags tags={chips} />
+      <CardTags tags={chips} shown={shown} />
     </>
   );
 }
 
 // A source's item as a card: the cover, and two lines of its title. It opens the item's view. `wanted`: whether its
 // cover may be asked for (the card is on or near the screen). `tile`: a front row's (browse.css .browse-tile): no
-// frame, the cover alone with its corners rounded, the title under it on the page's ground, its whole title in its tip
-// (a tile never grows). `detailed`: a grid's card with its details' lines (Details). A grid's card is the library's
+// frame, the cover alone with its corners rounded, the title under it on the page's ground (no tip: no card has one). `detailed`: a grid's card with its details' lines (Details). A grid's card is the library's
 // (gallery-card.css): its id line first (the source's icon, then the item's id at its source: data.ts idOf; nothing in
 // it pressed, the card is), then its title; under the pointer it grows to show its whole title and every tag, over the
 // cards below, nothing around it moving; so it has no tip.
+// Safe Mode as the library's card has it: its cover blurred unless the item is rated safe or suggestive (card-sfw:
+// one rated otherwise, or not rated, is blurred), and its title, id and tags in the scrambler's words.
 function SourceCard({ source, entry, wanted, tile = false, detailed = false, ref, className }: {
   source: string; entry: Entry; wanted: boolean; tile?: boolean; detailed?: boolean; ref?: Ref<HTMLAnchorElement>; className?: string;
 }) {
-  const title = <span className="card-title">{entry.title}</span>;
+  const scrambler = useContext(SafeWords);
+  const chips = useChips(entry.details);
+  const idText = tile ? '' : idOf(source, entry);
+  const safe = scrambler?.words(`${source}\u0000${entry.ref}`, entry.title, idText, chips);
+  const title = <span className="card-title">{safe?.title ?? entry.title}</span>;
   return (
-    <a ref={ref} className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card', className)} href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false}
-      data-ref={entry.ref} data-tip={tile ? entry.title : undefined}>
+    <a ref={ref} className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card', ratedSafe({ tags: entry.details?.tags }) && 'card-sfw', className)}
+      href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false} data-ref={entry.ref}>
       <CoverBox source={source} value={entry.cover} wanted={wanted} />
       {tile ? title : (
         <div className="card-body">
-          <div className="card-id-row"><SourceIcon source={source} /><div className="card-id">{idOf(source, entry)}</div></div>
-          {title}{detailed && <Details details={entry.details} />}
+          <div className="card-id-row"><SourceIcon source={source} /><div className="card-id">{safe?.idText ?? idText}</div></div>
+          {title}{detailed && <Details details={entry.details} chips={chips} shown={safe?.tags} />}
         </div>
       )}
     </a>

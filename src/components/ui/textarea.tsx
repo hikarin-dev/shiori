@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { FOCUS_BOX } from './focus';
 
 const textareaVariants = cva(
-  `block w-full min-w-0 resize-y rounded-6 border border-solid px-[10px] py-[8px] text-foreground transition-[background-color,border-color,box-shadow] duration-fast ease-standard disabled:cursor-default disabled:opacity-60 ${FOCUS_BOX}`,
+  `block w-full min-w-0 resize-y corner-clear list-clear-t list-clear-b rounded-6 border border-solid px-[10px] py-[8px] [--list-radius:var(--radius-6)] text-foreground transition-[background-color,border-color,box-shadow] duration-fast ease-standard disabled:cursor-default disabled:opacity-60 ${FOCUS_BOX}`,
   {
     variants: {
       variant: {

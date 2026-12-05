@@ -23,7 +23,11 @@
 // their own inside the frame, 12px (the rounding) off its top and bottom; a sectioned one's body has
 // its header and footer there, and keeps the same off the bottom when no footer follows it. The
 // spaces at rest are the same (S16): the 12px are part of the 20, and only what scrolls past is cut
-// there and not at the frame.
+// there and not at the frame. The rounding is a token (--radius-12; the phone form's --radius-10) and
+// a theme may give it another value (themes.css), so every one of these spaces is worked out from it:
+// the frame's is the rounding less its line, and what scrolls keeps what is left of the 20px (14),
+// none where the rounding is more than that. A rounder box so has more room at its ends, at rest too
+// (the owner, 2026-12-05: with Classic's 20px its contents stood too near a theme's corners).
 //
 // T16, rules 10–12, as 1.3's overlays were:
 //   - Focus is trapped in the box (modal 'trap-focus') and goes back to what had it when the box
@@ -85,8 +89,8 @@ const box = cva(
         xl: 'w-[min(620px,100%)]', '2xl': 'w-[min(760px,100%)]', '3xl': 'w-[min(960px,100%)]', '4xl': 'w-[min(1120px,100%)]',
       },
       layout: {
-        // (11px and its 1px line: the rounding.)
-        simple: 'flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden py-[11px]',
+        // (With its 1px line: the rounding. 11px as the app's first look has it.)
+        simple: 'flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden py-[calc(var(--radius-12)_-_1px)]',
         sectioned: 'flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden max-[520.02px]:max-h-[calc(100dvh-16px)] max-[520.02px]:rounded-10',
       },
     },
@@ -95,7 +99,8 @@ const box = cva(
 
 // A simple dialog's contents, which scroll. A block, as 1.3's notice box: the space between what it
 // says and its buttons is the larger of the two margins, not their sum.
-const SIMPLE_CONTENTS = 'scroll-box min-h-0 px-[20px] py-[9px]';
+// (9px there: what is left of the 20px the frame's line and space do not take.)
+const SIMPLE_CONTENTS = 'scroll-box min-h-0 px-[20px] py-[max(0px,21px_-_var(--radius-12))]';
 
 type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl';
 type ContentProps = Omit<DialogPrimitive.Popup.Props, 'className'> & {
@@ -175,7 +180,7 @@ function DialogBody({ className, ...props }: ComponentProps<'div'>) {
       data-slot="dialog-body"
       className={cn(
         'scroll-box min-h-0 min-w-0 flex-1 p-[20px] max-[520.02px]:p-[14px]',
-        'last:mb-[11px] last:pb-[9px] max-[520.02px]:last:mb-[9px] max-[520.02px]:last:pb-[5px]',
+        'last:mb-[calc(var(--radius-12)_-_1px)] last:pb-[max(0px,21px_-_var(--radius-12))] max-[520.02px]:last:mb-[calc(var(--radius-10)_-_1px)] max-[520.02px]:last:pb-[max(0px,15px_-_var(--radius-10))]',
         className,
       )}
       {...props}

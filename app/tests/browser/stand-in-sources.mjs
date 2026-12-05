@@ -22,6 +22,7 @@
 // spec.sources[].seriesDetails: its series' item carries details as a built-in series' does (its authors as artists,
 // its genres as tags: "writer one", "artist two", Drama, Healing).
 // spec.sources[].manyTags: [index…]: those of its lists' detailed items carry 30 more tags ("theme <k>").
+// spec.sources[].ratings: { <index>: rating }: those of its lists' detailed items carry that rating as a tag.
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
 // sheet of four (".../sheet/<ref>/<sheet>").
@@ -53,6 +54,7 @@ function install(spec) {
     if (!source.details || i % 2) return {};
     const d = DETAILS(i);
     if (source.manyTags?.includes(i)) d.tags.push(...Array.from({ length: 30 }, (_, k) => ({ type: 'tag', name: `theme ${k}` })));
+    if (source.ratings?.[i]) d.tags.push({ type: 'rating', name: source.ratings[i] });
     return { details: d };
   };
   const holds = new Map();

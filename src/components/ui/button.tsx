@@ -45,7 +45,7 @@ import { classCache, cn } from '@/lib/utils';
 const TONES = {
   neutral: '[--t:var(--muted-foreground)] [--t-fill:var(--muted-foreground)] [--t-fill-edge:var(--muted-foreground)] [--t-text:var(--foreground)] [--t-fill-fg:var(--foreground)] [--t-tint:var(--secondary)]',
   primary: '[--t:var(--primary)] [--t-fill:var(--primary)] [--t-fill-edge:var(--primary)] [--t-text:var(--primary)] [--t-fill-fg:var(--primary-foreground)] [--t-tint:var(--primary-tint)]',
-  warning: '[--t:var(--warning)] [--t-fill:var(--warning)] [--t-fill-edge:var(--warning)] [--t-text:var(--warning)] [--t-fill-fg:var(--warning-foreground)] [--t-tint:var(--warning-tint)]',
+  warning: '[--t:var(--warning)] [--t-fill:var(--warning-fill)] [--t-fill-edge:var(--warning-fill)] [--t-text:var(--warning)] [--t-fill-fg:var(--warning-fill-foreground)] [--t-tint:var(--warning-tint)]',
   danger: '[--t:var(--destructive)] [--t-fill:var(--destructive-fill)] [--t-fill-edge:transparent] [--t-text:var(--destructive)] [--t-fill-fg:var(--destructive)] [--t-tint:var(--destructive-tint)]',
   success: '[--t:var(--success)] [--t-fill:var(--success)] [--t-fill-edge:var(--success)] [--t-text:var(--success)] [--t-fill-fg:var(--background)] [--t-tint:var(--success-tint)]',
 } as const;

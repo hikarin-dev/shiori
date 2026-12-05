@@ -44,7 +44,7 @@
 // theirs, as 1.3's ran past the sides on a phone; wider than the window, they wrap).
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { keepPreviousData, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { useLocation, useNavigate } from 'react-router';
+import { useLocation, useNavigate, useNavigationType } from 'react-router';
 import { Funnel } from 'lucide-react';
 import * as api from '@lib/api.js';
 import * as platform from '@lib/platform.js';
@@ -73,7 +73,7 @@ import type { CardDrag } from '@/lib/card-drag';
 import { dropItems } from '@/lib/drop-items';
 import { attachNativeBackupOnce } from '@/lib/native-backup';
 import { readAgain } from '@/lib/library-query';
-import { SAFE_MODE_KEY, createScrambler, type Scrambler } from '@/lib/safe-mode';
+import { useSafeMode, type Scrambler } from '@/lib/safe-mode';
 import { useShiftHeld } from '@/lib/modifiers';
 import { appIconStore } from '@/lib/app-icons';
 import type { IconStore } from '@/lib/source-icons';
@@ -112,9 +112,6 @@ const SCROLL_SPEED = 22;      // W/S: px a frame with Shift held; half of it wit
 const STEP = 60;              // Continuous: the cards a step adds (Browse's lists step alike)
 const KEEP_MS = 200;          // Continuous: where the window is, kept this long after the last scroll
 
-// A raw key of the page's, kept as 1.3 kept it (storage may be refused: a private window).
-const readKey = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
-const writeKey = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* not kept */ } };
 // A key the page's own keys leave alone: one an open list took, one in a text box, or one an open list,
 // menu or dialog has.
 const KEYS_TAKEN = '[role="listbox"], [role="menu"], [role="dialog"], [role="alertdialog"]';
@@ -221,17 +218,7 @@ export default function Library() {
   const filter = useMemo(() => JSON.parse(filterJson) as LibFilter, [filterJson]);
 
   // ── The header's choices: Safe Mode, read as the page shows, and the pin, Settings' ──
-  const [safe, setSafe] = useState(() => readKey(SAFE_MODE_KEY) === '1');
-  const [scrambler] = useState(() => createScrambler());
-  const safeRef = useRef(safe);
-  safeRef.current = safe;
-  const toggleSafe = useCallback(() => {
-    const next = !safeRef.current;
-    writeKey(SAFE_MODE_KEY, next ? '1' : '0');
-    // Off: the stand-ins go; on again, new ones (1.3 scrambled anew each time).
-    if (!next) scrambler.clear();
-    setSafe(next);
-  }, [scrambler]);
+  const { safe, toggle: toggleSafe, scrambler, safeRef } = useSafeMode();
   const [pinned] = useHeaderPinned();
   // The header told; it stays at the window's top again when the page is left.
   useLayoutEffect(() => {
@@ -250,6 +237,18 @@ export default function Library() {
   typedRef.current = typed;
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(searchTimer.current), []);
+  // A link to the library followed while it shows (the brand's, from here): its address's search and page, the box
+  // holding what it searches (none: emptied). The page's own writes of its address replace it, and are not this.
+  const navigationType = useNavigationType();
+  const firstKey = useRef(location.key);
+  useEffect(() => {
+    if (location.key === firstKey.current || navigationType !== 'PUSH') return;
+    const to = fromAddress(location.search);
+    clearTimeout(searchTimer.current);
+    setTyped(to.query);
+    setQuery(to.query);
+    setPage(to.page);
+  }, [location.key]);   // eslint-disable-line react-hooks/exhaustive-deps
   // A change of the filter, of merging or of how many a page holds (here, in another tab, or in
   // Settings) starts at page 1.
   const [seen, setSeen] = useState({ filterJson, merge, size });

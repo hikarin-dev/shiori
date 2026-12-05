@@ -90,6 +90,17 @@ test('open: a temporary gallery with a source\'s metadata and the item\'s cover;
     'a source that gives no link for it: none');
 });
 
+test('open: the cover the page already holds is the gallery\'s, not asked for again; one it couldn\'t get is asked for', async () => {
+  const s = standIn({ pages: 3 });
+  const { open } = createReading({ engine: s.engine, signal: () => {}, observe: () => () => {} });
+  const shown = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+  const a = await open('alpha', { ref: 'held-cover-1', title: 'Shown', cover: 'cover:held-cover-1' }, null, { cover: Promise.resolve(shown) });
+  assert.deepEqual(s.asked.cover, [], 'nothing asked');
+  assert.ok(await api.covers.get(a), 'its cover the one shown');
+  await open('alpha', { ref: 'held-cover-2', title: 'Failed', cover: 'cover:held-cover-2' }, null, { cover: Promise.resolve(null) });
+  assert.deepEqual(s.asked.cover, ['cover:held-cover-2']);
+});
+
 test('a gallery the library holds is opened as it is: not made temporary, nothing asked of the source', async () => {
   const s = standIn();
   const { open } = createReading({ engine: s.engine, signal: () => {}, observe: () => () => {} });

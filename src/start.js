@@ -17,7 +17,10 @@
 //     faces (app/font-init.js declares them) right after the first frame, so they are there when the app draws its text, which
 //     otherwise would ask for them only once drawn, and move when they came (by the font API: preload
 //     links for them let Chromium hold the first paint until they arrive);
-//   - the bundle's entry is started, first.
+//   - the bundle's entry is started, first;
+//   - the look the person chose (Settings → Appearance: src/lib/appearance.ts keeps it the same way):
+//     html[data-theme] and html[data-mode], which the stylesheet answers (src/styles/themes.css), and
+//     the tab's icon. Neither is set for the app's first look, the one it has with nothing chosen.
 (function () {
   const START = null;   // written by the build (build/start.mjs)
   const html = document.documentElement;
@@ -34,6 +37,17 @@
   const route = Object.hasOwn(START.routes, segment) ? START.routes[segment] : undefined;   // (/constructor is no route)
   if (route && route.header) html.dataset.frame = 'header';
   else if (route && route.meta === 'reader') html.dataset.frame = 'reader';
+
+  let theme = null, mode = null, accent = null;
+  try { theme = localStorage.getItem('shiori-theme'); mode = localStorage.getItem('shiori-mode'); accent = localStorage.getItem('shiori-accent'); } catch {}
+  if (theme !== 'marshmallow' && theme !== 'mochi') theme = null;
+  if (theme) {
+    html.dataset.theme = theme;
+    html.dataset.mode = mode === 'light' ? 'light' : 'dark';
+    if (['lightcoral', 'palevioletred', 'crimson', 'classic'].includes(accent)) html.dataset.accent = accent;
+    const icon = document.querySelector('link[rel="icon"]');
+    if (icon) icon.setAttribute('href', 'icons/theme.svg');
+  }
 
   const add = (tag, attributes) => {
     const el = document.createElement(tag);
@@ -73,6 +87,7 @@
   // the paint has no text in (measured: 40 ms against 84 ms, and they still come long before the
   // app draws).
   requestAnimationFrame(() => setTimeout(() => {
-    for (const face of document.fonts) if (face.family.replace(/["']/g, '') === 'JetBrains Mono') face.load().catch(() => {});
+    const family = theme === 'marshmallow' ? 'Nunito' : theme === 'mochi' ? 'M PLUS Rounded 1c' : 'JetBrains Mono';
+    for (const face of document.fonts) if (face.family.replace(/["']/g, '') === family) face.load().catch(() => {});
   }));
 })();

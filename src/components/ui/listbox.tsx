@@ -12,10 +12,13 @@
 //                    title and an id.
 // One frame for all (F16): the surface, the strong frame, radius 8, the popover shadow (F31: the
 // search list's 0 10px 24px .35); the active option and the one under the pointer on the raised
-// surface; the rows' rules of the add-chapter results go (each row 1px shorter). Sizes are 1.3's:
-// F16's padding round the tag editor's and add-chapter's lists (0 → 6), their options' padding (the
-// tag editor's 6px 10px → 6px 8px) and rounded options (5, which only sit right inside a padded
-// list) are candidates for the owner, not built.
+// surface; the rows' rules of the add-chapter results go (each row 1px shorter).
+//
+// Every one is drawn as a menu is (the owner, 2026-12-05; lists.css, the one list look): its options
+// inside it all round (the search list's 6px, the others' 4px, where they ran from side to side),
+// each rounded with the list's corners, their words where they were (10px in). The list scrolls in
+// its own rounded frame, and its scrollbar keeps out of the frame's corners (corner-clear:
+// scroll-box.css), nothing else moved for it.
 //
 // Where a list stands (under its box, at its width, above what follows) is its caller's: the search
 // list is placed on the window under the header's box, the others under their box in its field.
@@ -29,8 +32,8 @@ import { cn } from '@/lib/utils';
 type Variant = 'search' | 'tag' | 'rich';
 const VariantContext = createContext<Variant>('search');
 
-const frame = cva('scroll-box rounded-8 border border-solid border-input bg-popover text-foreground shadow-popover', {
-  variants: { variant: { search: 'p-[6px]', tag: 'p-0', rich: 'p-0' } },
+const frame = cva('scroll-box corner-clear list-clear-t list-clear-b rounded-8 border border-solid border-input bg-popover p-(--list-inset) text-foreground shadow-popover [--list-radius:var(--radius-8)]', {
+  variants: { variant: { search: '[--list-inset:6px]', tag: '[--list-inset:4px]', rich: '[--list-inset:4px]' } },
 });
 
 function Listbox({ variant = 'search', className, ...props }: ComponentProps<'div'> & { variant?: Variant }) {
@@ -41,12 +44,12 @@ function Listbox({ variant = 'search', className, ...props }: ComponentProps<'di
   );
 }
 
-const option = cva('flex cursor-pointer items-center gap-[10px] text-12 select-none hover:bg-secondary aria-selected:bg-secondary', {
+const option = cva('list-row flex cursor-pointer items-center gap-[10px] text-12 select-none hover:bg-secondary aria-selected:bg-secondary', {
   variants: {
     variant: {
-      search: 'rounded-5 px-[8px] py-[6px] [&>svg]:size-[16px] [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
-      tag: 'px-[10px] py-[6px]',
-      rich: 'px-[10px] py-[8px]',
+      search: 'px-[8px] py-[6px] [&>svg]:size-[16px] [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
+      tag: 'px-[6px] py-[6px]',
+      rich: 'px-[6px] py-[8px]',
     },
   },
 });

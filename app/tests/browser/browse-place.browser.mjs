@@ -265,3 +265,53 @@ test('the page menu\'s Browse goes to the front from a grid, a search\'s grid or
     await until(page, () => location.pathname === '/browse' && location.search === '' && !!document.querySelector('.browse-row[data-row] a.browse-card'), null, { what: `the front from ${path}` });
   }
 });
+
+test("the grid's own source picked again: its list afresh, the search box emptied; nothing new in the history where it is there already", async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=alpha&list=popular&q=cat');
+  await grid(page, '?source=alpha&list=popular&q=cat', 2);
+  assert.equal(await page.$eval('#browseSearch', (b) => b.value), 'cat');
+  await choose(page, '#browseSourceNav', 'Alpha');
+  await grid(page, '?source=alpha&list=popular', 30);
+  assert.equal(await page.$eval('#browseSearch', (b) => b.value), '');
+  // Typed, not searched: emptied, and the same place kept (no new entry).
+  await page.type('#browseSearch', 'dog');
+  const entries = await page.evaluate(() => history.length);
+  await choose(page, '#browseSourceNav', 'Alpha');
+  assert.equal(await page.$eval('#browseSearch', (b) => b.value), '');
+  assert.deepEqual(await page.evaluate(() => [location.search, history.length]), ['?source=alpha&list=popular', entries]);
+  // By the keyboard the same: the menu opened on its chosen source, Enter.
+  await page.type('#browseSearch', 'dog');
+  await page.focus('#browseSourceNav');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
+  await sleep(250);
+  await page.keyboard.press('Enter');
+  await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the menu closed' });
+  assert.equal(await page.$eval('#browseSearch', (b) => b.value), '');
+});
+
+// A card under the pointer is raised over the other cards only: scrolled so that it lies partly under
+// the header, the header is still what is drawn there (the cards' places are their grid's own, whatever
+// the grid is named: gallery-card.css). In every look.
+test('a hovered card that lies under the header stays under it', async (t) => {
+  for (const theme of ['classic', 'marshmallow', 'mochi']) {
+    const page = await open(t, '/browse?source=alpha&list=popular');
+    await grid(page, '?source=alpha&list=popular', 30);
+    await page.evaluate((theme) => { localStorage.setItem('shiori-theme', theme); localStorage.setItem('shiori-mode', 'dark'); dispatchEvent(new StorageEvent('storage', { key: null })); }, theme);
+    await until(page, (theme) => (document.documentElement.dataset.theme ?? 'classic') === theme, theme, { what: `${theme} shown` });
+    await page.evaluate(() => window.scrollTo(0, 220));
+    await sleep(400);
+    const at = await page.evaluate(() => {
+      const h = document.querySelector('.app-header').getBoundingClientRect();
+      const card = [...document.querySelectorAll('.browse-grid a.browse-card')].map((c) => c.getBoundingClientRect()).find((r) => r.top < h.bottom - 12 && r.bottom > h.bottom + 60);
+      return card && { x: card.left + card.width / 2, over: h.bottom + 40, under: h.bottom - 6, isolation: getComputedStyle(document.querySelector('.browse-grid')).isolation };
+    });
+    assert.ok(at, `${theme}: a card lies partly under the header`);
+    await page.mouse.move(at.x, at.over);
+    await sleep(400);
+    const seen = await page.evaluate((at) => ({ hovered: !!document.querySelector('.browse-grid a.browse-card:hover'), drawn: document.elementFromPoint(at.x, at.under)?.closest('.app-header, .browse-card')?.className.split(' ')[0] }), at);
+    assert.deepEqual([at.isolation, seen.hovered, seen.drawn], ['isolate', true, 'app-header'], `${theme}: the grid keeps its cards' places; the card is hovered; the header is drawn over it`);
+    await page.evaluate(() => { localStorage.removeItem('shiori-theme'); localStorage.removeItem('shiori-mode'); });
+  }
+});

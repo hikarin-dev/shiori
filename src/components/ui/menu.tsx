@@ -39,8 +39,9 @@ type Variant = 'context' | 'checklist';
 const popup = cva(cn(FLOATING, 'border-border shadow-popover'), {
   variants: {
     variant: {
-      context: 'max-w-[320px] rounded-8 p-[5px]',
-      checklist: 'w-[290px] rounded-8 py-[4px]',
+      // (Each the one list look, lists.css: its items inside it all round, rounded with its corners.)
+      context: 'max-w-[320px] rounded-8 p-(--list-inset) [--list-radius:var(--radius-8)] [--list-inset:5px]',
+      checklist: 'w-[290px] rounded-8 p-(--list-inset) [--list-radius:var(--radius-8)] [--list-inset:4px]',
     },
   },
 });
@@ -142,7 +143,7 @@ function MenuTitle({ className, ...props }: Omit<MenuPrimitive.GroupLabel.Props,
 const TITLE = 'px-[9px] pt-[5px] pb-[6px] text-11 text-muted-foreground';
 
 const ITEM = cn(
-  'block w-full cursor-pointer rounded-5 px-[9px] py-[7px] text-left text-12 text-foreground outline-none select-none',
+  'list-row block w-full cursor-pointer px-[9px] py-[7px] text-left text-12 text-foreground outline-none select-none',
   'data-highlighted:bg-border hover:bg-border',
   'data-disabled:cursor-default data-disabled:opacity-55',
 );
@@ -181,7 +182,7 @@ function MenuItemStill({ danger, detail, shortcut, icon, disabled, className, ch
 }
 
 // A checklist's option: a tick box (drawn as Checkbox draws one) before what it is.
-const CHECK_ITEM = 'group flex w-full cursor-pointer items-center gap-[8px] px-[11px] py-[7px] text-left text-12 text-foreground outline-none select-none data-highlighted:bg-secondary hover:bg-secondary data-disabled:cursor-default data-disabled:opacity-55';
+const CHECK_ITEM = 'list-row group flex w-full cursor-pointer items-center gap-[8px] px-[7px] py-[7px] text-left text-12 text-foreground outline-none select-none data-highlighted:bg-secondary hover:bg-secondary data-disabled:cursor-default data-disabled:opacity-55';
 function Tick() {
   return (
     <span aria-hidden className="relative inline-flex size-[13px] shrink-0 items-center justify-center rounded-2 border border-solid border-check-border bg-check-ground text-primary-foreground group-data-checked:border-primary group-data-checked:bg-primary">

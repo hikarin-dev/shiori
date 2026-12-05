@@ -6,11 +6,12 @@
 // own mapping: api.galleries.resolveSource, which makes a placeholder the first time it is asked, so the same item
 // opened twice, in this window or another, is one gallery; api.galleries.findSource only reads which refs have one.
 //
-// open(source, item, chapter?) → the gallery's id, ready for the reader: the gallery the library has for it as it is
-// (its own, or a temporary one); else a temporary gallery made with the metadata a gallery from a source carries
-// (source, sourceId: the ref, sourceUrl: its own page when the source's module gives one, numPages, title, tags; a
-// chapter also what its series is at the source: seriesSourceId, seriesTitle, seriesSourceCover, and `joinsSeries`,
-// the mark of a chapter still to join its series in the library: browse-series.js) and the item's cover as served.
+// open(source, item, chapter?, { cover }?) → the gallery's id, ready for the reader: the gallery the library has for it
+// as it is (its own, or a temporary one); else a temporary gallery made with the metadata a gallery from a source
+// carries (source, sourceId: the ref, sourceUrl: its own page when the source's module gives one, numPages, title,
+// tags; a chapter also what its series is at the source: seriesSourceId, seriesTitle, seriesSourceCover, and
+// `joinsSeries`, the mark of a chapter still to join its series in the library: browse-series.js) and the item's cover
+// as served: `cover`, the picture the page already holds (a Blob, or its promise), else asked for.
 // `item` is the engine's item() with its `ref`. A helper's item (browse-helper.js) is made the same way, its page count
 // the one it gives (`length`: the work's, or the chapter's) and nothing fetched here: its pages are the helper's to
 // supply, as for any gallery of a source that isn't the app's.
@@ -86,19 +87,20 @@ export function createReading({ engine, library = api, signal = (event) => platf
     return entry;
   }
 
-  async function make(source, ref, item, chapter) {
+  async function make(source, ref, item, chapter, held) {
     const [found] = await library.galleries.findSource([ref], source);
     if (found) return found.gid;
     // A helper's item (a source the engine lists that isn't the app's own) gives its page count; its pages are the helper's.
     const own = engine.sources().some((s) => s.id === source);
     if (own && !chapter && Array.isArray(item.pages) && !kept.has(keyOf(source, ref))) kept.set(keyOf(source, ref), { at: now(), values: Promise.resolve(item.pages) });
     const [count, cover, link] = await Promise.all([own ? valuesOf(source, ref).values.then((v) => v.length) : Number((chapter ?? item).length) || 0,
-      item.cover ? engine.cover(source, item.cover).catch(() => null) : null, engine.link(source, ref).catch(() => null)]);
+      Promise.resolve(held).catch(() => null).then((blob) => blob ?? (item.cover ? engine.cover(source, item.cover).then(({ bytes, type }) => new Blob([bytes], { type })) : null)).catch(() => null),
+      engine.link(source, ref).catch(() => null)]);
     if (!count) throw new BackendError('changed', `${source} ${ref}: no pages`);
     const gid = await library.galleries.resolveSource(ref, source);
     if (await made(gid)) return gid;   // made meanwhile, in another window
     await library.galleries.create(gid, { ...metaOf(source, ref, link, item, chapter), numPages: count }, { temp: true });
-    if (cover) await library.covers.put(gid, new Blob([cover.bytes], { type: cover.type }), { role: 'gallery' }).catch(() => {});
+    if (cover) await library.covers.put(gid, cover, { role: 'gallery' }).catch(() => {});
     return gid;
   }
 
@@ -158,11 +160,11 @@ export function createReading({ engine, library = api, signal = (event) => platf
   }
 
   // The gallery `chapter` of `item` (or `item` itself, a single work) is, made temporary when the library has none.
-  function open(source, item, chapter = null) {
+  function open(source, item, chapter = null, { cover = null } = {}) {
     let ref;
     try { ref = refOf(chapter ? chapter.ref : item.ref); } catch (e) { return Promise.reject(e); }
     const key = keyOf(source, ref);
-    if (!opening.has(key)) opening.set(key, make(String(source), ref, item, chapter).finally(() => opening.delete(key)));
+    if (!opening.has(key)) opening.set(key, make(String(source), ref, item, chapter, cover).finally(() => opening.delete(key)));
     return opening.get(key);
   }
 

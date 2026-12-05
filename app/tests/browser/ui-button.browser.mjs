@@ -78,7 +78,7 @@ test('at rest a button is the text colour; the header\'s icon buttons have no fr
   }
   // A tone at rest where the colour says something: download, delete; translated, in the colour of success.
   assert.equal((await look(spec('card-btn', 'quiet-warning-fill'))).text, YELLOW, 'download: its yellow');
-  assert.equal((await look(spec('card-btn', 'quiet-danger-fill'))).text, 'rgb(255, 77, 61)', 'delete: its red');
+  assert.equal((await look(spec('card-btn', 'quiet-danger-fill'))).text, 'rgb(255, 54, 48)', 'delete: its red');
   assert.equal((await look(spec('card-btn', 'quiet', 'on'))).text, 'rgb(6, 214, 160)', 'translated: the colour of success');
   // The header's buttons: no frame at rest or under the pointer, the raised ground under it; on, the
   // pressed tone's words on its tint, still no frame.
@@ -110,13 +110,13 @@ test('at rest a button is the text colour; the header\'s icon buttons have no fr
 // colour's own words on its 20% ground, 30% under the pointer, no line; there is no outlined danger.
 // The colour itself (the owner, 2026-11-26: 1.3's red "was a bit closer to the accent color, while the
 // current one looks a little muted relative to the background color"; then, of #ff5a36, "too orange, but
-// its a step in the right direction"): #ff4d3d, a warm red nearly as strong as
-// 1.3's #ff4040, and a little further from the brand's colour than that was.
+// its a step in the right direction"; then shadcn's #ff6467, then redder, 2026-12-05): #ff3630, a deep red
+// at pure red's hue.
 test('danger is shadcn\'s destructive button in the app\'s own red: filled with its 20% under its own words, no line, never an outline', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
   const look = (sel) => page.$eval(sel, (el) => { const cs = getComputedStyle(el); return [cs.backgroundColor, cs.borderTopColor, cs.color]; });
-  const RED = 'rgb(255, 77, 61)', FILL = 'rgba(255, 77, 61, 0.2)', DEEPER = 'rgba(255, 77, 61, 0.3)', NONE = 'rgba(0, 0, 0, 0)';
+  const RED = 'rgb(255, 54, 48)', FILL = 'rgba(255, 54, 48, 0.2)', DEEPER = 'rgba(255, 54, 48, 0.3)', NONE = 'rgba(0, 0, 0, 0)';
   // Every danger button, filled at rest and a step deeper under the pointer: a dialog's, Settings'
   // (Clear All; Reset and its small form, once an outline each), Tasks' Stop all.
   for (const [shape, variant] of [['btn', 'danger'], ['btn-clear-all', 'danger'], ['btn-clear-key', 'danger'], ['btn-clear-key', 'danger-sm'], ['btn-stop-all', 'danger']]) {
@@ -132,7 +132,7 @@ test('danger is shadcn\'s destructive button in the app\'s own red: filled with 
     assert.deepEqual(await look(spec(shape, variant, 'hover')), [FILL, NONE, RED], `${shape} ${variant} under the pointer`);
   }
   // No outlined danger is left on the page of specimens: nothing framed in the colour on a clear ground.
-  const outlined = await page.$$eval('[data-slot="button"]', (els) => els.filter((el) => { const cs = getComputedStyle(el); return cs.borderTopColor === 'rgb(255, 77, 61)' && cs.backgroundColor === 'rgba(0, 0, 0, 0)'; }).map((el) => el.textContent.trim() || el.getAttribute('aria-label')));
+  const outlined = await page.$$eval('[data-slot="button"]', (els) => els.filter((el) => { const cs = getComputedStyle(el); return cs.borderTopColor === 'rgb(255, 54, 48)' && cs.backgroundColor === 'rgba(0, 0, 0, 0)'; }).map((el) => el.textContent.trim() || el.getAttribute('aria-label')));
   assert.deepEqual(outlined, [], 'no outlined danger button');
   // The other tones fill with the tone itself.
   assert.equal((await look(spec('card-btn', 'quiet-warning-fill', 'hover')))[0], 'rgb(255, 209, 102)', 'download: its yellow, whole');
