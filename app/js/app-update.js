@@ -80,13 +80,17 @@ if ('serviceWorker' in navigator) {
       worker?.addEventListener('statechange', () => { if (worker.state === 'installed' && waits(worker)) offer(); });
     });
   }).catch(() => {});
+  // A page left open looks too, while it is seen: moving within the app loads no page, which is when
+  // the browser itself looks (and a look that found a release it couldn't install is tried again).
   let last = Date.now();
-  document.addEventListener('visibilitychange', () => {
+  const check = () => {
     if (document.visibilityState !== 'visible' || Date.now() - last < CHECK_EVERY) return;
     last = Date.now();
     navigator.serviceWorker.getRegistration().then(reg => reg?.update()).catch(() => {});
     navigator.serviceWorker.controller?.postMessage({ __shioriCheckShell: true });
-  });
+  };
+  document.addEventListener('visibilitychange', check);
+  setInterval(check, 60 * 1000);
 }
 
 platform.control.on((msg) => {
