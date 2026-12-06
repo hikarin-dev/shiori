@@ -146,6 +146,46 @@ test('what is drawn over a card\'s cover is as far in on both sides, the cover\'
   }
 });
 
+// What stands in a rounded corner keeps the corner's curve (concentric): its round end's centre on the
+// corner's own. The first tag on the card's bottom corner in every cover and border style; the series
+// badge and the heart on the cover's top corners where the cover reaches the card's edges. A cover set in
+// has corners too tight for them (the owner kept it so, 2026-12-06): there they keep 8px from its edges.
+test('what stands in a card\'s corner keeps the corner\'s curve: the first tag always, the badge and the heart on a cover to the card\'s edges', { skip: !chromePath() }, async () => {
+  for (const [theme, mode] of [['classic', 'dark'], ['marshmallow', 'light']]) for (const cover of ['full', 'inset']) for (const border of ['solid', 'shadow']) {
+    const page = await open(browser, '/components', look(theme, mode, { 'shiori-cover': cover, 'shiori-border': border }));
+    await until(page, () => [...document.querySelectorAll('.card')].some((c) => c.querySelector('.card-fav') && c.querySelector('.card-series-badge') && c.querySelector('.card-tags > *')), null, { what: 'the cards' });
+    await page.evaluate(() => document.fonts.ready);
+    const seen = await page.evaluate(() => {
+      const card = [...document.querySelectorAll('.card')].find((c) => c.querySelector('.card-fav') && c.querySelector('.card-series-badge') && c.querySelector('.card-tags > *'));
+      const k = card.getBoundingClientRect(), R = parseFloat(getComputedStyle(card).borderBottomLeftRadius);
+      // The cover's corner as drawn: its clip's curve on the box inside its transparent border.
+      const wrap = card.querySelector('.card-thumb-wrap'), ws = getComputedStyle(wrap), w = wrap.getBoundingClientRect();
+      const room = parseFloat(ws.borderLeftWidth), r = parseFloat(ws.borderTopLeftRadius) - room;
+      const inner = { left: w.left + room, right: w.right - room, top: w.top + parseFloat(ws.borderTopWidth) };
+      const b = card.querySelector('.card-series-badge').getBoundingClientRect(), f = card.querySelector('.card-fav').getBoundingClientRect(), t = card.querySelector('.card-tags > *').getBoundingClientRect();
+      const off = (a, c) => Math.round(Math.hypot(a[0] - c[0], a[1] - c[1]) * 100) / 100;
+      return {
+        // (The card's corner, its centre in from its outer edge by its radius. A cover to the card's edges
+        // shows the card's corner, the frame drawn over the cover's own clip, which is a little tighter
+        // to lie under it: gallery-card.css.)
+        tag: off([t.left + t.height / 2, t.bottom - t.height / 2], [k.left + R, k.bottom - R]),
+        badge: off([b.left + b.height / 2, b.top + b.height / 2], [k.left + R, k.top + R]),
+        heart: off([f.right - f.height / 2, f.top + f.height / 2], [k.right - R, k.top + R]),
+        gaps: [b.left - inner.left, b.top - inner.top, inner.right - f.right, f.top - inner.top].map((n) => Math.round(n * 100) / 100),
+        coverRadius: r,
+      };
+    });
+    const what = `${theme} ${mode}, ${cover} cover, ${border}`;
+    assert.ok(seen.tag <= 0.01, `${what}: the first tag's end is ${seen.tag}px off the card's corner's centre`);
+    if (cover === 'full') {
+      for (const piece of ['badge', 'heart']) assert.ok(seen[piece] <= 0.01, `${what}: the ${piece}'s end is ${seen[piece]}px off the card's corner's centre`);
+    } else {
+      assert.deepEqual(seen.gaps, [8, 8, 8, 8], `${what}: the badge and the heart keep 8px from the cover's top and sides (its corner ${seen.coverRadius}px)`);
+    }
+    await page.close();
+  }
+});
+
 test('a card\'s tag, and a language\'s flag among them (in its own shape), is as high as the row that shows one row of tags, at every zoom', { skip: !chromePath() }, async () => {
   for (const scale of Object.keys(scaled)) {
     for (const theme of ['classic', 'marshmallow']) {

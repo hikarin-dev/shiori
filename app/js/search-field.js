@@ -2,7 +2,9 @@
 // filter in it (`artist:"ann"`) shows as a solid block. A list under the box helps with the syntax:
 // the filters first, then the library's tags matching the word being typed — or, once inside a
 // filter, that filter's values, most used first. Plain words keep searching as they're typed. The page
-// that hosts the box draws the list (the one page's SearchField): this works out what it shows.
+// that hosts the box draws the list (the one page's SearchField): this works out what it shows. A host
+// may take fewer filters (`allowed`: the Browse page's, the kinds of tag its sources' searches take): a
+// key it doesn't take is neither offered nor made a block, and stays the words it was typed as.
 
 import * as api from './api.js';
 import { t } from './i18n.js';
@@ -65,8 +67,10 @@ function _chip(key, value) {
 let _el = null;
 // The page that draws the list (the one page's SearchField) is the box's host: it is handed what the
 // list shows (null: nothing), it answers the list's keys, and it gives the blocks their look
-// (chipClass, chipKeyClass). See initSearchField.
+// (chipClass, chipKeyClass); `allowed(key)`, where it takes only some filters, and `enter()`, told of
+// an Enter once the filter being typed is finished. See initSearchField.
 let _host = null;
+const _takes = (key) => !_host?.allowed || _host.allowed(key);
 
 // ── The query ──
 export function searchQuery() {
@@ -84,6 +88,7 @@ export function setSearchQuery(q) {
   const nodes = [];
   let last = 0;
   for (const m of text.matchAll(TOKEN)) {
+    if (!_takes(_keyOf(m[1]))) continue;
     if (m.index > last) nodes.push(document.createTextNode(text.slice(last, m.index)));
     nodes.push(_chip(_keyOf(m[1]), m[2]));
     last = m.index + m[0].length;
@@ -116,9 +121,8 @@ function _convertTyped() {
     if (node.nodeType !== Node.TEXT_NODE) continue;
     if (node.data.includes('\n')) node.data = node.data.replace(/\n/g, ' ');
     for (;;) {
-      TOKEN.lastIndex = 0;
-      const quoted = TOKEN.exec(node.data);
-      const bare = [...node.data.matchAll(BARE)].find((m) => FILTER_OF.has(_keyOf(m[2])));
+      const quoted = [...node.data.matchAll(TOKEN)].find((m) => _takes(_keyOf(m[1])));
+      const bare = [...node.data.matchAll(BARE)].find((m) => FILTER_OF.has(_keyOf(m[2])) && _takes(_keyOf(m[2])));
       const found = [
         quoted && { at: quoted.index, len: quoted[0].length, key: _keyOf(quoted[1]), value: quoted[2] },
         bare && { at: bare.index + bare[1].length, len: bare[0].length - bare[1].length, key: _keyOf(bare[2]), value: bare[3].toLowerCase() },
@@ -167,7 +171,7 @@ function _caretContext() {
   if (!node || node.nodeType !== Node.TEXT_NODE || !_el.contains(node)) return { node: null, filter: null, term: '' };
   const end = sel.anchorOffset, before = node.data.slice(0, end);
   const m = before.match(/(?:^|\s)([a-z]+(?::(?:fe)?male)?):("?)([^"]*)$/i);
-  const filter = m && (m[2] || !/\s/.test(m[3])) && FILTER_OF.get(_keyOf(m[1]));
+  const filter = m && (m[2] || !/\s/.test(m[3])) && _takes(_keyOf(m[1])) && FILTER_OF.get(_keyOf(m[1]));
   if (filter) return { node, start: end - m[0].trimStart().length, end, filter, term: m[3] };
   const word = before.match(/\S*$/)[0];
   return { node, start: end - word.length, end, filter: null, term: word.replace(/"/g, '') };
@@ -208,11 +212,11 @@ function _render() {
     sections.push([_label(ctx.filter), _fixedValues(ctx.filter) ? rows : rows.slice(0, SUGGEST_MAX)]);
   } else {
     sections.push([t('search.filters'), FILTERS
-      .filter((f) => !term || f.key.startsWith(term) || _label(f).toLowerCase().includes(term))
+      .filter((f) => _takes(f.key) && (!term || f.key.startsWith(term) || _label(f).toLowerCase().includes(term)))
       .map((filter) => ({ filter }))]);
     if (term) sections.push([t('search.tags'), _ranked(_tags, term)
       .map((e) => ({ filter: FILTER_OF.get(KEY_OF.get(e.type)) || { key: e.type, type: e.type }, value: e.name, n: e.n }))
-      .filter(fresh).slice(0, SUGGEST_MAX)]);
+      .filter((r) => _takes(r.filter.key) && fresh(r)).slice(0, SUGGEST_MAX)]);
   }
   const shown = sections.filter(([, rows]) => rows.length);
   _host.show(shown.length ? shown.map(([head, rows]) => ({ head, rows: rows.map(_shownRow) })) : null);
@@ -269,7 +273,7 @@ function _pick(row) {
 
 // `host`: the page that draws the list (above). Returns what stops it (its listeners gone), for a page
 // that is left without a load.
-/** @param {HTMLElement} el @param {{ show: (groups: any) => void, chipClass: string, chipKeyClass: string }} host */
+/** @param {HTMLElement} el @param {{ show: (groups: any) => void, chipClass: string, chipKeyClass: string, allowed?: (key: string) => boolean, enter?: () => void }} host */
 export function initSearchField(el, host) {
   _el = el;
   _host = host;
@@ -288,11 +292,12 @@ export function initSearchField(el, host) {
     // A key the host took (its list's: the arrows, Tab, Escape, Enter on a row) is its own.
     if (e.isComposing || e.defaultPrevented) return;
     if (e.key === 'Enter') {
-      // One line only. Enter finishes the filter being typed.
+      // One line only. Enter finishes the filter being typed (then tells a host that asks: its search).
       e.preventDefault();
       const ctx = _caretContext();
       if (ctx.filter && ctx.term.trim()) _pick({ filter: ctx.filter, value: ctx.term.trim().toLowerCase() });
       else _close();
+      if (_host.enter) { _host.enter(); _close(); }
     }
   }, on);
   return () => { stop.abort(); if (_raf) { cancelAnimationFrame(_raf); _raf = 0; } };

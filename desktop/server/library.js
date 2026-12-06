@@ -131,7 +131,8 @@ const RETIRED_FIELDS = ['translatedLang', 'translatedConfig', 'translatedOutputH
   'pendingSnapshot', 'studySnapshot', 'priorSnapshot', 'sourceSha256'];
 const RESTORABLE = ['pipeline', 'own', 'translatedLayers'];
 // Sort orders and the column each reads (db.js's indexes); 'id' sorts by the gallery id itself.
-const SORT_COLUMN = { updated: 'latest_at', size: 'size', count: 'count', uploadDate: 'upload_date' };
+// ('id', Most Recent: when the gallery came into the library, db.js _SORT_INDEX.)
+const SORT_COLUMN = { id: 'added_at', updated: 'latest_at', size: 'size', count: 'count', uploadDate: 'upload_date' };
 
 const isRef = (v) => v != null && typeof v === 'object' && !Array.isArray(v) && ('$file' in v || '$own' in v || '$orig' in v || '$page' in v);
 // A value as an IndexedDB index holds it: a number (not NaN) or a string; anything else isn't indexed.
@@ -1230,9 +1231,9 @@ export class Library {
   // ── Galleries ──
   async galleriesPage({ sort = 'updated', dir, offset = 0, limit = 60, merge = true } = {}) {
     const order = dir === 'asc' ? 'ASC' : 'DESC';
-    const col = sort === 'id' ? null : (SORT_COLUMN[sort] || 'latest_at');
-    const where = [col ? `${col} IS NOT NULL` : '1', merge ? 'child = 0' : '1', LISTED].join(' AND ');
-    const rows = this._s(`SELECT gid, record FROM stats WHERE ${where} ORDER BY ${col ? `${col} ${order}, ` : ''}gid ${order} LIMIT ? OFFSET ?`)
+    const col = SORT_COLUMN[sort] || 'latest_at';
+    const where = [`${col} IS NOT NULL`, merge ? 'child = 0' : '1', LISTED].join(' AND ');
+    const rows = this._s(`SELECT gid, record FROM stats WHERE ${where} ORDER BY ${col} ${order}, gid ${order} LIMIT ? OFFSET ?`)
       .all(Math.max(0, Number(limit) || 0), Math.max(0, Number(offset) || 0));
     return rows.map(r => this._entity(r.gid, parse(r.record), this._metaGet(r.gid)));
   }
@@ -1245,8 +1246,8 @@ export class Library {
 
   async galleryIdsSorted({ sort = 'updated', dir } = {}) {
     const order = dir === 'asc' ? 'ASC' : 'DESC';
-    const col = sort === 'id' ? null : (SORT_COLUMN[sort] || 'latest_at');
-    return this._s(`SELECT gid FROM stats WHERE ${col ? `${col} IS NOT NULL AND ` : ''}${LISTED} ORDER BY ${col ? `${col} ${order}, ` : ''}gid ${order}`)
+    const col = SORT_COLUMN[sort] || 'latest_at';
+    return this._s(`SELECT gid FROM stats WHERE ${col} IS NOT NULL AND ${LISTED} ORDER BY ${col} ${order}, gid ${order}`)
       .all().map(r => String(r.gid));
   }
 
@@ -1686,12 +1687,13 @@ export class Library {
   // and its settle moves what is staged into its folder — renamed on the same drive, copied across — nothing fetched or
   // encoded again.
 
-  // Inside a transaction: temporary gallery `gid` kept (its mark cleared). Returns whether it was temporary.
+  // Inside a transaction: temporary gallery `gid` kept (its mark cleared), added to the library now (`addedAt`: Most
+  // Recent lists it first). Returns whether it was temporary.
   _keepIn(gid) {
     const stat = this._statGet(gid);
     if (!stat?.temp) return false;
     const { temp, ...rest } = stat;
-    this._statPut(rest);
+    this._statPut({ ...rest, addedAt: Date.now() });
     this._logIn(gid);
     return true;
   }

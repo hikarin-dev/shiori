@@ -29,8 +29,9 @@
      away with the page, as 1.3's did. */
   :root[data-header-unpinned] .app-header { position: relative; }
   /* (What runs past its end is cut there; the 1px a focused box's ring stands out of the box is not:
-     cut at the box's own edge, the search's ring was whole at its sides and half above and below.) */
-  .app-header .header-left { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; overflow: clip; overflow-clip-margin: 1px; }
+     cut at the box's own edge, the search's ring was whole at its sides and half above and below. 2px
+     kept for it: where the device's pixels fall short of 1px, a 1px margin cut its outer pixel.) */
+  .app-header .header-left { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; overflow: clip; overflow-clip-margin: 2px; }
   .app-header .header-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   /* Not filled (the frame alone, a page with no buttons): not there, so no gap is kept for it. */
   .app-header .header-right:empty { display: none; }

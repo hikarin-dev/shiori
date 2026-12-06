@@ -70,7 +70,7 @@ const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => {
 }));
 const go = (page, path) => page.evaluate((path) => { const a = document.createElement('a'); a.href = path; document.body.append(a); a.click(); a.remove(); }, path);
 async function submit(page, text) {
-  await page.$eval('#browseSearch', (i) => { i.focus(); i.select(); });
+  await page.$eval('#browseSearch', (i) => { i.focus(); getSelection().selectAllChildren(i); });
   await page.keyboard.press('Backspace');
   if (text) await page.type('#browseSearch', text);
   await page.keyboard.press('Enter');

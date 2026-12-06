@@ -6,8 +6,7 @@
 // too; a face is fetched only once text is drawn in it. Each stands a step heavier than the weight it
 // answers, as the themes are drawn: the app's regular, semibold and bold (400, 600, 700) come out as
 // Nunito's 600, 700 and 800, and as M PLUS Rounded 1c's 500 and 700. The heaviest (the app's name
-// alone) is Nunito's 900, and M PLUS Rounded 1c's 800 cut down to Latin letters: anything else asked
-// for at that weight is drawn in its bold.
+// alone) is Nunito's 900; anything M PLUS Rounded 1c is asked for at that weight is drawn in its bold.
 // M PLUS Rounded 1c's signs (arrows, marks, shapes: U+2000-2BFF) are files of their own, 33 KB each,
 // cut from its two megabyte-sized ones, which answer for everything else: Nunito has none of those
 // signs, so one arrow or mark on a Marshmallow page fetched both big files (and laid the page out
@@ -31,7 +30,6 @@
     face('M PLUS Rounded 1c', 'MPLUSRounded1c-Bold', '600 700', REST),
     face('M PLUS Rounded 1c', 'MPLUSRounded1c-Medium-Symbols', 400, SIGNS),
     face('M PLUS Rounded 1c', 'MPLUSRounded1c-Bold-Symbols', '600 700', SIGNS),
-    face('M PLUS Rounded 1c', 'MPLUSRounded1c-ExtraBold-Latin', '800 900', 'U+0020-007E'),
   ].join('\n');
   document.head.appendChild(style);
 })();

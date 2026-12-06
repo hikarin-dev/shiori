@@ -20,16 +20,17 @@
 // Above the front's rows, what was read from a source and not kept (./browse/recent.tsx); an item's chapters open
 // in the reader (./browse/item.tsx). Opening the page asks the library once, silently, to sweep the temporary
 // galleries that have expired; the front's rows wait for that and the row's first read, so nothing moves under them.
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useLocation, useNavigate, type NavigateFunction } from 'react-router';
 import { Settings } from 'lucide-react';
 import * as api from '@lib/api.js';
 import { browsable, watchBrowsable } from '@lib/browsable.js';
+import { appendSearchToken, searchQuery } from '@lib/search-field.js';
 import { HeaderSlot } from '@/components/header-slot';
 import { SafeButton } from '@/components/safe-button';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Input } from '@/components/ui/input';
+import { SearchField } from '@/components/ui/search-field';
 import { PageMenu } from '@/components/ui/page-menu';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
@@ -39,44 +40,45 @@ import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useSafeMode } from '@/lib/safe-mode';
 import { useTitle } from '@/lib/title';
-import { addressOf, chooseList, chosenList, engine, kept, whereOf, listName, sources, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
+import { addressOf, chooseList, chosenList, engine, kept, whereOf, listName, sources, tagKeys, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
-import { Failure, Grid, Row, RUN_CARDS, SafeWords, useNear, useRunDrag } from './browse/parts';
+import { Failure, Grid, Row, RUN_CARDS, SafeWords, TagSearch, useNear, useRunDrag, type TagSearchOf } from './browse/parts';
 import { Toolbar, Trail } from './browse/place';
 import { prefs, usePref } from './browse/prefs';
 
-// The search box, in the header where the library's is (its place and size: styles/frame.css .search-wrap): what the
-// address searches for; Enter searches (a new entry), an empty box goes to the front. A
-// pasted address that a source reads as one of its items' pages opens that item's view instead (the engine's reads,
-// which asks no source anything); anything else is searched as text. Over a grid (`scope`: its source and the list it
-// shows or returns to) it searches that source alone, as a grid of its own, and an empty box goes back to the list; a
-// source that doesn't search has the box, disabled, saying so. The filters and order chosen (`scope.how`) are kept
-// where they apply (./browse/data.ts kept: words, the search's; none, the list's own, else the search's: an empty box
-// with them is the source's filtered browse).
-function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: { source: string; list: string; how?: How } }) {
+// What the search box searches for (`text`, the address's being `q`): a pasted address that a source reads as one of
+// its items' pages opens that item's view (the engine's reads, which asks no source anything); anything else is searched
+// (a new entry), an empty box going to the front. Over a grid (`scope`: its source and the list it shows or returns to)
+// that source alone, as a grid of its own, an empty box going back to the list; the filters and order chosen
+// (`scope.how`) kept where they apply (./browse/data.ts kept: words, the search's; none, the list's own, else the
+// search's: an empty box with them is the source's filtered browse).
+type Scope = { source: string; list: string; how?: How };
+async function searchFor(navigate: NavigateFunction, text: string, q: string, scope?: Scope) {
+  const query = text.trim();
+  if (query === q) return;
+  const read = query ? await engine.reads(query) : null;
+  const how = scope && kept(scope.source, whereOf(scope.source, scope.list, query), scope.how);
+  goTo(navigate, addressOf(read ? { kind: 'item', source: read.source, ref: read.ref }
+    : scope ? { kind: 'list', source: scope.source, list: scope.list, ...(query ? { q: query } : {}), ...(how ? { how } : {}) }
+    : query ? { kind: 'search', q: query } : { kind: 'front' }));
+}
+
+// The search box: the library's own (SearchField: its finished filters as blocks, a list of the filters and the
+// library's tags under it), in the header where the library's is (its place and size: styles/frame.css .search-wrap),
+// holding what the address searches for. Its filters are the kinds of tag the searches it asks take (app/js/browse.js
+// tagsOf: over a grid, its source's; else those of every source that searches); none, it takes words alone. Enter
+// searches (searchFor), and so does its X, cleared. A source that doesn't search has the box, disabled, saying so.
+function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: Scope }) {
   const navigate = useNavigate();
-  const [text, setText] = useState(q);
-  const [was, setWas] = useState(q);
-  if (was !== q) { setWas(q); setText(q); }
   const own = scope && sources().find((s) => s.id === scope.source);
   const off = !!scope && !own?.search;
   const said = !scope ? t('browse.search_ph') : off ? t('browse.search_none', { source: own?.name ?? '' }) : t('browse.search_in', { source: own!.name });
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    const query = text.trim();
-    if (off || query === q) return;
-    const read = query ? await engine.reads(query) : null;
-    const how = scope && kept(scope.source, whereOf(scope.source, scope.list, query), scope.how);
-    goTo(navigate, addressOf(read ? { kind: 'item', source: read.source, ref: read.ref }
-      : scope ? { kind: 'list', source: scope.source, list: scope.list, ...(query ? { q: query } : {}), ...(how ? { how } : {}) }
-      : query ? { kind: 'search', q: query } : { kind: 'front' }));
-  };
+  const keys = tagKeys(scope ? (own ? [own] : []) : sources().filter((s) => s.search));
+  const go = (text: string) => { if (!off) searchFor(navigate, text, q, scope); };
   return (
-    <form role="search" className="search-wrap" onSubmit={submit}>
-      <Input id="browseSearch" type="search" variant="inset" size="xl" value={text} placeholder={said} aria-label={said} disabled={off}
-        autoComplete="off" spellCheck={false} onChange={(e) => setText(e.currentTarget.value)} />
-    </form>
+    <SearchField id="browseSearch" placeholder={said} clearLabel={t('lib.clear_search')} query={q} keys={keys} disabled={off}
+      onEnter={() => go(searchQuery())} onQueryChange={(_text, how) => { if (how === 'cleared') go(''); }} />
   );
 }
 
@@ -232,13 +234,28 @@ export default function Browse() {
   const [swept] = useState(() => (api.temporary.sweep() as Promise<unknown>).catch(() => null));
   useLibraryChanges();
   const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
-  useSourcesSeen();
+  const seen = useSourcesSeen();
   useRunDrag();
   const { safe, toggle: toggleSafe, scrambler } = useSafeMode();
   // The search box drawn anew, empty of anything typed, when a grid's own source is picked again (./browse/place.tsx).
   const [boxDrawn, drawBoxAgain] = useState(0);
   // Other tabs' and Settings' changes of its preferences followed while the page shows.
   useEffect(() => { prefs.start(); return () => prefs.stop(); }, []);
+  // Over a grid, a card's tag of a kind its source's search takes added to the box and searched (./browse/parts.tsx
+  // TagSearch), as a library card's is added to the library's: once, where the box holds it already.
+  const scope = view.kind === 'list' ? { source: view.source, list: view.list, how: view.how } : undefined;
+  const scoped = JSON.stringify([scope, view.kind === 'list' ? view.q ?? '' : '']);
+  const tagSearch = useMemo<TagSearchOf | null>(() => {
+    if (!scope) return null;
+    const takes = sources().find((s) => s.id === scope.source)?.tags ?? [];
+    return {
+      takes: (type) => takes.includes(type),
+      add: (token) => {
+        if (!` ${searchQuery()} `.includes(` ${token} `)) appendSearchToken(token);
+        searchFor(navigate, searchQuery(), view.kind === 'list' ? view.q ?? '' : '', scope);
+      },
+    };
+  }, [scoped, seen]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <HeaderSlot side="left">
@@ -249,7 +266,7 @@ export default function Browse() {
         )}
         {/* (The same box from the front to a grid and as a grid's address changes: one place in the header.) */}
         {canBrowse && view.kind !== 'item' && (
-          <SearchBox key={boxDrawn} t={t} q={view.kind === 'front' ? '' : view.q ?? ''} scope={view.kind === 'list' ? { source: view.source, list: view.list, how: view.how } : undefined} />
+          <SearchBox key={boxDrawn} t={t} q={view.kind === 'front' ? '' : view.q ?? ''} scope={scope} />
         )}
       </HeaderSlot>
       <HeaderSlot side="right">
@@ -261,7 +278,9 @@ export default function Browse() {
       </HeaderSlot>
       <main className="browse-page" data-view={view.kind} data-card-modes={safe ? 'safe' : undefined}>
         <SafeWords.Provider value={safe ? scrambler : null}>
-          {canBrowse ? <Shown t={t} view={view} swept={swept} /> : canBrowse === false && <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
+          <TagSearch.Provider value={tagSearch}>
+            {canBrowse ? <Shown t={t} view={view} swept={swept} /> : canBrowse === false && <EmptyState id="browseEmpty">{t('browse.empty')}</EmptyState>}
+          </TagSearch.Provider>
         </SafeWords.Provider>
       </main>
     </>

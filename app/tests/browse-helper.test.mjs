@@ -70,8 +70,8 @@ test('listed: the app\'s own sources, then the helper\'s; one named as a built-i
   assert.deepEqual(browse.listed().map((x) => x.id), ['own'], 'nothing of the helper\'s before its word');
   await s.helper.heard();
   assert.deepEqual(browse.listed(), [
-    { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [] },
-    { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [] },
+    { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [], tags: [] },
+    { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [], tags: [] },
   ]);
   assert.deepEqual(browse.sources().map((x) => x.id), ['own']);
   // Where the app reaches no source of its own (a browser's page): the helper's alone.
@@ -243,6 +243,48 @@ test('a search\'s filters and order: declared by the source (a built-in entry\'s
   assert.deepEqual(handed, ['', null, { filters: { kind: 'new' }, sort: 'latest' }]);
   await browse.search('own', 'w', null, false, { filters: { kind: ['all'] }, sort: 'popular' });
   assert.deepEqual(handed, ['w', null, undefined], 'no how: a plain search');
+});
+
+test('a search\'s tags: the kinds a source declares its search takes (a built-in entry\'s, a helper\'s), kept where usable; a query\'s tag terms handed as how.tags with its words alone, to a source taking every kind among them; one that doesn\'t is not asked and found nothing', async () => {
+  const s = standIn({ announce: [{ id: 'side', name: 'Side', lists: ['latest'], search: true, tags: ['artist', 'tag:female', 'tag', 'odd', 'language', 'artist'] },
+    { id: 'quiet', name: 'Quiet', lists: ['latest'], search: false, tags: ['artist'] }],
+    answers: { search: () => ({ ok: true, answer: { items: [{ ref: 'r', title: 'T' }], next: null } }) } });
+  const own = builtIn();
+  let handed = null;
+  const load = own.entry.load;
+  own.entry.load = async () => { const m = await load(); return { default: (...a) => ({ ...m.default(...a), search: async (q, next, how) => { handed = [q, next, how]; return { items: [{ ref: 'o', title: 'O' }], next: null }; } }) }; };
+  const browse = createBrowse({ registry: [own.entry], transport: transportOf(own.fetched), helper: s.helper });
+  browse.listed();
+  await s.helper.heard();
+  assert.deepEqual(browse.all().find((x) => x.id === 'side').tags, ['tag', 'artist', 'tag:female', 'language'], 'known kinds, once, in the library\'s order');
+  assert.deepEqual(browse.all().find((x) => x.id === 'quiet').tags, [], 'none where it doesn\'t search');
+  assert.deepEqual(browse.all().find((x) => x.id === 'own').tags, []);
+  // A helper's search: the words as the query, the terms (female: tag:female; lower-cased; once) as how.tags.
+  await browse.search('side', 'big  artist:"Ann B" female:"Glasses" artist:"ann b" cat', null, true);
+  await browse.search('side', 'language:"english"', null, false, { sort: 'x' });
+  await browse.search('side', ' plain  words ', null, false);
+  const calls = s.asked.filter((m) => m.type === 'EXT_BROWSE' && m.call === 'search').map((m) => m.args);
+  assert.deepEqual(calls, [
+    ['big cat', null, true, { tags: [{ type: 'artist', name: 'ann b' }, { type: 'tag:female', name: 'glasses' }] }],
+    ['', null, false, { tags: [{ type: 'language', name: 'english' }] }],
+    [' plain  words ', null],
+  ], 'no term: the text as typed');
+  // A kind it doesn't take: not asked, nothing found. A key that is no tag's: words, as typed.
+  const before = s.asked.length;
+  assert.deepEqual(await browse.search('side', 'parody:"x"'), { items: [], next: null });
+  assert.equal(s.asked.length, before);
+  await browse.search('side', 'favorite:"yes" re:zero');
+  assert.deepEqual(s.asked.at(-1).args, ['favorite:"yes" re:zero', null]);
+  // A built-in source that declares none: a search of tags asks it nothing; its words alone, as before.
+  assert.deepEqual(await browse.search('own', 'w artist:"ann"'), { items: [], next: null });
+  assert.equal(handed, null);
+  await browse.search('own', 'w');
+  assert.deepEqual(handed, ['w', null, undefined]);
+  // A built-in entry that declares some: search(words, next, { tags }).
+  own.entry.tags = ['artist'];
+  const declared = createBrowse({ registry: [own.entry], transport: transportOf(own.fetched), helper: null });
+  await declared.search('own', 'w artist:"ann"');
+  assert.deepEqual(handed, ['w', null, { tags: [{ type: 'artist', name: 'ann' }] }]);
 });
 
 test('a list\'s filters: a filter says where it applies (`on`), kept only where it can; a list handed those chosen that are its own, a search only the search\'s, each set its own answer', async () => {

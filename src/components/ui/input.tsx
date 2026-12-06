@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { FOCUS_BOX } from './focus';
 
 export const inputVariants = cva(
-  `w-full min-w-0 rounded-6 border border-solid text-foreground transition-[background-color,border-color,box-shadow] duration-fast ease-standard disabled:cursor-default disabled:opacity-60 ${FOCUS_BOX}`,
+  `w-full min-w-0 rounded-6 border border-solid text-foreground transition-[background-color,border-color,outline-color] duration-fast ease-standard disabled:cursor-default disabled:opacity-60 ${FOCUS_BOX}`,
   {
     variants: {
       variant: {

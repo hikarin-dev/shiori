@@ -43,6 +43,8 @@ const cards = (page, selector) => until(page, (selector) => {
     tags: [...c.querySelectorAll('.card-tag')].map((x) => x.textContent),
     blurred: getComputedStyle(c.querySelector('img.card-thumb')).filter.includes('blur'),
     tip: c.dataset.tip ?? null,
+    // The id line's icon: the app's (the tab's) on a blurred card, the source's on any other.
+    appIcon: c.querySelector('.card-id-row img')?.src === document.querySelector('link[rel="icon"]').href,
   }));
 }, selector, { what: `six cards with covers (${selector})` });
 const button = (page) => page.evaluate(() => {
@@ -74,11 +76,13 @@ test('Safe Mode on the front and a grid: covers not rated safe or suggestive blu
   assert.ok(grid.every((c) => !c.title.startsWith('Alpha popular')), 'titles stood in for');
   assert.ok(!grid[0].tags.includes('action') && !grid[0].tags.includes('artist 0'), `tags stood in for (${grid[0].tags})`);
   assert.deepEqual(grid.map((c) => c.tip), [null, null, null, null, null, null]);
+  assert.deepEqual(grid.map((c) => c.appIcon), grid.map((c) => c.blurred), "the app's icon in place of the source's on a blurred card");
 
   // Off: every card as it was.
   await press(page, false);
   const off = await cards(page, '.browse-grid > a.browse-card');
   assert.deepEqual(blurredRefs(off), []);
+  assert.ok(off.every((c) => !c.appIcon), "the source's icon back");
   assert.ok(off.every((c) => c.title.startsWith('Alpha popular')));
   // (An id's digits are drawn anew, as the library's: one digit is kept one time in ten.)
   assert.ok(grid.some((c, i) => c.id !== off[i].id), 'ids stood in for');

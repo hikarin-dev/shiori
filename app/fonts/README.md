@@ -7,22 +7,21 @@
 - Source: <https://github.com/google/fonts/tree/main/ofl/nunito> (`Nunito[wght].ttf`)
 - License: SIL Open Font License 1.1; see `LICENSE-Nunito-OFL.txt`.
 - Modified: the four weights (600, 700, 800, 900) were cut from the variable font as static files and
-  compressed to WOFF2. `app/font-init.js` declares each a step lighter than it is (the Marshmallow theme).
+  compressed to WOFF2. `app/font-init.js` declares each a step lighter than it is (the Marshmallow and Mochi themes).
 
 ## M PLUS Rounded 1c
 
-- Files: `MPLUSRounded1c-Medium.woff2`, `MPLUSRounded1c-Bold.woff2`, `MPLUSRounded1c-ExtraBold-Latin.woff2`,
+- Files: `MPLUSRounded1c-Medium.woff2`, `MPLUSRounded1c-Bold.woff2`,
   `MPLUSRounded1c-Medium-Symbols.woff2`, `MPLUSRounded1c-Bold-Symbols.woff2`
 - Copyright 2016 The Rounded M+ Project Authors.
 - Source: <https://github.com/google/fonts/tree/main/ofl/mplusrounded1c>
 - License: SIL Open Font License 1.1 (as the fonts' own name tables say); see `LICENSE-MPLUSRounded1c-OFL.txt`.
-- Modified: compressed to WOFF2; the ExtraBold file holds Basic Latin only (the app's name is the one
-  thing set in it); the hinting tables are removed and `gasp` asks for smoothing both ways (as the
+- Modified: compressed to WOFF2; the hinting tables are removed and `gasp` asks for smoothing both ways (as the
   files came, Windows smoothed them sideways only, which left small text jagged). The two Symbols files
   hold the Medium's and the Bold's signs alone (U+2000-2BFF: arrows, marks, shapes; cut with
   `pyftsubset --unicodes=2000-2BFF --layout-features=* --flavor=woff2`), so a page with a sign and no
   Japanese fetches 33 KB and not a megabyte; `app/font-init.js` gives each file its range. Used by the
-  Mochi theme, and by Marshmallow for Japanese and for the signs Nunito lacks.
+  Marshmallow and Mochi themes for Japanese and for the signs Nunito lacks.
 
 ## Kiwi Maru
 

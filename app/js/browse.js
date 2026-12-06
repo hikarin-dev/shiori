@@ -20,6 +20,8 @@
 // sources' alone). A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
 // the page says it shows them. A source may declare filters, of its search or of its lists, and its search's orders
 // (filtersOf, sortsOf); the page asks a search or a list with those it chose, and each set is kept as its own answer.
+// A source may declare the kinds of tag its search takes (tagsOf); a search's tag terms (termsOf: the library's search
+// box's `artist:"ann"`) go to those that take every kind among them, and are no search of one that doesn't.
 //
 // Every source is listed in the order Settings keeps (source-settings.js: those placed first, in that order, then the
 // rest in the engine's own: the built-in ones, then the helper's), the same everywhere the page and Settings list them.
@@ -99,6 +101,29 @@ export function valuesOf(filters, given) {
     if (value !== undefined && JSON.stringify(value) !== JSON.stringify(f.default)) out[f.id] = value;
   }
   return out;
+}
+
+// The kinds of tag a source's search may take, in the library's types (sources/README.md), and the key the library's
+// search box writes each as (`female:"…"` for tag:female, search-field.js).
+export const TAG_TYPES = ['tag', 'artist', 'group', 'parody', 'character', 'tag:female', 'tag:male', 'language'];
+const KEY_TYPE = new Map(TAG_TYPES.map((type) => [type.replace(/^tag:/, ''), type]));
+/** The kinds of tag a source declares its search takes, those of TAG_TYPES, in that order. */
+export const tagsOf = (declared) => TAG_TYPES.filter((type) => Array.isArray(declared) && declared.includes(type));
+/** A search's text as the library's search box holds it: its tag terms (`key:"name"`, a key of TAG_TYPES: a type, or
+ * female / male) as { type, name } (the name lower-cased, as the box makes them; each once), and the rest, its words
+ * (the text as typed where it has no term).
+ * @param {string} query @returns {{ words: string, tags: { type: string, name: string }[] }} */
+export function termsOf(query) {
+  const tags = [];
+  const text = String(query ?? '');
+  const words = text.replace(/(^|\s)([a-z]+(?::(?:fe)?male)?):"([^"]+)"(?=\s|$)/gi, (m, pre, key, name) => {
+    const type = KEY_TYPE.get(key.toLowerCase()) ?? (TAG_TYPES.includes(key.toLowerCase()) ? key.toLowerCase() : null);
+    const value = name.trim().toLowerCase();
+    if (!type || !value) return m;
+    if (!tags.some((tg) => tg.type === type && tg.name === value)) tags.push({ type, name: value });
+    return pre;
+  });
+  return { words: tags.length ? words.replace(/\s+/g, ' ').trim() : text, tags };
 }
 
 // The picture's type, from its first bytes (a source may label one wrongly, or answer a page in its place).
@@ -241,7 +266,7 @@ export function createBrowse({
   const asking = (entry) => {
     const where = new Set([...(entry.search ? ['search'] : []), ...listsOf(entry).map((l) => l.id)]);
     const filters = filtersOf(entry.filters).map((f) => ({ ...f, on: f.on.filter((w) => where.has(w)) })).filter((f) => f.on.length);
-    return { filters, sorts: entry.search ? sortsOf(entry.sorts) : [] };
+    return { filters, sorts: entry.search ? sortsOf(entry.sorts) : [], tags: entry.search ? tagsOf(entry.tags) : [] };
   };
   // What a list or the search (`where`) is asked with of `how`: the values of those of `filters` that apply there,
   // where they are not their defaults, and an order of `sorts` but the first; { filters?, sort? }.
@@ -331,13 +356,16 @@ export function createBrowse({
     },
     // `how`: { filters, sort } the page chose (filters' values as valuesOf takes them; sort one of the search's
     // orders), handed on as { filters?, sort? } where they are the search's and not its defaults: a built-in module's
-    // search(query, next, how), a helper's search(query, next, details, how). The query may be empty where they are not
-    // (a filtered browse).
+    // search(query, next, how), a helper's search(query, next, details, how). The query's tag terms (termsOf) go as
+    // `how.tags`, its words as the query, to a source whose search takes every kind among them; one that doesn't is
+    // not asked, and found nothing. The query may be empty where how is not (a filtered browse, a search of tags).
     async search(id, query, next = null, details = false, how = {}) {
       const source = isOff(id) ? null : await described(id);
       if (!source?.search) throw new BackendError('not-found', `${id} has no search`);
-      const { filters, sorts } = asking(source);
-      return answered(source, 'search', query, next, details, chosen(filters, sorts, how, 'search'));
+      const { filters, sorts, tags: takes } = asking(source);
+      const { words, tags } = termsOf(query);
+      if (!tags.every((tg) => takes.includes(tg.type))) return { items: [], next: null };
+      return answered(source, 'search', words, next, details, { ...chosen(filters, sorts, how, 'search'), ...(tags.length ? { tags } : {}) });
     },
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
     async item(id, ref) {

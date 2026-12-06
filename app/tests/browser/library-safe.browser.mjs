@@ -101,6 +101,9 @@ function cards() {
       // Anything of a source's address in the card's markup, the open button's tip aside (1.3 leaves it).
       address: [...c.querySelectorAll('*')].flatMap((el) => [...el.attributes].filter((a) => a.name !== 'data-tip' && a.name !== 'aria-label' && /a\.example\/g\//.test(a.value)).map((a) => `${el.className}@${a.name}`)),
       openTip: c.querySelector('.card-btn-open').dataset.tip,
+      // The open button's picture, and the tab's icon (a blurred card shows the app's in place of its source's).
+      icon: c.querySelector('.card-btn-open img')?.src ?? null,
+      tabIcon: document.querySelector('link[rel="icon"]').href,
     };
   });
 }
@@ -148,6 +151,7 @@ test('on: every card\'s words stood in for as 1.3\'s, the covers blurred, the id
     await sleep(300);
     const on = await page.evaluate(cards);
     r.on = { state: await page.evaluate(state), cards: on.map(onRules) };
+    for (const c of on) assert.equal(c.icon === c.tabIcon, !c.sfw, `card ${c.gid}: the app's icon on a blurred card only`);
     // (A digit may come out as itself: some of the twenty-five ids differ.)
     r.idsChanged = on.some((c) => c.id[0] !== c.id[1]);
     r.address = on.flatMap((c) => c.address);
@@ -177,7 +181,9 @@ test('on: every card\'s words stood in for as 1.3\'s, the covers blurred, the id
     // Off: every word back.
     await page.click('#safeBtn');
     await until(page, () => [...document.querySelectorAll('#grid > .card .card-title')].every((t) => t.textContent === t.dataset.original), null, { what: 'restored' });
-    r.off = { state: await page.evaluate(state), cards: (await page.evaluate(cards)).map(offRules) };
+    const offCards = await page.evaluate(cards);
+    r.off = { state: await page.evaluate(state), cards: offCards.map(offRules) };
+    assert.ok(offCards.every((c) => c.icon !== c.tabIcon), "off: every source's own icon back");
     now = r;
     assert.deepEqual(page.problems, []);
     await page.close();

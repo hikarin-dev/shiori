@@ -1,0 +1,142 @@
+/* Mochi: soft greys with a lilac tint. Every figure of it is here and its own: nothing is read from
+   another theme, and no other theme reads anything here (what a theme gives: themes.css). */
+
+/* Dark (the reader's ground in either mode). */
+:root[data-theme="mochi"]:is([data-mode="dark"], [data-reader], [data-frame="reader"]) {
+    --background: #121016;
+    --foreground: #f5f1f8;
+    --card: #1c1924;
+    --card-foreground: #f5f1f8;
+    --popover: #1c1924;
+    --popover-foreground: #f5f1f8;
+    --primary-foreground: #ffffff;
+    --secondary: #2a2533;
+    --secondary-foreground: #f5f1f8;
+    --muted: #2a2533;
+    --muted-foreground: #9d92ad;
+    --accent: #2a2533;
+    --accent-foreground: #f5f1f8;
+    --destructive: #ff6b66;
+    --border: #2c2735;
+    --input: #2f2b39;
+    --focus-ring: #f5f1f8;
+    --surface-subtle: #15121a;
+    --border-hover: #5a5169;
+    --warning: #ffd166;
+    --warning-foreground: #1f1500;
+    --muted-dim: #9287a3;
+    --muted-faint: #9d92ad;
+    --debug: #5b9bff;
+    --backdrop: rgb(6 4 10 / 68%);
+    --overlay-ground: rgb(18 16 22 / 84%);
+    --drop-ground: rgb(18 16 22 / 74%);
+    --image-ground: #0e0c12;
+    --reader-background: #0c0a10;
+    --warning-line: #4a4026;
+    --destructive-tint: rgb(255 107 102 / 8%);
+    --destructive-fill: rgb(255 107 102 / 20%);
+    --destructive-fill-hover: rgb(255 107 102 / 30%);
+    --destructive-half: rgb(255 107 102 / 50%);
+    --switch-track: #2a2533;
+    --switch-track-border: #3d3649;
+    --switch-knob: #b0a5c0;
+    --check-border: #857a94;
+    --check-ground: #2a2533;
+    --tip-background: #2a2533;
+    --tip-foreground: #f5f1f8;
+    --tip-border: #4a4358;
+    --tip-muted: #9d92ad;
+    --chart-original: #8b96ff;
+    --scrollbar-track: #17141d;
+    --scrollbar-thumb: #7d7390;
+    --scrollbar-thumb-active: #9d92ad;
+    --header-ground: #19161f;
+    --quiet-ground: #221e2b;
+    --tag-ground: #3b3449;
+    --tag-foreground: #e9e2f4;
+    --tag-female-mark: #ff8fb8;
+    --tag-male-mark: #7fb5ff;
+    --shadow-color: rgb(0 0 0 / 45%);
+    --float-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}
+
+/* Light. */
+:root[data-theme="mochi"][data-mode="light"]:not([data-reader], [data-frame="reader"]) {
+    color-scheme: light;
+    --background: #f5f2f9;
+    --foreground: #231d2c;
+    --card: #ffffff;
+    --card-foreground: #231d2c;
+    --popover: #ffffff;
+    --popover-foreground: #231d2c;
+    --primary-foreground: #ffffff;
+    --secondary: #ede7f5;
+    --secondary-foreground: #231d2c;
+    --muted: #ede7f5;
+    --muted-foreground: #675c75;
+    --accent: #ede7f5;
+    --accent-foreground: #231d2c;
+    --destructive: #cc2f2f;
+    --border: #e2daec;
+    --input: #cbc1d9;
+    --focus-ring: #231d2c;
+    --surface-subtle: #f5f2f9;
+    --border-hover: #a79bb8;
+    --warning: #9a5a00;
+    --warning-foreground: #ffffff;
+    --warning-fill: #ffc94d;
+    --warning-fill-foreground: #3d2800;
+    --muted-dim: #756a83;
+    --muted-faint: #6f647d;
+    --success: #0a7a5c;
+    --debug: #1f66d6;
+    --backdrop: rgb(35 29 44 / 45%);
+    --overlay-ground: rgb(255 255 255 / 90%);
+    --drop-ground: rgb(245 242 249 / 80%);
+    --image-ground: #e9e3f1;
+    --warning-line: #e6cfa3;
+    --warning-tint: rgb(154 90 0 / 8%);
+    --success-tint: rgb(10 122 92 / 8%);
+    --destructive-tint: rgb(204 47 47 / 8%);
+    --destructive-fill: rgb(204 47 47 / 12%);
+    --destructive-fill-hover: rgb(204 47 47 / 20%);
+    --destructive-half: rgb(204 47 47 / 50%);
+    --switch-track: #e6dff0;
+    --switch-track-border: #cbc1d9;
+    --switch-knob: #9f93b0;
+    --check-border: #8c8199;
+    --check-ground: #ffffff;
+    --meter-fill: #3f9d5c;
+    --tip-background: #231d2c;
+    --tip-foreground: #f5f2f9;
+    --tip-border: #231d2c;
+    --tip-muted: #c2b8d0;
+    --chart-original: #5566e8;
+    --scrollbar-track: #ece6f3;
+    --scrollbar-thumb: #b3a8c4;
+    --scrollbar-thumb-active: #9588a8;
+    --header-ground: #ffffff;
+    --quiet-ground: #f5f2f9;
+    --tag-ground: #e6def2;
+    --tag-foreground: #3a3049;
+    --tag-female-mark: #b8145a;
+    --tag-male-mark: #1a56c4;
+    --shadow-color: rgb(60 40 90 / 20%);
+    --float-shadow: 0 8px 24px rgb(60 40 90 / 13%);
+}
+
+/* Type: Nunito, with M PLUS Rounded 1c for what Nunito has no letters for (Japanese, signs);
+   half a pixel on every size text is set at, as these faces are narrower than the app's first one. */
+:root[data-theme="mochi"] {
+    --font-sans: 'Nunito', 'M PLUS Rounded 1c', sans-serif;
+    --text-10: 10.5px;
+    --text-10\.5: 11px;
+    --text-11: 11.5px;
+    --text-11\.5: 12px;
+    --text-12: 12.5px;
+    --text-12\.5: 13px;
+    --text-13: 13.5px;
+    --text-14: 14.5px;
+    --text-15: 15.5px;
+    --text-16: 16.5px;
+}

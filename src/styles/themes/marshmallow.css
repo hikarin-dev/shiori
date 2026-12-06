@@ -1,0 +1,157 @@
+/* Marshmallow: plain greys in the dark, a blush in the light, everything round. Every figure of it is
+   here and its own: nothing is read from another theme, and no other theme reads anything here (what a
+   theme gives: themes.css). Its floating bar and frameless cards are styles any theme takes
+   (Navigation bar: Floating, Border: Shadow; themes.css). */
+
+/* Light. */
+:root[data-theme="marshmallow"][data-mode="light"]:not([data-reader], [data-frame="reader"]) {
+    color-scheme: light;
+    --background: #fff1f4;
+    --foreground: #2b2030;
+    --card: #ffffff;
+    --card-foreground: #2b2030;
+    --popover: #ffffff;
+    --popover-foreground: #2b2030;
+    --primary-foreground: #ffffff;
+    --secondary: #ffe6ed;
+    --secondary-foreground: #2b2030;
+    --muted: #ffe6ed;
+    --muted-foreground: #75667a;
+    --accent: #ffe6ed;
+    --accent-foreground: #2b2030;
+    --destructive: #cf2f2f;
+    --border: #f3d5dd;
+    --input: #e3bfca;
+    --focus-ring: #2b2030;
+    --surface-subtle: #fff1f4;
+    --border-hover: #c497a6;
+    --warning: #a85a00;
+    --warning-foreground: #ffffff;
+    --warning-fill: #ffc94d;
+    --warning-fill-foreground: #3d2800;
+    --muted-dim: #80667a;
+    --muted-faint: #75667a;
+    --success: #0a7a5c;
+    --debug: #1f66d6;
+    --backdrop: rgb(43 32 48 / 45%);
+    --overlay-ground: rgb(255 255 255 / 90%);
+    --drop-ground: rgb(255 241 244 / 80%);
+    --image-ground: #f7e4e9;
+    --warning-line: #e8cfa5;
+    --warning-tint: rgb(168 90 0 / 8%);
+    --success-tint: rgb(10 122 92 / 8%);
+    --destructive-tint: rgb(207 47 47 / 8%);
+    --destructive-fill: rgb(207 47 47 / 12%);
+    --destructive-fill-hover: rgb(207 47 47 / 20%);
+    --destructive-half: rgb(207 47 47 / 50%);
+    --switch-track: #f3dfe5;
+    --switch-track-border: #dcbcc7;
+    --switch-knob: #a88f9a;
+    --check-border: #9c8791;
+    --check-ground: #ffffff;
+    --meter-fill: #3f9d5c;
+    --tip-background: #2b2030;
+    --tip-foreground: #fff6f8;
+    --tip-border: #2b2030;
+    --tip-muted: #cdbfd2;
+    --chart-original: #5566e8;
+    --scrollbar-track: #fbe4ea;
+    --scrollbar-thumb: #cfa9b6;
+    --scrollbar-thumb-active: #b68999;
+    --header-ground: #ffffff;
+    --quiet-ground: #fff1f4;
+    --tag-ground: #e8dfea;
+    --tag-foreground: #45384d;
+    --tag-female-mark: #b8145a;
+    --tag-male-mark: #1a56c4;
+    --shadow-color: rgb(120 40 70 / 20%);
+    --float-shadow: 0 8px 24px rgb(205 80 115 / 13%);
+}
+
+/* Dark (the reader's ground in either mode): the greys of the Vesper colour scheme and no others (plain,
+   no tint in them): its near-black page, a section a step lighter, a field a step lighter than its
+   section inside a frame barely lighter again, so nothing is a dark hole with a bright line around it. */
+:root[data-theme="marshmallow"]:is([data-mode="dark"], [data-reader], [data-frame="reader"]) {
+    --background: #101010;
+    --foreground: #ffffff;
+    --card: #161616;
+    --card-foreground: #ffffff;
+    --popover: #161616;
+    --popover-foreground: #ffffff;
+    --primary-foreground: #ffffff;
+    --secondary: #232323;
+    --secondary-foreground: #ffffff;
+    --muted: #232323;
+    --muted-foreground: #a0a0a0;
+    --accent: #232323;
+    --accent-foreground: #ffffff;
+    --destructive: #ff6b66;
+    --border: #232323;
+    --input: #282828;
+    --focus-ring: #ffffff;
+    --surface-subtle: #1c1c1c;
+    --border-hover: #505050;
+    --warning: #ffd166;
+    --warning-foreground: #2a1a00;
+    --muted-dim: #8b8b8b;
+    --muted-faint: #a0a0a0;
+    --success: #3ddbb0;
+    --debug: #6aa5ff;
+    --backdrop: rgb(0 0 0 / 70%);
+    --overlay-ground: rgb(0 0 0 / 80%);
+    --drop-ground: rgb(0 0 0 / 76%);
+    --image-ground: #0b0b0b;
+    --reader-background: #000000;
+    --warning-line: #4a3d22;
+    --warning-tint: rgb(255 209 102 / 8%);
+    --success-tint: rgb(61 219 176 / 8%);
+    --destructive-tint: rgb(255 107 102 / 8%);
+    --destructive-fill: rgb(255 107 102 / 20%);
+    --destructive-fill-hover: rgb(255 107 102 / 30%);
+    --destructive-half: rgb(255 107 102 / 50%);
+    --switch-track: #282828;
+    --switch-track-border: #343434;
+    --switch-knob: #a0a0a0;
+    --check-border: #707070;
+    --check-ground: #1c1c1c;
+    --tip-background: #232323;
+    --tip-foreground: #ffffff;
+    --tip-border: #343434;
+    --tip-muted: #a0a0a0;
+    --chart-original: #8e9bff;
+    --scrollbar-track: #161616;
+    --scrollbar-thumb: #707070;
+    --scrollbar-thumb-active: #8b8b8b;
+    --header-ground: #161616;
+    --quiet-ground: #1c1c1c;
+    --tag-ground: #343434;
+    --tag-foreground: #ffffff;
+    --tag-female-mark: #ff8fb3;
+    --tag-male-mark: #7db8ff;
+    --shadow-color: rgb(0 0 0 / 60%);
+    --float-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}
+
+/* Type: Nunito, with M PLUS Rounded 1c for what Nunito has no letters for (Japanese, signs); half a
+   pixel on every size text is set at, as these faces are narrower than the app's first one. */
+:root[data-theme="marshmallow"] {
+    --font-sans: 'Nunito', 'M PLUS Rounded 1c', sans-serif;
+    --text-10: 10.5px;
+    --text-10\.5: 11px;
+    --text-11: 11.5px;
+    --text-11\.5: 12px;
+    --text-12: 12.5px;
+    --text-12\.5: 13px;
+    --text-13: 13.5px;
+    --text-14: 14.5px;
+    --text-15: 15.5px;
+    --text-16: 16.5px;
+}
+@layer utilities {
+  /* Dark: a field that elsewhere takes the page's ground (one in a dialog, the search box) is drawn as
+     every other field here, a step lighter than what it stands on in the fields' own frame, and its list
+     with it: the two tokens it reads are the fields' for it. */
+  :root[data-theme="marshmallow"]:is([data-mode="dark"], [data-reader], [data-frame="reader"]) :is(input, textarea, [data-slot="select-trigger"], [data-slot="select-list"], .header-search).bg-background {
+    --background: var(--surface-subtle); --border: var(--input);
+  }
+}

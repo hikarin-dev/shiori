@@ -1,7 +1,8 @@
 // SearchField — the library's search box (header-search): a line you type the query in, each finished
 // filter in it (`artist:"ann"`) a solid block, a list under it of the filters and then the library's
 // tags matching the word being typed (or, inside a filter, that filter's values), and an X that
-// clears it. One per page.
+// clears it. One per page: the library's, and the Browse page's (its filters the kinds of tag its
+// sources' searches take, `keys`; Enter its search, `onEnter`; `disabled` where its source has none).
 //
 // The editing is app/js/search-field.js's, kept as it is (§2.5): the query and its blocks, the caret,
 // what the list offers and what a pick does. This draws the rest (§2.5: "the suggestion list drawn by
@@ -46,17 +47,28 @@ function place(box: HTMLElement): CSSProperties {
   return { left: Math.max(8, Math.min(r.left, innerWidth - width - 8)), top, width, maxHeight: Math.max(160, Math.min(480, innerHeight - top - 12)) };
 }
 
+// A header's search box, the library's and Browse's alike: round, its words 16px in (--field-pad).
+const HEADER_SEARCH = 'header-search rounded-pill [--field-pad:16px]';
+
 const BOX = cn(
-  'header-search relative h-[40px] w-full cursor-text overflow-x-auto overflow-y-hidden rounded-6 border border-solid border-border bg-background py-0 pr-[34px] pl-(--field-pad) [--field-pad:12px]',
-  'text-12 leading-[38px] whitespace-pre text-foreground [scrollbar-width:none] transition-[border-color,box-shadow] duration-base',
+  HEADER_SEARCH,
+  'relative h-[40px] w-full cursor-text overflow-x-auto overflow-y-hidden border border-solid border-border bg-background py-0 pr-[34px] pl-(--field-pad)',
+  'text-12 leading-[38px] whitespace-pre text-foreground [scrollbar-width:none] transition-[border-color,outline-color] duration-base',
   FOCUS_BOX,
-  // Empty, it says what it searches, from where its words would start (--field-pad, said once: a look
-  // that rounds the box more moves both).
+  // Empty, it says what it searches, from where its words would start (--field-pad, said once).
   'empty:before:pointer-events-none empty:before:absolute empty:before:left-(--field-pad) empty:before:text-muted-dim empty:before:content-[attr(data-placeholder)]',
 );
 
 type Props = {
   placeholder: string;
+  // The box's id (the library's: searchBox).
+  id?: string;
+  // The filters it takes, by key (search-field.js FILTERS): every one where it says none.
+  keys?: readonly string[];
+  // Told of Enter, once the filter being typed is finished.
+  onEnter?: () => void;
+  // Nothing can be typed; it says so (its placeholder), dimmed as a disabled field is.
+  disabled?: boolean;
   clearLabel: string;
   // The query it starts with (its blocks made).
   defaultQuery?: string;
@@ -69,8 +81,11 @@ type Props = {
   onQueryChange?: (query: string, how: 'typed' | 'cleared' | 'set') => void;
 } & { [data: `data-${string}`]: string | undefined };
 
-function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQueryChange, ...data }: Props) {
+function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQueryChange, id = 'searchBox', keys, onEnter, disabled = false, ...data }: Props) {
   const box = useRef<HTMLDivElement>(null);
+  // (Read by the module as it works, so a change applies at once.)
+  const taken = useRef({ keys, onEnter });
+  taken.current = { keys, onEnter };
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [query, setQuery] = useState('');
   const [at, setAt] = useState<CSSProperties>({});
@@ -93,7 +108,11 @@ function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQu
     // What the list shows, each time the module works it out, which is on every move of the caret
     // too: handed the rows it already shows, the list is left as it is, its active option kept (1.3
     // wrote it again with none active, so an arrow pressed just after typing could lose its row).
-    const stop = initSearchField(el, { show: (next: Group[] | null) => setGroups((was) => (sameList(was, next) ? was : next)), chipClass: FILTER_TAG, chipKeyClass: TAG_KEY });
+    const stop = initSearchField(el, {
+      show: (next: Group[] | null) => setGroups((was) => (sameList(was, next) ? was : next)), chipClass: FILTER_TAG, chipKeyClass: TAG_KEY,
+      allowed: (key: string) => !taken.current.keys || taken.current.keys.includes(key),
+      ...(taken.current.onEnter ? { enter: () => taken.current.onEnter?.() } : {}),
+    });
     if (defaultQuery) setSearchQuery(defaultQuery);
     setQuery(searchQuery());
     const typed = () => { const q = searchQuery(); setQuery(q); changed.current?.(q, 'typed'); };
@@ -135,9 +154,10 @@ function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQu
     <div className="search-wrap" data-slot="search-field">
       <div
         ref={box}
-        id="searchBox"
-        className={BOX}
-        contentEditable="plaintext-only"
+        id={id}
+        className={cn(BOX, disabled && 'cursor-default opacity-60')}
+        contentEditable={disabled ? 'false' : 'plaintext-only'}
+        aria-disabled={disabled || undefined}
         suppressContentEditableWarning
         spellCheck={false}
         data-placeholder={placeholder}

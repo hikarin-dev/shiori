@@ -20,6 +20,11 @@
     --card-radius: 10px;
     --card-border-width: 1px;
     --card-inner-radius: calc(var(--card-radius) - var(--card-border-width));
+    /* The frame's colour (none where a look gives the card no frame: themes.css), and the card's
+       ground behind its cover's top corners: the frame's too (the card's own where the cover is set
+       in: themes.css). */
+    --frame: var(--border);
+    --card-ground: var(--frame);
     /* Which card is drawn over which. The hovered one over all the rest, at once; one that stops being
        hovered stays above the resting cards while it shrinks back (0.25s). Of two raised cards the one
        that comes first is over the other: only its body, shrinking, can reach the other's cover. So a
@@ -36,11 +41,28 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
-    background: var(--card);
-    border: var(--card-border-width) solid var(--border);
+    /* Behind the cover's top corners, a radius high, --card-ground: under the frame's smoothed outer
+       edge there, the frame's own colour; with no frame, under the cover's smoothed corners, nothing (no
+       rim of the card's colour round the picture). Below, the card's own colour. */
+    background: linear-gradient(var(--card-ground) var(--card-radius), var(--card) 0);
     border-radius: var(--card-radius);
     z-index: 0;
-    transition: border-color 0.15s, z-index var(--card-leave-z), margin-bottom 0s 0.3s;
+    transition: z-index var(--card-leave-z), margin-bottom 0s 0.3s;
+  }
+  /* The frame: one ring on the card's own edge, over everything in it, the cover too. A border's width
+     is drawn in whole device pixels (1px is one device pixel at 175%, not 1.75), and the browser curves
+     its inner edge by the same width, so the ring is as thick on every side and round every corner.
+     What it frames keeps the same room (the cover's and the body's own borders, below, transparent and
+     as wide), so on every side it begins on the device pixel where the ring ends: never a sliver
+     between them, never one side thicker. Under the pointer the ring turns the brand colour and twice
+     as thick, inward over the cover's edge, so nothing of the card moves: still one ring, so there is
+     no seam in it for the cover to show through. */
+  .card::after {
+    content: ''; position: absolute; z-index: 8; pointer-events: none;
+    inset: 0;
+    border: var(--card-border-width) solid var(--frame);
+    border-radius: var(--card-radius);
+    transition: border-color 0.15s;
   }
   @supports (z-index: sibling-index()) {
     .card { --card-over-z: calc(1000000 - sibling-index()); --card-leave-z: 0s 0.25s; }
@@ -53,7 +75,8 @@
      the page buttons under the grid, never under them), under a list of the page and the header. */
   :where(:has(> .card)) { position: relative; z-index: var(--z-index-cards); isolation: isolate; }
   @media (hover: hover) {
-    .card:is(:hover, [data-force~="hover"]) { z-index: var(--card-over-z); border-color: var(--primary); transition: border-color 0.15s; }
+    .card:is(:hover, [data-force~="hover"]) { z-index: var(--card-over-z); transition: none; --frame: var(--primary); }
+    .card:is(:hover, [data-force~="hover"])::after { border-width: calc(2 * var(--card-border-width)); }
     .card:hover:not(:only-child) { margin-bottom: -10000px; }
   }
 
@@ -63,19 +86,45 @@
     flex-shrink: 0;
     aspect-ratio: 1 / sqrt(2);
     overflow: hidden;
-    background: var(--image-ground);
+    background: var(--image-ground) padding-box;
     text-decoration: none;
-    /* Set in from the card's frame by --cover-inset (none, unless a look says so on the card). Its
-       corners are the card's less that inset, so the two curves stay concentric whatever either is;
-       set in, it is rounded below as well (square there otherwise: the body joins it). What is drawn
-       over it from the card's edge (the favourite) moves in by the same figure. */
-    margin: var(--cover-inset, 0px) var(--cover-inset, 0px) 0;
+    /* Against the frame (no --cover-inset), the frame's room is the cover's own transparent border,
+       its box the card's edge, so its picture starts on the device pixel where the frame ends; the
+       ratio is the picture's (content-box). Its corners are tighter than the frame's inner edge, so the
+       picture's smoothed corner lies under the frame all round the arc and the frame's inner edge, over
+       the picture, is the only edge there (two smoothed edges on one curve show what is under them as a
+       line). By how much: three quarters of the frame's width more in radius puts the picture's curve
+       a third to a half of the way across the frame as drawn (1px draws as 0.57px at 175%, as 1px at
+       200%), off both of the frame's edges, at every zoom.
+       Set in from the frame by --cover-inset (none, unless a look says so on the card), it needs no
+       room: its corners are the card's inner ones less that inset, so the two curves stay concentric
+       whatever either is, and it is rounded below as well (square there otherwise: the body joins it).
+       What is drawn over it from the card's edge (the favourite) moves in by the same figure. */
+    --cover-room: max(0px, var(--card-border-width, 0px) - var(--cover-inset, 0px) * 999);
+    box-sizing: content-box;
+    border: var(--cover-room) solid transparent;
+    border-bottom: 0;
+    margin: calc(var(--cover-inset, 0px) + var(--card-border-width, 0px) - var(--cover-room)) calc(var(--cover-inset, 0px) + var(--card-border-width, 0px) - var(--cover-room)) 0;
     --cover-radius: calc(var(--card-inner-radius) - var(--cover-inset, 0px));
     --cover-low-radius: min(var(--cover-radius), calc(var(--cover-inset, 0px) * 999));
-    border-radius: var(--cover-radius) var(--cover-radius) var(--cover-low-radius) var(--cover-low-radius);
+    --cover-corner: calc(var(--cover-radius) + 0.25 * var(--cover-room));
+    border-radius: var(--cover-corner) var(--cover-corner) var(--cover-low-radius) var(--cover-low-radius);
     /* The glow's blur is in the cover's width units (cqw), so it holds at any card size. */
     container-type: inline-size;
   }
+  /* What stands in a cover's corner keeps the corner's curve: its round end on the corner's own centre
+     (concentric), so the gap between the two curves is even all along them. Its gap from the sides is
+     the corner's radius less its own, 8px at least (a corner tighter than it). The series badge is 24px
+     high (a 16px line, 3px above and below, its 1px frame: gallery-card.tsx), so its end's radius is 12px;
+     the favourite is 26px round, 36 for a finger (Button's icon-sm), drawn on the card, so it counts from
+     the card's edge, in by the frame's room and the cover's inset. */
+  .card-series-badge { --corner-at: max(8px, calc(var(--cover-radius) - 12px)); top: var(--corner-at); left: var(--corner-at); }
+  .card-fav {
+    --fav-radius: 13px;
+    --corner-at: calc(var(--card-border-width) + var(--cover-inset, 0px) + max(8px, calc(var(--card-inner-radius) - var(--cover-inset, 0px) - var(--fav-radius))));
+    top: var(--corner-at); right: var(--corner-at);
+  }
+  @media (pointer: coarse) { .card-fav { --fav-radius: 18px; } }
   .card-thumb {
     display: block;
     width: 100%; height: 100%;
@@ -100,20 +149,28 @@
   [data-card-modes~="safe"] .card:not(.card-sfw) .card-thumb { filter: blur(22px); transform: scale(1.06); }
   [data-card-modes~="safe"] .card:not(.card-sfw) .card-thumb-placeholder { filter: blur(12px); }
 
-  /* At rest every card is a full-width cover's height plus 122px. The cover sits inside the border,
-     2px narrower and so 2(√2 − 1)px shorter, and the body takes that up too. */
+  /* At rest every card is a full-width cover's height plus 122px. The cover sits inside the frame,
+     2px narrower and so 2(√2 − 1)px shorter, and the body takes that up too, with the frame's room
+     below it. That room is its own border, transparent, as the cover's is (the frame, above). */
   .card-body {
     display: flex;
     flex-direction: column;
     flex: 1;
-    min-height: calc(122px + 2 * (sqrt(2) - 1) * var(--card-border-width));
+    --tag-row: 14px;
+    min-height: calc(122px + 2 * (sqrt(2) - 1) * var(--card-border-width) + var(--card-border-width));
     padding: 10px;
+    border: var(--card-border-width) solid transparent;
+    border-top: 0;
   }
   .card-id-row {
     --card-id-logo-size: 16px;
     display: flex; align-items: center; gap: 4px;
   }
+  /* The number takes the row's room left over, never more than its own width, and is cut short with
+     an ellipsis where that is less: never put on a line of its own (a row that wraps, the phone
+     form's, would otherwise move a long one down, and its card would stand taller than the rest). */
   .card-id {
+    flex: 1 1 0; min-width: 0; max-width: max-content;
     font-size: var(--text-14); font-weight: 700; color: var(--primary);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     text-decoration: none;
@@ -130,13 +187,15 @@
   }
   /* A card's page count, size and tags keep a deeper grey than the app's secondary text, so the
      title stays the brightest line. */
-  .card-meta { margin-top: 4px; font-size: var(--text-12); color: var(--muted-faint); }
+  /* Whatever room a card is given past its own (a row's taller card) goes above the tags: they keep
+     to the card's bottom corner. */
+  .card-meta { margin-top: 4px; margin-bottom: auto; font-size: var(--text-12); color: var(--muted-faint); }
   .card-missing { color: var(--destructive); }
   /* One row of the tags shows at rest: the row is as high as a tag, and both take that from one figure
-     (--tag-row). A tag's own height would not do: its 1px frame is drawn a whole device pixel thick, so
-     zoomed out the tag is taller than a figure written beside it, and the row cut its bottom off. */
+     (--tag-row, the body's: its padding may read it too). A tag's own height would not do: its 1px
+     frame is drawn a whole device pixel thick, so zoomed out the tag is taller than a figure written
+     beside it, and the row cut its bottom off. */
   .card-tags {
-    --tag-row: 14px;
     display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 3px;
     margin-top: 5px;
     max-height: var(--tag-row);
@@ -157,9 +216,11 @@
     display: block; height: var(--tag-row); width: auto;
     border: 1px solid var(--border); border-radius: var(--radius-3); transition: border-color 0.12s;
   }
-  .card-tag-flag:hover .flag-img { border-color: var(--muted-foreground); }
+  .card-tag-flag:not([data-still]):hover .flag-img { border-color: var(--muted-foreground); }
   /* Shift held: the flag previews removing its language's tag, as a tag does. */
-  .shift-held .card-tag-flag:hover .flag-img { border-color: var(--destructive); }
+  .shift-held .card-tag-flag[data-removable]:not([data-still]):hover .flag-img { border-color: var(--destructive); }
+  /* One that answers no press (gallery-card.tsx CardTags) is only shown. */
+  .card-tag-flag[data-still] { cursor: inherit; }
 
   /* A job on the card: its bar and its line, in place of the meta line and the tags (the tags come
      back while the card is hovered). */
@@ -170,16 +231,20 @@
   .card-body.downloading .card-progress { display: flex; flex-direction: column; justify-content: center; flex: 1; }
   .card-prog-label { display: block; margin-top: 3px; font-size: var(--text-11); color: var(--muted-foreground); }
 
-  /* The quick actions. In hover mode they fade in sliding by `top`, not a transform: a transform
-     animation makes the compositor lift everything drawn after it onto layers (the card's text). Their
-     opacity fade only lifts the buttons themselves, which hold icons and nothing drawn over them. */
+  /* The quick actions. In hover mode they fade in sliding by `top`, and fade by their buttons'
+     colours (below, with the heart's), never by opacity or a transform: either animation is the
+     compositor's, and while it runs everything drawn over it is lifted onto a layer, where text loses
+     its subpixel smoothing: the card's frame is drawn over them, and with it the card (its number, its
+     title) went onto one while the pointer went from card to card. */
   .card-actions {
     display: flex; gap: 3px; margin-left: auto; flex-shrink: 0;
     position: relative; top: 0;
-    transition: opacity 0.12s ease, top 0.12s ease;
+    transition: top 0.12s ease;
   }
-  [data-card-modes~="quick-hover"] .card-actions { opacity: 0; pointer-events: none; top: -2px; }
-  [data-card-modes~="quick-hover"] .card:is(:hover, [data-force~="hover"], :focus-within, [data-force~="focus-within"]) .card-actions { opacity: 1; pointer-events: auto; top: 0; }
+  [data-card-modes~="quick-hover"] .card-actions { pointer-events: none; top: -2px; }
+  /* (Shown for the keyboard's focus in the card, not a press's: a press on the cover focuses the card's
+     link, and a drag let go would leave them shown until a click elsewhere.) */
+  [data-card-modes~="quick-hover"] .card:is(:hover, [data-force~="hover"], :has(:focus-visible), [data-force~="focus-within"]) .card-actions { pointer-events: auto; top: 0; }
   [data-card-modes~="quick-hidden"] .card-actions { display: none; }
 
   /* A button's faces: its icon at rest and, where it has one, its icon for Shift, one over the other.
@@ -219,13 +284,14 @@
      would be hidden by the cover), and a copy following the pointer over everything, which flies to
      its place when let go. The copy's holder only carries the grid's modes. */
   .card.drag-source { opacity: 0.3; }
-  .card.merge-target { z-index: var(--card-over-z); border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary); }
+  .card.merge-target { z-index: var(--card-over-z); box-shadow: 0 0 0 3px var(--primary); }
+  .card.merge-target { --frame: var(--primary); }
   .card-drag-host { display: contents; }
   .card-drag-clone {
     position: fixed; z-index: 9999; margin: 0; pointer-events: none;
-    border-color: var(--primary);
     filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.55));
   }
+  .card-drag-clone { --frame: var(--primary); }
   .card-drag-clone.dropping { transition: left .2s ease, top .2s ease, opacity .2s ease; }
   body.card-dragging { user-select: none; cursor: grabbing; }
 }
@@ -240,6 +306,10 @@
      shrinking back over this cover) onto a layer, where it loses its subpixel antialiasing. */
   .card:not(:hover, [data-force~="hover"]) .card-fav:not([aria-pressed="true"]) {
     background-color: transparent; color: transparent; border-color: transparent; pointer-events: none;
+  }
+  /* The quick actions in hover mode, the same way (their place: .card-actions, above). */
+  [data-card-modes~="quick-hover"] .card:not(:hover, [data-force~="hover"], :has(:focus-visible), [data-force~="focus-within"]) .card-actions .card-btn {
+    background-color: transparent; color: transparent; border-color: transparent;
   }
   /* "+": shown while the card is hovered; once it isn't, it fades only after the card has shrunk back. */
   .card:not(:hover, [data-force~="hover"]) .card-tag-add {

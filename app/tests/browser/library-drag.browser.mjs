@@ -219,3 +219,27 @@ test('what the compositor holds while the copy moves and while the drop overlay 
     assert.deepEqual(now, was);
   }
 });
+
+// A drag let go leaves the card's link focused (the press on its cover focused it): the quick actions,
+// shown on hover (the default; this file's runs show them always), hide once the pointer has left all the same; the keyboard's focus in a
+// card shows them.
+test('a card let go after a drag: its quick actions hide once the pointer leaves; the keyboard\'s focus shows them', async (t) => {
+  if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
+  const base = nextBase(1790007000000);
+  const page = await openRun(browser, origin, NEW, { base, storage: { 'shiori:libQuickActionsMode': 'hover' } });
+  const shown = (sel) => page.evaluate((sel) => {
+    const c = document.querySelector(sel), actions = c.querySelector('.card-actions');
+    return { focusIn: c.contains(document.activeElement), shown: getComputedStyle(actions).pointerEvents === 'auto', ink: getComputedStyle(actions.querySelector('.card-btn')).color !== 'rgba(0, 0, 0, 0)' };
+  }, sel);
+  const a = await coverOf(page, base, 'P');
+  await page.mouse.move(a.x, a.y); await page.mouse.down();
+  await page.mouse.move(640, 60, { steps: 12 }); await page.mouse.up(); await sleep(500);
+  await page.mouse.move(2, 400); await sleep(400);
+  assert.deepEqual(await shown(card(base, 'P')), { focusIn: true, shown: false, ink: false }, 'let go, the pointer gone');
+  await page.keyboard.press('Tab'); await sleep(300);
+  const sel = await page.evaluate(() => { const c = document.activeElement?.closest('#grid > .card'); return c && `#grid > .card[data-gallery-id="${c.dataset.galleryId}"]`; });
+  assert.ok(sel, 'Tab reaches a card');
+  assert.deepEqual(await shown(sel), { focusIn: true, shown: true, ink: true }, 'the keyboard\'s focus');
+  assert.deepEqual(page.problems, []);
+  await page.close();
+});

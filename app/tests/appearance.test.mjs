@@ -1,10 +1,10 @@
 // appearance.test.mjs — the look chosen in Settings → Appearance (src/lib/appearance.ts keeps it; the
 // one page's first script, src/start.js, shows it before the first paint with a copy of the rule a
-// classic script can run). Held here: the first script sets what the app would for every stored choice;
-// each theme has its tab icon, its typeface's files and a palette for dark and for light; and in every
-// palette the words can be read on the grounds they stand on (4.5:1; the brand colour and the words on it
-// no worse than Classic's own, where a theme takes Classic's red), a card's tags of every kind among them;
-// the two themes have one accent, and Marshmallow's dark greys have no tint, a field lighter than its section.
+// classic script can run). Held here: the first script sets every choice the app would for what is stored,
+// the first of each when nothing it has is; every theme is its own file and reads nothing of another's;
+// the tab's icon is one file, in the default accent; each theme has its typeface's files and a palette for
+// dark and for light; in every palette the words can be read on the grounds they stand on (4.5:1), a
+// card's tags of every kind among them; and Marshmallow's dark greys have no tint, a field lighter than its section.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -19,63 +19,60 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (file) => readFileSync(join(repo, file), 'utf8');
 const source = read('src/lib/appearance.ts');
 const THEMES = source.match(/export const THEMES = \[([^\]]+)\]/)[1].split(',').map((name) => name.trim().replace(/'/g, ''));
-const CHOSEN = THEMES.filter((theme) => theme !== 'classic');
 
-// The first script, run on what is stored: what it set on <html>, and the tab's icon.
+// The first script, run on what is stored: what it set on <html>.
 function started(stored) {
-  const icon = { href: 'icons/icon32.png', setAttribute(name, value) { this[name] = value; } };
-  const document = {
-    documentElement: { dataset: {} }, fonts: [], head: { append() {} },
-    createElement: () => ({ setAttribute() {} }), querySelector: (selector) => (selector === 'link[rel="icon"]' ? icon : null),
-  };
-  vm.runInNewContext(startScript(startData({ routes: ROUTES })), { document, location: new URL('http://site.example/library'), URL, Object, String,
-    sessionStorage: { getItem: () => null }, localStorage: { getItem: (key) => stored[key] ?? null }, navigator: { languages: ['en'], language: 'en' },
-    requestAnimationFrame: () => {}, setTimeout });
-  const { theme, mode } = document.documentElement.dataset;
-  return { theme, mode, icon: icon.href };
-}
-// The same, for the accent alone.
-function startedAccent(stored) {
   const document = { documentElement: { dataset: {} }, fonts: [], head: { append() {} }, createElement: () => ({ setAttribute() {} }), querySelector: () => null };
   vm.runInNewContext(startScript(startData({ routes: ROUTES })), { document, location: new URL('http://site.example/library'), URL, Object, String,
     sessionStorage: { getItem: () => null }, localStorage: { getItem: (key) => stored[key] ?? null }, navigator: { languages: ['en'], language: 'en' },
     requestAnimationFrame: () => {}, setTimeout });
-  return document.documentElement.dataset.accent;
+  const { frame, ...look } = document.documentElement.dataset;
+  return look;
 }
+// appearance.ts's choices: each one's name, its key and its values.
+const list = (name) => source.match(new RegExp(`export const ${name} = \\[([^\\]]+)\\]`))[1].split(',').map((value) => value.trim().replace(/'/g, ''));
+const CHOICES = Object.fromEntries([...source.matchAll(/^\s+(\w+): \{ key: '([\w-]+)', values: (\w+) \}/gm)].map((m) => [m[1], { key: m[2], values: list(m[3]) }]));
 
-// The accent (temporary, while the themes' brand colour is picked): a third key, shown as data-accent
-// under a theme only; its colours are the stylesheet's, one --brand each, and the tab icon's tile is
-// the colour the app replaces with it.
-test('the first script shows a stored accent as the app does: under a theme, one the app has; each has its colour in the stylesheet', () => {
-  const ACCENTS = source.match(/export const ACCENTS = \[([^\]]+)\]/)[1].split(',').map((name) => name.trim().replace(/'/g, ''));
-  assert.deepEqual(ACCENTS, ['', 'lightcoral', 'palevioletred', 'crimson', 'classic']);
-  assert.ok(source.includes("'shiori-accent'") && read('src/start.js').includes("'shiori-accent'"), 'the key is the same in both');
-  for (const accent of ACCENTS.filter(Boolean)) {
-    for (const theme of CHOSEN) assert.equal(startedAccent({ 'shiori-theme': theme, 'shiori-accent': accent }), accent, `${theme}, ${accent}`);
-    assert.equal(startedAccent({ 'shiori-accent': accent }), undefined, `Classic has no accent but its own (${accent} stored)`);
-    assert.match(read('src/styles/themes.css'), new RegExp(`:root\\[data-theme\\]\\[data-accent="${accent}"\\] \\{ --brand: #[0-9a-f]{6}; \\}`), `${accent} has its colour`);
+test('the first script shows the stored look as the app does: every choice set, the first of each where nothing it has is stored', () => {
+  assert.deepEqual(Object.keys(CHOICES), ['theme', 'mode', 'accent', 'nav', 'border', 'cover']);
+  assert.deepEqual(THEMES, ['classic', 'marshmallow', 'mochi']);
+  for (const { key } of Object.values(CHOICES)) assert.ok(read('src/start.js').includes(`'${key}'`), `${key} is the key in both`);
+  const first = Object.fromEntries(Object.entries(CHOICES).map(([name, { values }]) => [name, values[0]]));
+  assert.deepEqual(started({}), first, 'nothing stored');
+  for (const [name, { key, values }] of Object.entries(CHOICES)) {
+    for (const value of values) assert.deepEqual(started({ [key]: value }), { ...first, [name]: value }, `${name} ${value}`);
+    assert.deepEqual(started({ [key]: 'no-such-value' }), first, `a ${name} the app does not have`);
   }
-  assert.equal(startedAccent({ 'shiori-theme': 'mochi', 'shiori-accent': 'no-such-accent' }), undefined, 'an accent the app does not have');
-  assert.equal(startedAccent({ 'shiori-theme': 'mochi' }), undefined, 'none stored: the theme\'s own');
-  const tile = source.match(/const THEME_ICON_TILE = '(#[0-9a-f]{6})'/)[1];
-  assert.equal(read('icons/theme.svg').split(tile).length - 1, 1, 'the themes\' icon has the tile colour the app replaces, once');
+  // Every theme has both modes and takes every accent, bar, border and cover.
+  const all = Object.fromEntries(Object.entries(CHOICES).map(([name, { key, values }]) => [key, values.at(-1)]));
+  assert.deepEqual(started(all), Object.fromEntries(Object.entries(CHOICES).map(([name, { values }]) => [name, values.at(-1)])));
 });
 
-test('the first script shows the stored look as the app does: Classic sets nothing, a theme its name, its mode and its icon', () => {
-  assert.deepEqual(THEMES, ['classic', 'marshmallow', 'mochi']);
-  for (const key of ["'shiori-theme'", "'shiori-mode'"]) assert.ok(source.includes(key) && read('src/start.js').includes(key), `${key} is the key in both`);
-  const classic = { theme: undefined, mode: undefined, icon: 'icons/icon32.png' };
-  assert.deepEqual(started({}), classic, 'nothing stored');
-  assert.deepEqual(started({ 'shiori-theme': 'classic', 'shiori-mode': 'light' }), classic, 'Classic has no light');
-  assert.deepEqual(started({ 'shiori-theme': 'no-such-theme' }), classic, 'a theme the app does not have');
-  for (const theme of CHOSEN) {
-    const icon = 'icons/theme.svg';   // one for both themes
-    assert.deepEqual(started({ 'shiori-theme': theme }), { theme, mode: 'dark', icon }, `${theme}, no mode stored: dark`);
-    assert.deepEqual(started({ 'shiori-theme': theme, 'shiori-mode': 'light' }), { theme, mode: 'light', icon });
-    assert.deepEqual(started({ 'shiori-theme': theme, 'shiori-mode': 'sepia' }), { theme, mode: 'dark', icon }, 'a mode the app does not have');
-    assert.ok(source.includes(`'${icon}'`), 'the app names the icon the same way');
-    assert.ok(existsSync(join(repo, icon)), `${icon} is there`);
+// The accents: one --brand each in the stylesheet, the default Classic's own red; the tab's icon (index.html's,
+// appearance.ts's) is drawn in the default accent, its tile the one colour the app replaces with another's.
+test('each accent has its colour; the tab\'s icon is one file, its tile the default accent\'s', () => {
+  const sheet = read('src/styles/themes.css');
+  const brand = Object.fromEntries(CHOICES.accent.values.map((accent) => [accent, sheet.match(new RegExp(`:root\\[data-accent="${accent}"\\] \\{ --brand: (#[0-9a-f]{6}); \\}`))?.[1]]));
+  for (const [accent, colour] of Object.entries(brand)) assert.ok(colour, `${accent} has its colour`);
+  assert.equal(brand[CHOICES.accent.values[0]], read('src/styles/tokens.css').match(/--primary: (#[0-9a-f]{6});/)[1], 'the default accent is Classic\'s red');
+  const icon = source.match(/const ICON = '([^']+)'/)[1];
+  const tile = source.match(/const ICON_TILE = '(#[0-9a-f]{6})'/)[1];
+  assert.equal(tile, brand[CHOICES.accent.values[0]], 'the icon\'s tile is the default accent');
+  assert.ok(read('index.html').includes(`<link rel="icon" href="${icon}"`), 'the page names the same icon');
+  assert.equal(read(icon).split(tile).length - 1, 1, 'the icon has the tile colour the app replaces, once');
+});
+
+// Every theme stands alone: its file names no other theme and gives no brand colour (the accent's);
+// the pieces any theme takes (themes.css) name none.
+test('every theme is its own file and reads nothing of another\'s', () => {
+  const sheet = read('src/styles/themes.css');
+  for (const theme of THEMES) {
+    assert.ok(sheet.includes(`@import "./themes/${theme}.css";`), `${theme} is imported`);
+    const own = read(`src/styles/themes/${theme}.css`).replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const other of THEMES.filter((t) => t !== theme)) assert.ok(!own.includes(`"${other}"`), `${theme} names ${other}`);
+    assert.doesNotMatch(own, /--(primary|brand|ring|primary-line|primary-tint):/, `${theme} gives no brand colour`);
   }
+  assert.doesNotMatch(sheet.replace(/\/\*[\s\S]*?\*\//g, ''), /data-theme="/, 'the pieces any theme takes name no theme');
 });
 
 test('every typeface file the page declares is in app/fonts', () => {
@@ -107,29 +104,33 @@ function hinting(file) {
 // as it is given out: 46 and version 0). The themes' faces say both.
 test('the typefaces of the themes are smoothed both ways: no hinting instructions, and a gasp table that says so', () => {
   const files = [...read('app/font-init.js').matchAll(/face\('(?:Nunito|M PLUS Rounded 1c)', '([^']+)'/g)].map((m) => m[1]);
-  assert.equal(files.length, 9);
+  assert.equal(files.length, 8);
   for (const file of files) assert.deepEqual(hinting(readFileSync(join(repo, 'app', 'fonts', `${file}.woff2`))), { instructions: 0, gasp: 1 }, file);
 });
 
-// A palette: the tokens one block of themes.css sets.
-const sheet = read('src/styles/themes.css');
+// A palette: the tokens one block of a theme's file sets; the dark one over the app's own (tokens.css),
+// as it stands in the page (Classic's dark is the app's own palette and the few tokens it adds).
+const blockTokens = (body) => Object.fromEntries([...body.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim().replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/, '#$1$1$2$2$3$3')]));
+const tokensCss = read('src/styles/tokens.css').replace(/\/\*[\s\S]*?\*\//g, '');
+const base = blockTokens(tokensCss.slice(tokensCss.indexOf(':root {'), tokensCss.indexOf('\n}', tokensCss.indexOf(':root {'))));
 function palette(theme, mode) {
+  const file = read(`src/styles/themes/${theme}.css`);
   const head = mode === 'light' ? `:root[data-theme="${theme}"][data-mode="light"]:not([data-reader], [data-frame="reader"]) {`
     : `:root[data-theme="${theme}"]:is([data-mode="dark"], [data-reader], [data-frame="reader"]) {`;
-  const at = sheet.indexOf(head);
+  const at = file.indexOf(head);
   assert.ok(at >= 0, `${theme} has a ${mode} palette`);
-  const body = sheet.slice(at + head.length, sheet.indexOf('\n}', at));
-  return { scheme: /\bcolor-scheme: light;/.test(body) ? 'light' : 'dark', ...Object.fromEntries([...body.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()])) };
+  const body = file.slice(at + head.length, file.indexOf('\n}', at));
+  const own = blockTokens(body);
+  const tokens = { ...(mode === 'dark' ? base : {}), ...own };
+  // (A token that is another's, var(--name), is that one's colour.)
+  for (const [name, value] of Object.entries(tokens)) tokens[name] = value.replace(/^var\((--[\w-]+)\)$/, (m, other) => tokens[other] ?? m);
+  return { ...tokens, scheme: /\bcolor-scheme: light;/.test(body) ? 'light' : 'dark', own: new Set(Object.keys(own)) };
 }
 const luminance = (hex) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
-
-// Classic's own figures for its brand colour (tokens.css): on a surface, and its words on it.
-const classic = Object.fromEntries([...read('src/styles/tokens.css').matchAll(/^\s+(--[\w-]+):\s*(#[0-9a-f]{3,6});/gm)].map((m) => [m[1], m[2].length === 4 ? '#' + [...m[2].slice(1)].map((c) => c + c).join('') : m[2]]));
-const BRAND = { '--primary': Math.min(4.5, contrast(classic['--primary'], classic['--card'])) };
 
 test('in every palette the words can be read on their grounds', () => {
   // Words, then the grounds they are written on.
@@ -138,11 +139,10 @@ test('in every palette the words can be read on their grounds', () => {
     ['--muted-foreground', ['--background', '--card', '--secondary']],
     ['--muted-dim', ['--card', '--surface-subtle']],
     ['--muted-faint', ['--card']],
-    ['--primary', ['--background', '--card', '--header-ground']],
     ['--destructive', ['--background', '--card']],
     ['--warning', ['--card']],
-    // A card's tags: a plain one, an artist's (yellow, as the header's Import is filled), a category's
-    // (the brand colour and its words: below).
+    // A card's tags: a plain one, an artist's (yellow, as the header's Import is filled). (The brand
+    // colour and the words on it are the accent's, the owner's pick: not a palette's.)
     ['--tag-foreground', ['--tag-ground']],
     // A female or male tag's mark, coloured, on the plain tag's ground.
     ['--tag-female-mark', ['--tag-ground']],
@@ -151,7 +151,7 @@ test('in every palette the words can be read on their grounds', () => {
     ['--tip-foreground', ['--tip-background']],
     ['--tip-muted', ['--tip-background']],
   ];
-  for (const theme of CHOSEN) {
+  for (const theme of THEMES) {
     for (const mode of ['dark', 'light']) {
       const tokens = palette(theme, mode);
       // (Where a palette names no yellow fill of its own, the fill is its warning pair: tokens.css.)
@@ -165,20 +165,18 @@ test('in every palette the words can be read on their grounds', () => {
         for (const ground of grounds) {
           assert.match(tokens[words] ?? '', /^#[0-9a-f]{6}$/, `${theme} ${mode} ${words}`);
           assert.match(tokens[ground] ?? '', /^#[0-9a-f]{6}$/, `${theme} ${mode} ${ground}`);
+          // Classic's dark is the app's first palette, kept as it is (the owner, 2026-12-05): a pair of its
+          // first colours stands as it always has; one with a colour given it here is held as every theme's.
+          if (theme === 'classic' && mode === 'dark' && !tokens.own.has(words) && !tokens.own.has(ground)) continue;
           const ratio = contrast(tokens[words], tokens[ground]);
-          const need = BRAND[words] ?? 4.5;
-          assert.ok(ratio >= need, `${theme} ${mode}: ${words} ${tokens[words]} on ${ground} ${tokens[ground]} is ${ratio.toFixed(2)}:1, under ${need.toFixed(2)}`);
+          assert.ok(ratio >= 4.5, `${theme} ${mode}: ${words} ${tokens[words]} on ${ground} ${tokens[ground]} is ${ratio.toFixed(2)}:1, under 4.5`);
         }
       }
     }
   }
 });
 
-test('Marshmallow has the accent of Mochi in each mode; its dark surfaces are plain greys, each a step lighter: page, section, field, frame', () => {
-  for (const mode of ['dark', 'light']) {
-    const [marshmallow, mochi] = [palette('marshmallow', mode), palette('mochi', mode)];
-    for (const token of ['--primary', '--primary-foreground', '--ring', '--primary-line']) assert.equal(marshmallow[token], mochi[token], `${mode} ${token}`);
-  }
+test('Marshmallow\'s dark surfaces are plain greys, each a step lighter: page, section, field, frame', () => {
   const dark = palette('marshmallow', 'dark');
   const STEPS = ['--background', '--card', '--surface-subtle', '--input'];
   for (const token of [...STEPS, '--popover', '--secondary', '--border', '--header-ground', '--quiet-ground', '--tag-ground', '--muted-foreground', '--foreground'])

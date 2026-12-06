@@ -205,6 +205,23 @@ test('kept, it is the library\'s with its pages as they were; a favorite keeps i
   await api.galleries.delete(unliked);
 });
 
+test('kept, it is added to the library then: Most Recent lists it before a gallery made after it was read', async () => {
+  const read = await temporary(api.newGalleryId(), 'Read first, kept last');
+  const newer = api.newGalleryId();
+  await api.galleries.create(newer, { title: title('Made after the read'), numPages: 1 });
+  await api.pages.put(newer, 1, webp(9));
+  const before = Date.now();
+  await api.galleries.keep(read);
+  await desktop?.files.settle(read);
+  assert.ok((await api.galleries.get(read)).addedAt >= before, 'added when kept');
+  const ids = await api.galleries.idsSorted({ sort: 'id' });
+  assert.equal(ids[0], read);
+  assert.ok(ids.indexOf(newer) > 0);
+  assert.equal((await api.galleries.page({ sort: 'id', limit: 1 }))[0].id, read);
+  await api.galleries.delete(read);
+  await api.galleries.delete(newer);
+});
+
 test('a restored temporary gallery is the library\'s', async () => {
   const gid = await temporary(api.newGalleryId(), 'Restored');
   const bundle = await api.transfer.read(gid);

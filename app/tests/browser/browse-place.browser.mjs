@@ -270,15 +270,15 @@ test("the grid's own source picked again: its list afresh, the search box emptie
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&list=popular&q=cat');
   await grid(page, '?source=alpha&list=popular&q=cat', 2);
-  assert.equal(await page.$eval('#browseSearch', (b) => b.value), 'cat');
+  assert.equal(await page.$eval('#browseSearch', (b) => b.textContent), 'cat');
   await choose(page, '#browseSourceNav', 'Alpha');
   await grid(page, '?source=alpha&list=popular', 30);
-  assert.equal(await page.$eval('#browseSearch', (b) => b.value), '');
+  assert.equal(await page.$eval('#browseSearch', (b) => b.textContent), '');
   // Typed, not searched: emptied, and the same place kept (no new entry).
   await page.type('#browseSearch', 'dog');
   const entries = await page.evaluate(() => history.length);
   await choose(page, '#browseSourceNav', 'Alpha');
-  assert.equal(await page.$eval('#browseSearch', (b) => b.value), '');
+  assert.equal(await page.$eval('#browseSearch', (b) => b.textContent), '');
   assert.deepEqual(await page.evaluate(() => [location.search, history.length]), ['?source=alpha&list=popular', entries]);
   // By the keyboard the same: the menu opened on its chosen source, Enter.
   await page.type('#browseSearch', 'dog');
@@ -288,7 +288,7 @@ test("the grid's own source picked again: its list afresh, the search box emptie
   await sleep(250);
   await page.keyboard.press('Enter');
   await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the menu closed' });
-  assert.equal(await page.$eval('#browseSearch', (b) => b.value), '');
+  assert.equal(await page.$eval('#browseSearch', (b) => b.textContent), '');
 });
 
 // A card under the pointer is raised over the other cards only: scrolled so that it lies partly under

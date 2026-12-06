@@ -1,16 +1,18 @@
 // The Browse page's pieces: a source's card (the library card's frame, cover box, id line and title: gallery-card.css),
 // its quiet stand-in while a list loads, a row (a heading, See all, and a run of cards that scrolls sideways; a list's row
 // shows at most RUN_CARDS of it), the grid of a whole list, and the line a failure shows. Layout and sizes: ./browse.css.
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { formatCount } from '@lib/format.js';
 import { LANG_NAME_TO_CODE } from '@lib/gallery-model.js';
 import { getLang } from '@lib/i18n.js';
-import { CardTags } from '@/components/gallery-card';
+import { CardTags, type CardHandlers } from '@/components/gallery-card';
 import { Button } from '@/components/ui/button';
+import { useSiteIcon } from '@/lib/appearance';
 import { appIconStore } from '@/lib/app-icons';
 import { CARD_FORMATS } from '@/lib/card-rules';
 import { cardTags, ratedSafe, type CardView } from '@/lib/card-view';
+import { flagToken, tagToken } from '@/lib/library-search';
 import type { IconStore } from '@/lib/source-icons';
 import { useT, type Translate } from '@/lib/i18n';
 import type { Scrambler } from '@/lib/safe-mode';
@@ -43,11 +45,14 @@ const iconStore = () => {
 };
 
 // A source's icon at the library card's 16px, in a box held from the first frame (a quiet ground until one is kept).
-export function SourceIcon({ source }: { source: string }) {
+// `hidden`: Safe Mode's, on a card whose cover it blurs: the app's own icon in its place.
+export function SourceIcon({ source, hidden = false }: { source: string; hidden?: boolean }) {
   const store = iconStore();
   const src = useSyncExternalStore(store.subscribe, () => store.get(source));
+  const siteIcon = useSiteIcon();
   useEffect(() => { if (!src) store.want(source); }, [source, src, store]);
-  return <span className="browse-source-icon" aria-hidden="true">{src && <img alt="" draggable={false} src={src} />}</span>;
+  const shown = hidden ? siteIcon : src;
+  return <span className="browse-source-icon" aria-hidden="true">{shown && <img alt="" draggable={false} src={shown} />}</span>;
 }
 
 // A row's run is dragged sideways by the mouse, as a finger swipes it: past a few pixels the press is a drag (the run
@@ -117,6 +122,12 @@ export function CoverFrame({ shown, className }: { shown: Shown | null; classNam
 // src/lib/safe-mode.ts); null while it is off. The covers' blur is the stylesheet's (the page's `safe` card mode).
 export const SafeWords = createContext<Scrambler | null>(null);
 
+// On a grid, the page's search, as the library's cards add to theirs: which kinds of a card's tags add to it (`takes`:
+// those its source's search takes; a flag, 'language') and `add`, a tag's or a flag's term (`artist:"ann"`, the
+// library's: @/lib/library-search) added to the box and searched. Null elsewhere: no chip answers a press.
+export type TagSearchOf = { takes(type: string): boolean; add(token: string): void };
+export const TagSearch = createContext<TagSearchOf | null>(null);
+
 // An item's tags as the library's card shows a gallery's: its languages' flags and its tags, the library card's own
 // chips (in the order card-view.ts cardTags lays them; the app's own language's flag and the category as Settings →
 // Library has them: ./prefs.ts, the grid's data-card-modes).
@@ -131,13 +142,19 @@ function useChips(details?: Entry['details']): CardView['tags'] {
 
 // An item's details as the library's card shows a gallery's: its page count on the meta line, then its chips on one
 // line (gallery-card.tsx CardTags; `shown`, Safe Mode's words in place of the tags'). Both lines are held where an
-// item has none, so a detailed grid's cards are all as tall. Nothing in them is pressed: the card is.
+// item has none, so a detailed grid's cards are all as tall. A chip the page's search takes (TagSearch) adds itself to
+// it, as a library card's does; the rest of the card opens the item.
 function Details({ details, chips, shown }: { details?: Entry['details']; chips: CardView['tags']; shown?: (string | null)[] }) {
   const t = useT();
+  const search = useContext(TagSearch);
+  const on = useMemo<CardHandlers | undefined>(() => (search ? {
+    tag: (_id, tag) => search.add(tagToken(tag.type, String(tag.name).trim())),
+    flag: (_id, _code, name) => { if (name) search.add(flagToken(name)); },
+  } : undefined), [search]);
   return (
     <>
       <div className="card-meta">{details?.numPages ? `${formatCount(details.numPages)} ${t('card.pages')}` : ' '}</div>
-      <CardTags tags={chips} shown={shown} />
+      <CardTags tags={chips} shown={shown} on={on} pressable={search?.takes} />
     </>
   );
 }
@@ -157,14 +174,15 @@ function SourceCard({ source, entry, wanted, tile = false, detailed = false, ref
   const chips = useChips(entry.details);
   const idText = tile ? '' : idOf(source, entry);
   const safe = scrambler?.words(`${source}\u0000${entry.ref}`, entry.title, idText, chips);
+  const sfw = ratedSafe({ tags: entry.details?.tags });
   const title = <span className="card-title">{safe?.title ?? entry.title}</span>;
   return (
-    <a ref={ref} className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card', ratedSafe({ tags: entry.details?.tags }) && 'card-sfw', className)}
+    <a ref={ref} className={cn('browse-card no-underline', tile ? 'browse-tile' : 'card', sfw && 'card-sfw', className)}
       href={addressOf({ kind: 'item', source, ref: entry.ref })} draggable={false} data-ref={entry.ref}>
       <CoverBox source={source} value={entry.cover} wanted={wanted} />
       {tile ? title : (
         <div className="card-body">
-          <div className="card-id-row"><SourceIcon source={source} /><div className="card-id">{safe?.idText ?? idText}</div></div>
+          <div className="card-id-row"><SourceIcon source={source} hidden={!!safe && !sfw} /><div className="card-id">{safe?.idText ?? idText}</div></div>
           {title}{detailed && <Details details={entry.details} chips={chips} shown={safe?.tags} />}
         </div>
       )}

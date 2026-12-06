@@ -69,7 +69,7 @@ const GROUND: Record<Variant, string> = { field: 'bg-surface-subtle', inset: 'bg
 // header's the hand. Its list's options take the same.
 const CURSOR: Record<Variant, string> = { field: 'cursor-auto', inset: 'cursor-auto', toolbar: 'cursor-pointer', ghost: 'cursor-pointer' };
 const box = cva(
-  'inline-flex min-w-0 items-center gap-[8px] rounded-6 border border-solid text-left whitespace-nowrap text-foreground select-none transition-[background-color,border-color,box-shadow] duration-fast ease-standard',
+  'inline-flex min-w-0 items-center gap-[8px] rounded-6 border border-solid text-left whitespace-nowrap text-foreground select-none transition-[background-color,border-color,box-shadow,outline-color] duration-fast ease-standard',
   {
     variants: {
       variant: {

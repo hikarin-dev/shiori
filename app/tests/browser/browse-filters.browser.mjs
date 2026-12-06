@@ -128,7 +128,7 @@ test('the search\'s order and the filters kept as the words change, dropped as t
   await until(page, () => document.querySelector('.browse-grid .card-title')?.textContent.endsWith('"sort":"rated"}]'), null, { what: 'its answer' });
   assert.equal((await titles(page))[0], 'Alpha cat 0 [{"filters":{"lang":"en"},"sort":"rated"}]');
   // Other words: the filters and the order kept.
-  await page.$eval('#browseSearch', (e) => { e.focus(); e.select(); });
+  await page.$eval('#browseSearch', (e) => { e.focus(); getSelection().selectAllChildren(e); });
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
   await until(page, () => !location.search.includes('q='), null, { what: 'no words' });

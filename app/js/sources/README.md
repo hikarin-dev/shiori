@@ -16,6 +16,7 @@ reads it):
 | `hosts` | Every host its requests reach. Only these, over https, are fetched for it (`desktop/source-fetch.js`); a redirect elsewhere is refused. |
 | `lists`, `search` | The lists it has and whether it searches. A list is a kind the page has a word for (`'popular'`, `'latest'`, `'ongoing'`), or `{ id, name }`, one the source names itself (a site's own sort), shown by that name as given; `list(kind)` is asked by the kind or the `id`. The front shows a source's lists in one row, the first chosen until the person picks another. |
 | `filters`, `sorts` | Its filters, each of its search or of some of its lists (`on`), and its search's orders: where the site serves the filtered answer in the same one request, or the answer it already fetches carries what filters it (below, **Filters and orders**). None: no control. |
+| `tags` | The kinds of tag its search takes, in the library's types (`tag`, `artist`, `group`, `parody`, `character`, `tag:female`, `tag:male`, `language`): where the site's search finds by tag in its one request (below, **Tags in the search**). None: its search takes words alone. |
 | `signIn` | `{ page, cookies }` for a site with accounts, none for one without: `page` the site's own sign-in page, opened in a window of Shiori Desktop on the session its requests use (`desktop/source-sign-in.js`), `cookies` the domains whose cookies signing out removes. The engine's `sources()` says only whether there is one. |
 | `pace` | `{ interval, jitter, images }`: page loads one at a time, `interval` ms apart plus up to `jitter`; `images` pictures at once. From the source's published limits, else what established readers use; say which beside the numbers. |
 | `shortId` | `(ref) => string`: the short id shown for one of its items or chapters wherever an id is shown (a card's id line, an overview row, Tasks), in place of its ref: the site's own id for it (a series' number, an episode's id), read from the ref alone, no request. Letters, digits, `-` and `_`, 24 at most; never an address. The ref itself stays what the library keeps (`sourceId`), by which a source's gallery is found. |
@@ -27,7 +28,7 @@ reads it):
 ```
 export default function open({ fetch, html, picture }, site) → {
   list(kind, next, how?) → { items: [{ ref, title, cover, details? }], next }   (next: a cursor of its own, or null; how: { filters }, the list's own the person chose)
-  search(query, next, how?) → { items, next }   (how: { filters?, sort? }, where the person chose some)
+  search(query, next, how?) → { items, next }   (how: { filters?, sort?, tags? }, where the person chose some)
   item(ref)           → { ref?, title, cover, tags?, details?, direction?, chapters: [{ ref, title, locked }] }
                         or, a single work, { ref?, title, cover, tags?, details?, direction?, length?, thumbs? }
   thumbs(ref, next)   → { items: [{ page, picture }], next }   a single work's page thumbnails, a part at a time (optional)
@@ -83,6 +84,16 @@ but the first), and may then get an empty `query`: the site's list with those fi
 `list(kind, next, how)` gets `how: { filters }` only where some of the list's own are chosen, not at their defaults.
 The engine keeps each set's answer apart, as it keeps a search's. No built-in search takes a filter; the built-in
 lists' filters are in the table below (`plans/browse-sources.md` tracks each source).
+
+**Tags in the search.** The page's search box is the library's (`SearchField`): a finished filter (`artist:"ann"`) is
+a block, and its list offers the kinds of tag the searches it asks take (a grid's source's `tags`; on the front and a
+search, those of every source that searches) and the library's own tags of those kinds. A card's tag on a grid, of a
+kind its source takes, adds itself to the box and searches, as a library card's does; an item's such tag leads to its
+source's search of it. The engine (`browse.js termsOf`) takes the query's tag terms out of its words and hands them as
+`how.tags: [{ type, name }]` (the library's types, the name lower-cased), the query then the words alone, to a source
+whose `tags` hold every kind among them; one that doesn't take them all is not asked, and found nothing. The module
+turns them into the site's own syntax (its namespaces, quoting, spaces), in the same one request. A query with no tag
+term reaches the module as typed. No built-in source's search takes tags.
 
 **An item's details.** `item(ref)` may carry `details: { numPages?, tags?, japanese?, posted? }`, the same terms
 with its title in Japanese and when it was posted (seconds since 1970). The item's view shows them as the overview
@@ -169,6 +180,7 @@ source's row below) where it doesn't. A case is one of the source's `tests/<id>.
 | 3 | Lists (`lists`, `list(kind, next)`): at least one, its parts by `next` | required | a `list` case; `--list` |
 | 4 | Search (`search`, `search(query, next)`) | where the site has one | a `search` case; a whole run of `live.mjs` |
 | 5 | Filters and orders (`filters` with `on`, `sorts`, `how`) | where the site's search or list takes them in its one request, or the list's answer already carries what they filter by | a `search` or `list` case with `how`; `--filter`; `browse-filters.browser.mjs` for the page |
+| 5b | Tags in its search (`tags`, `how.tags` in the site's syntax) | where the site's search finds by tag in its one request | a `search` case with `how.tags`; `browse-tag-search.browser.mjs` for the page |
 | 6 | Details on its lists' and searches' items (`details`) | where their answer already carries them | a `list` or `search` case expecting them; `--list` says what they carry |
 | 7 | The item (`item`: chapters or a single work, `direction`; one lasting `ref`), and its `details` in the library's terms | required; `details` where its answer already carries them | `item` cases (by each ref it is reached by); `browse-item.browser.mjs` for the page |
 | 8 | A single work's page thumbnails (`thumbs: true`, `thumbs(ref, next)`) | where the site serves them, a part a request | a `thumbs` case; `browse-item.browser.mjs` |

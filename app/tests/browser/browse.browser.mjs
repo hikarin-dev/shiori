@@ -259,13 +259,13 @@ test('a search: a row for each source that finds something, as each answers; one
   await until(page, () => document.querySelectorAll('.browse-row').length === 2 && !document.querySelector('[data-searched] [data-slot="spinner"]'), null, { what: 'every answer' });
   assert.deepEqual(await rows(page), ['Beta Comics: 3', 'Alpha: 6'], 'in the order they came; the failing source left out');
   assert.equal(await page.$('#browseNone'), null);
-  await page.$eval('#browseSearch', (i) => { i.focus(); i.select(); });
+  await page.$eval('#browseSearch', (i) => { i.focus(); getSelection().selectAllChildren(i); });
   await page.type('#browseSearch', 'dog');
   await page.keyboard.press('Enter');
   await until(page, () => !!document.getElementById('browseNone'), null, { what: 'nothing found' });
   assert.deepEqual([await rows(page), await page.$eval('#browseNone', (e) => e.textContent)], [[], 'No results.']);
   // An empty box goes back to the front.
-  await page.$eval('#browseSearch', (i) => { i.focus(); i.select(); });
+  await page.$eval('#browseSearch', (i) => { i.focus(); getSelection().selectAllChildren(i); });
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
   await until(page, () => location.search === '' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the front' });
@@ -312,10 +312,10 @@ test('Back and Forward: front → search → item and back, each view as it was,
   const asked = await page.evaluate(() => globalThis.__standIn.requests.length);
   await page.goBack();
   await until(page, () => location.search === '?q=cat', null, { what: 'Back' });
-  assert.deepEqual([await rows(page), await page.$eval('#browseSearch', (i) => i.value)], [found, 'cat'], 'the search as it was');
+  assert.deepEqual([await rows(page), await page.$eval('#browseSearch', (i) => i.textContent)], [found, 'cat'], 'the search as it was');
   await page.goBack();
   await until(page, () => location.search === '' && document.querySelectorAll('.browse-row a.browse-card').length === 40, null, { what: 'Back to the front' });
-  assert.equal(await page.$eval('#browseSearch', (i) => i.value), '');
+  assert.equal(await page.$eval('#browseSearch', (i) => i.textContent), '');
   await page.goForward();
   await page.goForward();
   await until(page, () => location.search.startsWith('?source=alpha&item=') && document.querySelectorAll('.browse-item li').length === 6, null, { what: 'Forward to the item' });

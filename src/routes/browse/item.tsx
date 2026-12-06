@@ -3,7 +3,8 @@
 // behind the page; the title's box; the buttons; ../overview/details.tsx: the details line and the tags' table), in
 // the overview's order: the title (its title in Japanese under it), the buttons, the details (the category, rating,
 // pages, In library where the library holds it, as the overview says Translated; when it was posted), the tags (from
-// its `details` in the library's terms, or its tags as plain tags); then its chapters in the source's order, a locked
+// its `details` in the library's terms, or its tags as plain tags; one its source's search takes, a link to that
+// search of it); then its chapters in the source's order, a locked
 // one marked. The buttons are the overview's: Read from start (a series': its first chapter not locked), Download,
 // and Source, which opens its page at the source in a new tab. A single work (no chapters) shows the same less the
 // list, and its pages' thumbnails where its source gives them (./thumbs.tsx: a tile pressed reads from that page).
@@ -50,13 +51,14 @@ import { askSeriesDownload, intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
 import { jobView, type JobNews, type JobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
+import { tagToken } from '@/lib/library-search';
 import { cn } from '@/lib/utils';
 import { MetaLine, TagTable } from '../overview/details';
 import { DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
 import { createChapterJobs, isEnded, type ChapterJobs } from '../overview/jobs';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
 import { accounts, useSignedChange } from '@/lib/source-accounts';
-import { addressOf, codeOf, failureLine, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
+import { addressOf, codeOf, failureLine, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
 import { heldCover, useCover } from './covers';
 import { Failure } from './parts';
 import { Thumbs } from './thumbs';
@@ -166,9 +168,11 @@ function detailsLine(t: Translate, item: Item, tags: Tagged[], inLibrary: boolea
   const dates: MetaItem[] = posted ? [{ icon: 'posted', text: stampOf(posted * 1000), tip: `${t('ov.posted')} · ${relTime(posted, getLang(), Date.now())}` }] : [];
   return [line, dates].filter((l) => l.length);
 }
-// The tags as the overview's table: a row per kind it shows, no chip a link (the library's search is not this page's).
-const tableOf = (t: Translate, tags: Tagged[]) => {
-  const rows = tagRows(tags, new Map(), () => '', { t, compact: (n: number) => formatCount(n) }).map((row) => ({ ...row, chips: row.chips.map((c) => ({ ...c, href: undefined })) }));
+// The tags as the overview's table: a row per kind it shows, a chip of a kind its source's search takes (`takes`:
+// app/js/browse.js tagsOf) a link to that search of it (./data.ts searchIn), as the overview's lead to the library's.
+const tableOf = (t: Translate, tags: Tagged[], source: string, takes: string[]) => {
+  const rows = tagRows(tags, new Map(), () => '', { t, compact: (n: number) => formatCount(n) }).map((row) => ({ ...row,
+    chips: row.chips.map((c) => ({ ...c, href: takes.includes(c.type) ? addressOf(searchIn(source, tagToken(c.type, c.name))) : undefined })) }));
   return rows.length ? rows : null;
 };
 
@@ -275,7 +279,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const reading = opening.what === 'read' && opening.ref != null && opening.ref === startRef;
   const own = item && !item.chapters ? held?.get(item.ref) : undefined;
   const meta = item ? detailsLine(t, item, tagsOf(item), !!own && !own.temp && !!own.pages) : [];
-  const tags = item ? tableOf(t, tagsOf(item)) : null;
+  const tags = item ? tableOf(t, tagsOf(item), source, sources().find((s) => s.id === source)?.tags ?? []) : null;
   return (
     <div className="ov-wrap browse-item" data-item={item?.ref ?? itemRef}>
       <section className="ov-hero browse-hero">

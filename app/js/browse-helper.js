@@ -3,18 +3,20 @@
 // after its own (browse.js listed), and asks the helper whatever the page asks of one. Two requests, both optional for
 // a helper (one that answers neither adds nothing):
 //
-//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts? }] }
+//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts?, tags? }] }
 //       What it offers now: `lists` as the built-in sources' registry gives them (a kind the page has a word for,
 //       'popular', 'latest', 'ongoing', or { id, name } shown as given), `search` whether it searches, and a search's
-//       `filters` and `sorts` as a built-in source's entry declares them (sources/README.md). Asked the first
+//       `filters`, `sorts` and `tags` (the kinds of tag it takes) as a built-in source's entry declares them
+//       (sources/README.md). Asked the first
 //       time the page lists sources and again whenever the bridge says it is ready; the last answer is kept in this
 //       browser (`shiori-helper-sources`) so the next page load shows the same at once, and replaced by the next
 //       (an answer of none is not kept: where no helper answers, nothing is written).
 //   EXT_BROWSE { source, call, args }   → { ok: true, answer } | { ok: false, code }
 //       One call of the page's, the person's own action forwarded as it is (a search's text as typed):
 //         list(kind, next) / search(query, next)  → { items: [{ ref, title, cover, details? }], next }
-//                      (a search with filters or an order chosen: search(query, next, details, { filters?, sort? }),
-//                      the query possibly empty)
+//                      (a search with filters or an order chosen, or tags: search(query, next, details,
+//                      { filters?, sort?, tags? }), the query possibly empty; `tags` [{ type, name }] in the library's
+//                      types, the query then the words alone)
 //                      (`details` as sources/README.md has them; asked as list(kind, next, true) or search(query,
 //                      next, true) where the page shows them, a grid, after the same part asked without: the cards
 //                      are shown from that answer and wait for nothing, their details filled in when this one comes;
@@ -44,9 +46,11 @@ function sourceOf(s) {
   const lists = (Array.isArray(s.lists) ? s.lists : [])
     .filter((l) => (typeof l === 'string' && l) || (l && typeof l === 'object' && l.id != null && l.name != null))
     .map((l) => (typeof l === 'string' ? l : { id: String(l.id), name: String(l.name) }));
-  // (Its filters and search orders as it declares them: browse.js filtersOf and sortsOf keep what the page may show.)
+  // (Its filters, search orders and the kinds of tag its search takes as it declares them: browse.js filtersOf, sortsOf
+  // and tagsOf keep what the page may use.)
   return { id: String(s.id), name: String(s.name ?? s.id), lists, search: !!s.search,
-    ...(Array.isArray(s.filters) ? { filters: s.filters } : {}), ...(Array.isArray(s.sorts) ? { sorts: s.sorts } : {}) };
+    ...(Array.isArray(s.filters) ? { filters: s.filters } : {}), ...(Array.isArray(s.sorts) ? { sorts: s.sorts } : {}),
+    ...(Array.isArray(s.tags) ? { tags: s.tags } : {}) };
 }
 const sourcesOf = (list) => {
   const out = [];

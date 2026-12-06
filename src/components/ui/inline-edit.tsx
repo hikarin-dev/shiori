@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils';
 
 const LOOK = cn(
   'box-border border border-solid border-transparent bg-transparent text-foreground outline-none',
-  'hover:border-border focus-visible:bg-background transition-[border-color,box-shadow,background-color] duration-fast',
+  'hover:border-border focus-visible:bg-background transition-[border-color,outline-color,background-color] duration-fast',
   FOCUS_BOX,
   'read-only:pointer-events-none',
 );

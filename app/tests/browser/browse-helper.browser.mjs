@@ -22,7 +22,7 @@ before(async () => {
 after(async () => { await browser?.close(); server?.close(); });
 
 const SIDE = { id: 'side', name: 'Side Shelf', lists: ['latest', { id: 'top-week', name: 'Top this week' }], search: true };
-const ALPHA = { id: 'alpha', name: 'Alpha', lists: { popular: { total: 6, part: 20 } }, search: { 'cat  ears': 3 } };
+const ALPHA = { id: 'alpha', name: 'Alpha', lists: { popular: { total: 6, part: 20 } }, search: { 'cat ears': 3 } };
 
 // A page in `context` (a new one unless given: its own storage and library) at `path`: with the app's own stand-in
 // sources where `own` names them, and the made-up helper where `helper` is its spec. Each frame, from the first, whether
@@ -55,7 +55,7 @@ const said = (page, type) => page.evaluate((type) => globalThis.__helper.asked.f
 const frames = (page) => page.evaluate(() => [...new Set(window.__frames)]);
 const go = (page, path) => page.evaluate((path) => { const a = document.createElement('a'); a.href = path; document.body.append(a); a.click(); a.remove(); }, path);
 async function submit(page, text) {
-  await page.$eval('#browseSearch', (i) => { i.focus(); i.select(); });
+  await page.$eval('#browseSearch', (i) => { i.focus(); getSelection().selectAllChildren(i); });
   await page.keyboard.press('Backspace');
   await page.type('#browseSearch', text);
   await page.keyboard.press('Enter');
@@ -109,12 +109,12 @@ test('with the app\'s own sources: the helper\'s after them; its list, search, i
   const { page } = await open(t, '/browse', { own: { sources: [ALPHA] }, helper: { sources: [SIDE], fail: { 'side:item': 'sign-in' } } });
   await until(page, () => document.querySelectorAll('.browse-row').length === 2 && document.querySelectorAll('.browse-row a.browse-card').length === 12, null, { what: 'the rows' });
   assert.deepEqual(await rows(page), ['Alpha · Popular: 6', 'Side Shelf [Latest]: 6'], 'the app\'s own first');
-  await submit(page, 'Cat  Ears');
+  await submit(page, 'Cat Ears');
   await until(page, () => document.querySelectorAll('[data-searched] .browse-row').length === 2 && !document.querySelector('[data-searched] [data-slot="spinner"]'), null, { what: 'the search' });
   assert.deepEqual((await rows(page)).sort(), ['Alpha: 3', 'Side Shelf: 2']);
   assert.deepEqual((await said(page, 'EXT_BROWSE')).filter((m) => m.call !== 'cover').map(({ source, call, args }) => [source, call, args]), [
-    ['side', 'list', ['latest', null]], ['side', 'search', ['Cat  Ears', null]],
-  ], 'the text as typed');
+    ['side', 'list', ['latest', null]], ['side', 'search', ['Cat Ears', null]],
+  ], 'the text as typed (a run of spaces one, as the library\'s box reads it)');
   // An item: through the helper, its line when it wants a sign-in.
   await page.click('[data-row="side"] a.browse-card');
   await until(page, () => !!document.querySelector('.browse-item .browse-failure'), null, { what: 'the item\'s line' });

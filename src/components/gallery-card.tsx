@@ -42,6 +42,7 @@ import { fitComing, fitNow, type Fit } from '@/lib/cover-fit';
 import { Tag } from '@/components/ui/tag';
 import { StopIcon } from '@/components/stop-icon';
 import { siteRoot } from '@/entry';
+import { useSiteIcon } from '@/lib/appearance';
 import { useT } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { JOB_LINGER_MS, buttonForm, cardJob, type CardJob, type CardTag, type CardView, type Pending } from '@/lib/card-view';
@@ -142,7 +143,7 @@ const Cover = memo(function Cover({ id, href, src, expected, badge, onPointerDow
       {expected
         ? <img className={fit?.landscape ? 'card-thumb landscape' : 'card-thumb'} draggable={false} alt="" decoding={fit?.landscape ? 'sync' : undefined} src={shown?.src} data-cover={id} />
         : <div className="card-thumb-placeholder">📁</div>}
-      {badge && <Badge variant="overlay" className="card-series-badge absolute top-[8px] left-[8px] z-[6]">{badge}</Badge>}
+      {badge && <Badge variant="overlay" className="card-series-badge absolute z-[6] leading-[16px]">{badge}</Badge>}
     </a>
   );
 });
@@ -165,22 +166,28 @@ const TAG_VARIANT = { category: 'category', artist: 'artist' } as const;
 // `shown`: Safe Mode's words, chip by chip (the view's `safe`), in place of each tag's own.
 // A female or male tag's mark (what its text has after its name) is an element of its own, which a theme
 // may colour (src/styles/themes.css).
-// `on` left out (a card that is pressed as a whole, its chips only shown: the Browse page's): no chip
-// answers a press, and there is no "+".
-export const CardTags = memo(function CardTags({ id = '', tags, shown, on }: { id?: string; tags: CardTag[]; shown?: (string | null)[]; on?: CardHandlers }) {
+// `on` left out (a card that is pressed as a whole, its chips only shown: the Browse page's front): no
+// chip answers a press. `pressable`: the kinds of tag that do (a flag's: 'language'; the Browse page's
+// grid, those its source's search takes), every kind where it says none. A "+" only with `on.addTag`, a
+// tag removable only with `on.removeTag`; a flag that doesn't answer a press shows no pointer.
+export const CardTags = memo(function CardTags({ id = '', tags, shown, on, pressable }: {
+  id?: string; tags: CardTag[]; shown?: (string | null)[]; on?: CardHandlers; pressable?: (type: string) => boolean;
+}) {
+  const presses = (type: string) => !!on && (!pressable || pressable(type));
   return (
     <div className="card-tags">
       {tags.map((chip, i) => {
         if (chip.kind === 'flag') {
           return (
             <span key={`flag:${chip.code}`} className="card-tag-flag" data-lang-code={chip.code} data-lang-name={chip.name} data-tip={chip.tip}
-              onClick={on && ((e) => { e.preventDefault(); if (e.shiftKey) on.removeFlag?.(id, chip.code); else on.flag?.(id, chip.code, chip.name); })}>
+              data-still={presses('language') ? undefined : ''} data-removable={on?.removeFlag ? '' : undefined}
+              onClick={on && presses('language') ? (e) => { e.preventDefault(); if (e.shiftKey && on.removeFlag) on.removeFlag(id, chip.code); else on.flag?.(id, chip.code, chip.name); } : undefined}>
               <img className="flag-img" src={`${siteRoot}app/flags/${chip.flag}.svg`} alt={chip.code} loading="lazy" />
             </span>
           );
         }
         if (chip.kind === 'add') {
-          return on && <Tag key="add" size="xs" variant="add" className="card-tag card-tag-add" tabIndex={-1} data-tip={chip.tip} aria-label={chip.tip}
+          return on?.addTag && <Tag key="add" size="xs" variant="add" className="card-tag card-tag-add" tabIndex={-1} data-tip={chip.tip} aria-label={chip.tip}
             onClick={(e) => { e.preventDefault(); on.addTag?.(id); }}>+</Tag>;
         }
         const ref = { type: chip.type, name: chip.name };
@@ -188,9 +195,9 @@ export const CardTags = memo(function CardTags({ id = '', tags, shown, on }: { i
         const look = { size: 'xs', variant, className: cn('card-tag', chip.type === 'category' && 'category', chip.type === 'artist' && 'artist'), 'data-type': chip.type, 'data-original': chip.name } as const;
         const mark = chip.text.slice(chip.name.length);
         const words = shown?.[i] ?? (mark ? <>{chip.name}<span className="card-tag-mark">{mark}</span></> : chip.text);
-        return on
-          ? <Tag key={`${i}:${chip.type}:${chip.name}`} {...look} removable tabIndex={-1}
-            onClick={(e) => { e.preventDefault(); if (e.shiftKey) on.removeTag?.(id, ref); else on.tag?.(id, ref); }}>{words}</Tag>
+        return on && presses(chip.type)
+          ? <Tag key={`${i}:${chip.type}:${chip.name}`} {...look} removable={!!on.removeTag} tabIndex={-1}
+            onClick={(e) => { e.preventDefault(); if (e.shiftKey && on.removeTag) on.removeTag(id, ref); else on.tag?.(id, ref); }}>{words}</Tag>
           : <Tag key={`${i}:${chip.type}:${chip.name}`} {...look}>{words}</Tag>;
       })}
     </div>
@@ -198,9 +205,12 @@ export const CardTags = memo(function CardTags({ id = '', tags, shown, on }: { i
 });
 
 // ── The open button's face ──
+// Safe Mode, on a card whose cover it blurs: the app's own icon in place of the source's.
 function OpenFace({ view }: { view: CardView }) {
   const face = view.open.face;
-  const rest = face.kind === 'chain' ? <ChainIcon />
+  const siteIcon = useSiteIcon();
+  const rest = view.safe && !view.sfw ? <img src={siteIcon} alt="" decoding="async" />
+    : face.kind === 'chain' ? <ChainIcon />
     : face.kind === 'icon' ? <img src={face.src} data-fav={face.source} alt="" decoding="async" />
     : <span className="source-icon-slot" data-fav={face.source}><ChainIcon /></span>;
   // Flipped to its Shift face only where there is a link to edit (1.3's flip asked for its Shift tip).
@@ -268,7 +278,7 @@ const Rest = memo(function Rest({ view, on, shown, bar, done, label, dlForm, trF
 
   return (
     <>
-      <Button variant="overlay" size="icon-sm" coarse="36" type="button" className={cn('card-fav absolute top-[calc(8px+var(--cover-inset,0px))] right-[calc(8px+var(--cover-inset,0px))] z-[7]', view.favorite && 'on')}
+      <Button variant="overlay" size="icon-sm" coarse="36" type="button" className={cn('card-fav absolute z-[7]', view.favorite && 'on')}
         aria-pressed={view.favorite} aria-label={view.fav.tip} data-tip={view.fav.tip} data-tip-alt={view.fav.alt} onClick={onFav}>
         <HeartIcon className={cn(ICON, view.favorite && 'fill-current')} />
       </Button>

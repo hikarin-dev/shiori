@@ -32,7 +32,9 @@ const bytes = (files, site = builtSite()) => files.reduce((n, f) => n + (existsS
 // Nothing is released in that state; each ported page deletes its old scripts in the same step, and at the cutover the
 // budget goes back to 3.25 MB or lower (the figure measured then, plus headroom). Back at 3.25 MB at the cutover (9b,
 // 2026-11-27): about 3.0 MB then (the served modules copied without their comments, every language installed).
-const BOOT_BUDGET = 3.25 * 1024 * 1024;
+// 3.5 MB from the appearance rework (2026-12-06): every theme's palettes for both modes and the looks any theme takes
+// filled the last of 3.25 (3.251 MB measured then; 3.245 MB before it).
+const BOOT_BUDGET = 3.5 * 1024 * 1024;
 
 test('install blocks on code only, within a sane byte budget', () => {
   // The split the sizes below are taken by is the worker's own.

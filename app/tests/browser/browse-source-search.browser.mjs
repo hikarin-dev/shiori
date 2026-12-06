@@ -37,10 +37,10 @@ async function open(t, path) {
 }
 const grid = (page, search, n) => until(page, ([search, n]) => location.search === search && document.querySelectorAll('.browse-grid a.browse-card').length === n,
   [search, n], { what: `${search}: ${n} cards` });
-const box = (page) => page.$eval('#browseSearch', (i) => ({ value: i.value, placeholder: i.placeholder, disabled: i.disabled }));
+const box = (page) => page.$eval('#browseSearch', (i) => ({ value: i.textContent, placeholder: i.dataset.placeholder, disabled: i.getAttribute('aria-disabled') === 'true' }));
 const searched = (page) => page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/search/')));
 async function submit(page, text) {
-  await page.$eval('#browseSearch', (i) => { i.focus(); i.select(); });
+  await page.$eval('#browseSearch', (i) => { i.focus(); getSelection().selectAllChildren(i); });
   await page.keyboard.press('Backspace');
   if (text) await page.type('#browseSearch', text);
   await page.keyboard.press('Enter');
@@ -75,7 +75,7 @@ test('a source\'s grid searches that source alone: its results as a grid with th
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'browseSearch', 'the box kept, and its focus');
   // The box alone says what is searched: no list named, the words shown nowhere else.
   assert.equal(await page.$('#browseListPick'), null);
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.app-header *, main *')].filter((e) => !e.closest('.sr-only, .browse-grid') && e.children.length === 0 && e.textContent.includes('cat')).length), 0);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.app-header *, main *')].filter((e) => !e.closest('.sr-only, .browse-grid, #browseSearch') && e.children.length === 0 && e.textContent.includes('cat')).length), 0);
   // Nothing found: said so.
   await submit(page, 'none');
   await until(page, () => location.search === '?source=alpha&list=popular&q=none' && !!document.getElementById('browseNone'), null, { what: 'nothing found' });

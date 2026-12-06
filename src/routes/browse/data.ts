@@ -25,9 +25,10 @@ import type { Translate } from '@/lib/i18n';
 // them (app/js/browse.js filtersOf and sortsOf); a name null, the page's own word for it (./filters.tsx).
 export type Filter = { id: string; name: string | null; kind: 'one' | 'many' | 'toggle' | 'text'; on: string[];
   options?: { id: string; name: string | null }[]; default: string | string[] | boolean };
-// (`detailsApart`: its lists' and searches' details come by an ask of their own: usePartDetails.)
+// (`detailsApart`: its lists' and searches' details come by an ask of their own: usePartDetails. `tags`: the kinds of tag
+// its search takes, in the library's types: app/js/browse.js tagsOf.)
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean;
-  filters: Filter[]; sorts: { id: string; name: string | null }[]; detailsApart?: boolean };
+  filters: Filter[]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean };
 // `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
 // page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
 // grid; an item's on its view, as the overview shows a gallery's.
@@ -121,6 +122,15 @@ export function addressOf(view: View): string {
 export const sources = (): Source[] => engine.listed();
 export const useSourcesSeen = () => useSyncExternalStore(engine.watch, () => JSON.stringify(sources()));
 export const sourceName = (id: string) => sources().find((s) => s.id === id)?.name ?? '';
+
+// The search box's keys for the kinds of tag `of` take (app/js/search-field.js: `female` for tag:female), each once.
+export const tagKeys = (of: Source[]) => [...new Set(of.flatMap((s) => s.tags.map((type) => type.replace(/^tag:/, ''))))];
+// Where a search of `q` in source `id` alone goes: its search's grid (the list chosen for it, which the grid returns
+// to), or, a source with no list, the search of every source.
+export function searchIn(id: string, q: string): View {
+  const source = sourceOf(id);
+  return source?.lists.length ? { kind: 'list', source: id, list: chosenList(source), q } : { kind: 'search', q };
+}
 
 // A source's list's name: the one the source gives it, else the page's own word for its kind (kindName).
 export function listName(t: Translate, source: string, kind: string) {

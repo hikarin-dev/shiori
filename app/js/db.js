@@ -4000,9 +4000,9 @@ export async function purgePagelessStubs() {
 
 // ── Windowed reads (scale: load only the visible page) ──
 
-// 'id' is intentionally absent: it sorts by the gallery's own primary key (the unix-time-based
-// id), handled directly below — never an index, so it stays immutable across re-downloads.
-const _SORT_INDEX = { updated: 'latestAt', size: 'size', count: 'count', uploadDate: 'uploadDate' };
+// 'id' (Most Recent) is when the gallery came into the library: its `addedAt`, its id's time, or when a
+// temporary gallery was kept (_keepIn). Kept across re-downloads: a stat record rebuilt keeps it.
+const _SORT_INDEX = { id: 'addedAt', updated: 'latestAt', size: 'size', count: 'count', uploadDate: 'uploadDate' };
 
 // One page of galleries, sorted in the database via an index cursor. Memory is bounded
 // by `limit`, not by library size, and cover blobs are never loaded.
@@ -4015,8 +4015,7 @@ export async function galleriesPage({ sort = 'updated', dir, offset = 0, limit =
     let skipped = 0;
     const tx = _tx(db, GALLERY_STORE, 'readonly');
     const store = tx.objectStore(GALLERY_STORE);
-    // 'id' cursors the primary key (galleryId) itself; everything else uses its sort index.
-    const source = sort === 'id' ? store : store.index(_SORT_INDEX[sort] || 'latestAt');
+    const source = store.index(_SORT_INDEX[sort] || 'latestAt');
     const req = source.openCursor(null, direction);
     req.onsuccess = (e) => {
       const cur = e.target.result;
@@ -4075,9 +4074,8 @@ export async function galleryIdsSorted({ sort = 'updated', dir } = {}) {
     const out = [];
     const tx = _tx(db, GALLERY_STORE, 'readonly');
     const store = tx.objectStore(GALLERY_STORE);
-    // 'id' cursors the primary key (galleryId) itself; everything else uses its sort index — keys
-    // only, unless some galleries are out of the library (their records then say which).
-    const source = sort === 'id' ? store : store.index(_SORT_INDEX[sort] || 'latestAt');
+    // Its sort index, keys only, unless some galleries are out of the library (their records then say which).
+    const source = store.index(_SORT_INDEX[sort] || 'latestAt');
     // (Temporary galleries left out by their index's keys, read first: requests in a transaction run in order.)
     const temporary = store.index('temp').getAllKeys();
     const req = f.unmounted.size ? source.openCursor(null, direction) : source.openKeyCursor(null, direction);
@@ -4328,8 +4326,8 @@ function _defaultIn(tx, found) {
 // gallery's do there (`spilled`) and are copied out as they are stored (_relocate, else settleFolders later) —
 // nothing fetched or encoded again.
 
-// Inside `tx` (which holds GALLERY_STORE and FOLDER_STORE): temporary gallery `gid` kept — its mark cleared, placed
-// where new galleries go as this transaction reads it. `done(kept, folder)`: whether it was temporary, and the folder it
+// Inside `tx` (which holds GALLERY_STORE and FOLDER_STORE): temporary gallery `gid` kept — its mark cleared, added to
+// the library now (`addedAt`: Most Recent lists it first), placed where new galleries go as this transaction reads it. `done(kept, folder)`: whether it was temporary, and the folder it
 // goes to (null: this browser).
 function _keepIn(tx, gid, done = () => {}) {
   const stats = tx.objectStore(GALLERY_STORE);
@@ -4338,7 +4336,8 @@ function _keepIn(tx, gid, done = () => {}) {
     const cur = req.result;
     if (!cur?.temp) { done(false, null); return; }
     _defaultIn(tx, (folder) => {
-      const { temp, ...rest } = cur;
+      const { temp, ...kept } = cur;
+      const rest = { ...kept, addedAt: Date.now() };
       stats.put(folder ? { ...rest, folder, spilled: 1 } : rest);
       _logIn(tx, gid);   // (after its record is put: the folder it takes is checked)
       done(true, folder);

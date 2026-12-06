@@ -104,7 +104,7 @@ test('nothing chosen: Classic, with no mark of a theme; a theme chosen in Settin
 
   await page.click('#navAppearance');
   await pick(page, 'Mochi');
-  assert.deepEqual(await page.evaluate(look), { theme: 'mochi', mode: 'light', stored: ['mochi', 'light'], font: 'M PLUS Rounded 1c', ground: 'rgb(245, 242, 249)', scheme: 'light', icon: 'icons/theme.svg' }, 'the mode is its own choice: kept across themes');
+  assert.deepEqual(await page.evaluate(look), { theme: 'mochi', mode: 'light', stored: ['mochi', 'light'], font: 'Nunito', ground: 'rgb(245, 242, 249)', scheme: 'light', icon: 'icons/theme.svg' }, 'the mode is its own choice: kept across themes');
   await pick(page, 'Classic');
   assert.deepEqual(await page.evaluate(look), { ...classic, stored: ['classic', 'light'] }, 'back to Classic: no mark left, the mode kept for the next theme');
   assert.deepEqual(page.problems, []);
@@ -158,7 +158,7 @@ test('the reader keeps to the theme\'s dark palette in light mode', { skip: !chr
   await page.goto(`${origin}/reader?g=${IDS[0]}`, { waitUntil: 'load' });
   await until(page, () => document.documentElement.hasAttribute('data-reader') && !!document.querySelector('#topbar'), null, { what: 'the reader' });
   const read = await page.evaluate(() => { const s = getComputedStyle(document.documentElement); return { first: window.__firstFrame, ground: s.backgroundColor, scheme: s.colorScheme, card: s.getPropertyValue('--card').trim(), font: s.fontFamily.split(',')[0].replace(/["']/g, '') }; });
-  assert.deepEqual(read, { first: { frame: 'reader', theme: 'mochi', mode: 'light' }, ground: 'rgb(12, 10, 16)', scheme: 'dark', card: '#1c1924', font: 'M PLUS Rounded 1c' });
+  assert.deepEqual(read, { first: { frame: 'reader', theme: 'mochi', mode: 'light' }, ground: 'rgb(12, 10, 16)', scheme: 'dark', card: '#1c1924', font: 'Nunito' });
   await page.close();
 });
 
