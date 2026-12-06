@@ -1,5 +1,31 @@
 # Changelog
 
+## v1.4.2 — 2026-12-06
+
+### Added
+
+- **Settings → Appearance**: choose a **Theme** (Classic, Marshmallow or Mochi), dark or light **Mode**, and an **Accent** colour (Default, Pink or Crimson) for buttons and highlights. Every theme has both modes and takes any accent.
+- Three more choices there, for any theme: a **Navigation bar** across the full width or floating, **Borders** drawn as a line or a soft shadow, and **Card covers** edge to edge or set in from the card's edges.
+- **Settings → Translation**: link a Shiori Translate account. **Link account** shows a code to approve on Shiori's account page; once linked, the row says whose account it is, with **Manage account** and **Unlink**. **Create account** opens the sign-up page.
+- Safe Mode works on Browse too: its button is in Browse's header, and while it is on, covers are blurred and titles, ids and tags are hidden, as in the library.
+- Browse's search box works like the library's, with the filters each source's search accepts, and clicking a tag or a language's flag on a card adds it to the search.
+- Browse's lists use the library's keys: the arrow keys and A/D turn the page, Shift+arrow goes to the first or last page, and W/S scroll.
+
+### Changed
+
+- Shiori has a new icon and a rounder typeface. Classic keeps its colours and now has a light mode.
+- Cards have rounder corners and an even outline at every zoom level; the card under the pointer is outlined in the accent colour.
+- Search boxes are rounded, and a focused field is outlined in the accent colour.
+- **Most Recent** sorts galleries by when they were added to the library. A work kept from Browse counts from when you downloaded it.
+- Translation runs on Shiori Translate, set up by linking an account. Setting up a server of your own isn't offered for now; one you already set up keeps working.
+- A long gallery id on a card is shortened instead of taking a second line.
+
+### Fixed
+
+- In Shiori Desktop, text is as sharp as in Chrome; it was drawn thinner.
+- After dragging a card onto nothing, its quick action buttons no longer stay shown until you click elsewhere.
+- A chapter whose source doesn't list its page count opens normally instead of being treated as empty.
+
 ## v1.4.1 — 2026-12-05
 
 ### Added
