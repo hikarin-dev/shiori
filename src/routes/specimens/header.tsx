@@ -33,7 +33,7 @@ export function HeaderSpecimens() {
           <AppHeader
             page={page('library')}
             search={<SearchField placeholder={t('lib.search_ph')} clearLabel={t('lib.clear_search')} defaultQuery={'category:"manga" '} {...tag('header-search', 'library', 'rest')} />}
-            left={<Button variant="ghost" size="compact" coarse="40" className="btn-browse text-13 font-semibold">{t('nav.browse')}</Button>}
+            left={<Button variant="ghost" size="compact" coarse="40" className="btn-browse text-13">{t('nav.browse')}</Button>}
             right={<>
               <Button variant="quiet" size="icon" coarse="40" aria-label={t('nav.menu')} data-tip={t('nav.menu')}><Menu className="size-[16px]" /></Button>
               <Button variant="tint" tone="warning" size="icon" coarse="40" aria-label={t('nav.import')} data-tip={t('nav.import')}><Upload /></Button>

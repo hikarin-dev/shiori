@@ -78,9 +78,9 @@ test('a source to browse: the button right after the search, Browse in every pag
   await page.waitForSelector('#browseBtn');
   assert.deepEqual(await page.$eval('#browseBtn', (b) => {
     const s = getComputedStyle(b);
-    return [b.previousElementSibling.className.split(' ').includes('search-wrap'), b.localName, new URL(b.href).pathname, b.textContent, b.querySelector('svg'), s.fontSize, s.fontWeight, s.borderTopColor, s.backgroundColor];
-  }), [true, 'a', '/browse', 'Browse', null, '13px', '600', 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], 'a link after the search: its word alone, as large as the page menu, no frame, no ground at rest');
-  assert.equal(await page.$eval('#pageNav', (m) => getComputedStyle(m).fontSize), '13px', 'the size of the page menu');
+    const m = getComputedStyle(document.getElementById('pageNav'));
+    return [b.previousElementSibling.className.split(' ').includes('search-wrap'), b.localName, new URL(b.href).pathname, b.textContent, b.querySelector('svg'), s.fontSize === m.fontSize, s.fontWeight === m.fontWeight, s.borderTopColor, s.backgroundColor];
+  }), [true, 'a', '/browse', 'Browse', null, true, true, 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], 'a link after the search: its word alone, as large and as heavy as the page menu, no frame, no ground at rest');
   assert.deepEqual(await menu(page), ['Library*', 'Settings', 'Tasks', 'Browse']);
   await page.click('#browseBtn');
   await until(page, () => location.pathname === '/browse' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'Browse' });

@@ -115,7 +115,7 @@ export function LibraryHeader({ t, query, onQueryChange, totals, showTotals, onI
         {/* Browse: a link of its word alone at every width, in the page menu's size, no frame, a fill under the
             pointer; 28 tall (40 under a finger). */}
         {canBrowse && (
-          <Button id="browseBtn" variant="ghost" size="compact" coarse="40" href="browse" className="btn-browse text-13 font-semibold">
+          <Button id="browseBtn" variant="ghost" size="compact" coarse="40" href="browse" className="btn-browse text-13">
             {t('nav.browse')}
           </Button>
         )}
