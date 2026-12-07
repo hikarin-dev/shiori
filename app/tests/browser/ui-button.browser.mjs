@@ -5,7 +5,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch } from './harness.mjs';
-import { componentsPage, spec, centreOf, boxes, textMotion } from './specimens.mjs';
+import { componentsPage, spec, centreOf, boxes, textMotion, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -91,10 +91,12 @@ test('at rest a button is the text colour; the header\'s icon buttons have no fr
   assert.deepEqual([on.frame, on.text], [NONE, 'rgb(6, 214, 160)'], 'Safe Mode on: no frame');
   assert.notEqual(on.ground, NONE, 'Safe Mode on: on its tint');
   // About is an outline button (the owner, 2026-11-25: "make the about an outline button instead"):
-  // framed at rest, and under the pointer the raised ground in a stronger frame.
+  // framed at rest in the strong line, and under the pointer the raised ground in a stronger frame (the
+  // look's --input and --border-hover: Classic dark's lines were retoned in v1.4.2, e5ea7ec).
   const about = await look(spec('btn-about', 'subtle')), aboutHover = await look(spec('btn-about', 'subtle', 'hover'));
-  assert.deepEqual([about.frame, about.ground, about.text], ['rgb(63, 63, 72)', NONE, TEXT], 'About: framed at rest, its words the text colour');
-  assert.deepEqual([aboutHover.frame, aboutHover.ground, aboutHover.text], ['rgb(82, 82, 92)', RAISED, TEXT], 'About: the raised ground under the pointer');
+  const { strong, stronger } = await tokens(page, { strong: '--input', stronger: '--border-hover' });
+  assert.deepEqual([about.frame, about.ground, about.text], [strong, NONE, TEXT], 'About: framed at rest, its words the text colour');
+  assert.deepEqual([aboutHover.frame, aboutHover.ground, aboutHover.text], [stronger, RAISED, TEXT], 'About: the raised ground under the pointer');
   // Import: filled at rest, its words dark on it; brighter under the pointer, never darker.
   for (const variant of ['tint-warning', 'tint-warning-icon']) {
     const rest = await look(spec('btn-upload', variant)), hover = await look(spec('btn-upload', variant, 'hover'));
@@ -123,8 +125,10 @@ test('danger is shadcn\'s destructive button in the app\'s own red: filled with 
     assert.deepEqual(await look(spec(shape, variant)), [FILL, NONE, RED], `${shape} ${variant}: filled at rest, its own words, no line`);
     assert.deepEqual(await look(spec(shape, variant, 'hover')), [DEEPER, NONE, RED], `${shape} ${variant}: a step deeper under the pointer`);
   }
-  // Stop all with nothing to stop greys out whole (1.3's: the header is not red while nothing runs).
-  assert.deepEqual(await look(spec('btn-stop-all', 'danger', 'disabled')), [NONE, 'rgb(42, 42, 48)', 'rgb(124, 124, 140)'], 'Stop all, disabled');
+  // Stop all with nothing to stop greys out whole (1.3's: the header is not red while nothing runs), in
+  // the plain line (--border; Classic dark's retoned in v1.4.2).
+  const { line } = await tokens(page, { line: '--border' });
+  assert.deepEqual(await look(spec('btn-stop-all', 'danger', 'disabled')), [NONE, line, 'rgb(124, 124, 140)'], 'Stop all, disabled');
   // An icon button in the danger tone is plain at rest (a card's delete: its icon in the colour) and
   // takes the same fill under the pointer, with no line: a card's delete, a task's and the tracker's Stop.
   assert.equal((await look(spec('card-btn', 'quiet-danger-fill')))[2], RED);
@@ -180,5 +184,10 @@ test('under a coarse pointer each button grows to the finger size today\'s page 
   assert.deepEqual(await size(spec('tk-stop', 'quiet-danger')), [44, 44], 'task Stop: 44');
   assert.equal((await size(spec('ib-btn', 'quiet')))[1], 44, 'tracker text button: 44 tall');
   assert.equal((await size(spec('btn-stop-all', 'danger')))[1], 40, 'Stop all: 40 tall');
-  assert.deepEqual(await size(spec('btn', 'outline')), [73.203125, 36], 'a dialog button keeps its size (12px, S11)');
+  // A dialog button keeps its size (S11): its box at a fine pointer, in the same window (1.3's 73.2px
+  // wide was its words in JetBrains Mono; its width is its words').
+  const fine = await componentsPage(t, browser, origin, { width: 390, height: 844 });
+  const kept = await fine.$eval(spec('btn', 'outline'), (el) => { const r = el.getBoundingClientRect(); return [r.width, r.height]; });
+  assert.deepEqual(await size(spec('btn', 'outline')), kept, 'a dialog button keeps its size (12px, S11)');
+  assert.equal(kept[1], 36);
 });
