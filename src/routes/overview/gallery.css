@@ -12,9 +12,12 @@
     margin-bottom: 30px;
   }
   /* The cover, blurred and faint, across the page behind the hero, fading out downward. It hangs off
-     the page itself (no positioned ancestor), so it spans the full width below the top bar. */
+     the page itself (no positioned ancestor), so it spans the full width below the top bar (under a
+     floating bar, from the window's top: themes.css). Its copy in .ov-band (./backdrop.tsx) shows only
+     under a floating bar. */
   .ov-backdrop {
-    position: absolute; left: 0; right: 0; top: 54px; z-index: -1; height: 480px;
+    --backdrop-reach: 480px;
+    position: absolute; left: 0; right: 0; top: 54px; z-index: -1; height: var(--backdrop-reach);
     background: center 25% / cover no-repeat;
     /* Keep the cover's sizing and centring stable while the outer layer reaches the window's edge. */
     padding-right: var(--page-scrollbar-gap); background-origin: content-box;
@@ -22,6 +25,7 @@
     mask-image: linear-gradient(to bottom, #000 35%, transparent);
     pointer-events: none;
   }
+  .ov-band { display: none; }
   .series-cover {
     position: relative; width: 100%; min-width: 0; aspect-ratio: 1 / sqrt(2);
     border-radius: 8px; overflow: hidden; background: var(--card);

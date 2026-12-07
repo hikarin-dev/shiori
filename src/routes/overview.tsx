@@ -60,6 +60,7 @@ import { useTitle } from '@/lib/title';
 import { siteRoot } from '../entry';
 import { overviewActions, type TagRef } from './overview/actions';
 import { coverKey, createOverviewCovers, HERO_WIDTH, ROW_WIDTH } from './overview/covers';
+import { shownCover } from '@/lib/covers';
 import { followFrame, overviewKey, readFrame, readTagCounts, tagCountsKey, type Entity, type Frame, type Ref } from './overview/data';
 import { Hero, type HeroOn, type HeroView } from './overview/hero';
 import { AddBar, type AddBarDeps } from './overview/add-bar';
@@ -80,19 +81,20 @@ const rowDrag = () => import('@/lib/row-drag');
 const RerunMenu = lazy(() => rerunMenu().then((m) => ({ default: m.RerunMenu })));
 const TagEditor = lazy(() => import('@/components/tag-editor').then((m) => ({ default: m.TagEditor })));
 
-// The first time the page is shown in a document (a load of its address): its frame and its tags'
-// counts asked for as this module comes, while React is still drawing the page, as 1.3's page began
-// its reads as its script ran. The page then finds them in the cache.
-(function readEarly() {
-  const g = new URLSearchParams(location.search).get('g');
-  if (!g || !/\/overview$/.test(location.pathname)) return;
-  queryClient.fetchQuery({ queryKey: overviewKey(g), queryFn: () => readFrame(queryClient, g), staleTime: Infinity }).then((frame) => {
-    if (!frame.found) return;
+// What the page reads before it can draw its hero (its frame, then its tags' counts), asked for into the
+// cache: as a link to it is pressed, and before the router shows it (app.tsx: the page held back until
+// they are in, a moment at most). The page then finds them there and draws whole in its first frame,
+// with no "loading" between (1.3's page began its reads as its script ran).
+export function warm(url: URL) {
+  const g = url.searchParams.get('g');
+  if (!g) return undefined;
+  return queryClient.fetchQuery({ queryKey: overviewKey(g), queryFn: () => readFrame(queryClient, g), staleTime: Infinity }).then((frame) => {
+    if (!frame.found) return undefined;
     const owner = queryClient.getQueryData<Entity | null>(galleryQuery(frame.ownerId).queryKey);
     const keys = tableTags(owner?.tags).map((tg) => tagKey(tg.type, tg.name) as string);
     return queryClient.prefetchQuery({ queryKey: tagCountsKey(keys), queryFn: () => readTagCounts(keys), staleTime: Infinity });
-  }).catch(() => {});
-})();
+  });
+}
 
 // The covers of the overviews shown this session (./overview/covers.ts, `kept`).
 const keptCovers = new Map<string, string>();
@@ -129,7 +131,7 @@ export default function Overview() {
   const openRows = useMemo(() => rowsOpenedAt(entry), [entry]);
 
   // ── The page's stores: covers, jobs on rows, the page grids' engine, the import batches ──
-  const [covers] = useState(() => createOverviewCovers({ rpc: platform.rpc, onControl: platform.onControl, kept: keptCovers }));
+  const [covers] = useState(() => createOverviewCovers({ rpc: platform.rpc, onControl: platform.onControl, kept: keptCovers, shown: shownCover }));
   useEffect(() => { covers.start(); return () => covers.stop(); }, [covers]);
   const [jobs] = useState(() => createChapterJobs({ jobs: platform.jobs as never, now: Date.now, reread: (gid) => { readAgain(client, gid).catch(() => {}); } }));
   useEffect(() => { jobs.start(); return () => jobs.stop(); }, [jobs]);

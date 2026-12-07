@@ -1,6 +1,7 @@
 // The overview's small parts: a cover shown only once it is decoded (1.3's setThumb), a page grid whose
 // tiles the thumbnail engine makes itself (1.3's syncPageGrid), and the engine held for the page.
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { fitNow } from '@/lib/cover-fit';
 import { createPageThumbs, type PageThumbDeps, type PageThumbs } from '@/lib/page-thumbs';
 import { ROW_WIDTH, coverKey, type OverviewCovers } from './covers';
 
@@ -11,9 +12,24 @@ import { ROW_WIDTH, coverKey, type OverviewCovers } from './covers';
 // back 163px off it: plans' 8d/back-series.mjs).
 const DECODED_KEPT = 400;
 const decoded = new Map<string, { landscape: boolean; held: HTMLImageElement }>();
+const keep = (url: string, picture: { landscape: boolean; held: HTMLImageElement }) => {
+  decoded.delete(url);   // the newest last
+  decoded.set(url, picture);
+  for (const oldest of decoded.keys()) { if (decoded.size <= DECODED_KEPT) break; decoded.delete(oldest); }
+};
+// A picture the page holds already (a card's cover the library showed, handed to the hero: ./covers.ts) counts
+// too: it is in the page's images, there the moment it is asked for (`complete` at once), and the library knew
+// its shape to draw it (cover-fit.ts). One that is not is decoded first.
 const shownAs = (url: string | null) => {
-  const known = url ? decoded.get(url) : undefined;
-  return url && known ? { src: url, landscape: known.landscape } : null;
+  if (!url) return null;
+  let known = decoded.get(url);
+  const fit = known ? null : fitNow(url);
+  if (fit) {
+    const held = new Image();
+    held.src = url;
+    if (held.complete && held.naturalWidth) keep(url, known = { landscape: fit.landscape, held });
+  }
+  return known ? { src: url, landscape: known.landscape } : null;
 };
 
 // A cover kept showing until another one is ready: the picture is decoded before it takes the box, so
@@ -30,9 +46,7 @@ export function useDecoded(url: string | null) {
     const img = new Image();
     img.src = url;
     img.decode().then(() => {
-      decoded.delete(url);   // the newest last
-      decoded.set(url, { landscape: img.naturalWidth >= img.naturalHeight, held: img });
-      for (const oldest of decoded.keys()) { if (decoded.size <= DECODED_KEPT) break; decoded.delete(oldest); }
+      keep(url, { landscape: img.naturalWidth >= img.naturalHeight, held: img });
       if (want.current !== url) return;   // a newer cover took the box meanwhile
       setShown({ src: url, landscape: img.naturalWidth >= img.naturalHeight });
     }, () => {});

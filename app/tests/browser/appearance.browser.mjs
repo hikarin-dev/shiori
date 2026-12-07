@@ -226,6 +226,85 @@ for (const scale of [1, 1.25]) {
   });
 }
 
+// A gallery whose cover is a strong red, with tags and pages enough that its overview scrolls well past its backdrop.
+const COVERED = '1790000008001';
+async function seedCovered(page) {
+  await page.evaluate(async (gid) => {
+    const api = await import('/app/js/api.js');
+    const tags = [{ type: 'category', name: 'manga', url: '' }, ...Array.from({ length: 40 }, (_, n) => ({ type: 'tag', name: `tag ${n}`, url: '' }))];
+    await api.meta.put({ galleryId: gid, title: { english: 'A red cover', japanese: '', pretty: '' }, tags, numPages: 24 });
+    for (let i = 1; i <= 24; i++) {
+      const c = new OffscreenCanvas(300, 424); const x = c.getContext('2d');
+      x.fillStyle = i === 1 ? 'rgb(255, 40, 40)' : `hsl(${i * 37} 70% 55%)`; x.fillRect(0, 0, 300, 424);
+      await api.pages.put(gid, i, await c.convertToBlob({ type: 'image/png' }));
+    }
+  }, COVERED);
+}
+// Under a floating bar the overview's backdrop starts at the window's top: above the bar and beside it the window shows
+// the page's ground and backdrop, at rest and as the page scrolls (the backdrop where the page has it), and nothing else
+// of the page, as the page drawn with nothing but its backdrop shows there. Leaving the page, the bar's own fade is back.
+for (const [name, look, scale, size, stored] of [
+  ['Classic, dark', null, 1, { width: 1280, height: 800 }, {}],
+  ['Marshmallow, light, soft edges', { theme: 'marshmallow', mode: 'light' }, 1.25, { width: 1280, height: 800 }, { 'shiori-border': 'shadow' }],
+  ['a phone', null, 1, { width: 390, height: 844, isMobile: true, hasTouch: true }, {}],
+]) {
+  test(`under a floating bar the overview's backdrop reaches the window's top, and round the bar shows it alone as the page scrolls (${name})`, { skip: !chromePath() }, async () => {
+    const page = await open(scaled[scale], '/tasks', look, size, { 'shiori-nav': 'floating', ...stored });
+    await page.setViewport({ ...size, deviceScaleFactor: scale });
+    await seedCovered(page);
+    await page.goto(`${origin}/overview?g=${COVERED}`, { waitUntil: 'load' });
+    await until(page, () => !!document.querySelector('#readStart') && /^url\(/.test(getComputedStyle(document.getElementById('ovBackdrop')).backgroundImage), null, { what: 'the overview and its backdrop' });
+    await page.evaluate(() => document.fonts.ready);
+    const placed = await page.evaluate(() => {
+      const back = document.getElementById('ovBackdrop'), header = document.querySelector('.app-header'), h = header.getBoundingClientRect();
+      return { top: back.getBoundingClientRect().top, fade: /-1996px/.test(getComputedStyle(header).boxShadow), room: Math.round(h.bottom), scrolls: document.documentElement.scrollHeight - innerHeight };
+    });
+    assert.deepEqual([placed.top, placed.fade], [0, false], 'the backdrop from the window\'s top, the bar with no fade of its own over it');
+    assert.ok(placed.scrolls > 600, `the page scrolls past its backdrop (${placed.scrolls})`);
+    // What the window shows round the bar (above it, and beside it down to 6px short of its foot, where the band is
+    // whole), drawn as it is, and drawn with nothing of the page but its ground and backdrop.
+    const round = async () => {
+      await page.evaluate(frames);
+      const y = await page.evaluate(() => scrollY);
+      const png = await page.screenshot({ clip: { x: 0, y, width: size.width, height: placed.room }, captureBeyondViewport: false, encoding: 'base64' });
+      return page.evaluate(async (png) => {
+        const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+        const canvas = new OffscreenCanvas(bmp.width, bmp.height); const ctx = canvas.getContext('2d'); ctx.drawImage(bmp, 0, 0);
+        const k = bmp.width / innerWidth, h = document.querySelector('.app-header').getBoundingClientRect(), right = document.documentElement.clientWidth;
+        const at = (x, y) => [...ctx.getImageData(Math.floor(x * k), Math.floor(y * k), 1, 1).data.slice(0, 3)];
+        const points = [...Array.from({ length: 24 }, (_, i) => [8 + i * (right - 16) / 23, h.top / 2]),
+          // (On the right, short of a phone's overlay scrollbar, which shows and fades as it likes.)
+          ...Array.from({ length: 6 }, (_, i) => h.top + i * (h.height - 6) / 5).flatMap((y) => [[h.left / 2, y], [Math.min((h.right + right) / 2, right - 6), y]])];
+        return points.map(([x, y]) => at(x, y));
+      }, png);
+    };
+    const alone = async () => {
+      await page.evaluate(() => { document.querySelector('.ov-wrap').style.visibility = 'hidden'; document.getElementById('ovBackdrop').style.visibility = 'visible'; document.querySelector('.ov-band').style.display = 'none'; });
+      const seen = await round();
+      await page.evaluate(() => { document.querySelector('.ov-wrap').style.visibility = ''; document.getElementById('ovBackdrop').style.visibility = ''; document.querySelector('.ov-band').style.display = ''; });
+      return seen;
+    };
+    const ground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number));
+    for (const y of [0, 180, 400, 700]) {
+      await page.evaluate((y) => scrollTo(0, y), y);
+      const shown = await round(), only = await alone();
+      const off = Math.max(...shown.flatMap((p, i) => p.map((v, c) => Math.abs(v - only[i][c]))));
+      assert.ok(off <= 2, `scrolled ${y}: round the bar, the ground and backdrop alone (off by ${off})`);
+      if (y === 0) {
+        const tint = Math.max(...shown.slice(0, 24).map((p) => Math.max(...p.map((v, c) => Math.abs(v - ground[c])))));
+        assert.ok(tint >= 8, `at rest the backdrop shows above the bar (${tint} levels off the ground)`);
+      }
+    }
+    // Away from the overview (a tag's link to the library): the bar's fade is its own again.
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.click('.ov-chip[href]');
+    await until(page, () => !!document.getElementById('grid') && !document.querySelector('.ov-band'), null, { what: 'the library' });
+    assert.deepEqual(await page.evaluate(() => ['backdrop' in document.documentElement.dataset, /-1996px/.test(getComputedStyle(document.querySelector('.app-header')).boxShadow)]), [false, true]);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+  });
+}
+
 test('one header on every page of a theme; Settings\' side nav stands under Marshmallow\'s', { skip: !chromePath() }, async () => {
   for (const theme of ['marshmallow', 'mochi']) {
     const places = {};
@@ -418,7 +497,9 @@ test('in a theme\'s rounder boxes the scrollbar stops where the corners begin to
         const scrollers = [frame, ...frame.querySelectorAll('*')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1)
           .map((el) => {
             const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-            return { slot: el.dataset.slot, fromTop: r.top + parseFloat(s.borderTopWidth) - f.top, fromBottom: f.bottom - (r.bottom - parseFloat(s.borderBottomWidth)), atSide: f.right - r.right < 2 };
+            const track = getComputedStyle(el, '::-webkit-scrollbar-track');
+            return { slot: el.dataset.slot, fromTop: r.top + parseFloat(s.borderTopWidth) - f.top, fromBottom: f.bottom - (r.bottom - parseFloat(s.borderBottomWidth)), atSide: f.right - r.right < 2,
+              trackTop: parseFloat(track.marginTop) || 0, trackBottom: parseFloat(track.marginBottom) || 0 };
           });
         return { id: `${frame.dataset.specimen}/${frame.dataset.variant}`, layout: frame.dataset.layout, radius: [parseFloat(fs.borderTopRightRadius), parseFloat(fs.borderBottomRightRadius)], frameScrolls: /auto|scroll/.test(fs.overflowY), scrollers };
       }));
@@ -428,9 +509,11 @@ test('in a theme\'s rounder boxes the scrollbar stops where the corners begin to
       assert.ok(shapes.some((s) => s.radius[0] === rounding[s.layout === 'sectioned' ? key : 'dialog']), `${theme} ${width}: the theme's rounding (${[...new Set(shapes.map((s) => s.radius[0]))]})`);
       for (const s of shapes) {
         assert.equal(s.frameScrolls, false, `${theme} ${s.id}: the frame does not scroll`);
+        // Its bar keeps out of the curve; the box itself reaches no further into it than a focus ring's 2px
+        // (a simple dialog's contents: dialog.tsx), and only with its bar's track shortened that much.
         for (const box of s.scrollers.filter((b) => b.atSide)) {
-          assert.ok(box.fromTop >= s.radius[0] - 0.01, `${theme} ${width} ${s.id} ${box.slot}: it begins ${box.fromTop}px from the top, the rounding ${s.radius[0]}`);
-          assert.ok(box.fromBottom >= s.radius[1] - 0.01, `${theme} ${width} ${s.id} ${box.slot}: it ends ${box.fromBottom}px from the bottom, the rounding ${s.radius[1]}`);
+          assert.ok(box.fromTop + box.trackTop >= s.radius[0] - 0.01 && box.fromTop >= s.radius[0] - 2.01, `${theme} ${width} ${s.id} ${box.slot}: it begins ${box.fromTop}px from the top, its bar ${box.trackTop}px further, the rounding ${s.radius[0]}`);
+          assert.ok(box.fromBottom + box.trackBottom >= s.radius[1] - 0.01 && box.fromBottom >= s.radius[1] - 2.01, `${theme} ${width} ${s.id} ${box.slot}: it ends ${box.fromBottom}px from the bottom, its bar ${box.trackBottom}px further, the rounding ${s.radius[1]}`);
         }
       }
     }
@@ -556,7 +639,7 @@ test('a select list is a menu in every look: its rows 4px inside it all round an
       const frame = box.closest('[data-slot="dialog"], [data-slot="popover"]') ?? box.parentElement;
       const b = box.getBoundingClientRect(), f = frame.getBoundingClientRect(), s = getComputedStyle(box);
       const round = (v) => Math.round(v * 100) / 100;
-      return { slot: box.dataset.slot, radius: parseFloat(getComputedStyle(frame).borderBottomRightRadius), top: round(b.top + parseFloat(s.paddingTop) - f.top), bottom: round(f.bottom - (b.bottom - parseFloat(s.paddingBottom))), ends: round(f.bottom - b.bottom) };
+      return { slot: box.dataset.slot, radius: parseFloat(getComputedStyle(frame).borderBottomRightRadius), top: round(b.top + parseFloat(s.paddingTop) - f.top), bottom: round(f.bottom - (b.bottom - parseFloat(s.paddingBottom))), ends: round(f.bottom - b.bottom), track: parseFloat(getComputedStyle(box, '::-webkit-scrollbar-track').marginBottom) || 0 };
     }));
     await page.close();
     for (const slot of ['dialog-contents', 'dialog-body', 'popover-list']) assert.ok(boxes.some((box) => box.slot === slot), `${theme}: a ${slot} is on the page`);
@@ -565,7 +648,11 @@ test('a select list is a menu in every look: its rows 4px inside it all round an
       const room = Math.max(21, box.radius);
       if (box.slot === 'dialog-contents') assert.equal(box.top, room, `${theme}: a dialog's contents ${room}px under its top, rounded ${box.radius}px`);
       assert.equal(box.bottom, room, `${theme} ${box.slot}: what it holds ${room}px above the bottom of a frame rounded ${box.radius}px`);
-      assert.equal(box.ends, box.radius, `${theme} ${box.slot}: the box itself ends where the frame's corner begins to curve`);
+      // A simple dialog's contents keep 2px at least, a focus ring's room, taken from the frame's: the box reaches
+      // that far into the curve, and its bar is kept out of it (corner-clear). A sectioned body ends at the curve.
+      const ring = box.slot === 'dialog-contents' ? Math.max(2, 21 - box.radius) : 0, into = Math.max(0, box.radius - (room - ring));
+      assert.equal(box.ends, box.radius - into, `${theme} ${box.slot}: the box itself ends ${into}px past where the frame's corner begins to curve`);
+      assert.equal(box.track, into, `${theme} ${box.slot}: its bar keeps to the straight side`);
     }
   }
 

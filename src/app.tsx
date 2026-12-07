@@ -12,8 +12,10 @@ import { keepLinksInApp } from './lib/links';
 import { ROUTES } from './routes';
 import NotFound from './routes/not-found';
 
-// Each page's module (src/routes/<page>.tsx), a chunk of its own.
-const modules = import.meta.glob<{ default: ComponentType }>(['./routes/*.tsx', '!./routes/not-found.tsx']);
+// Each page's module (src/routes/<page>.tsx), a chunk of its own. One may say what its page reads, to be
+// asked for before it shows (`warm`, the address it is shown at).
+type PageModule = { default: ComponentType; warm?: (url: URL) => unknown };
+const modules = import.meta.glob<PageModule>(['./routes/*.tsx', '!./routes/not-found.tsx']);
 
 // A route's served stylesheets (its `sheets`, from the site's root), linked in the head once, with its
 // chunk asked for at the same time, and there before it draws (on a hard load start.js has asked for
@@ -50,14 +52,34 @@ const router = createBrowserRouter([{
   ],
 }], { basename: siteRoot.replace(/\/$/, '') || '/' });
 
+// The page at `url` warmed: its chunk and stylesheets asked for, and what it reads where it says so. Resolves
+// once they are in.
+function warm(url: URL): Promise<unknown> {
+  const segment = url.pathname.slice(new URL(siteRoot, location.href).pathname.length).replace(/\/$/, '');
+  const route = ROUTES[segment];
+  if (!route) return Promise.resolve();
+  return Promise.all([modules[`./routes/${route.page}.tsx`](), linkSheets(route.sheets)])
+    .then(([module]) => module.warm?.(url)).catch(() => {});
+}
+const inSite = (to: string) => new URL(to.replace(/^\//, ''), new URL(siteRoot, location.href));
+
+// A link pressed (lib/links.ts), the page it goes to is warmed from the moment the press begins, and the move
+// is held till that is in, or HOLD_MS whatever comes, the page before it staying meanwhile: never a frame of a
+// page waiting, as a rule never a wait. So is a hard load. Back and Forward are never held: the page they come
+// to draws from what it read in the frame of the move, at the scroll it was left at.
+const HOLD_MS = 150;
+const held = (reading: Promise<unknown>) => Promise.race([reading, new Promise((done) => setTimeout(done, HOLD_MS))]);
+
 export async function mount(root: HTMLElement) {
   // Drawn once the address's page is at hand, so the first thing React draws is that page.
+  const reading = held(warm(new URL(location.href)));
   if (!router.state.initialized) {
     await new Promise<void>((ready) => {
       const stop = router.subscribe((state) => { if (state.initialized) { stop(); ready(); } });
     });
   }
-  keepLinksInApp((to) => router.navigate(to));
+  await reading;
+  keepLinksInApp((to) => held(warm(inSite(to))).then(() => router.navigate(to)), (to) => warm(inSite(to)));
   // The app's modules that work on any markup, started once for the page's life: the one tooltip
   // (T10); and the views' read cache following the library's change feed (T4, lib/gallery.ts). (The
   // page's scrollbars, scrollbar.js, start with the rest of the start-up: boot-core.js.)

@@ -1,6 +1,6 @@
 // frame.tsx — the root layout route: what every page the one page draws stands on.
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { Outlet, useMatches } from 'react-router';
+import { Outlet, useLocation, useMatches, useNavigationType } from 'react-router';
 import type { Route } from './routes';
 import { HeaderNodesContext, type HeaderNodes } from './components/header-slot';
 import { NoticeHost } from './components/notice-host';
@@ -36,6 +36,20 @@ function useFrame(frame: 'header' | null) {
   }, [frame]);
 }
 
+// A page come to anew (a link, goTo: a push) starts at its top, from its first frame: the window keeps its
+// scroll across a change of route, and a page drawn whole in its first frame kept the last page's. One come
+// back to (Back, Forward) is where the browser kept it, and an address changed in place (a replace: the
+// library's query) stays where it is. Drawn ahead of the page, so a page that places itself (the reader at
+// its page) does so after.
+function ToTop() {
+  const { key, hash } = useLocation();
+  const type = useNavigationType();
+  useLayoutEffect(() => {
+    if (type === 'PUSH' && !hash) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
 // The header's two parts a route fills (HeaderSlot), as the header draws them.
 function useHeaderNodes() {
   const [nodes, setNodes] = useState<HeaderNodes>({ left: null, right: null });
@@ -53,6 +67,7 @@ export default function Frame() {
   const { nodes, slots } = useHeaderNodes();
   return (
     <>
+      <ToTop />
       {/* The common header: index.html's frame, the same markup (a test holds the two equal), drawn in
           its place on the same pixels, and kept while the routes change; a route fills its parts
           (HeaderSlot), which leave with it. */}

@@ -19,19 +19,29 @@ export function goTo(navigate: Navigate, path: string) {
   else location.assign(siteRoot + path);
 }
 
-export function keepLinksInApp(navigate: Navigate) {
+// The address inside the app a press on a link goes to ('/overview?g=…'), or null where the browser
+// follows it itself.
+function inApp(event: MouseEvent) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
+  const link = (event.target as Element | null)?.closest?.('a[href]');
+  if (!(link instanceof HTMLAnchorElement)) return null;
+  if ((link.target && link.target !== '_self') || link.hasAttribute('download')) return null;
+  const url = new URL(link.href);
+  if (url.origin !== location.origin || !url.pathname.startsWith(siteRoot)) return null;
+  // Another place on this same page: the browser's own way.
+  if (url.hash && url.pathname === location.pathname && url.search === location.search) return null;
+  const segment = url.pathname.slice(siteRoot.length);
+  return drawnHere(segment) ? `/${segment}${url.search}${url.hash}` : null;
+}
+
+// `warm`: the press on such a link has begun (the pointer down on it): what the page there needs can
+// be asked for in the time until it is let go, so the page draws whole as it comes.
+export function keepLinksInApp(navigate: Navigate, warm?: Navigate) {
   document.addEventListener('click', (event) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const link = (event.target as Element | null)?.closest?.('a[href]');
-    if (!(link instanceof HTMLAnchorElement)) return;
-    if ((link.target && link.target !== '_self') || link.hasAttribute('download')) return;
-    const url = new URL(link.href);
-    if (url.origin !== location.origin || !url.pathname.startsWith(siteRoot)) return;
-    // Another place on this same page: the browser's own way.
-    if (url.hash && url.pathname === location.pathname && url.search === location.search) return;
-    const segment = url.pathname.slice(siteRoot.length);
-    if (!drawnHere(segment)) return;
+    const to = inApp(event);
+    if (to == null) return;
     event.preventDefault();
-    navigate(`/${segment}${url.search}${url.hash}`);
+    navigate(to);
   });
+  if (warm) document.addEventListener('pointerdown', (event) => { const to = inApp(event); if (to != null) warm(to); });
 }

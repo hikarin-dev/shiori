@@ -16,6 +16,11 @@
 // gallery may have changed since), a different answer taking its place. The last KEPT stay; none this
 // page has asked for is let go while it shows.
 //
+// `shown` (the library's own cover of a gallery in a role, src/lib/covers.ts shownCover): a cover this
+// page has nothing of yet shows that picture until its answer comes, so an overview opened from the
+// library has its cover and backdrop in its first frame (the same picture, at the library's size: as
+// sharp, the library asking a fifth of the window's width).
+//
 // Its world is handed in (the page passes the app's): Node tests it as it is.
 type Control = { type?: string; requester?: string; requestId?: string; coverDataUrl?: string };
 type Timers = { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (handle: unknown) => void };
@@ -25,6 +30,7 @@ export type OverviewCoverDeps = {
   onControl: (cb: (msg: Control) => void) => () => void;
   timers?: Timers;
   kept?: Map<string, string>;
+  shown?: (gid: string, preferSeries: boolean) => string | null;
   mark?: string;
 };
 
@@ -66,6 +72,13 @@ export function createOverviewCovers(deps: OverviewCoverDeps) {
     publish();
   }
 
+  // The library's picture for a key (`role:gid:width`).
+  function shownFor(key: string) {
+    if (!deps.shown) return null;
+    const role = key.slice(0, key.indexOf(':')), gid = key.slice(role.length + 1, key.lastIndexOf(':'));
+    return deps.shown(gid, role === 'series');
+  }
+
   function request(gid: string, preferSeries: boolean, width: number) {
     const key = coverKey(gid, preferSeries, width);
     mine.add(key);
@@ -79,7 +92,7 @@ export function createOverviewCovers(deps: OverviewCoverDeps) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    get: (key: string) => cache.get(key) ?? null,
+    get: (key: string) => cache.get(key) ?? shownFor(key),
 
     // The cover of `gid` in its role at `width`: asked for unless this page has it, or one is on its
     // way (one kept from an overview shown before is asked for once more).

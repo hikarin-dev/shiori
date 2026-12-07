@@ -63,7 +63,8 @@
    coming or going moves nothing of it.
    Nothing of the page shows over it or beside it, and what scrolls up to it fades out under its lower
    edge: its last shadow is the page's ground, spread far past the window's top and sides and set to
-   end 4px under the bar, 8px soft. (Spread that far its lower edge is flat across the window: a
+   end 4px under the bar, 8px soft (--header-fade; none where the page draws that band itself, with its
+   backdrop in it: below). (Spread that far its lower edge is flat across the window: a
    shadow's corners keep the bar's own centres. A shadow, not a box behind the bar: a box of the bar's
    own would be drawn over the bar's ground.) Its edge is the border style's: a 1px ring drawn outside
    it (a frame would take room from its contents), or the soft shadow. ── */
@@ -81,16 +82,38 @@
   :root[data-nav="floating"] .app-header {
     top: 16px; height: 56px; margin: 0 24px 16px; padding: 0 18px;
     border: 0; border-radius: var(--radius-pill);
-    box-shadow: 0 0 0 1px var(--border), 0 -1996px 8px 2000px var(--background);
+    --header-fade: 0 -1996px 8px 2000px var(--background);
+    box-shadow: 0 0 0 1px var(--border), var(--header-fade);
   }
-  :root[data-nav="floating"][data-border="shadow"] .app-header { box-shadow: var(--float-shadow), 0 -1996px 8px 2000px var(--background); }
+  :root[data-nav="floating"][data-border="shadow"] .app-header { box-shadow: var(--float-shadow), var(--header-fade); }
   @media (max-width: 600px) {
     :root[data-nav="floating"] .app-header { top: 8px; margin: 0 8px 8px; padding: 0 14px; height: 54px; }
     /* With a search it is two rows: no longer a pill. */
     :root[data-nav="floating"] .app-header:has(.search-wrap) { height: auto; min-height: 54px; padding: 8px 12px; border-radius: 28px; }
   }
-  /* The overview's backdrop starts behind the floating bar, so it comes out from under the bar's fade. */
+  /* The overview's backdrop (and Browse's item view's: overview/backdrop.tsx) under a floating bar: from the
+     window's top, round the bar as at the window's sides, ending as far under the header's room as under a full
+     bar. The band the bar stands in, down to where its fade ends, is the page's own then (.ov-band): the page's
+     ground, and over it the same picture where the page has it as it scrolls (its top follows the page's scroll),
+     so the backdrop shows round the bar for as long as any of it is there, and what scrolls up still fades out
+     under the bar. The bar draws no fade over it. The band ends as the bar's fade does: 4px under the bar, as soft
+     as its 8px blur (a Gaussian, σ 4px, to a few hundredths). The picture moves by its top, not by a transform: a
+     transform moved by the compositor would put the header's words on a layer of their own. (A browser without
+     scroll timelines keeps the bar's own fade, the picture coming out from under it.) */
   :root[data-nav="floating"] .ov-backdrop { top: calc(var(--header-room) - 16px); }
+  @supports (animation-timeline: scroll()) {
+    :root[data-nav="floating"] .ov-backdrop { --backdrop-height: calc(var(--header-room) + var(--backdrop-reach)); top: 0; height: var(--backdrop-height); }
+    :root[data-nav="floating"][data-backdrop] .app-header { --header-fade: 0 0 transparent; }
+    :root[data-nav="floating"] .ov-band {
+      display: block; position: fixed; inset: 0 0 auto; z-index: calc(var(--z-index-header) - 1); height: calc(var(--header-room) + 12px);
+      background: var(--background); pointer-events: none;
+      mask-image: linear-gradient(#000 calc(100% - 16px), rgb(0 0 0 / .84) calc(100% - 12px), rgb(0 0 0 / .5) calc(100% - 8px), rgb(0 0 0 / .16) calc(100% - 4px), transparent);
+    }
+    :root[data-nav="floating"] .ov-band > .ov-backdrop {
+      animation: ov-band-scroll 1ms linear both; animation-timeline: scroll(root); animation-range: 0 var(--backdrop-height);
+    }
+  }
+  @keyframes ov-band-scroll { to { top: calc(-1 * var(--backdrop-height)); } }
 
   /* A library card with no frame: a soft shadow, and under the pointer a 2px ring in the brand colour
      where a framed card's frame turns (gallery-card.css). The ring stands across the card's edge, 1px

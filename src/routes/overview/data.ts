@@ -55,14 +55,23 @@ function seed(client: QueryClient, gid: string, g: Entity | null, started: numbe
 
 // The frame, resolved from `from` (the address's gallery the first time, the owner found after).
 // `key`: the address's gallery (the frame's query), whose edits are laid over the read.
+// Read in two steps, each one's reads side by side: `from`'s series, record and meta (`from` is mostly
+// the owner itself), then what the owner found needs that was not read with them.
+type Meta = { seriesTitle?: unknown; uploadDate?: unknown } | null;
 export async function readFrame(client: QueryClient, from: string, key = from): Promise<Frame> {
   const started = Date.now(), mark = readMark();
-  const series = await api.series.resolve(from) as { ownerId: string } | null;
+  const [series, fromRecord, fromMeta] = await Promise.all([
+    api.series.resolve(from) as Promise<{ ownerId: string } | null>, api.galleries.get(from) as Promise<Entity | null>, api.meta.get(from) as Promise<Meta>,
+  ]);
   const ownerId = series ? String(series.ownerId) : from;
-  const owner = await api.galleries.get(ownerId) as Entity | null;
+  const own = ownerId === from;
+  const [owner, chapters, meta] = await Promise.all([
+    own ? fromRecord : api.galleries.get(ownerId) as Promise<Entity | null>,
+    series ? api.series.chapters(ownerId) as Promise<Member[]> : null,
+    own ? fromMeta : api.meta.get(ownerId) as Promise<Meta>,
+  ]);
   if (!owner && !series) return { found: false };
-  const members: Member[] = series ? await api.series.chapters(ownerId) as Member[] : [{ id: ownerId, title: '', entity: owner }];
-  const meta = await api.meta.get(ownerId) as { seriesTitle?: unknown; uploadDate?: unknown } | null;
+  const members: Member[] = chapters ?? [{ id: ownerId, title: '', entity: owner }];
   seed(client, ownerId, owner, started, mark);
   for (const m of members) if (m.id !== ownerId) seed(client, String(m.id), m.entity, started, mark);
   return withFrameEdits(key, {

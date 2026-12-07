@@ -20,6 +20,8 @@
 //     written 800 ms after a change, read when the page starts (1.3's form, so 1.3's page, this one and
 //     the overview's way back share it; an entry from before roles counts as a gallery's own cover).
 //     Nothing else is written: the cover service decides what it keeps, as it did for 1.3's page.
+//   - shownCover(id, asSeries): the last library's cover of a gallery in that role, held for the page's
+//     life, for another view of it (its overview) to show at once until its own comes.
 //
 // Its world is handed in (the page passes the app's): Node tests it as it is.
 
@@ -44,6 +46,10 @@ export type CoverDeps = {
 };
 
 export const SESSION_KEY = 'shiori-covers';
+
+// The covers of the store started last (the library shown last), still held after it is left.
+let lastShown: Map<string, string> | null = null;
+export const shownCover = (galleryId: unknown, asSeries: boolean) => lastShown?.get(coverCacheKey(galleryId, asSeries)) ?? null;
 export const TIERS = [256, 384, 512, 768, 1024] as const;
 const RESIZE_MS = 400;
 const SAVE_MS = 800;
@@ -150,6 +156,7 @@ export function createCoverStore(deps: CoverDeps) {
     // followed. stop() undoes it (and its timers); start() may run again.
     start() {
       if (offs.length) return;
+      lastShown = cache;
       width = coverTier(deps.viewport());
       try {
         const raw = deps.session?.getItem(SESSION_KEY);

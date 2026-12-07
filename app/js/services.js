@@ -9,7 +9,7 @@
 
 import * as platform from './platform.js';
 import * as api from './api.js';
-import { resizeCoverBlob, imageToDataUrl } from './image-util.js';
+import { resizeCoverBlob, resizeToWidth, imageToDataUrl } from './image-util.js';
 import { resolveSeries } from './series.js';
 import { pingServer, revertGallery, followGallerySettings, serverUrlFromSettings, hasConfiguredServer } from './translate.js';
 import { request as extRequest } from './ext-bridge.js';
@@ -32,6 +32,38 @@ async function withCoverResizeSlot(task) {
     _activeCoverResizes--;
     _coverResizeWaiters.shift()?.();
   }
+}
+
+// A cover's copy is made in a worker (thumb-worker.js): a canvas encode on the page's thread holds the
+// page for as long as it takes (a 480px cover for the overview, about 230 ms as it opens) or waits for
+// its idle time. The worker is made when a copy is asked for and ended when none is left to make; here
+// only if it can't run.
+let coverWorker = null, coverWorkerFailed = false, coverAsked = 0;
+const coverWaiting = new Map();   // request id → { blob, width, options, resolve, reject }
+function resizeInWorker(blob, width, options) {
+  if (coverWorkerFailed) return resizeToWidth(blob, width, options);
+  if (!coverWorker) {
+    const worker = coverWorker = new Worker(new URL('./thumb-worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data: { id, blob: made, error } }) => {
+      const job = coverWaiting.get(id);
+      coverWaiting.delete(id);
+      if (!coverWaiting.size) { worker.terminate(); coverWorker = null; }
+      if (error) job?.reject(new Error(error));
+      else job?.resolve(made);
+    };
+    worker.onerror = () => {
+      worker.terminate();
+      coverWorker = null;
+      coverWorkerFailed = true;
+      for (const job of coverWaiting.values()) resizeToWidth(job.blob, job.width, job.options).then(job.resolve, job.reject);
+      coverWaiting.clear();
+    };
+  }
+  const id = ++coverAsked;
+  return new Promise((resolve, reject) => {
+    coverWaiting.set(id, { blob, width, options, resolve, reject });
+    coverWorker.postMessage({ id, blob, width, ...options });
+  });
 }
 
 function normalizedCoverWidth(value) {
@@ -69,7 +101,7 @@ async function buildCover(msg) {
     let thumbnail = entry.thumbnail;
     let stored = true;
     if (!thumbnail) {
-      thumbnail = await withCoverResizeSlot(() => resizeCoverBlob(entry.source, width));
+      thumbnail = await withCoverResizeSlot(() => resizeCoverBlob(entry.source, width, resizeInWorker));
       if (thumbnail) {
         stored = await api.covers.putThumbnail(msg.galleryId, entry.role, width, thumbnail, entry.revision);
       }

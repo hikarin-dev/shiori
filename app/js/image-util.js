@@ -43,8 +43,8 @@ export async function imageToDataUrl(src) {
 
 // A cover at most `maxW` wide, for callers that persist derived thumbnails. Falls back to the full
 // cover when it is already small enough or on any decode error. Cover thumbnails keep their
-// historical WebP q0.82 parameters.
-export async function resizeCoverBlob(src, maxW) {
+// historical WebP q0.82 parameters. `resize` is resizeToWidth, or the same run elsewhere (a worker).
+export async function resizeCoverBlob(src, maxW, resize = resizeToWidth) {
   const inBlob = await imageToBlob(src);
   if (!inBlob || !maxW) return inBlob;
   try {
@@ -52,7 +52,7 @@ export async function resizeCoverBlob(src, maxW) {
     const alreadySmall = bitmap.width <= maxW;
     bitmap.close();
     if (alreadySmall) return inBlob;
-    return await resizeToWidth(inBlob, maxW, { format: 'image/webp', quality: 0.82 });
+    return await resize(inBlob, maxW, { format: 'image/webp', quality: 0.82 });
   } catch { return inBlob; }
 }
 

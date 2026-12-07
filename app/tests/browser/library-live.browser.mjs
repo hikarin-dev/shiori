@@ -5,7 +5,8 @@
 // galleries added and removed in another context; covers (the tier asked at each width, a resize into
 // the next tier, the session's cache on a return with nothing asked again, a cover pushed from another
 // context landing in one <img>); each preference changed in another tab; the helper there and then
-// not; the translation server there and not (an address nothing answers too), and the tab shown again.
+// not; the translation server there and not (an address nothing answers too), and the tab shown again; a
+// card pressed, the overview whole from its first frame, and back, the library whole from its first.
 // What 1.3's page gave is each table's record (records/<this file>.<table>.json, records.mjs), 1.3's
 // behaviour as measured on 2026-11-25, which a deliberate change of the library's behaviour edits in
 // the same commit.
@@ -311,6 +312,79 @@ test('the helper there and then not; the translation server there, gone, and bac
     assert.match(was.first, /^Download/);
     assert.deepEqual(now, was);
   }
+});
+
+// A card pressed, the overview comes whole: its words, its chunk and its gallery are asked for as the press begins
+// (lib/links.ts, the page's `warm`), the library stays till they are in, and the overview's hero takes the cover the
+// card showed. So its first frame has its hero, that cover and its backdrop, and no frame shows a page waiting
+// (they came after it before: "Loading…", then the hero, then its cover a few frames later).
+test('a card pressed: the overview\'s first frame has its hero, the card\'s cover and its backdrop, at its top, and no frame of it waits', async (t) => {
+  if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
+  // (A short window: the overview of a gallery of one page is taller than it, as a long gallery's is than any.)
+  const page = await open(NEW, { size: { width: 1280, height: 480 } });
+  // The page's last card, the library scrolled to it.
+  const at = await page.$eval(`${card(G(15))} a[href*="overview"]`, (a) => {
+    a.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = a.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, scrolled: scrollY };
+  });
+  assert.ok(at.scrolled > 300, `the library scrolled (${at.scrolled})`);
+  // Each frame from the press on, before it is painted: which page shows, and what the overview has.
+  await page.evaluate(() => {
+    const frames = window.__frames = [];
+    const look = () => {
+      const cover = document.querySelector('.series-cover img.ov-thumb');
+      frames.push({ library: !!document.querySelector('#grid > .card'), overview: !!document.getElementById('ovContent'), waiting: !!document.querySelector('.ov-loading'),
+        hero: !!document.getElementById('readStart'), cover: !!cover && cover.complete && cover.naturalWidth > 0, backdrop: !!document.querySelector('.ov-backdrop')?.style.backgroundImage,
+        top: Math.round(scrollY) });
+      if (frames.length < 90) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await sleep(80);   // a press, as a hand makes it
+  await page.mouse.up();
+  await until(page, () => window.__frames.length >= 90, null, { what: 'the frames after the press' });
+  const frames = await page.evaluate(() => window.__frames);
+  const first = frames.find((f) => f.overview);
+  assert.ok(first, 'the overview shown');
+  assert.deepEqual(first, { library: false, overview: true, waiting: false, hero: true, cover: true, backdrop: true, top: 0 }, 'its first frame whole, at its top');
+  assert.deepEqual(frames.filter((f) => f.overview && f.top !== 0).length, 0, 'every frame of it at its top');
+  assert.deepEqual(frames.filter((f) => f.waiting || (!f.library && !f.overview)).length, 0, 'no frame of it waiting, none blank');
+  assert.deepEqual(page.problems, []);
+  await page.close();
+});
+
+// Shown again (back from a gallery's overview, in the same page), the library draws in its first frame what it knew:
+// its sources' icons, and the translation server's button where the server last answered, so a card's number is cut
+// where it stays. (They came a moment late before: a placeholder for every icon, and the number cut shorter as the
+// button came.)
+test('shown again, the library draws its sources\' icons and the translation server\'s button from its first frame', async (t) => {
+  if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
+  const page = await open(NEW, { storage: { 'shiori:translateSettings': JSON.stringify({ serverUrl: tr.origin }) }, allow: [tr.origin] });
+  const ICON = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#e33"/></svg>').toString('base64')}`;
+  await page.evaluate(async (icon) => { await (await import('/app/js/api.js')).icons.put('a.example', { source: 'a.example', dataUrl: icon, cachedAt: Date.now() }); }, ICON);
+  await page.reload({ waitUntil: 'load' });
+  const ready = () => document.querySelectorAll('#grid > .card').length > 0 && [38, 39].every((i) => !!document.querySelector(`#grid > .card[data-gallery-id="${1790000004000 + i}"] .card-btn-open .face-rest img`))
+    && getComputedStyle(document.querySelector('#grid > .card .card-btn-translate')).display !== 'none';
+  await until(page, ready, null, { what: 'the icons and the server\'s button' });
+  await page.click(`${card(G(39))} a[href*="overview"]`);
+  await until(page, () => location.pathname === '/overview' && !!document.querySelector('#readStart'), null, { what: 'the overview' });
+  const frames = await page.evaluate(async (ready) => {
+    const seen = [], whole = new Function(`return (${ready})()`);
+    let on = true;
+    const look = () => { if (document.querySelector('#grid > .card')) seen.push(whole()); if (on) requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+    history.back();
+    await new Promise((r) => setTimeout(r, 800));
+    on = false;
+    return seen;
+  }, ready.toString());
+  assert.ok(frames.length > 0, 'the library drawn again');
+  assert.deepEqual(frames.filter((whole) => !whole).length, 0, `every frame of it whole (${frames.length} frames)`);
+  assert.deepEqual(page.problems, []);
+  await page.close();
 });
 
 test('a change made in another context shows on its card within two frames of its word; 200 words about one gallery in a second read it a handful of times', async (t) => {

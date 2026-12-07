@@ -5,13 +5,14 @@
 //     sites.js's grace window settles a stale "there"), every 20 s, and when the tab is shown again; a
 //     real change draws every card again (its download or Replace) and, the helper there, asks for the
 //     sources' icons; an answer that changed nothing, the helper there, asks for them too;
-//   - whether the translation server answers (TRANSLATOR_PING): taken as not until it does, so its
-//     button never shows and then goes; asked at once, every 20 s and when the tab is shown again.
+//   - whether the translation server answers (TRANSLATOR_PING, @/lib/translator-status): its last answer
+//     in the page's life to start from (none: not, so its button never shows and then goes); asked at
+//     once, every 20 s and when the tab is shown again.
 // Returns the sites' state's version (it changes with each real change) and the server's.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import * as platform from '@lib/platform.js';
 import { helperAvailable, onSitesChanged, updateSitesStatus } from '@lib/sites.js';
 import type { IconStore } from '@/lib/source-icons';
+import { pingTranslator, translatorAnswered } from '@/lib/translator-status';
 
 let sitesVersion = 0;
 const subscribeSites = (changed: () => void) => onSitesChanged(() => { sitesVersion++; changed(); });
@@ -22,14 +23,12 @@ const EARLY = [800, 2500, 6500];
 
 export function useRunners(icons: IconStore) {
   const sites = useSyncExternalStore(subscribeSites, getSitesVersion);
-  const [translatorOnline, setTranslatorOnline] = useState(false);
+  const [translatorOnline, setTranslatorOnline] = useState(translatorAnswered);
 
   useEffect(() => {
     let live = true;
     const ping = () => {
-      Promise.resolve(platform.rpc({ type: 'TRANSLATOR_PING' })).then((resp: { online?: boolean } | null) => {
-        if (live) setTranslatorOnline(!!(resp && resp.online));
-      }).catch(() => {});
+      pingTranslator().then((online) => { if (live) setTranslatorOnline(online); }).catch(() => {});
     };
     const helper = async () => {
       const changed = await updateSitesStatus().catch(() => false);

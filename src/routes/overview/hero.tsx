@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { InlineEdit } from '@/components/ui/inline-edit';
 import { cn } from '@/lib/utils';
 import type { Translate } from '@/lib/i18n';
+import { Backdrop } from './backdrop';
 import { MetaLine, TagTable } from './details';
 import { ArchiveIcon, DoneIcon, DownloadIcon, EditIcon, HeartIcon, MoveIcon, OpenIcon, ReadIcon } from './icons';
 import { useDecoded } from './parts';
@@ -53,7 +54,7 @@ const HeroCover = memo(function HeroCover({ url, href }: { url: string | null; h
   const shown = useDecoded(url);
   return (
     <>
-      <div className="ov-backdrop" id="ovBackdrop" aria-hidden="true" style={url ? { backgroundImage: `url("${url}")` } : undefined} />
+      <Backdrop src={url} id="ovBackdrop" />
       <a className={cn('series-cover', shown?.landscape && 'landscape')} id="seriesCover" href={href} draggable={false}>
         {shown ? <img className={cn('ov-thumb', shown.landscape && 'landscape')} alt="" src={shown.src} /> : <div className="ph">📚</div>}
       </a>
