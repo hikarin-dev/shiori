@@ -1,11 +1,10 @@
 // ui-empty-state.browser.mjs — EmptyState (src/components/ui/empty-state.tsx) as /components shows it:
-// each variant's type and spacing as 1.3's (the library's lines 2× apart, Tasks' at the normal line,
-// the overview's 13px: F23), the full screen's icon over its message and links 12px apart, the
-// icon hidden from a screen reader, a loading line a status. The sizes are the look's tokens (--text-13,
-// --text-12, --text-11, --text-10), which since v1.4.2 (e5ea7ec) every theme, Classic too, sets half a
-// pixel over 1.3's; the line spacings are held as the same multiples of them. (Since v1.4.3, 7918a63,
-// an empty library shows its welcome, library-welcome.browser.mjs; the loose variant, 1.3's two lines,
-// is now only the specimen's.)
+// each variant's type and spacing as 1.3's (Tasks' at the normal line, the overview's 13px: F23), the
+// full screen's icon over its message and links 12px apart, the icon hidden from a screen reader, a
+// loading line a status. The sizes are the look's tokens (--text-13, --text-12, --text-11, --text-10),
+// which since v1.4.2 (e5ea7ec) every theme, Classic too, sets half a pixel over 1.3's; the line spacings
+// are held as the same multiples of them. (Since v1.4.3, 7918a63, an empty library shows its welcome,
+// library-welcome.browser.mjs, and 1.3's two lines 2× apart, the loose variant, are gone.)
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch } from './harness.mjs';
@@ -29,7 +28,6 @@ test('each empty as its place had it', async (t) => {
   if (!page) return;
   const MUTED = 'rgb(161, 161, 170)';
   const { t13, t12, t10 } = await TEXT(page);
-  assert.deepEqual(await read(page, spec('empty', 'library')), [t13, times(t13, 2), '80px 20px', 'center', MUTED]);
   assert.deepEqual(await read(page, spec('empty', 'tasks')), [t13, 'normal', '80px 20px', 'center', MUTED]);
   assert.deepEqual(await read(page, spec('loading-text', 'page')), [t13, 'normal', '80px 20px', 'center', MUTED], 'the overview\'s 14 → --text-13 (F23)');
   assert.deepEqual(await read(page, spec('small-empty', 'md')), [t12, 'normal', '24px 0px', 'center', MUTED]);

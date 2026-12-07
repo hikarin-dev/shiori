@@ -1,8 +1,8 @@
 // EmptyState — what a place says when it has nothing to show, or nothing yet.
 //
-//   variant  page    a page's whole content area (the library with no results, Tasks with nothing
-//                    running, the overview not found or still loading): centred, 13px, muted, 80px
-//                    above and below; `loose` sets its lines 2× apart (the library's two lines);
+//   variant  page    a page's whole content area (Browse with no results, Tasks with nothing running,
+//                    the overview not found or still loading): centred, 13px, muted, 80px above and
+//                    below;
 //            screen  the whole window (the reader with no such gallery): an icon over the message
 //                    (12px, lines 1.8 apart) and its links (11px, the brand colour), 12px apart, on the
 //                    reader's ground; fixed over the page;
@@ -22,14 +22,13 @@ const emptyVariants = cva('text-muted-foreground', {
       inline: 'col-span-full text-center text-12',
     },
     size: { md: '', sm: '', note: '' },
-    loose: { true: 'leading-[2]', false: '' },
   },
   compoundVariants: [
     { variant: 'inline', size: 'md', class: 'py-[24px]' },
     { variant: 'inline', size: 'sm', class: 'p-[10px]' },
     { variant: 'inline', size: 'note', class: 'mt-[8px] text-left text-10 leading-[1.55]' },
   ],
-  defaultVariants: { variant: 'page', loose: false },
+  defaultVariants: { variant: 'page' },
 });
 
 type Props = Omit<ComponentProps<'div'>, 'children'> & VariantProps<typeof emptyVariants> & {
@@ -38,7 +37,7 @@ type Props = Omit<ComponentProps<'div'>, 'children'> & VariantProps<typeof empty
   children?: ReactNode;
 };
 
-function EmptyState({ variant = 'page', size, loose, icon, links, className, children, ...props }: Props) {
+function EmptyState({ variant = 'page', size, icon, links, className, children, ...props }: Props) {
   const s = variant === 'inline' ? size ?? 'md' : undefined;
   if (variant === 'screen') {
     return (
@@ -49,7 +48,7 @@ function EmptyState({ variant = 'page', size, loose, icon, links, className, chi
       </div>
     );
   }
-  return <div data-slot="empty-state" data-variant={variant} className={cn(emptyVariants({ variant, size: s, loose }), className)} {...props}>{children}</div>;
+  return <div data-slot="empty-state" data-variant={variant} className={cn(emptyVariants({ variant, size: s }), className)} {...props}>{children}</div>;
 }
 
 export { EmptyState };
