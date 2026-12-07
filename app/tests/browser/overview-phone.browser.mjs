@@ -3,7 +3,7 @@
 // library (overview-drive.mjs). At 390 and 600 wide: a series (its chapters, its volumes),
 // a gallery, edit mode and a row's pages open, every part's box within a pixel, the same words, the same
 // text sizes, the same targets for a finger (a row's buttons and the header's Settings 40px, the hero's
-// buttons 34, the grip 14 × 30, the view tabs 32 tall). No sideways scroll at any width from 320 to 640,
+// buttons 34, the grip 14 × 30, the view tabs their line and 18px: 1.3's 32, 34 in v1.4.2's face). No sideways scroll at any width from 320 to 640,
 // the boxes alike at each. A finger: a tap does what a click does (the heart, an arrow, a row's pages,
 // Edit), a press with no Shift gives what 1.3 gives a finger (Replace where nothing can download, else
 // nothing of Shift's), the re-run menu from a long press (the browser's context menu), no tip left
@@ -14,6 +14,8 @@
 // (§5.3 F18: the heading's weight 700 → 600 and its count 1.1px nearer; F69: the add list a popup.)
 // What 1.3's page gave is the record (records/<this file>.<table>.json, records.mjs), 1.3's behaviour as
 // measured on 2026-11-25, which a deliberate change of the overview's behaviour edits in the same commit.
+// The words and a finger's targets are 1.3's; the boxes and text sizes are v1.4.2's look (e5ea7ec: Nunito,
+// type half a pixel larger, in every theme), re-measured on 2026-12-07.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
