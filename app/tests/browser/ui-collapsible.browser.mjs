@@ -6,7 +6,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch } from './harness.mjs';
-import { componentsPage, spec, centreOf, textMotion } from './specimens.mjs';
+import { componentsPage, spec, centreOf, textMotion, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -41,9 +41,12 @@ test('opened and closed by a click and by the keyboard; closed, its part stays i
   assert.deepEqual(page.problems, []);
 });
 
+// Type sizes and the line are the look's tokens since v1.4.2 (every theme, Classic too: --text-11, --text-10
+// half a pixel larger than 1.3's, Classic dark's --border #242429), held as the page computes them.
 test('the triangle and the chevron say open or closed; the header\'s look', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
+  const tk = await tokens(page, { text: ['font-size', '--text-11'], group: ['font-size', '--text-10'], line: '--border' });
   const look = (sel) => page.$eval(sel, (el) => {
     const svg = el.querySelector('svg'), text = el.querySelector('span.min-w-0').getBoundingClientRect(), r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return { rotate: getComputedStyle(svg).rotate, textAt: +(text.left - r.left).toFixed(1), size: s.fontSize, color: s.color, gap: s.marginBottom };
@@ -51,9 +54,10 @@ test('the triangle and the chevron say open or closed; the header\'s look', asyn
   const closed = await look(spec('pp-details', 'closed'));
   const open = await look(spec('pp-details', 'open'));
   assert.deepEqual([closed.rotate, open.rotate], ['none', '90deg'], 'pointing on when closed, down when open');
-  assert.deepEqual([closed.textAt, closed.size, closed.color, closed.gap, open.gap], [11.7, '11px', 'rgb(161, 161, 170)', '0px', '9px']);
+  assert.deepEqual([closed.textAt, closed.size, closed.color, closed.gap, open.gap], [+(1.06 * parseFloat(tk.text)).toFixed(1), tk.text, 'rgb(161, 161, 170)', '0px', '9px']);
   assert.equal((await look(spec('pp-details', 'closed', 'hover'))).color, 'rgb(244, 244, 245)');
   const group = await page.$eval(spec('tcfg-collapsible', 'closed'), (el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight, s.letterSpacing, s.textTransform, s.color, s.borderBottomColor, getComputedStyle(el.querySelector('svg')).rotate]; });
-  assert.deepEqual(group, ['10px', '600', '1px', 'uppercase', 'rgb(255, 209, 102)', 'rgb(42, 42, 48)', '-90deg']);
+  assert.ok(Math.abs(parseFloat(group[2]) - 0.1 * parseFloat(tk.group)) < 0.01, `spaced .1em: ${group[2]}`);
+  assert.deepEqual([...group.slice(0, 2), ...group.slice(3)], [tk.group, '600', 'uppercase', 'rgb(255, 209, 102)', tk.line, '-90deg']);
   assert.equal(await page.$eval(spec('tcfg-collapsible', 'open'), (el) => getComputedStyle(el.querySelector('svg')).rotate), 'none');
 });
