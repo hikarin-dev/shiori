@@ -557,9 +557,13 @@ test('the menu and the dialogs show over the reader\'s chrome, reader settings a
     await sleep(300);
     await page.keyboard.press('g');
     await until(page, () => document.body.classList.contains('thumbs-open'), null, { what: 'the thumbnails' });
+    // (Each corner's point inside its rounding: 4px in from a corner rounded by 26px, every dialog's since
+    // v1.4.2, e5ea7ec, is outside the box, on what is under it; a corner rounded by r is reached r(1 - 1/√2)
+    // in along its diagonal.)
     const onTop = (sel) => page.evaluate((sel) => {
-      const box = document.querySelector(sel).getBoundingClientRect();
-      const points = [[box.left + 4, box.top + 4], [box.right - 4, box.top + 4], [box.left + 4, box.bottom - 4], [box.right - 4, box.bottom - 4], [box.left + box.width / 2, box.top + box.height / 2]];
+      const el = document.querySelector(sel), box = el.getBoundingClientRect();
+      const d = Math.max(4, parseFloat(getComputedStyle(el).borderTopLeftRadius) * (1 - Math.SQRT1_2) + 2);
+      const points = [[box.left + d, box.top + d], [box.right - d, box.top + d], [box.left + d, box.bottom - d], [box.right - d, box.bottom - d], [box.left + box.width / 2, box.top + box.height / 2]];
       return points.every(([x, y]) => x < 0 || y < 0 || x > innerWidth || y > innerHeight || !!document.elementFromPoint(x, y)?.closest(sel));
     }, sel);
     // The menu at the window's bottom right corner, slid over the side controls and the thumbnails.
