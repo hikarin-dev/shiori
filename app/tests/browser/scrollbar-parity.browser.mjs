@@ -13,6 +13,23 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
+const handle = '.os-scrollbar-vertical .os-scrollbar-handle';
+
+// Scrolls to 500 and waits till the handle has followed and stands still. It follows a frame or more
+// after the scroll, and on a fresh browser's first page past a fixed 100ms: read at its old place, a press
+// meant for it landed on the track (traced 2026-12-08; this was the drag test's "pointer capture" flake,
+// which hit whichever pass ran first: the unmodified library's).
+async function scrolledTo500(page) {
+  const from = await page.$eval(handle, (el) => el.getBoundingClientRect().top);
+  const moves = await page.evaluate(() => scrollY !== 500);
+  await page.evaluate(() => scrollTo(0, 500));
+  await page.waitForFunction((sel, from, moves) => new Promise((done) => {
+    const top = () => document.querySelector(sel).getBoundingClientRect().top;
+    const a = top();
+    requestAnimationFrame(() => requestAnimationFrame(() => done((!moves || a !== from) && top() === a)));
+  }), {}, handle, from, moves);
+}
+
 async function fixture(t, integrated) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
@@ -38,12 +55,11 @@ async function fixture(t, integrated) {
   });
   await page.goto(`${origin}/parity-fixture`);
   await page.waitForFunction(() => window.ready);
-  await page.evaluate(() => scrollTo(0, 500));
-  await wait(100);
+  await page.waitForSelector(handle);
+  await scrolledTo500(page);
   return page;
 }
 
-const handle = '.os-scrollbar-vertical .os-scrollbar-handle';
 async function center(page) {
   return page.$eval(handle, el => {
     const r = el.getBoundingClientRect();
@@ -100,8 +116,7 @@ test('track holding, wheel input during a hold, and Shift-click dragging match u
     await page.mouse.up();
     await wait(300);
     assert.equal(await page.evaluate(() => scrollY), offsets[0]);
-    await page.evaluate(() => scrollTo(0, 500));
-    await wait(100);
+    await scrolledTo500(page);
     await page.keyboard.down('Shift');
     await page.mouse.move(1274, 400);
     await page.mouse.down();
