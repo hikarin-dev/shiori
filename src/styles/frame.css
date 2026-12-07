@@ -57,8 +57,9 @@
   /* The search box's place (SearchField): up to 670px, giving way first. */
   .app-header .search-wrap { position: relative; width: 670px; flex-shrink: 1; display: flex; align-items: center; }
 
-  /* §5.3 F33, the owner's call: 1.3's Settings header, see-through under a blur. */
-  .app-header[data-translucent] { background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(10px); }
+  /* §5.3 F33, the owner's call: 1.3's Settings header, see-through under a blur (the look's header ground
+     where it has one: themes.css). */
+  .app-header[data-translucent] { background: color-mix(in srgb, var(--header-ground, var(--card)) 94%, transparent); backdrop-filter: blur(10px); }
 
   /* A phone: every page's header comes 12px in at the sides (the library's did, and Settings' from
      520px down; Tasks' kept 20: the logo moved 8px between them). A header with a search wraps

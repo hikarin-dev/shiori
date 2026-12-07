@@ -153,7 +153,7 @@
   :root[data-theme] .brand-text { font-size: 19px; font-weight: 800; line-height: 24px; letter-spacing: 0; }
 
   /* ── The header ── */
-  :root[data-theme] .app-header { background: var(--header-ground); }
+  :root[data-theme] .app-header:not([data-translucent]) { background: var(--header-ground); }
 
   :root[data-theme] .card { --card-radius: 26px; }
 
