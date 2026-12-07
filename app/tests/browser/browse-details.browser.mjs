@@ -56,7 +56,8 @@ test('a grid\'s cards with their details as the library\'s, one with none held a
     { meta: ' ', chips: [] },
   ]);
   assert.equal(new Set(all.map((c) => c.height)).size, 1, `every card as tall (${all.map((c) => c.height)})`);
-  assert.deepEqual(await page.$$eval('.browse-grid .card-tags', (els) => [...new Set(els.map((el) => el.getBoundingClientRect().height))]), [14], 'the tags on one line');
+  // (One line of tags is the card's tag row, --tag-row: 1.3's 14px, since v1.4.2 20px pills, e5ea7ec.)
+  assert.deepEqual(await page.$$eval('.browse-grid .card-tags', (els) => [...new Set(els.map((el) => el.getBoundingClientRect().height - parseFloat(getComputedStyle(el).getPropertyValue('--tag-row'))))]), [0], 'the tags on one line, the card\'s tag row');
   assert.deepEqual(await page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/list/'))), ['standin://x/alpha/list/popular'], 'the row\'s answer, asked once');
 
   // The category as Settings → Library has it, followed from another tab.
