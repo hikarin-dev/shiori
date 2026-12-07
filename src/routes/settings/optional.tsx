@@ -14,7 +14,7 @@
 //   - The offer (the app's own card, drawn outside the mount) shows only while the mount is empty, as
 //     1.3's page put it in the panel from the first paint and stood aside the moment anything else was
 //     put there. Its package and how it opens are app/js/download-offer.js's.
-//   - Colour and radius tokens under names that will not change: the --shiori-* block of
+//   - Colour, radius and font tokens under names that will not change: the --shiori-* block of
 //     src/styles/tokens.css.
 import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { IS_FIREFOX, OFFER_URL } from '@lib/download-offer.js';

@@ -7,7 +7,10 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cn, TOKENS } from '../../src/lib/utils.ts';
 
-const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'styles', 'tokens.css'), 'utf8');
+// (Its @theme blocks, where the utilities come from: the palette before them may name a colour like a token, as
+// --shadow-color, a shadow's colour, is named.)
+const tokens = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'styles', 'tokens.css'), 'utf8');
+const css = tokens.slice(tokens.indexOf('@theme'));
 const names = (prefix) => [...css.matchAll(new RegExp(`^\\s*--${prefix}-([a-z0-9-]+(?:\\\\\\.[0-9]+)?):(?!\\s*initial)`, 'gm'))].map((m) => m[1].replace('\\', ''));
 
 test('cn() is told every type size, radius, shadow, easing, layer and duration of tokens.css', () => {

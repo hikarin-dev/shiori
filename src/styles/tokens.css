@@ -43,6 +43,7 @@
     /* Shiori's own */
     --surface-subtle: #111114;        /* fields and insets on a surface */
     --border-hover: #52525c;          /* a control's border under the pointer */
+    --list-line: var(--border-hover); /* the frame of every list that opens (lists.css): a select's, a menu's, a suggestion list's */
     --warning: #ffd166;               /* base.css --accent2 */
     --warning-foreground: #111;       /* text on it */
     --warning-fill: var(--warning);   /* a button filled with it (the header's Import), and its words: the colour itself here; a light
@@ -50,9 +51,12 @@
     --warning-fill-foreground: var(--warning-foreground);
     --muted-dim: #7c7c8c;             /* a step dimmer than secondary text; placeholders */
     --muted-faint: #6b6b80;           /* a card's deepest grey */
+    --tag-ground: var(--secondary);   /* a library card's tag: its ground, */
+    --tag-foreground: var(--muted-faint);   /* and its words (each theme gives its own: themes/) */
     --success: #06d6a0;
     --debug: #2f7cf6;                 /* debug views */
     --backdrop: rgba(0, 0, 0, .65);   /* behind a dialog */
+    --shadow-color: rgba(0, 0, 0, .5);   /* a shadow's colour (each theme gives its own: themes/) */
     --overlay-ground: rgba(13, 13, 15, .82);   /* badges over a cover */
     --overlay-black: rgba(0, 0, 0, .62);       /* a page's number over its tile */
     --drop-ground: rgba(13, 13, 15, .72);      /* the veil under the file drop overlay */
@@ -76,6 +80,8 @@
     --switch-track-border: #4a4a55;
     --switch-knob: #b3b3bf;
     --knob-on: #ffffff;               /* a switch's knob when on, a slider's thumb: white in every look and mode */
+    --mascot-ink: #0d0d0f;            /* the bookmark's eyes and smile (the logo's), on the brand colour in every look and mode */
+    --mascot-cheek: rgb(255 255 255 / 45%);   /* its cheeks: the brand colour lightened, whichever it is */
     --check-border: #858585;          /* a checkbox's or radio's frame, as Chromium draws it on the dark theme */
     --check-ground: #3b3b3b;          /* its ground, unchecked */
     --meter-fill: #74b374;            /* a meter's value, as Chromium draws it on the dark theme */
@@ -96,7 +102,7 @@
 }
 
 /* ── A promise to whatever is mounted in Settings' optional panel (src/routes/settings/optional.tsx) ──
-   Colours and radii under names that will not change, for what draws its own cards there: each an
+   Colours, radii and the font under names that will not change, for what draws its own cards there: each an
    alias of the app's own token, so it follows the app's palette. A name here is never renamed or
    removed (app/tests/mounted-tokens.test.mjs holds the list); a new one may be added. */
 :root {
@@ -130,6 +136,15 @@
     --shiori-border-hover: var(--border-hover);      /* a control's frame under the pointer */
     --shiori-on-brand: var(--primary-foreground);    /* words on the brand colour */
     --shiori-focus-ring: var(--focus-ring);          /* a control's keyboard-focus ring */
+    --shiori-tag-ground: var(--tag-ground);          /* a tag (a library card's): its ground, */
+    --shiori-tag-foreground: var(--tag-foreground);  /* and its words */
+    --shiori-surface-dialog: var(--popover);         /* a dialog: its ground, */
+    --shiori-radius-dialog: var(--radius-12);        /* its corner, */
+    --shiori-backdrop: var(--backdrop);              /* and what dims the page behind it */
+    --shiori-danger-fill: var(--destructive-fill);   /* a danger button's ground, */
+    --shiori-danger-fill-hover: var(--destructive-fill-hover);   /* and under the pointer */
+    --shiori-shadow-color: var(--shadow-color);      /* the colour of a shadow */
+    --shiori-font: var(--font-sans);                 /* the words' face */
 }
 
 @theme inline {
@@ -155,6 +170,7 @@
     --color-focus-ring: var(--focus-ring);
     --color-surface-subtle: var(--surface-subtle);
     --color-border-hover: var(--border-hover);
+    --color-list-line: var(--list-line);
     --color-warning: var(--warning);
     --color-warning-foreground: var(--warning-foreground);
     --color-muted-dim: var(--muted-dim);

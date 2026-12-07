@@ -1,4 +1,4 @@
-// mounted-tokens.test.mjs — the colour and radius tokens Settings' optional panel promises whatever is
+// mounted-tokens.test.mjs — the colour, radius and font tokens Settings' optional panel promises whatever is
 // mounted there (src/styles/tokens.css, its --shiori-* block): every name of the promise is declared,
 // in that one block, each an alias of one of the app's own tokens. A name may be added (to the block
 // and to PROMISED below), never renamed or removed: what is mounted is drawn by someone else, released
@@ -21,6 +21,9 @@ const PROMISED = [
   '--shiori-switch-knob-on', '--shiori-radius-button', '--shiori-radius-popup', '--shiori-radius-item',
   '--shiori-section-border', '--shiori-section-shadow', '--shiori-shadow-popup', '--shiori-shadow-knob',
   '--shiori-border-hover', '--shiori-on-brand', '--shiori-focus-ring',
+  '--shiori-tag-ground', '--shiori-tag-foreground',
+  '--shiori-surface-dialog', '--shiori-radius-dialog', '--shiori-backdrop', '--shiori-danger-fill', '--shiori-danger-fill-hover',
+  '--shiori-shadow-color', '--shiori-font',
 ];
 
 // Every declaration in the file: [name, value, the block it is in].

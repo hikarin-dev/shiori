@@ -5,6 +5,7 @@
 
      --list-radius   how round the frame is (a radius token);
      --list-inset    how far inside it its rows stand, all round (4px unless said).
+   Its line is one colour for every list, --list-line (tokens.css): border-list-line.
 
    list-row      a row: rounded with the list's corners (the frame's rounding less its 1px line and
                  the inset, never under 5px: a menu's rows as 1.3 drew them), so the row under the pointer is a rounded block inside
