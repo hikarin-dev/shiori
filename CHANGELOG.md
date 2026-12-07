@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.4.3 — 2026-12-07
+
+### Added
+
+- An empty library now welcomes you, with **Import** right there and Shiori's bookmark, which tells you how to get started when you click it. A search or filters that find nothing say so, with a button to clear them.
+- **Import** offers **Files** or **Folder**, so you can pick a whole folder to import as well as drop one.
+- Cards in Browse's lists have a **Download** button among their quick actions, shown the way your library's quick actions are, and show a download's progress like a library card. A series' card shows how many chapters it has when its source says.
+- A series' **Download**, on its overview and on Browse, offers **Next chapter** in place of **First chapter** once the chapters before it are in your library.
+
+### Changed
+
+- A gallery's overview opens much faster from the library: its cover, details and backdrop appear together, with no "Loading…" in between, and it starts at the top of the page.
+- In the reader, in single and double page, the mouse wheel turns pages whenever the whole page is on screen, including when zoomed out, not only at fit height.
+- The **Import** menu and the app's other menus look and move like the page menu: the same highlight under the pointer, and they unroll as they open and close.
+- Hovering over library cards takes less work, so it stays smooth on long pages.
+- Horizontal scrollbars have rounded ends, like vertical ones.
+
+### Fixed
+
+- With the floating navigation bar, an overview's blurred backdrop reaches the top of the window instead of starting below the bar.
+- Going back to the library, the sources' icons no longer flicker and long gallery ids are shortened straight away.
+- A tab left open now checks for a new version every 10 minutes while you're looking at it, so it no longer stays on an old version until the browser restarts.
+- The keyboard focus outline is no longer cut off at the edge of scrolling lists and dialogs.
+
 ## v1.4.2 — 2026-12-06
 
 ### Added
