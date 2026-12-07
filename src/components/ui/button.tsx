@@ -107,7 +107,8 @@ const buttonVariants = cva(
       pressedTone: { neutral: PRESSED.neutral, primary: PRESSED.primary, warning: PRESSED.warning, danger: PRESSED.danger, success: PRESSED.success },
       size: {
         default: 'min-h-[36px] gap-[6px] rounded-6 px-[14px] py-[7px] text-12 leading-[20px] font-semibold whitespace-normal [overflow-wrap:anywhere] [&_svg:not([class*=size-])]:size-[14px]',
-        md: 'gap-[7px] rounded-6 px-[14px] py-[8px] text-12 [&_svg:not([class*=size-])]:size-[14px]',
+        // (Fixed, as the toolbar's: the 34 holds whatever the face's line.)
+        md: 'h-[34px] gap-[7px] rounded-6 px-[14px] py-[8px] text-12 [&_svg:not([class*=size-])]:size-[14px]',
         sm: 'min-h-[28px] gap-[6px] rounded-6 px-[10px] py-[5px] text-11 leading-[1.35] font-semibold whitespace-normal [overflow-wrap:anywhere] [&_svg:not([class*=size-])]:size-[14px]',
         compact: 'h-[28px] gap-[6px] rounded-6 px-[10px] text-11 [&_svg:not([class*=size-])]:size-[13px]',
         // A library card's source logo: 16px, no frame (its face fills it).
