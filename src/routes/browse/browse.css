@@ -49,8 +49,9 @@
   }
   .browse-filter-option:hover, .browse-filter-option:has([data-checked]) { border-color: var(--muted-foreground); color: var(--foreground); }
   .browse-filter-toggle { display: flex; min-height: 36px; align-items: center; gap: 12px; color: var(--foreground); font-size: var(--text-12); cursor: pointer; }
-  /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). */
-  .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain; }
+  /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). 2px out on each
+     side and in again: room for a card's keyboard ring (it reaches 1px past the card, and what scrolls clips). */
+  .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; margin: -2px; padding: 2px; overflow-x: auto; overscroll-behavior-x: contain; }
   /* Dragged by the mouse (parts.tsx useRunDrag): the grabbing hand over all of it, and nothing selects. */
   .browse-run.dragging, .browse-run.dragging * { cursor: grabbing; user-select: none; }
   /* Its bar's thumb shows only while the pointer is over the run (or holds it): its room is kept, so nothing moves.
@@ -118,7 +119,7 @@
 }
 
 /* What the page changes of the library's card: its body is its id line, its title (and a grid's, its details' lines)
-   alone; its id line is as tall as the library card's, whose buttons (28px) it has none of; a stand-in answers no
+   alone; its id line is as tall as the library card's (its buttons' 28px), its quick action shown or not; a stand-in answers no
    pointer. A grid's card grows under the pointer as the library's does (gallery-card.css: its
    whole title and every tag, over the cards below, nothing around it moving; never where nothing hovers); a row's
    tile is no .card, so it never grows (a run that scrolls sideways can't let it grow below; its whole title is its
@@ -126,6 +127,26 @@
 @layer utilities {
   .browse-card .card-body { min-height: 0; }
   .browse-card .card-id-row { min-height: 28px; }
+  /* A grid card's source, its icon and its id, one link (parts.tsx SourceCard): spaced as the row spaces them, the id
+     cut short first. */
+  .browse-card-source { display: flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: 4px; border-radius: var(--radius-4); color: inherit; text-decoration: none; }
+  .browse-card-source > .card-id { flex: 0 1 auto; }
+  /* A grid card downloading (parts.tsx SourceCard), as the library's card: its job's bar and line in place of its
+     details' lines (a card without them: of its title, .browse-card-yielded), and under the pointer the bar staying,
+     the tags (or the title) back, the card growing over the cards below as it does. The library card's body holds its
+     height; this one's is its lines', so at rest the bar stands over their room, held empty and unseen as a stand-in
+     holds it, in one cell (the library card's hiding of those lines undone for it): the card no taller or shorter.
+     Under the pointer the room goes. */
+  .browse-card-stack { display: grid; }
+  .browse-card-stack > * { grid-area: 1 / 1; }
+  .browse-card-room { display: flex; flex-direction: column; visibility: hidden; }
+  .browse-card-room > .card-meta { display: block; }
+  .browse-card-room > .card-tags { display: flex; }
+  .browse-card-yielded { display: none; }
+  @media (hover: hover) {
+    .card:is(:hover, [data-force~="hover"]) .browse-card-room { display: none; }
+    .card:is(:hover, [data-force~="hover"]) .browse-card-yielded { display: revert-layer; }
+  }
   /* A grid's page buttons: their words white at rest and under the pointer (grey reads as off; the frame takes the
      accent under the pointer, the page shown is filled), a finger's 40. */
   .browse-pager nav [data-slot="page-button"]:not([aria-current="page"]) { color: var(--foreground); }

@@ -69,15 +69,17 @@ test('a grid\'s card: a tag of a kind its source\'s search takes adds itself to 
   await page.click('.browse-grid .card-tag[data-type="artist"]');
   await until(page, () => new URLSearchParams(location.search).get('q'), null, { what: 'the search' });
   assert.equal(await page.evaluate(() => location.search), `?${new URLSearchParams({ source: 'side', list: 'latest', q: 'cat artist:"helper artist"' })}`, 'added to what the box held, that source searched');
-  await until(page, () => document.querySelectorAll('.browse-grid a.browse-card').length === 2, null, { what: 'the search\'s grid' });
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 2, null, { what: 'the search\'s grid' });
   assert.deepEqual((await searches(page)).at(-1).slice(0, 2), ['side', 'cat']);
   assert.deepEqual((await searches(page)).at(-1).at(-1), { tags: [{ type: 'artist', name: 'helper artist' }] });
 
   const plain = await open(t, '/browse?source=plain&list=latest');
   await until(plain, () => !!document.querySelector('.browse-grid .card-tag[data-type="artist"]'), null, { what: 'the details' });
   assert.equal(await plain.$eval('.browse-grid .card-tag[data-type="artist"]', (el) => el.tagName), 'SPAN', 'only shown');
+  const at = plain.url();
   await plain.click('.browse-grid .card-tag[data-type="artist"]');
-  await until(plain, () => location.search.includes('item='), null, { what: 'the item opened, as the card is pressed' });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(plain.url(), at, 'nothing opened: the card body is no link, as the library card body is not');
 });
 
 test('an item\'s tag of a kind its source\'s search takes leads to that search of it; another source\'s, none', async (t) => {
@@ -87,7 +89,7 @@ test('an item\'s tag of a kind its source\'s search takes leads to that search o
   assert.deepEqual(await page.$$eval('#ovTags .ov-chip', (cs) => cs.map((c) => [c.tagName, c.getAttribute('href')])),
     [['A', `browse?${new URLSearchParams({ source: 'side', list: 'latest', q: 'tag:"Made-up"' })}`]]);
   await page.click('#ovTags .ov-chip');
-  await until(page, () => document.querySelectorAll('.browse-grid a.browse-card').length === 2, null, { what: 'the search\'s grid' });
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 2, null, { what: 'the search\'s grid' });
   assert.deepEqual((await searches(page)).at(-1), ['side', '', null, true, { tags: [{ type: 'tag', name: 'made-up' }] }]);
 
   const plain = await open(t, '/browse?source=plain&item=w-1');

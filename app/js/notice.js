@@ -65,11 +65,14 @@ export const alertDialog = ({ title, body, detail, cover, tone = 'info' }) =>
 // Resolves with the trimmed text, or null when cancelled.
 export const promptDialog = ({ title, body, detail, cover, value = '', placeholder = '', ok, cancel }) =>
   _dialog({ title, body, detail, cover, input: { value: String(value ?? ''), placeholder }, ok, cancel: cancel || t('common.cancel') });
-// One of `choices` ({ value, label, detail }), starting at `value`, and `checks` ({ name, label,
+// One of `choices` ({ value, label, detail, disabled }), starting at `value`, and `checks` ({ name, label,
 // checked, for? } — shown only while choice `for` is picked). Resolves { value, checks: { name:
-// checked } }, or null when cancelled.
-export const choiceDialog = ({ title, body, detail, cover, choices, value, checks = [], ok, cancel }) =>
-  _dialog({ title, body, detail, cover, form: { choices, value: value ?? choices[0]?.value, checks }, ok, cancel: cancel || t('common.cancel') });
+// checked } }, or null when cancelled. `coming`: for a question asked before its answers are known, a
+// promise of the choices that take the place of `choices` (shown meanwhile as they will stand, none
+// to pick, a spinner by the title); once they come the first that can be is picked, and if it fails the
+// dialog closes, as cancelled.
+export const choiceDialog = ({ title, body, detail, cover, choices, coming, value, checks = [], ok, cancel }) =>
+  _dialog({ title, body, detail, cover, form: { choices, coming, value: value ?? choices[0]?.value, checks }, ok, cancel: cancel || t('common.cancel') });
 // A question with a switch: `toggle` { label, options ({ value, label }), value, confirm(option) —
 // asked when it is turned on, false keeps it off — and bodyOn: what the question says while it is
 // on }. Resolves { toggle, option }, or null when cancelled. `danger` paints OK red.

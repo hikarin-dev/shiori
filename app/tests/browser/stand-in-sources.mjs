@@ -19,6 +19,8 @@
 // spec.sources[].details: its lists' and searches' items at an even place carry details (a page count of 20 + i;
 // the tags japanese (a language), Manga (a category), "artist <i>" and action), the odd ones none; its single works'
 // item carries details too (its page count, those tags of 0 with a rating, a Japanese title, a time posted).
+// spec.sources[].counted: its lists' and searches' items carry a series' chapter count as their one detail
+// (details: { numChapters }), as a source whose list says how many chapters each has.
 // spec.sources[].seriesDetails: its series' item carries details as a built-in series' does (its authors as artists,
 // its genres as tags: "writer one", "artist two", Drama, Healing).
 // spec.sources[].manyTags: [index…]: those of its lists' detailed items carry 30 more tags ("theme <k>").
@@ -51,6 +53,7 @@ function install(spec) {
     { type: 'language', name: 'japanese' }, { type: 'category', name: 'Manga' }, { type: 'artist', name: `artist ${i}` }, { type: 'tag', name: 'action' },
   ] });
   const detailed = (source, i) => {
+    if (source.counted) return { details: { numChapters: source.chapters ?? 5 } };
     if (!source.details || i % 2) return {};
     const d = DETAILS(i);
     if (source.manyTags?.includes(i)) d.tags.push(...Array.from({ length: 30 }, (_, k) => ({ type: 'tag', name: `theme ${k}` })));

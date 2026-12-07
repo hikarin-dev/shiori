@@ -70,7 +70,7 @@ test('Safe Mode on the front and a grid: covers not rated safe or suggestive blu
 
   // A list's grid: the same, its ids and tags stood in for too (flags and the category's chip keep theirs).
   await go(page, '/browse?source=alpha&list=popular');
-  const grid = await cards(page, '.browse-grid > a.browse-card');
+  const grid = await cards(page, '.browse-grid > .browse-card[data-ref]');
   assert.deepEqual(blurredRefs(grid), ['1', '3', '4', '5']);
   assert.deepEqual(await button(page), { pressed: 'true', tip: 'Disable Safe Mode', stored: '1' });
   assert.ok(grid.every((c) => !c.title.startsWith('Alpha popular')), 'titles stood in for');
@@ -80,7 +80,7 @@ test('Safe Mode on the front and a grid: covers not rated safe or suggestive blu
 
   // Off: every card as it was.
   await press(page, false);
-  const off = await cards(page, '.browse-grid > a.browse-card');
+  const off = await cards(page, '.browse-grid > .browse-card[data-ref]');
   assert.deepEqual(blurredRefs(off), []);
   assert.ok(off.every((c) => !c.appIcon), "the source's icon back");
   assert.ok(off.every((c) => c.title.startsWith('Alpha popular')));

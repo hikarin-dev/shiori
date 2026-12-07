@@ -16,7 +16,7 @@ export type DialogAsk = {
   title: string; body?: string; detail?: string | [string, string?]; cover?: string | Promise<string> | null;
   tone?: Tone; ok: string; cancel?: string;
   input?: { value: string; placeholder: string };
-  form?: { choices: Choice[]; value: string; checks: Check[] };
+  form?: { choices: Choice[]; coming?: Promise<Choice[]>; value: string; checks: Check[] };
   toggle?: { label: string; options?: { value: string; label: string }[]; value?: string; confirm?: (option: string | undefined) => unknown; bodyOn?: string };
 };
 

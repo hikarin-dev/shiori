@@ -222,20 +222,86 @@ function OpenFace({ view }: { view: CardView }) {
   );
 }
 
-// ── The card ──
+// ── A job, as a card draws it ──
 type Drawn = { job: CardJob; key: object };
 const INTERRUPTED = (label: string): CardJob => ({ shown: true, bar: undefined, done: false, label, hold: null, form: 'rest', ended: true });
+export type Form = CardJob['form'] | 'pending';
+
+// What a card shows of its gallery's job, from GalleryCard's `job`, `interrupted`, `lingerMs`, `pending`,
+// `pendingLabel` and `holding` (above; `settled`: told once a last word has stayed its while): whether the job's
+// place shows (`shown`), its bar, its fill done, its line, and what the download and translate buttons are. The
+// Browse page's grid cards draw their downloads with it too.
+export function useCardJob({ job = null, interrupted = false, lingerMs = JOB_LINGER_MS, pending = null, pendingLabel, holding, settled }: {
+  job?: JobNews | null; interrupted?: boolean | string; lingerMs?: number; pending?: Pending; pendingLabel?: string;
+  holding?: Partial<Record<JobButton, JobNews>>; settled?: () => void;
+}) {
+  const t = useT();
+  const format: JobFormat = useMemo(() => ({ t, count: formatCount, bytes: formatBytes }), [t]);
+
+  // What the job's news says, kept while news comes that a card doesn't draw.
+  const drawnRef = useRef<Drawn | null>(null);
+  // The hint of an interruption shows over no job, or over the last word of the one there when it was
+  // said; news that comes after it shows in its place (1.3: whichever was said last).
+  const interruptedKey = useMemo(() => (interrupted ? { before: job } : null), [interrupted]);   // eslint-disable-line react-hooks/exhaustive-deps
+  let drawn: Drawn | null = null;
+  const fromNews = job ? cardJob(job, format) : null;
+  if (job && fromNews) drawn = { job: fromNews, key: job };
+  else if (job && !fromNews) drawn = drawnRef.current;
+  if (interruptedKey && (!drawn || (drawn.job.ended && job === interruptedKey.before))) drawn = { job: INTERRUPTED(typeof interrupted === 'string' ? interrupted : t('prog.interrupted')), key: interruptedKey };
+
+  // A last word stays its while, then the card is at rest again.
+  const [settledKey, setSettled] = useState<object | null>(null);
+  const settledRef = useRef(settled);
+  settledRef.current = settled;
+  const endedKey = drawn?.job.ended ? drawn.key : null;
+  useEffect(() => {
+    if (!endedKey || settledKey === endedKey || !Number.isFinite(lingerMs)) return;
+    const timer = setTimeout(() => { setSettled(endedKey); settledRef.current?.(); }, lingerMs);
+    return () => clearTimeout(timer);
+  }, [endedKey, settledKey, lingerMs]);
+  const live = drawn && drawn.key !== settledKey ? drawn.job : null;
+
+  // A cancelled job's word shows where its job showed; an error's bar stays where it was (empty, where
+  // it had no figure yet: its motion stops, as 1.3's did).
+  const wasShown = useRef(false);
+  const barRef = useRef<number | null>(0);
+  const shown = !!live && (live.shown || wasShown.current) || pending === 'download' || pending === 'translate';
+  const bar = live ? (live.bar === undefined ? barRef.current ?? 0 : live.bar) : 0;
+  const label = live ? live.label : pending === 'download' ? pendingLabel ?? t('prog.fetching_meta') : pending === 'translate' ? t('prog.translating') : '';
+  useEffect(() => {
+    drawnRef.current = drawn;
+    wasShown.current = shown;
+    barRef.current = live ? bar : 0;
+  });
+
+  // The buttons a job or a press holds: the latest news' own, another job's still running, a press.
+  const dlForm: Form = live?.hold === 'download' ? live.form : holding?.download ? buttonForm(holding.download) : pending === 'download' ? 'pending' : 'rest';
+  const trForm: Form = live?.hold === 'translate' ? live.form : holding?.translate ? buttonForm(holding.translate) : pending === 'translate' || pending === 'revert' ? 'pending' : 'rest';
+  return { shown, bar, done: !!live?.done, label, dlForm, trForm };
+}
+
+// A job's bar and its line, in the place of the meta line and the tags while its place shows (gallery-card.css
+// .card-progress).
+export function CardProgress({ bar, done, label }: { bar: number | null; done: boolean; label: string }) {
+  const labelId = useId();
+  return (
+    <div className="card-progress">
+      <Progress value={bar} done={done} className="prog-track" indicatorClassName="prog-fill" aria-labelledby={labelId} />
+      <span className="card-prog-label" id={labelId}>{label}</span>
+    </div>
+  );
+}
+
+// ── The card ──
 
 // Everything of the card but its cover. A component of its own, drawn again only when something it
 // shows changes: a cover arriving (the commonest change of a card, thirty to a page) draws the cover
 // alone.
-type Form = CardJob['form'] | 'pending';
 const Rest = memo(function Rest({ view, on, shown, bar, done, label, dlForm, trForm, exporting }: {
   view: CardView; on: CardHandlers; shown: boolean; bar: number | null; done: boolean; label: string; dlForm: Form; trForm: Form; exporting: boolean;
 }) {
   const t = useT();
   const id = view.id;
-  const labelId = useId();
 
   const press = (fn: (e: MouseEvent<HTMLButtonElement>) => void) => (e: MouseEvent<HTMLButtonElement>) => { fn(e); };
   const onFav = press((e) => (e.altKey ? on.searchFavorite?.(id) : on.favorite?.(id)));
@@ -323,10 +389,7 @@ const Rest = memo(function Rest({ view, on, shown, bar, done, label, dlForm, trF
           <span className="card-size" data-tip={view.size.tip}>{view.size.text}</span>
           {view.missing != null && <>{' · '}<span className="card-missing">{view.missing}</span></>}
         </div>
-        <div className="card-progress">
-          <Progress value={bar} done={done} className="prog-track" indicatorClassName="prog-fill" aria-labelledby={labelId} />
-          <span className="card-prog-label" id={labelId}>{label}</span>
-        </div>
+        <CardProgress bar={bar} done={done} label={label} />
         <CardTags id={id} tags={view.tags} shown={view.safe?.tags} on={on} />
       </div>
     </>
@@ -334,49 +397,10 @@ const Rest = memo(function Rest({ view, on, shown, bar, done, label, dlForm, trF
 });
 
 function GalleryCardImpl({ view, cover, job = null, interrupted = false, lingerMs = JOB_LINGER_MS, pending = null, pendingLabel, exporting = false, holding, on = NO_HANDLERS, className, ...rest }: Props) {
-  const t = useT();
   const id = view.id;
-  const format: JobFormat = useMemo(() => ({ t, count: formatCount, bytes: formatBytes }), [t]);
-
-  // What the job's news says, kept while news comes that a card doesn't draw.
-  const drawnRef = useRef<Drawn | null>(null);
-  // The hint of an interruption shows over no job, or over the last word of the one there when it was
-  // said; news that comes after it shows in its place (1.3: whichever was said last).
-  const interruptedKey = useMemo(() => (interrupted ? { before: job } : null), [interrupted]);   // eslint-disable-line react-hooks/exhaustive-deps
-  let drawn: Drawn | null = null;
-  const fromNews = job ? cardJob(job, format) : null;
-  if (job && fromNews) drawn = { job: fromNews, key: job };
-  else if (job && !fromNews) drawn = drawnRef.current;
-  if (interruptedKey && (!drawn || (drawn.job.ended && job === interruptedKey.before))) drawn = { job: INTERRUPTED(typeof interrupted === 'string' ? interrupted : t('prog.interrupted')), key: interruptedKey };
-
-  // A last word stays its while, then the card is at rest again.
-  const [settled, setSettled] = useState<object | null>(null);
   const onRef = useRef(on);
   onRef.current = on;
-  const endedKey = drawn?.job.ended ? drawn.key : null;
-  useEffect(() => {
-    if (!endedKey || settled === endedKey || !Number.isFinite(lingerMs)) return;
-    const timer = setTimeout(() => { setSettled(endedKey); onRef.current.jobSettled?.(id); }, lingerMs);
-    return () => clearTimeout(timer);
-  }, [endedKey, settled, id, lingerMs]);
-  const live = drawn && drawn.key !== settled ? drawn.job : null;
-
-  // A cancelled job's word shows where its job showed; an error's bar stays where it was (empty, where
-  // it had no figure yet: its motion stops, as 1.3's did).
-  const wasShown = useRef(false);
-  const barRef = useRef<number | null>(0);
-  const shown = !!live && (live.shown || wasShown.current) || pending === 'download' || pending === 'translate';
-  const bar = live ? (live.bar === undefined ? barRef.current ?? 0 : live.bar) : 0;
-  const label = live ? live.label : pending === 'download' ? pendingLabel ?? t('prog.fetching_meta') : pending === 'translate' ? t('prog.translating') : '';
-  useEffect(() => {
-    drawnRef.current = drawn;
-    wasShown.current = shown;
-    barRef.current = live ? bar : 0;
-  });
-
-  // The buttons a job or a press holds: the latest news' own, another job's still running, a press.
-  const dlForm = live?.hold === 'download' ? live.form : holding?.download ? buttonForm(holding.download) : pending === 'download' ? 'pending' : 'rest';
-  const trForm = live?.hold === 'translate' ? live.form : holding?.translate ? buttonForm(holding.translate) : pending === 'translate' || pending === 'revert' ? 'pending' : 'rest';
+  const { shown, bar, done, label, dlForm, trForm } = useCardJob({ job, interrupted, lingerMs, pending, pendingLabel, holding, settled: () => onRef.current.jobSettled?.(id) });
 
   const coverDown = useCallback((e: PointerEvent<HTMLAnchorElement>) => {
     // The left button of a mouse or pen: a finger on a cover scrolls the library.
@@ -388,7 +412,7 @@ function GalleryCardImpl({ view, cover, job = null, interrupted = false, lingerM
   return (
     <div className={cn('card', view.sfw && 'card-sfw', className)} data-gallery-id={id} {...rest}>
       <Cover id={id} href={view.href} src={src} expected={view.cover.expected || !!src} badge={view.series ? view.badge : ''} onPointerDown={coverDown} />
-      <Rest view={view} on={on} shown={shown} bar={bar} done={!!live?.done} label={label} dlForm={dlForm} trForm={trForm} exporting={exporting} />
+      <Rest view={view} on={on} shown={shown} bar={bar} done={done} label={label} dlForm={dlForm} trForm={trForm} exporting={exporting} />
     </div>
   );
 }

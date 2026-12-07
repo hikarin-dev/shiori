@@ -37,7 +37,7 @@ async function open(t, path, viewport = { width: 1280, height: 900 }) {
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
   return page;
 }
-const grid = (page, search, n) => until(page, ([search, n]) => location.search === search && document.querySelectorAll('.browse-grid a.browse-card').length === n,
+const grid = (page, search, n) => until(page, ([search, n]) => location.search === search && document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === n,
   [search, n], { what: `${search}: ${n} cards` });
 // A drawn menu's options as listed ('*' the chosen one; '+' with an icon), then the one named `pick` chosen (or Escape).
 async function choose(page, trigger, pick = null) {
@@ -110,7 +110,7 @@ test('over an item: the header names its source, a choice as every other, going 
   await grid(page, '?source=gamma&list=ongoing', 4);
   await choose(page, '#browseListPick', 'Popular');
   await grid(page, '?source=gamma&list=popular', 9);
-  await page.click('.browse-grid a.browse-card');
+  await page.click('.browse-grid .browse-card[data-ref] .card-thumb-wrap');
   await until(page, () => !!document.querySelector('.browse-item #browseTitle'), null, { what: 'the item' });
   assert.deepEqual(await page.evaluate(() => ['#browseSourceNav', '#browseSearch', '.browse-toolbar', '#browseBack'].map((sel) => document.querySelectorAll(sel).length)), [1, 0, 0, 0]);
   assert.equal((await shown(page)).source, 'Gamma');
@@ -255,8 +255,8 @@ test('the page menu\'s Browse goes to the front from a grid, a search\'s grid or
   await page.hover('[data-row="beta:ongoing"] a.browse-row-link .browse-row-title');
   assert.deepEqual(await page.evaluate(() => { const a = document.querySelector('[data-row="beta:ongoing"] a.browse-row-link'); return [getComputedStyle(a).cursor, ...[a, a.querySelector('.browse-row-title')].map((e) => getComputedStyle(e).textDecorationLine)]; }),
     ['pointer', 'none', 'none']);
-  for (const [path, ready] of [['/browse?source=beta&list=ongoing', () => document.querySelectorAll('.browse-grid a.browse-card').length === 6],
-    ['/browse?source=alpha&list=popular&q=cat', () => document.querySelectorAll('.browse-grid a.browse-card').length === 2],
+  for (const [path, ready] of [['/browse?source=beta&list=ongoing', () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 6],
+    ['/browse?source=alpha&list=popular&q=cat', () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 2],
     ['/browse?source=alpha&item=alpha-popular-1', () => !!document.querySelector('.browse-item #browseTitle')]]) {
     await page.goto(`${origin}${path}`, { waitUntil: 'load' });
     await until(page, ready, null, { what: path });
@@ -304,13 +304,13 @@ test('a hovered card that lies under the header stays under it', async (t) => {
     await sleep(400);
     const at = await page.evaluate(() => {
       const h = document.querySelector('.app-header').getBoundingClientRect();
-      const card = [...document.querySelectorAll('.browse-grid a.browse-card')].map((c) => c.getBoundingClientRect()).find((r) => r.top < h.bottom - 12 && r.bottom > h.bottom + 60);
+      const card = [...document.querySelectorAll('.browse-grid .browse-card[data-ref]')].map((c) => c.getBoundingClientRect()).find((r) => r.top < h.bottom - 12 && r.bottom > h.bottom + 60);
       return card && { x: card.left + card.width / 2, over: h.bottom + 40, under: h.bottom - 6, isolation: getComputedStyle(document.querySelector('.browse-grid')).isolation };
     });
     assert.ok(at, `${theme}: a card lies partly under the header`);
     await page.mouse.move(at.x, at.over);
     await sleep(400);
-    const seen = await page.evaluate((at) => ({ hovered: !!document.querySelector('.browse-grid a.browse-card:hover'), drawn: document.elementFromPoint(at.x, at.under)?.closest('.app-header, .browse-card')?.className.split(' ')[0] }), at);
+    const seen = await page.evaluate((at) => ({ hovered: !!document.querySelector('.browse-grid .browse-card[data-ref]:hover'), drawn: document.elementFromPoint(at.x, at.under)?.closest('.app-header, .browse-card')?.className.split(' ')[0] }), at);
     assert.deepEqual([at.isolation, seen.hovered, seen.drawn], ['isolate', true, 'app-header'], `${theme}: the grid keeps its cards' places; the card is hovered; the header is drawn over it`);
     await page.evaluate(() => { localStorage.removeItem('shiori-theme'); localStorage.removeItem('shiori-mode'); });
   }

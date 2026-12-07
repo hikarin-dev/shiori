@@ -1,7 +1,9 @@
 // browse-ids.browser.mjs — the id shown for something of a source, over made-up sources (stand-in-sources.mjs): a
 // grid's card has the library card's id line (the source's icon, then the item's short id: its source's own reading
 // of its ref, the ref itself where the source reads none), drawn as a library card of the same source draws it; a
-// front row's tile has none; a stand-in card keeps the line's room. A gallery kept from a source that reads short ids
+// front row's tile has none; a stand-in card keeps the line's room. A grid's card is pressed as a library card is: its
+// cover opens the item, its source (its icon and its id) is one link to the item's page at its source (none in Safe
+// Mode, nor where the source gives none), the rest of it nothing. A gallery kept from a source that reads short ids
 // shows its short one wherever its id is shown (its library card, its job on Tasks, its row on its series' overview),
 // the ref it is kept by unchanged.
 import test, { before, after } from 'node:test';
@@ -75,14 +77,14 @@ test('a grid\'s card has the library card\'s id line: the source\'s icon and the
   assert.equal(await page.evaluate(async (gid) => (await (await import('/app/js/api.js')).meta.get(gid)).sourceId, gid), 'gamma-popular-2#1', 'kept by its ref, as it was');
   // Gamma's grid: each card's line, as the library card's.
   await go(page, '/browse?source=gamma&list=popular');
-  await until(page, () => document.querySelectorAll('.browse-grid > a.browse-card .card-id').length === 6 && document.querySelector('.browse-grid .card-id-row .browse-source-icon img')?.naturalWidth, null, { what: 'Gamma\'s cards' });
-  assert.deepEqual(await page.$$eval('.browse-grid > a.browse-card .card-id', (ids) => ids.map((i) => i.textContent)), ['15r-0', '15r-1', '15r-2', '15r-3', '15r-4', '15r-5']);
-  const browse = await idLine(page, '.browse-grid > a.browse-card');
+  await until(page, () => document.querySelectorAll('.browse-grid > .browse-card[data-ref] .card-id').length === 6 && document.querySelector('.browse-grid .card-id-row .browse-source-icon img')?.naturalWidth, null, { what: 'Gamma\'s cards' });
+  assert.deepEqual(await page.$$eval('.browse-grid > .browse-card[data-ref] .card-id', (ids) => ids.map((i) => i.textContent)), ['15r-0', '15r-1', '15r-2', '15r-3', '15r-4', '15r-5']);
+  const browse = await idLine(page, '.browse-grid > .browse-card[data-ref]');
   assert.deepEqual([browse.first, browse.drawn], [true, library.drawn], 'the line first in the card\'s body, drawn as the library card\'s');
   // A source that reads no short id: the ref, as it is.
   await go(page, '/browse?source=alpha&list=popular');
-  await until(page, () => document.querySelectorAll('.browse-grid > a.browse-card .card-id').length === 4, null, { what: 'Alpha\'s cards' });
-  assert.deepEqual(await page.$$eval('.browse-grid > a.browse-card .card-id', (ids) => ids.map((i) => i.textContent)), ['alpha-popular-0', 'alpha-popular-1', 'alpha-popular-2', 'alpha-popular-3']);
+  await until(page, () => document.querySelectorAll('.browse-grid > .browse-card[data-ref] .card-id').length === 4, null, { what: 'Alpha\'s cards' });
+  assert.deepEqual(await page.$$eval('.browse-grid > .browse-card[data-ref] .card-id', (ids) => ids.map((i) => i.textContent)), ['alpha-popular-0', 'alpha-popular-1', 'alpha-popular-2', 'alpha-popular-3']);
   // The front's tiles: a cover and a title, no id.
   await go(page, '/browse');
   await until(page, () => document.querySelectorAll('.browse-run a.browse-card').length === 10, null, { what: 'the front' });
@@ -92,9 +94,58 @@ test('a grid\'s card has the library card\'s id line: the source\'s icon and the
   await until(waiting, () => !!document.querySelector('.browse-grid .browse-placeholder .card-id-row'), null, { what: 'the stand-ins' });
   const before = await waiting.$eval('.browse-grid .browse-placeholder', (c) => { const b = c.querySelector('.card-body').getBoundingClientRect(), r = c.querySelector('.card-id-row').getBoundingClientRect(); return [r.top - b.top, r.height]; });
   await waiting.evaluate(() => globalThis.__standIn.release('gamma:list:popular'));
-  await until(waiting, () => document.querySelectorAll('.browse-grid > a.browse-card .card-id').length === 6, null, { what: 'the cards' });
-  const came = await waiting.$eval('.browse-grid > a.browse-card', (c) => { const b = c.querySelector('.card-body').getBoundingClientRect(), r = c.querySelector('.card-id-row').getBoundingClientRect(); return [r.top - b.top, r.height]; });
+  await until(waiting, () => document.querySelectorAll('.browse-grid > .browse-card[data-ref] .card-id').length === 6, null, { what: 'the cards' });
+  const came = await waiting.$eval('.browse-grid > .browse-card[data-ref]', (c) => { const b = c.querySelector('.card-body').getBoundingClientRect(), r = c.querySelector('.card-id-row').getBoundingClientRect(); return [r.top - b.top, r.height]; });
   assert.deepEqual(before, came);
+});
+
+test('a grid card is pressed as a library card is: its cover opens the item; its source, its icon and its id, is one link to the item\'s page at its source, in a new tab (none in Safe Mode, nor where the source gives none); its title and the rest of its body open nothing', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const ctx = await browser.createBrowserContext();
+  t.after(() => ctx.close().catch(() => {}));
+  const page = await openPage(ctx, origin, { browse: STAND_IN });
+  t.after(async () => { await page.close().catch(() => {}); assert.deepEqual(page.problems, []); });
+  // (Alpha gives no page for its items here.)
+  await standIn(page, { sources: SPEC.sources.map((s) => (s.id === 'alpha' ? { ...s, link: false } : s)) });
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.goto(`${origin}/browse?source=gamma&list=popular`, { waitUntil: 'load' });
+  const card = (n) => `.browse-grid > .browse-card[data-ref]:nth-child(${n + 1})`;
+  // Each card's source, its icon and its id together, one link to its item's page at the source, opened in a new tab,
+  // as the library card's id is.
+  const links = () => page.$$eval('.browse-grid > .browse-card[data-ref] .card-id-row', (rows) => rows.map((r) => {
+    const a = r.querySelector('a');
+    return a && [a.href, a.target, a.rel, !!a.querySelector('.browse-source-icon') && !!a.querySelector('.card-id'), r.querySelectorAll('a').length];
+  }));
+  await until(page, () => document.querySelectorAll('.browse-grid > .browse-card[data-ref] .card-id-row a').length === 6, null, { what: 'Gamma\'s sources as links' });
+  assert.deepEqual(await links(), Array.from({ length: 6 }, (_, i) => [`https://example.com/gamma/gamma-popular-${i}`, '_blank', 'noopener noreferrer', true, 1]));
+  // The card itself is no link, as the library's isn't; its cover is, to the item's view.
+  assert.deepEqual(await page.$eval(card(0), (c) => [c.matches('a'), c.querySelector('a.card-thumb-wrap')?.getAttribute('href')]), [false, 'browse?source=gamma&item=gamma-popular-0']);
+  // Its title, its details' line and its body's ground pressed: nothing opens.
+  const grid = page.url();
+  await page.click(`${card(0)} .card-title`);
+  await page.click(`${card(0)} .card-meta`);
+  const ground = await page.$eval(`${card(0)} .card-body`, (b) => { const r = b.getBoundingClientRect(); return { x: r.right - 6, y: r.bottom - 4 }; });
+  await page.mouse.click(ground.x, ground.y);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(page.url(), grid, 'the grid stays');
+  // The cover pressed: the item's view.
+  await page.click(`${card(3)} .card-thumb-wrap`);
+  await until(page, () => location.search.includes('item=gamma-popular-3'), null, { what: 'the item' });
+  await page.goBack();
+  await until(page, () => document.querySelectorAll('.browse-grid > .browse-card[data-ref] .card-id-row a').length === 6, null, { what: 'the grid again' });
+  // Safe Mode: no link (as the library's), nothing of the address in the page.
+  await page.click('#safeBtn');
+  await until(page, () => document.getElementById('safeBtn')?.getAttribute('aria-pressed') === 'true', null, { what: 'Safe Mode on' });
+  assert.deepEqual(await links(), Array(6).fill(null));
+  assert.equal(await page.$$eval('.browse-grid [href*="example.com"]', (els) => els.length), 0);
+  await page.click('#safeBtn');
+  await until(page, () => document.getElementById('safeBtn')?.getAttribute('aria-pressed') === 'false', null, { what: 'Safe Mode off' });
+  await until(page, () => document.querySelectorAll('.browse-grid > .browse-card[data-ref] .card-id-row a').length === 6, null, { what: 'the links back' });
+  // A source that gives no page for its items: no links.
+  await go(page, '/browse?source=alpha&list=popular');
+  await until(page, () => document.querySelectorAll('.browse-grid > .browse-card[data-ref] .card-id').length === 4, null, { what: 'Alpha\'s cards' });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(await links(), Array(4).fill(null));
 });
 
 // The top question's button named `label` pressed, and the choice dialog's card naming `text` picked.

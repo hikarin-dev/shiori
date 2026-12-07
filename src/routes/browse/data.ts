@@ -16,7 +16,7 @@
 // (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address; an item's
 // address takes the item's own ref, in place, where the engine answers another than it was asked by: ./item.tsx).
 import { useSyncExternalStore } from 'react';
-import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import * as api from '@lib/api.js';
 import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
@@ -33,7 +33,7 @@ export type Source = { id: string; name: string; lists: { id: string; name: stri
 // page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
 // grid; an item's on its view, as the overview shows a gallery's.
 export type Tagged = { type: string; name: string };
-export type Details = { numPages?: number; tags?: Tagged[]; japanese?: string; posted?: number };
+export type Details = { numPages?: number; numChapters?: number; tags?: Tagged[]; japanese?: string; posted?: number };
 export type Entry = { ref: string; title: string; cover?: string | null; details?: Details };
 export type Part = { items: Entry[]; next: unknown };
 export type Chapter = { ref: string; title: string; locked?: boolean };
@@ -192,8 +192,9 @@ export const useListAll = (source: string, list: string, q?: string, how?: How) 
 
 // The details of a grid's parts read so far (`cursors`: each part's, useListAll's pageParams), where the source's
 // come apart from its cards (Source.detailsApart): each part asked again, told its details show, and what comes kept
-// by item. `of(entry)`: the entry with its details, once they are in; `pending`: some are still to come. One that
-// fails leaves its part's cards as they are.
+// by item. `of(entry)`: the entry with its details, once they are in, added to those its card's answer already
+// carried (a source may give the ones it has for nothing there: a chapter count); `pending`: some are still to come.
+// One that fails leaves its part's cards as they are.
 export const usePartDetails = (source: string, list: string, q: string | undefined, how: How | undefined, cursors: unknown[]) => {
   const apart = !!sources().find((s) => s.id === source)?.detailsApart;
   const answers = useQueries({
@@ -204,7 +205,7 @@ export const usePartDetails = (source: string, list: string, q: string | undefin
   });
   const known = new Map<string, Details>();
   for (const a of answers) for (const item of a.data?.items ?? []) if (item.details) known.set(item.ref, item.details);
-  return { apart, pending: answers.some((a) => a.isPending), of: (entry: Entry): Entry => (entry.details || !known.has(entry.ref) ? entry : { ...entry, details: known.get(entry.ref) }) };
+  return { apart, pending: answers.some((a) => a.isPending), of: (entry: Entry): Entry => (!known.has(entry.ref) ? entry : { ...entry, details: { ...entry.details, ...known.get(entry.ref) } }) };
 };
 
 // The first part of every searching source's answer to `q`, each as it comes.
@@ -219,25 +220,25 @@ export const useSearches = (q: string) => {
 };
 
 // An item; answered under another ref (its own), kept under that one too, so its view at that address asks nothing.
-export const useItem = (source: string, ref: string) => {
-  const client = useQueryClient();
-  return useQuery<Item>({
-    queryKey: ['browse', 'item', source, ref],
-    queryFn: async () => {
-      const item = await engine.item(source, ref);
-      if (item.ref !== ref) client.setQueryData(['browse', 'item', source, item.ref], item);
-      return item;
-    },
-    staleTime: KEPT, gcTime: KEPT,
-  });
-};
+// Its query, for useItem and for one read at a press (a grid card's Download: ./download.ts).
+export const itemQuery = (client: QueryClient, source: string, ref: string) => ({
+  queryKey: ['browse', 'item', source, ref],
+  queryFn: async (): Promise<Item> => {
+    const item = await engine.item(source, ref);
+    if (item.ref !== ref) client.setQueryData(['browse', 'item', source, item.ref], item);
+    return item;
+  },
+  staleTime: KEPT, gcTime: KEPT,
+});
+export const useItem = (source: string, ref: string) => useQuery<Item>(itemQuery(useQueryClient(), source, ref));
 
-// The address of an item's own page at its source (engine.link), or null where the source gives none.
-export const useLink = (source: string, ref: string | undefined) =>
+// The address of an item's own page at its source (engine.link), or null where the source gives none; asked while
+// `on` (a grid card's id: once the card nears the window).
+export const useLink = (source: string, ref: string | undefined, on = true) =>
   useQuery<string | null>({
     queryKey: ['browse', 'link', source, ref],
     queryFn: () => engine.link(source, ref!).catch(() => null),
-    enabled: !!ref, staleTime: KEPT, gcTime: KEPT,
+    enabled: !!ref && on, staleTime: KEPT, gcTime: KEPT,
   });
 
 // Which of a source's refs the library already has a gallery for (its own, or a temporary one: `temp`), whether it
@@ -248,13 +249,14 @@ type Shown = { numPages?: number; count?: number } | null;
 const library = api as unknown as { galleries: {
   findSource(refs: string[], source: string): Promise<Omit<Held, 'pages' | 'whole'>[]>; byIds(gids: string[]): Promise<Shown[]>;
 } };
+// (`heldOf`: the same answer read once, at a press: a grid card's Download.)
+export const heldOf = async (source: string, refs: string[]) => {
+  if (!refs.length) return new Map<string, Held>();
+  const found = await library.galleries.findSource(refs, source);
+  const shown = await library.galleries.byIds(found.map((h) => h.gid));
+  return new Map<string, Held>(found.map((h, i) => [h.ref, { ...h, pages: (shown[i]?.count ?? 0) > 0, whole: (shown[i]?.numPages ?? 0) > 0 && (shown[i]?.count ?? 0) >= shown[i]!.numPages! }]));
+};
 export const useHeld = (source: string, refs: string[] | null) =>
-  useQuery<Map<string, Held>>({
-    queryKey: ['browse', 'held', source, refs],
-    queryFn: async () => {
-      const found = await library.galleries.findSource(refs!, source);
-      const shown = await library.galleries.byIds(found.map((h) => h.gid));
-      return new Map(found.map((h, i) => [h.ref, { ...h, pages: (shown[i]?.count ?? 0) > 0, whole: (shown[i]?.numPages ?? 0) > 0 && (shown[i]?.count ?? 0) >= shown[i]!.numPages! }]));
-    },
-    enabled: !!refs?.length, staleTime: 0,
-  });
+  useQuery<Map<string, Held>>({ queryKey: ['browse', 'held', source, refs], queryFn: () => heldOf(source, refs!), enabled: !!refs?.length, staleTime: 0 });
+// Whether the library lacks an item or a chapter: holds none of it as its own, or not every page.
+export const lacks = (held: Map<string, Held> | undefined, ref: string) => { const h = held?.get(ref); return !h || h.temp || !h.whole; };

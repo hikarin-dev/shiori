@@ -101,7 +101,7 @@ test('a row\'s head: the source\'s icon left of its name, its box from the first
 
   // A reload: the library's icon, the source asked nothing.
   await page.reload({ waitUntil: 'load' });
-  await until(page, () => document.querySelectorAll('.browse-grid a.browse-card').length >= 20, null, { what: 'See all again' });
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length >= 20, null, { what: 'See all again' });
   await go(page, '/browse');
   await shown(page, ['alpha:popular', 'beta:popular']);
   assert.deepEqual(await iconAsks(page), [], 'kept icons shown, nothing asked');

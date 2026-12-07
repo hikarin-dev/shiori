@@ -84,7 +84,7 @@ test('as a website: Browse appears once a helper names a source, its rows alone;
   assert.deepEqual(await frames(again), ['B--'], 'Browse in every frame');
   // Opened straight at a list of the helper's: its cards.
   await go(again, '/browse?source=side&list=top-week');
-  await until(again, () => document.querySelectorAll('.browse-grid a.browse-card').length === 6, null, { what: 'the list' });
+  await until(again, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 6, null, { what: 'the list' });
   assert.equal(await again.$eval('main h1', (h) => h.textContent), 'Side Shelf · Top this week');
 
   // No helper any more: Browse is there from what was kept, until no word comes.

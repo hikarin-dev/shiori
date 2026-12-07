@@ -44,15 +44,20 @@ export default function open({ fetch, html, picture }, site) → {
 
 `list` and `search` are needed only as the registry says. `direction` is `'rtl'`, `'ltr'` or `'vertical'`.
 
-**Details.** An item of a list or a search may carry `details: { numPages?, tags? }`, in the library's own terms: its
-page count, and tags `{ type, name }` of the library's types (`category`, `artist`, `group`, `parody`, `character`,
-`language`, `tag`, `tag:female`, `tag:male`, `rating`). Only what the list's or the search's own answer already carries:
+**Details.** An item of a list or a search may carry `details: { numPages?, numChapters?, tags? }`, in the library's own
+terms: its page count, a series' chapter count, and tags `{ type, name }` of the library's types (`category`, `artist`,
+`group`, `parody`, `character`, `language`, `tag`, `tag:female`, `tag:male`, `rating`). Only what the list's or the search's own answer already carries:
 never a request more for them. The page shows them on a grid alone (a list's, or a search's of one source) (its cards as the library's: the page count,
-the language's flag, the category, the artists and tags), never on the front's rows; a card with none is a plain card.
+or the chapter count in its place in the library's words for a series ("123 chapters"), the language's flag, the
+category, the artists and tags), never on the front's rows; a card with none is a plain card. A grid card's Download
+reads them too: a series' chapter count has its question asked at once, its choices filled in as the item is read; a
+page count and no chapter count, a single work downloaded once read; neither, a question asked at once with a spinner
+until the item is read.
 A helper's source is told when the page shows them (browse-helper.js), and may spend requests more on them, so its
 cards never wait for them: the page asks its part without them first and shows the cards, then asks the same part told
 they show and fills them in where the cards are (the engine lists such a source with `detailsApart`; the page's
-`usePartDetails`). Their lines are held in every card meanwhile, so nothing moves when they come. A built-in source's
+`usePartDetails`). Details its plain answer already carries (what costs it nothing: a chapter count) show with the
+cards, and the later ones are added to them. Their lines are held in every card meanwhile, so nothing moves when they come. A built-in source's
 answer carries its details, so it is asked once.
 
 **Filters and orders.** A source may declare, in its registry entry, filters of its search or of its lists, and the
@@ -115,7 +120,9 @@ on with its `ref` (`browse.js item`): the module's own, else the one it was aske
 per item gives none). Everything that identifies the item uses it: the item's view takes it as its address, in place;
 a chapter read or downloaded keeps it as its series' (`seriesSourceId`), by which its library series is found and
 settled. Chapters' refs are one per chapter and are never replaced. `link` of a lasting ref answers an address a
-person can open, or nothing; the item's view shows it as Source (a new tab), as the overview does a gallery's.
+person can open, or nothing; the item's view shows it as Source (a new tab), as the overview does a gallery's, and a
+grid card's source (its icon and its id together) is one link to it (a new tab), as a library card's id is. Where it
+answers nothing, and in Safe Mode, it is no link.
 
 `icon` asks for the site's own icon, one picture at an address the module knows (where the site links one from a
 lasting address; never a page loaded to find it). The engine refuses one past 128 KB; an icon file (`.ico`) is a
@@ -185,7 +192,7 @@ source's row below) where it doesn't. A case is one of the source's `tests/<id>.
 | 7 | The item (`item`: chapters or a single work, `direction`; one lasting `ref`), and its `details` in the library's terms | required; `details` where its answer already carries them | `item` cases (by each ref it is reached by); `browse-item.browser.mjs` for the page |
 | 8 | A single work's page thumbnails (`thumbs: true`, `thumbs(ref, next)`) | where the site serves them, a part a request | a `thumbs` case; `browse-item.browser.mjs` |
 | 9 | Pages and pictures (`pages`, `page`, `cover`), as served; locked chapters said, never fetched | required | `pages` and `picture` cases; `--short` |
-| 10 | The item's link (`link`) and a pasted address read (`reads`) | where its items have lasting addresses | `reads` cases; the item's Source button (`browse-item.browser.mjs`) |
+| 10 | The item's link (`link`) and a pasted address read (`reads`) | where its items have lasting addresses | `reads` cases; the item's Source button (`browse-item.browser.mjs`); a grid card's id (`browse-ids.browser.mjs`) |
 | 11 | Its icon (`icon()`) | where the site links one from a lasting address | an `icon` case; `--icon`; `browse-icons.browser.mjs` |
 | 12 | Sign-in (`signIn`, `account()`) | where the site has accounts | `account` cases; `--sign-in`; `browse-sign-in.browser.mjs` |
 | 13 | A short id for its items and chapters (`shortId`): the site's own, never an address | required | `tests/registry.test.mjs` (every ref its cases expect); `browse-ids.browser.mjs` for the page |

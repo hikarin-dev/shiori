@@ -98,10 +98,11 @@ test('keyboard focus rings a grid card and does not grow it, as the library\'s',
   await until(page, () => document.querySelectorAll('.browse-grid > .browse-card:not(.browse-placeholder)').length === 24, null, { what: '24 cards' });
   await page.mouse.move(5, 5);
   const before = +(await rect(page, 'alpha-popular-2')).h.toFixed(1);
-  await page.$eval('.browse-grid > .browse-card[data-ref="alpha-popular-2"]', (c) => c.focus());
+  // (Its cover is its link to the item, as the library card's is.)
+  await page.$eval('.browse-grid > .browse-card[data-ref="alpha-popular-2"] .card-thumb-wrap', (a) => a.focus());
   await page.keyboard.press('Shift');
   await settle();
-  assert.deepEqual(await page.$eval('.browse-grid > .browse-card[data-ref="alpha-popular-2"]', (c) => [c.matches(':focus-visible') || c.matches(':focus'), +c.getBoundingClientRect().height.toFixed(1)]),
+  assert.deepEqual(await page.$eval('.browse-grid > .browse-card[data-ref="alpha-popular-2"]', (c) => [c.matches(':has(:focus-visible)') || c.matches(':focus-within'), +c.getBoundingClientRect().height.toFixed(1)]),
     [true, before]);
 });
 

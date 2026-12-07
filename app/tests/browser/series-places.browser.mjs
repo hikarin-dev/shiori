@@ -1,9 +1,9 @@
 // series-places.browser.mjs — a series of a built-in source holds every chapter its source lists (browse-series.js),
 // over a made-up source run by the app's own engine (stand-in-sources.mjs): four chapters, the third locked. The
 // overview: a locked row quiet (a lock, its name, no pages, nothing to open, no Download), the empty rows ordinary
-// with their Download, the counts the three not locked. The series' Download at the top: a dialog of First chapter,
-// Latest chapter and All chapters, a choice with nothing left unavailable, All asked once more with how many, what each
-// starts. The reader: the locked chapter in neither the list nor the way on or back; an empty one shown and reached,
+// with their Download, the counts the three not locked. The series' Download at the top: a dialog of First chapter
+// (Next chapter where those before it are saved), Latest chapter and All chapters, a choice with nothing left
+// unavailable, All asked once more with how many, what each starts. The reader: the locked chapter in neither the list nor the way on or back; an empty one shown and reached,
 // its pages fetched from the source; an empty chapter of a series of another's source shown, nothing fetched for it.
 // And the layout checklist on the locked row and the dialog: phone widths, a finger's size, nothing darker under the
 // pointer, no eased transform, the dialog's box still from its first frame, a resize final in the next frame.
@@ -112,7 +112,7 @@ test('the overview: the locked row quiet, with no pages, nothing to open and no 
   assert.equal(colours[0], colours[1]);
 });
 
-test('the series\' Download: First chapter, Latest chapter, All chapters; one with nothing left unavailable; All asked once more with how many; what each starts, never the locked one', async (t) => {
+test('the series\' Download: First chapter (Next where those before it are saved), Latest chapter, All chapters; one with nothing left unavailable; All asked once more with how many; what each starts, never the locked one', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const { page } = await open(t, '/tasks');
   const [c0, c1, c2, c3] = await seed(page);
@@ -120,21 +120,23 @@ test('the series\' Download: First chapter, Latest chapter, All chapters; one wi
   await until(page, () => document.querySelectorAll('.ch-row').length === 4, null, { what: 'the rows' });
   await page.click('#ovDownload');
   assert.deepEqual(await dialog(page), { title: 'Download chapters', ok: true, choices: [
-    ['First chapter Already saved', false, true],
-    ['Latest chapter', true, false],
+    ['Next chapter', true, false],
+    ['Latest chapter', false, false],
     ['All chapters To download: 2', false, false],
-  ] }, 'the first whole: unavailable; the latest picked');
+  ] }, 'the first whole: Next chapter, the one after it, picked');
+  await pick(page, 'Latest chapter');
   await press(page, 'Download');
   await closed(page);
   await poll(async () => (await stored(page, c3)) === 6, 'the latest downloaded');
   assert.equal(await stored(page, c1), 0, 'nothing else');
   await page.click('#ovDownload');
   assert.deepEqual((await dialog(page)).choices, [
-    ['First chapter Already saved', false, true],
+    ['Next chapter', true, false],
     ['Latest chapter Already saved', false, true],
-    ['All chapters To download: 1', true, false],
+    ['All chapters To download: 1', false, false],
   ]);
   // Cancelled at the second question: nothing starts.
+  await pick(page, 'All chapters');
   await press(page, 'Download');
   assert.match(await press(page, 'Cancel'), /Download all chapters\?.*Chapters to download: 1/);
   await closed(page);
@@ -142,6 +144,7 @@ test('the series\' Download: First chapter, Latest chapter, All chapters; one wi
   assert.equal(await stored(page, c1), 0);
   await page.click('#ovDownload');
   await dialog(page);
+  await pick(page, 'All chapters');
   await press(page, 'Download');
   await press(page, 'Download');
   await poll(async () => (await stored(page, c1)) === 6, 'the rest downloaded');

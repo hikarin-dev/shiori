@@ -35,7 +35,7 @@ async function open(t, path) {
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
   return page;
 }
-const grid = (page, search, n) => until(page, ([search, n]) => location.search === search && document.querySelectorAll('.browse-grid a.browse-card').length === n,
+const grid = (page, search, n) => until(page, ([search, n]) => location.search === search && document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === n,
   [search, n], { what: `${search}: ${n} cards` });
 const box = (page) => page.$eval('#browseSearch', (i) => ({ value: i.textContent, placeholder: i.dataset.placeholder, disabled: i.getAttribute('aria-disabled') === 'true' }));
 const searched = (page) => page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/search/')));

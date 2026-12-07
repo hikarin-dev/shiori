@@ -1,10 +1,11 @@
 // browse-series.browser.mjs — a series of a built-in source in the library (browse-series.js; the item view's Download
 // and its rows', src/routes/browse/item.tsx) over made-up sources run by the app's own engine (stand-in-sources.mjs).
-// The series' Download, asked as the overview's (First chapter, Latest chapter, All chapters; All asked once more with
+// The series' Download, asked as the overview's (First chapter, or Next chapter where those before it are held whole;
+// Latest chapter, All chapters; All asked once more with
 // how many): All makes every chapter the library's and one series, in the source's order, the locked one listed locked and never started (its card in the Library counting the others, its
 // chapters' titles), the Tasks page shows a job a chapter, each under the series' title, one running and the rest
 // waiting, and only the pages the library lacked are asked of the source, each once. One chapter kept makes the whole
-// series; First and Latest start that chapter alone, one held whole unavailable. One chapter kept makes the whole
+// series; Next (the first held whole) and Latest start that chapter alone. One chapter kept makes the whole
 // series: a chapter read (temporary) leaves Recently read and joins at its place, one not read joins empty; In library
 // marks only a chapter with pages; a row's Download is its Stop while it runs, and its marks follow the library. And the layout checklist
 // on the rows' new button and the series' Download: phone widths, its place in the row, a row's line coming moves
@@ -138,7 +139,7 @@ test('the series\' Download: asked first, then one series in the source\'s order
   assert.deepEqual(cards, [[c0], '3 chapters']);
 });
 
-test('the series Download on Browse asks as the overview does: one held whole unavailable, the latest started alone', async (t) => {
+test('the series Download on Browse asks as the overview does: the first held whole, Next chapter in its place, started alone', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const { page } = await open(t, '/tasks');
   const c0 = await read(page, 0, [1, 2, 3, 4, 5, 6]);
@@ -150,14 +151,14 @@ test('the series Download on Browse asks as the overview does: one held whole un
   await until(page, () => !!document.querySelector('.browse-chapter-download.invisible'), null, { what: 'the first held whole' });
   await page.click('#browseDownload');
   assert.deepEqual(await choices(page), [
-    ['First chapter Already saved', false, true],
-    ['Latest chapter', true, false],
+    ['Next chapter', true, false],
+    ['Latest chapter', false, false],
     ['All chapters To download: 2', false, false],
-  ], 'the first whole: unavailable; the latest picked; the locked one in no count');
+  ], 'the first whole: Next chapter, the one after it, picked; the locked one in no count');
   await answer(page, 'Download');
-  await poll(async () => (await stored(page, c3)) === 6, 'the latest downloaded');
+  await poll(async () => (await stored(page, c1)) === 6, 'the next downloaded');
   await new Promise((r) => setTimeout(r, 300));
-  assert.equal(await stored(page, c1), 0, 'nothing else');
+  assert.equal(await stored(page, c3), 0, 'nothing else');
   assert.deepEqual(await asked(page, 2), [], 'nothing of the locked one');
 });
 

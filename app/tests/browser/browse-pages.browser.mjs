@@ -39,7 +39,7 @@ async function open(t, path, per, { context = null, viewport = { width: 1280, he
 // The grid as shown: the address, its cards' first and last titles and how many, its page buttons ('*' the page shown,
 // '-' one that can't be pressed), and the list requests made.
 const state = (page) => page.evaluate(() => {
-  const cards = [...document.querySelectorAll('.browse-grid a.browse-card')].map((c) => c.querySelector('.card-title')?.textContent);
+  const cards = [...document.querySelectorAll('.browse-grid .browse-card[data-ref]')].map((c) => c.querySelector('.card-title')?.textContent);
   return {
     at: location.search, n: cards.length, first: cards[0], last: cards.at(-1),
     pager: [...document.querySelectorAll('.browse-pager [data-slot="page-button"]')].map((b) => `${b.textContent}${b.getAttribute('aria-current') ? '*' : ''}${b.disabled ? '-' : ''}`).join(' '),
@@ -48,7 +48,7 @@ const state = (page) => page.evaluate(() => {
 });
 // The address changes before the page is drawn for it: the page shown (its button) must be the address's too, as two
 // pages may hold as many cards.
-const settled = (page, at, n) => until(page, ([at, n]) => location.search === at && document.querySelectorAll('.browse-grid a.browse-card').length === n
+const settled = (page, at, n) => until(page, ([at, n]) => location.search === at && document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === n
   && !document.querySelector('.browse-grid .browse-placeholder')
   && (document.querySelector('.browse-pager [aria-current="page"]')?.textContent ?? new URLSearchParams(at).get('page') ?? '1') === (new URLSearchParams(at).get('page') ?? '1'),
   [at, n], { what: `${at}: ${n} cards` });
@@ -200,7 +200,7 @@ test('a card grown under the pointer is drawn over the page buttons under the gr
   await sleep(500);
   // A card of many tags in the last row that stands over one of the buttons.
   const at = await page.evaluate(() => {
-    const cards = [...document.querySelectorAll('.browse-grid a.browse-card')];
+    const cards = [...document.querySelectorAll('.browse-grid .browse-card[data-ref]')];
     for (const b of document.querySelectorAll('.browse-pager [data-slot="page-button"]')) {
       const button = b.getBoundingClientRect(), x = button.left + button.width / 2;
       const i = cards.findLastIndex((c) => { const r = c.getBoundingClientRect(); return r.left < x && r.right > x; });
@@ -214,7 +214,7 @@ test('a card grown under the pointer is drawn over the page buttons under the gr
   await page.mouse.move(at.x, at.hover);
   await sleep(500);
   const seen = await page.evaluate((at) => {
-    const card = document.querySelectorAll('.browse-grid a.browse-card')[at.i], hit = document.elementFromPoint(at.x, at.y);
+    const card = document.querySelectorAll('.browse-grid .browse-card[data-ref]')[at.i], hit = document.elementFromPoint(at.x, at.y);
     return { hovered: card.matches(':hover'), reaches: card.getBoundingClientRect().bottom > at.y + 10, drawn: card.contains(hit) ? 'the card' : hit?.dataset.slot ?? hit?.tagName };
   }, at);
   assert.deepEqual(seen, { hovered: true, reaches: true, drawn: 'the card' }, 'the card is hovered, reaches past the button, and is what is drawn there');

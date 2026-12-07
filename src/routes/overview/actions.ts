@@ -199,17 +199,18 @@ export function overviewActions(deps: OverviewDeps) {
     },
     addTag: () => deps.tagEditor(null),
 
-    // The series' Download (askSeriesDownload). A locked chapter is never one of them. First and Latest
-    // start that chapter as its row's Download does; All is the library card's series Download (every
-    // chapter lacking pages).
+    // The series' Download (askSeriesDownload). A locked chapter is never one of them. First (Next where
+    // the chapters before it are saved: the first with something to download) and Latest start that
+    // chapter as its row's Download does; All is the library card's series Download (every chapter
+    // lacking pages).
     async downloadSeries() {
       const frame = deps.frame(), owner = deps.ownerId();
       if (!frame || !owner) return;
       const open = frame.refs.filter((r) => !r.locked).map((r) => ({ ref: r, e: deps.entity(r.id) }));
       const can = (x: { e: Entity | null } | undefined): x is { ref: Ref; e: Entity } => !!x?.e && deps.canDownload(x.e) && !isWhole(x.e);
       const chapters = open.filter((x) => memberKind(x.ref) === deps.kind());
-      const first = chapters[0], latest = chapters[chapters.length - 1];
-      const picked = await askSeriesDownload({ first: can(first), latest: can(latest), all: open.filter(can).length, detail: deps.heading(), cover: deps.heroCover() });
+      const first = chapters.find(can), latest = chapters[chapters.length - 1];
+      const picked = await askSeriesDownload({ counts: { first: !!first, next: !!first && first !== chapters[0], latest: can(latest), all: open.filter(can).length }, detail: deps.heading(), cover: deps.heroCover() });
       if (!picked) return;
       if (picked === 'all') {
         await rpc({ type: 'CACHE_ALL_PAGES', galleryId: owner, source: deps.entity(owner)?.source, series: true });

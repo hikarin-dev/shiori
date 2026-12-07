@@ -21,6 +21,7 @@ import { Checkbox } from './ui/checkbox';
 import { Switch } from './ui/switch';
 import { Select } from './ui/select';
 import { Progress } from './ui/progress';
+import { Spinner } from './ui/spinner';
 import { Toast, ToastRegion } from './ui/toast';
 import { dismissed, finish, getRequests, getToast, getVersion, subscribe, update, type AskRequest, type DialogRequest, type ProgressRequest } from '@/lib/notice-store';
 import { cn } from '@/lib/utils';
@@ -80,7 +81,10 @@ function Detail({ detail, cover }: { detail: DialogRequest['ask']['detail']; cov
 function NoticeDialog({ request }: { request: DialogRequest }) {
   const { title, body, detail, cover, tone, input, form, toggle, ok, cancel } = request.ask;
   const [value, setValue] = useState(input?.value ?? '');
-  const [picked, setPicked] = useState(form?.value);
+  // (A question asked before its answers are known: its choices as they will stand until they come, none picked.)
+  const [picked, setPicked] = useState(form?.coming ? undefined : form?.value);
+  const [choices, setChoices] = useState(form?.choices ?? []);
+  const coming = !!form?.coming && choices === form.choices;
   const [checks, setChecks] = useState(() => Object.fromEntries((form?.checks ?? []).map((c) => [c.name, !!c.checked])));
   const [toggled, setToggled] = useState(false);
   const [option, setOption] = useState(toggle?.value);
@@ -96,6 +100,11 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
   const confirmed = async (o: string | undefined) => { paused.current = true; try { return (await toggle?.confirm?.(o)) !== false; } finally { paused.current = false; } };
 
   const turn = async (on: boolean) => setToggled(on && await confirmed(option));
+  useEffect(() => {
+    let live = true;
+    form?.coming?.then((come) => { if (live) { setChoices(come); setPicked(come.find((c) => !c.disabled)?.value); } }, () => { if (live) dismiss(); });
+    return () => { live = false; };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const iconTone = tone && tone in TONE_ICON ? tone as keyof typeof TONE_ICON : null;
   return (
@@ -105,6 +114,7 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         size="sm"
         className={BOX}
         role={tone === 'danger' || tone === 'error' ? 'alertdialog' : 'dialog'}
+        aria-busy={coming || undefined}
         data-notice="dialog"
         initialFocus={() => { if (field.current) { field.current.select(); return field.current; } return (tone === 'danger' && no.current) ? no.current : yes.current; }}
         finalFocus={false}
@@ -112,6 +122,8 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         <DialogHeader>
           {iconTone && <ToneIcon tone={iconTone} />}
           <DialogTitle>{title}</DialogTitle>
+          {/* (Its choices still to come: a spinner at the title's end, nothing moving when it goes.) */}
+          {coming && <Spinner size="sm" className="ml-auto" />}
         </DialogHeader>
         {body && <DialogDescription className={SAYS}>{toggle?.bodyOn && toggled ? toggle.bodyOn : body}</DialogDescription>}
         <Detail detail={detail} cover={cover} />
@@ -122,9 +134,11 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         )}
         {form && (
           <>
-            <RadioGroup value={picked} onValueChange={(v) => setPicked(v as string)} aria-label={title} className={cn('gap-[8px]', detail && 'mt-[12px]')}>
-              {form.choices.map((c) => <OptionCardRadio key={c.value} value={c.value} title={c.label} detail={c.detail} disabled={c.disabled} />)}
-            </RadioGroup>
+            {choices.length > 0 && (
+              <RadioGroup value={picked ?? null} onValueChange={(v) => setPicked(v as string)} aria-label={title} aria-busy={coming || undefined} className={cn('gap-[8px]', detail && 'mt-[12px]')}>
+                {choices.map((c) => <OptionCardRadio key={c.value} value={c.value} title={c.label} detail={c.detail} disabled={coming || c.disabled} />)}
+              </RadioGroup>
+            )}
             {form.checks.length > 0 && (
               <div className="mt-[14px] flex flex-col gap-[8px]">
                 {form.checks.map((c) => (
@@ -152,7 +166,7 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         <DialogFooter>
           {cancel && <Button ref={no} onClick={dismiss}>{cancel}</Button>}
           <Button ref={yes} variant={tone === 'danger' ? 'danger' : 'primary'} onClick={accept}
-            disabled={!!form && !form.choices.some((c) => c.value === picked && !c.disabled)}>{ok}</Button>
+            disabled={!!form && (coming || !choices.some((c) => c.value === picked && !c.disabled))}>{ok}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

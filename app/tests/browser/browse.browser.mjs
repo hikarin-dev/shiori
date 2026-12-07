@@ -43,7 +43,7 @@ const rows = (page) => page.$$eval('.browse-row', (rs) => rs.map((r) => {
   const box = r.querySelector('[data-slot="select-trigger"]'), pick = r.querySelector('select')?.selectedOptions[0]?.textContent ?? (box && (box.querySelector('.truncate') ?? box).textContent);
   return `${r.querySelector('.browse-row-title').textContent}${pick ? ` [${pick}]` : ''}${r.querySelector('.browse-see-all') ? ' >' : ''}: ${r.querySelectorAll('a.browse-card').length}`;
 }));
-const cardsShown = (page, n) => until(page, (n) => document.querySelectorAll('.browse-row a.browse-card, .browse-grid a.browse-card').length >= n, n, { what: `${n} cards` });
+const cardsShown = (page, n) => until(page, (n) => document.querySelectorAll('.browse-row a.browse-card, .browse-grid .browse-card[data-ref]').length >= n, n, { what: `${n} cards` });
 // A change of route as a link in the app makes it (no load).
 const go = (page, path) => page.evaluate((path) => { const a = document.createElement('a'); a.href = path; document.body.append(a); a.click(); a.remove(); }, path);
 
@@ -215,7 +215,7 @@ test('the front: a row for each source, in order, See all where there is more; q
   await choose(page, 'Popular');
   await until(page, () => !!document.querySelector('[data-row="alpha:popular"] .browse-see-all'), null, { what: 'Popular again' });
   await page.click('[data-row="alpha:popular"] .browse-see-all');
-  await until(page, () => location.search === '?source=alpha&list=popular' && document.querySelectorAll('.browse-grid a.browse-card').length === 20, null, { what: 'See all' });
+  await until(page, () => location.search === '?source=alpha&list=popular' && document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 20, null, { what: 'See all' });
   await page.evaluate(() => localStorage.removeItem('shiori-browse-lists'));
   // Under a finger: the system's picker, a finger's height, the head as tall as See all's.
   const touch = await open(t, '/browse', SPEC, { width: 390, height: 844, hasTouch: true, isMobile: true });
@@ -233,14 +233,14 @@ test('See all: the list as a grid, its next part read as its end comes near, unt
   const page = await open(t, '/browse');
   await cardsShown(page, 40);
   await page.click('[data-row="alpha:popular"] .browse-see-all');
-  await until(page, () => location.search === '?source=alpha&list=popular' && document.querySelectorAll('.browse-grid a.browse-card').length === 20, null, { what: 'the grid' });
+  await until(page, () => location.search === '?source=alpha&list=popular' && document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 20, null, { what: 'the grid' });
   assert.equal(await page.$eval('main h1', (h) => h.textContent), 'Alpha · Popular');
   assert.deepEqual((await requests(page, '/list/popular')).sort(), ['standin://x/alpha/list/popular', 'standin://x/beta/list/popular'], 'its first part the row\'s, kept');
   const bottom = () => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await bottom();
-  await until(page, () => document.querySelectorAll('.browse-grid a.browse-card').length === 40, null, { what: 'the second part' });
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 40, null, { what: 'the second part' });
   await bottom();
-  await until(page, () => document.querySelectorAll('.browse-grid a.browse-card').length === 45, null, { what: 'the last part' });
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 45, null, { what: 'the last part' });
   for (let i = 0; i < 3; i++) { await bottom(); await sleep(300); }
   assert.deepEqual(await requests(page, 'alpha/list/popular'), ['standin://x/alpha/list/popular', 'standin://x/alpha/list/popular?part=1', 'standin://x/alpha/list/popular?part=2'], 'each part once, then nothing');
   assert.equal(await page.$('.browse-more > *'), null, 'nothing left to wait for');
@@ -440,7 +440,7 @@ test('the layout checklist on the page: phone widths, nothing darker under the p
   for (const width of [390, 320]) {
     for (const [path, cards] of views) {
       const page = await open(t, path, SPEC, { width, height: 844, hasTouch: true, isMobile: true });
-      await until(page, (cards) => document.querySelectorAll('a.browse-card').length >= cards && (cards || document.querySelectorAll('.browse-item li').length === 6), cards, { what: path });
+      await until(page, (cards) => document.querySelectorAll('.browse-card[data-ref]').length >= cards && (cards || document.querySelectorAll('.browse-item li').length === 6), cards, { what: path });
       const phone = await page.evaluate(() => {
         const small = [...document.querySelectorAll('main :is(a[data-slot="button"], button, select)')].filter((b) => !b.closest('.browse-toolbar, .series-actions')).filter((b) => { const r = b.getBoundingClientRect(); return r.width && (r.width < 40 || r.height < 40); }).map((b) => b.id || b.className);
         const past = [...document.querySelectorAll('main *')].filter((e) => !e.closest('.browse-run') && e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className);
@@ -456,7 +456,7 @@ test('the layout checklist on the page: phone widths, nothing darker under the p
   }
   for (const [path, cards] of views) {
     const page = await open(t, path);
-    await until(page, (cards) => document.querySelectorAll('a.browse-card img.card-thumb').length >= Math.min(cards, 7) && (cards || !!document.querySelector('.browse-cover img')), cards, { what: path });
+    await until(page, (cards) => document.querySelectorAll('.browse-card[data-ref] img.card-thumb').length >= Math.min(cards, 7) && (cards || !!document.querySelector('.browse-cover img')), cards, { what: path });
     await page.mouse.move(2, 2);
     await page.setViewport({ width: 700, height: 900 });
     assert.deepEqual(await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(document.getAnimations().map((a) => a.effect?.target?.className))))), [], `${path}: nothing moving after a resize`);

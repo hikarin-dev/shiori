@@ -19,7 +19,8 @@
 // holds as its own with pages is marked In library (the library's lookup, @lib/api.js galleries.findSource; a series'
 // empty chapters are the library's too), and one it holds at all opens the library's copy. A locked chapter is not pressable.
 //
-// A series' Download (First chapter, Latest chapter or All chapters, as the overview's asks) and a chapter row's own Download (an icon at the row's
+// A series' Download (First chapter, or Next chapter where those before it are saved; Latest chapter or All chapters:
+// as the overview's asks, ./download.ts) and a chapter row's own Download (an icon at the row's
 // end) make those chapters the library's, joined in its series, and start the app's own download job for each that
 // lacks pages (@lib/browse-series.js download). A row follows its chapter's job as the overview's rows do (their store,
 // ../overview/jobs.ts): its bar over its line (JobBar: the overview rows' own) while it runs or has just ended, its
@@ -30,13 +31,9 @@
 // Where the source answers that it wants the person signed in (the item, a chapter, a download) and this window can
 // sign in to it (the desktop app's), Sign in stands beside the line: the source's sign-in window; once it is closed,
 // the item is read again and what failed tried again.
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
 import { Download, Lock } from 'lucide-react';
-import * as platform from '@lib/platform.js';
-import { open } from '@lib/browse-read.js';
-import { download as downloadChapters } from '@lib/browse-series.js';
 import { formatBytes, formatCount } from '@lib/format.js';
 import { getLang } from '@lib/i18n.js';
 import { StopIcon } from '@/components/stop-icon';
@@ -47,18 +44,21 @@ import { InlineEdit } from '@/components/ui/inline-edit';
 import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
 import { Eyebrow } from '@/components/ui/text';
-import { askSeriesDownload, intent, rpc } from '@/lib/gallery-actions';
+import { intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
 import { jobView, type JobNews, type JobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { tagToken } from '@/lib/library-search';
 import { cn } from '@/lib/utils';
+import { Backdrop } from '../overview/backdrop';
 import { MetaLine, TagTable } from '../overview/details';
 import { DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
-import { createChapterJobs, isEnded, type ChapterJobs } from '../overview/jobs';
+import { isEnded, type ChapterJobs } from '../overview/jobs';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
 import { accounts, useSignedChange } from '@/lib/source-accounts';
-import { addressOf, codeOf, failureLine, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
+import { addressOf, codeOf, failureLine, lacks, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
+import { askSeries, downloader, opener, seriesLines } from './download';
+import { useChapterJobs, useJob } from './jobs';
 import { heldCover, useCover } from './covers';
 import { Failure } from './parts';
 import { Thumbs } from './thumbs';
@@ -66,8 +66,6 @@ import { Thumbs } from './thumbs';
 type Act = 'read' | 'download';
 // (`made`: the gallery a download was started for, by its ref, known here before the library's lookup has it.)
 type Opening = { ref: string | null; what?: Act; failed: { ref: string; what: Act; chapter?: Chapter; error: unknown } | null; made: Record<string, string> };
-const opener = open as unknown as (source: string, item: Item, chapter?: Chapter, given?: { cover: Promise<Blob | null> | null }) => Promise<string>;
-const downloader = downloadChapters as unknown as (source: string, item: Item, chapters?: Chapter[]) => Promise<number>;
 
 // Opening a chapter (or the work itself: its own ref) in the reader (at page `page`, where one is said), or downloading
 // the work, a chapter or the whole series (its own ref), one at a time.
@@ -119,20 +117,7 @@ function SignIn({ t, source, onClosed }: { t: Translate; source: string; onClose
   );
 }
 
-// The jobs of the item's galleries (a chapter's download), as the overview keeps its rows'; the library's marks read
-// again as one ends.
-function useChapterJobs() {
-  const client = useQueryClient();
-  const [jobs] = useState(() => createChapterJobs({ jobs: platform.jobs as never, now: Date.now,
-    reread: () => { client.invalidateQueries({ queryKey: ['browse', 'held'] }).catch(() => {}); } }));
-  useEffect(() => { jobs.start(); return () => jobs.stop(); }, [jobs]);
-  return jobs;
-}
-const NO_JOB = () => () => {};
-function useJob(jobs: ChapterJobs, gid: string | undefined) {
-  const follow = useCallback((cb: () => void) => (gid ? jobs.subscribe(gid, cb) : NO_JOB()), [jobs, gid]);
-  return useSyncExternalStore(follow, () => (gid ? jobs.get(gid) : null));
-}
+// (The jobs of the item's galleries, a chapter's download: ./jobs.ts, as the overview keeps its rows'.)
 const formats = (t: Translate) => ({ t, count: (n: number) => formatCount(n), bytes: (n: number) => formatBytes(n) });
 // A gallery's download as it is shown: its latest news while it runs or has just ended (the store's 4 s), and whether it runs.
 function downloadOf(t: Translate, job: JobNews | null | undefined): { view: JobView | null; running: boolean } {
@@ -194,7 +179,7 @@ function Cover({ source, value }: { source: string; value?: string | null }) {
   const landscape = !!shown?.fit.landscape;
   return (
     <>
-      <div className="ov-backdrop" aria-hidden="true" style={shown ? { backgroundImage: `url("${shown.src}")` } : undefined} />
+      <Backdrop src={shown?.src} />
       <div className={cn('series-cover browse-cover', landscape && 'landscape')}>
         {shown && <img className={cn('ov-thumb', landscape && 'landscape')} alt="" draggable={false} src={shown.src} />}
       </div>
@@ -262,17 +247,17 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const single = item && !item.chapters ? held?.get(item.ref)?.gid ?? opening.made[item.ref] : undefined;
   const { view: singleJob, running: singleRuns } = downloadOf(t, useJob(jobs, single));
   const failedOf = (ref: string) => (opening.failed?.ref === ref ? opening.failed.error : null);
-  // A series' Download, asked as the overview's (askSeriesDownload): its first chapter not locked, its latest, or all
-  // (every chapter not locked that the library doesn't hold whole); First and Latest as that row's Download.
+  // A series' Download, asked as the overview's (./download.ts askSeries): its first chapter not locked the library
+  // lacks (First, or Next), its latest, or all it lacks; First and Latest as that row's Download. The question names
+  // it by its cover as the page shows it, its title and its chapters' count.
   const unlocked = item?.chapters?.filter((c) => !c.locked) ?? [];
-  const wanting = (c: Chapter | undefined) => !!c && !(held?.get(c.ref) && !held.get(c.ref)!.temp && held.get(c.ref)!.whole);
-  const wanted = unlocked.filter(wanting);
+  const wanted = unlocked.filter((c) => lacks(held, c.ref));
+  const cover = useCover(source, item?.cover, true);
   const downloadSeries = async () => {
     if (!item || opening.ref != null || !wanted.length) return;
-    const first = unlocked[0], latest = unlocked[unlocked.length - 1];
-    const picked = await askSeriesDownload({ first: wanting(first), latest: wanting(latest), all: wanted.length, detail: item.title });
+    const picked = await askSeries({ item, held }, seriesLines(item.title, unlocked.length), cover?.src ?? '');
     if (picked === 'all') await opening.download(item.ref);
-    else if (picked) { const c = picked === 'first' ? first : latest; await opening.download(c.ref, c); }
+    else if (picked) await opening.download(picked.ref, picked);
   };
   // Read from start: a series' first chapter not locked, a single work itself.
   const startRef = item ? (item.chapters ? unlocked[0]?.ref : item.ref) : undefined;

@@ -10,7 +10,8 @@
 // (`length`), or, a ref starting "series", two chapters of four pages; a cover a made-up 1x1 picture; a link
 // "https://helper.test/<id>/<ref>", and reads that address as <ref>. spec.fail: { "<id>:<call>": code } answered as
 // that code. A list asked with its details (list(kind, next, true)) gives each item details: { numPages: 10 + i, tags:
-// [artist "helper artist"] }, after spec.detailsAfter ms where said (the same list asked without waits for nothing). PING, EXT_SITES (its sources, downloadable) and EXT_DOWNLOAD are answered as a helper that runs them;
+// [artist "helper artist"] }, after spec.detailsAfter ms where said (the same list asked without waits for nothing);
+// with spec.chapters, a series' count in place of the page count, { numChapters: 100 + i }, in the answer without too. PING, EXT_SITES (its sources, downloadable) and EXT_DOWNLOAD are answered as a helper that runs them;
 // anything else with nothing.
 export const helperSays = (page, spec) => page.evaluateOnNewDocument(install, spec);
 
@@ -26,7 +27,9 @@ function install(spec) {
     if (code) return { ok: false, code };
     const ok = (answer) => ({ ok: true, answer });
     if (call === 'list') {
-      const details = (i) => (args[2] === true ? { details: { numPages: 10 + i, tags: [{ type: 'artist', name: 'helper artist' }] } } : {});
+      const counted = (i) => (spec.chapters ? { numChapters: 100 + i } : { numPages: 10 + i });
+      const details = (i) => (args[2] === true ? { details: { ...counted(i), tags: [{ type: 'artist', name: 'helper artist' }] } }
+        : spec.chapters ? { details: counted(i) } : {});
       return ok({ items: Array.from({ length: 6 }, (_, i) => ({ ref: `${source}-${args[0]}-${i}`, title: `${nameOf(source)} ${args[0]} ${i}`, cover: `c:${i}`, ...details(i) })), next: null });
     }
     if (call === 'search') return ok({ items: Array.from({ length: 2 }, (_, i) => ({ ref: `${source}-found-${i}`, title: `${nameOf(source)} ${args[0]} ${i}`, cover: `c:${i}` })), next: null });

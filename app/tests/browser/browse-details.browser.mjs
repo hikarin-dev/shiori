@@ -32,7 +32,7 @@ async function open(t, context, path, { own = null, helper = null } = {}) {
   return page;
 }
 // Each card of the grid: its meta line, its chips ('flag:<code>', '<type>:<text>', a hidden one in brackets), its height.
-const cards = (page) => page.$$eval('.browse-grid a.browse-card', (cs) => cs.map((c) => ({
+const cards = (page) => page.$$eval('.browse-grid .browse-card[data-ref]', (cs) => cs.map((c) => ({
   meta: c.querySelector('.card-meta')?.textContent ?? null,
   chips: [...c.querySelectorAll('.card-tags > *')].map((el) => {
     const said = el.matches('.card-tag-flag') ? `flag:${el.dataset.langCode}` : `${el.dataset.type}:${el.textContent}`;
@@ -49,7 +49,7 @@ test('a grid\'s cards with their details as the library\'s, one with none held a
   await until(page, () => document.querySelectorAll('.browse-row a.browse-card').length === 8, null, { what: 'the row' });
   assert.equal(await page.$$eval('.browse-row :is(.card-meta, .card-tags)', (els) => els.length), 0, 'a front row shows none');
   await page.click('.browse-row-link');
-  await until(page, () => document.querySelectorAll('.browse-grid a.browse-card').length === 8, null, { what: 'the grid' });
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 8, null, { what: 'the grid' });
   const all = await cards(page);
   assert.deepEqual(all.slice(0, 2).map(({ meta, chips }) => ({ meta, chips })), [
     { meta: '20 pages', chips: ['flag:ja', 'category:Manga', 'artist:artist 0', 'tag:action'] },
@@ -76,7 +76,7 @@ test('a helper is told its details are shown for a list\'s grid alone, one reque
   const page = await open(t, context, '/browse', { helper: { sources: [SIDE] } });
   await until(page, () => document.querySelectorAll('.browse-row a.browse-card').length === 6, null, { what: 'the helper\'s row' });
   await page.click('.browse-row-link');
-  await until(page, () => document.querySelectorAll('.browse-grid a.browse-card .card-meta').length === 6, null, { what: 'the grid, detailed' });
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref] .card-meta').length === 6, null, { what: 'the grid, detailed' });
   assert.deepEqual((await cards(page))[1], { meta: '11 pages', chips: ['artist:helper artist'], height: (await cards(page))[0].height });
   const lists = await page.evaluate(() => globalThis.__helper.asked.filter((m) => m.type === 'EXT_BROWSE' && m.call === 'list').map((m) => m.args));
   assert.deepEqual(lists, [['latest', null], ['latest', null, true]]);
@@ -85,12 +85,25 @@ test('a helper is told its details are shown for a list\'s grid alone, one reque
   assert.equal(await page.$$eval('.browse-row :is(.card-meta, .card-tags)', (els) => els.length), 0);
 });
 
+test('a series\' chapter count in the page count\'s place, in the library\'s words; one its plain answer carries shows with the cards, the later details added to it', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const context = await browser.createBrowserContext();
+  t.after(() => context.close().catch(() => {}));
+  const page = await open(t, context, '/browse?source=side&list=latest', { helper: { sources: [SIDE], chapters: true, detailsAfter: 1500 } });
+  const began = Date.now();
+  await until(page, () => document.querySelector('.browse-grid .browse-card[data-ref] .card-meta')?.textContent.trim(), null, { what: 'the chapter counts' });
+  assert.ok(Date.now() - began < 1200, `with the cards, before the details' answer (${Date.now() - began} ms)`);
+  assert.deepEqual((await cards(page)).slice(0, 2).map(({ meta, chips }) => ({ meta, chips })), [{ meta: '100 chapters', chips: [] }, { meta: '101 chapters', chips: [] }]);
+  await until(page, () => !!document.querySelector('.browse-grid .browse-card[data-ref] .card-tags > *'), null, { what: 'the tags' });
+  assert.deepEqual((await cards(page)).slice(0, 2).map(({ meta, chips }) => ({ meta, chips })), [{ meta: '100 chapters', chips: ['artist:helper artist'] }, { meta: '101 chapters', chips: ['artist:helper artist'] }]);
+});
+
 test('a helper\'s details that come late: its grid\'s cards show at once, from the answer without them, each as tall as it will be; the details fill in where they are, nothing moving; opened straight at the grid the same', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const context = await browser.createBrowserContext();
   t.after(() => context.close().catch(() => {}));
   const lists = (page) => page.evaluate(() => globalThis.__helper.asked.filter((m) => m.type === 'EXT_BROWSE' && m.call === 'list').map((m) => m.args));
-  const boxes = (page) => page.$$eval('.browse-grid a.browse-card', (cs) => cs.map((c) => { const r = c.getBoundingClientRect(), tt = c.querySelector('.card-title').getBoundingClientRect(); return [r.left, r.top, r.width, r.height, tt.top].join(); }));
+  const boxes = (page) => page.$$eval('.browse-grid .browse-card[data-ref]', (cs) => cs.map((c) => { const r = c.getBoundingClientRect(), tt = c.querySelector('.card-title').getBoundingClientRect(); return [r.left, r.top, r.width, r.height, tt.top].join(); }));
   for (const from of ['/browse', '/browse?source=side&list=latest']) {
     const page = await open(t, context, from, { helper: { sources: [SIDE], detailsAfter: 1500 } });
     if (from === '/browse') {
@@ -99,13 +112,13 @@ test('a helper\'s details that come late: its grid\'s cards show at once, from t
     }
     // The cards, well before the details' answer: their titles, their lines for the details held empty.
     const began = Date.now();
-    await until(page, () => document.querySelectorAll('.browse-grid a.browse-card').length === 6, null, { what: 'the cards' });
+    await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 6, null, { what: 'the cards' });
     assert.ok(Date.now() - began < 1200, `${from}: the cards before the details' answer (${Date.now() - began} ms)`);
     const waiting = await cards(page);
     assert.deepEqual(waiting.map(({ meta, chips }) => [meta?.trim(), chips]), waiting.map(() => ['', []]), `${from}: no details yet, their lines held`);
     assert.deepEqual(await lists(page), [['latest', null], ['latest', null, true]], `${from}: asked without (the row's answer, where there was one), then with`);
     const before = await boxes(page);
-    await until(page, () => document.querySelector('.browse-grid a.browse-card .card-meta')?.textContent.trim(), null, { what: 'the details' });
+    await until(page, () => document.querySelector('.browse-grid .browse-card[data-ref] .card-meta')?.textContent.trim(), null, { what: 'the details' });
     assert.deepEqual((await cards(page)).slice(0, 2).map(({ meta, chips }) => ({ meta, chips })), [{ meta: '10 pages', chips: ['artist:helper artist'] }, { meta: '11 pages', chips: ['artist:helper artist'] }]);
     assert.deepEqual(await boxes(page), before, `${from}: no card moved or grew as they came`);
     assert.equal((await lists(page)).length, 2, `${from}: nothing asked again`);

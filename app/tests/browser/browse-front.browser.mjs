@@ -122,14 +122,14 @@ test('a row shows at most twenty cards, See all where the list has more; a whole
   assert.deepEqual((await rows(page))[2], 'Source C [Ongoing] >: 20');
   await page.evaluate(() => localStorage.removeItem('shiori-browse-lists'));   // (the browser's other pages share it)
   await page.click('[data-row="sc:ongoing"] .browse-see-all');
-  await until(page, () => location.search === '?source=sc&list=ongoing' && document.querySelectorAll('.browse-grid a.browse-card').length > 0, null, { what: 'the grid' });
+  await until(page, () => location.search === '?source=sc&list=ongoing' && document.querySelectorAll('.browse-grid .browse-card[data-ref]').length > 0, null, { what: 'the grid' });
   await sleep(500);
-  const count = () => page.evaluate(() => document.querySelectorAll('.browse-grid a.browse-card').length);
+  const count = () => page.evaluate(() => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length);
   assert.equal(await count(), 60, 'the first step, not the whole list');
   const steps = [60];
   for (let i = 0; i < 12 && (await count()) < 250; i++) {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await until(page, (n) => document.querySelectorAll('.browse-grid a.browse-card').length > n, await count(), { what: 'the next step' });
+    await until(page, (n) => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length > n, await count(), { what: 'the next step' });
     steps.push(await count());
   }
   assert.deepEqual(steps, [60, 120, 180, 240, 250]);

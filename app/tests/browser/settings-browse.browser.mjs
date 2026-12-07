@@ -218,7 +218,7 @@ test('the sources sorted by dragging a row\'s grip or by the arrow keys on it: k
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const context = await fresh(t);
   const browse = await open(t, context, '/browse?source=alpha&list=popular');
-  await until(browse, () => document.querySelectorAll('.browse-grid a.browse-card').length === 6, null, { what: 'Alpha\'s grid' });
+  await until(browse, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 6, null, { what: 'Alpha\'s grid' });
   const settings = await open(t, context, '/settings');
   await browsePanel(settings, 3);
   assert.deepEqual(await order(settings), ['alpha beta side', 'alpha beta side']);
