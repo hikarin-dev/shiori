@@ -1,20 +1,24 @@
-// appearance.browser.mjs — Settings → Appearance in a real browser: with nothing chosen the page is
-// Classic and carries no mark of a theme; a theme chosen in Settings shows at once, is kept, and after
-// a reload is on <html> before the first frame (the first script's doing), with its typeface, its tab
-// icon and its palette; dark or light is a choice of its own, which Classic does not have; the reader
-// keeps to the theme's dark palette in light mode. Marshmallow's header floats: a round bar 16px under
-// the window's top and 24px from its sides (8 and 8 on a phone), held there as the page scrolls with
-// nothing of the page showing over it or beside it, the
-// same on every page, unmoved by a page scrollbar coming or going (at 1 and 1.25 device pixels a pixel,
-// real scrollbars shown) or by a resize; Settings' side nav stands under it. And a library card is as
-// tall as the next in every theme, and a page no taller than its window does not scroll. A card's tags
-// are told apart by kind: each on a ground of its own that is not the card's, its words readable on it;
-// a female or male tag plain, with its mark in pink or blue;
-// under the pointer a tag keeps its ground and is framed in its words' colour, and with Shift held it
-// is the removal preview, mark and all. Classic's tags are as they were. The focused search box's ring is
-// whole in every look, as thick above and below as at its sides. And in a theme's rounder boxes what
-// scrolls still ends where the corners begin to curve (a dialog's contents, a select's rows), so the
-// browser's scrollbar keeps to the straight side.
+// appearance.browser.mjs — Settings → Appearance in a real browser. With nothing chosen the page is
+// Classic, dark, in the default accent, with the full-width bar, solid borders and covers to the edge:
+// the first value of each choice, on <html> from the first frame (start.js; v1.4.2, e5ea7ec: before
+// it Classic was the absence of a theme). A theme chosen in Settings shows at once, is kept, and after a
+// reload is on <html> before the first frame (the first script's doing), with its typeface and its
+// palette; the tab's icon is the mascot in every theme (icons/shiori-logo.svg); dark or light is a
+// choice of its own, which every theme has, Classic too; the reader keeps to the theme's dark palette in
+// light mode. An accent is a choice every theme takes, Classic too. The floating navigation bar (a
+// choice of its own: html[data-nav="floating"]) is a round bar 16px under the window's top and 24px
+// from its sides (8 and 8 on a phone), held there as the page scrolls with nothing of the page showing
+// over it or beside it, the same on every page, unmoved by a page scrollbar coming or going (at 1 and
+// 1.25 device pixels a pixel, real scrollbars shown) or by a resize; Settings' side nav stands under
+// it. And a library card is as tall as the next in every theme, and a page no taller than its window
+// does not scroll. A card's tags are told apart by kind, in every theme: each on a ground of its own
+// that is not the card's, its words readable on it; a female or male tag plain, with its mark in pink
+// or blue; under the pointer a tag keeps its ground and is framed in its words' colour, and with Shift
+// held it is the removal preview, mark and all. The focused search box's ring (an outline in the ring
+// colour) is whole in every look, as thick above and below as at its sides. And in a theme's rounded
+// boxes (one set of corners for every theme: themes.css) what scrolls still ends where the corners
+// begin to curve (a dialog's contents, a select's rows), so the browser's scrollbar keeps to the
+// straight side.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
@@ -78,40 +82,49 @@ async function pick(page, label) {
   await until(page, () => !document.getElementById('themeSelect').hasAttribute('data-popup-open'), null, { what: 'the list closed' });
 }
 
-test('nothing chosen: Classic, with no mark of a theme; a theme chosen in Settings shows at once, is kept, and is there before the first frame of the next load', { skip: !chromePath() }, async () => {
+// What <html> carries with nothing chosen: the first value of each choice (start.js, appearance.ts).
+const FIRST = { accent: 'default', nav: 'full', border: 'solid', cover: 'full' };
+const ICON = 'icons/shiori-logo.svg';
+// The floating bar, kept (a page opened with it in a shared browser leaves it there for the next test: a
+// context of its own where that browser is shared).
+const FLOATING = { 'shiori-nav': 'floating' };
+
+test('nothing chosen: Classic, dark, the first of each choice on <html>; a theme chosen in Settings shows at once, is kept, and is there before the first frame of the next load', { skip: !chromePath() }, async () => {
   const page = await open(browser, '/settings');
   await settings(page);
-  const classic = { theme: null, mode: null, stored: [null, null], font: 'JetBrains Mono', ground: 'rgb(13, 13, 15)', scheme: 'dark', icon: 'icons/icon32.png' };
+  const classic = { theme: 'classic', mode: 'dark', stored: [null, null], font: 'Nunito', ground: 'rgb(13, 13, 15)', scheme: 'dark', icon: ICON };
   assert.deepEqual(await page.evaluate(look), classic);
-  assert.deepEqual(await page.evaluate(() => window.__firstFrame), { frame: 'header' }, 'the first frame: the header\'s frame, nothing else');
+  assert.deepEqual(await page.evaluate(() => window.__firstFrame), { frame: 'header', theme: 'classic', mode: 'dark', ...FIRST }, 'the first frame: the header\'s frame and the first of each choice');
   await page.click('#navAppearance');
   const mode = () => page.evaluate(() => ({ value: document.getElementById('modeToggle').dataset.value, disabled: [...document.querySelectorAll('#modeToggle [data-slot="toggle-group-item"]')].map((b) => b.disabled) }));
-  assert.deepEqual(await mode(), { value: 'dark', disabled: [true, true] }, 'Classic is dark only');
+  assert.deepEqual(await mode(), { value: 'dark', disabled: [false, false] }, 'Classic has both modes');
 
   await pick(page, 'Marshmallow');
-  assert.deepEqual(await page.evaluate(look), { theme: 'marshmallow', mode: 'dark', stored: ['marshmallow', 'dark'], font: 'Nunito', ground: 'rgb(16, 16, 16)', scheme: 'dark', icon: 'icons/theme.svg' });
+  assert.deepEqual(await page.evaluate(look), { theme: 'marshmallow', mode: 'dark', stored: ['marshmallow', 'dark'], font: 'Nunito', ground: 'rgb(16, 16, 16)', scheme: 'dark', icon: ICON });
   assert.deepEqual(await mode(), { value: 'dark', disabled: [false, false] });
   await page.click('#modeToggle [data-slot="toggle-group-item"]:nth-of-type(2)');
   await until(page, () => document.documentElement.dataset.mode === 'light', null, { what: 'light' });
-  const marshmallow = { theme: 'marshmallow', mode: 'light', stored: ['marshmallow', 'light'], font: 'Nunito', ground: 'rgb(255, 241, 244)', scheme: 'light', icon: 'icons/theme.svg' };
+  const marshmallow = { theme: 'marshmallow', mode: 'light', stored: ['marshmallow', 'light'], font: 'Nunito', ground: 'rgb(255, 241, 244)', scheme: 'light', icon: ICON };
   assert.deepEqual(await page.evaluate(look), marshmallow);
 
   await page.reload({ waitUntil: 'load' });
   await settings(page);
-  assert.deepEqual(await page.evaluate(() => window.__firstFrame), { frame: 'header', theme: 'marshmallow', mode: 'light' }, 'on <html> in the first frame');
+  assert.deepEqual(await page.evaluate(() => window.__firstFrame), { frame: 'header', theme: 'marshmallow', mode: 'light', ...FIRST }, 'on <html> in the first frame');
   assert.deepEqual(await page.evaluate(look), marshmallow);
   assert.equal(await page.evaluate(() => document.fonts.check('13px Nunito')), true, 'its typeface has come');
 
   await page.click('#navAppearance');
   await pick(page, 'Mochi');
-  assert.deepEqual(await page.evaluate(look), { theme: 'mochi', mode: 'light', stored: ['mochi', 'light'], font: 'Nunito', ground: 'rgb(245, 242, 249)', scheme: 'light', icon: 'icons/theme.svg' }, 'the mode is its own choice: kept across themes');
+  assert.deepEqual(await page.evaluate(look), { theme: 'mochi', mode: 'light', stored: ['mochi', 'light'], font: 'Nunito', ground: 'rgb(245, 242, 249)', scheme: 'light', icon: ICON }, 'the mode is its own choice: kept across themes');
   await pick(page, 'Classic');
-  assert.deepEqual(await page.evaluate(look), { ...classic, stored: ['classic', 'light'] }, 'back to Classic: no mark left, the mode kept for the next theme');
+  assert.deepEqual(await page.evaluate(look), { ...classic, mode: 'light', stored: ['classic', 'light'], ground: 'rgb(244, 244, 245)', scheme: 'light' }, 'back to Classic: in the mode kept, its light palette');
+  // (The browser is the other tests' too: nothing of this choice is left in it.)
+  await page.evaluate(() => { localStorage.removeItem('shiori-theme'); localStorage.removeItem('shiori-mode'); });
   assert.deepEqual(page.problems, []);
   await page.close();
 });
 
-test('an accent chosen in Settings shows at once in everything of the brand\'s tone, the header\'s tile and the tab\'s icon; it is kept, there before the first frame of the next load, and Classic has none', { skip: !chromePath() }, async () => {
+test('an accent chosen in Settings shows at once in everything of the brand\'s tone, the header\'s tile and the tab\'s icon; it is kept, there before the first frame of the next load, and every theme takes it', { skip: !chromePath() }, async () => {
   const page = await open(browser, '/settings', { theme: 'marshmallow', mode: 'dark' });
   await settings(page);
   await page.click('#navAppearance');
@@ -126,7 +139,7 @@ test('an accent chosen in Settings shows at once in everything of the brand\'s t
     return out;
   });
   const own = await seen();
-  assert.deepEqual([own.attr, own.primary, own.tile, own.icon, own.select, own.disabled], [null, 'rgb(255, 92, 133)', 'rgb(255, 92, 133)', 'icons/theme.svg', 'theme', false], 'none chosen: the theme\'s own');
+  assert.deepEqual([own.attr, own.primary, own.tile, own.icon, own.select, own.disabled], ['default', 'rgb(237, 39, 84)', 'rgb(237, 39, 84)', ICON, 'default', false], 'none chosen: the default accent, the icon\'s own file');
   await page.click('#accentSelect');
   await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
   await new Promise((r) => setTimeout(r, 300));
@@ -142,11 +155,11 @@ test('an accent chosen in Settings shows at once in everything of the brand\'s t
   await until(page, () => document.querySelector('link[rel="icon"]').getAttribute('href').startsWith('data:'), null, { what: 'the icon in the accent' });
   const again = await seen();
   assert.deepEqual(Object.fromEntries(Object.keys(crimson).map((k) => [k, again[k]])), crimson, 'kept');
-  // Classic: none shown, the choice kept for the next theme.
+  // Classic takes it too.
   await page.evaluate(() => { localStorage.setItem('shiori-theme', 'classic'); dispatchEvent(new StorageEvent('storage', { key: null })); });
-  await until(page, () => !document.documentElement.dataset.theme, null, { what: 'Classic' });
+  await until(page, () => document.documentElement.dataset.theme === 'classic', null, { what: 'Classic' });
   const classic = await seen();
-  assert.deepEqual([classic.attr, classic.stored, classic.icon, classic.select, classic.disabled], [null, 'crimson', 'icons/icon32.png', 'theme', true], 'Classic');
+  assert.deepEqual(Object.fromEntries(Object.keys(crimson).map((k) => [k, classic[k]])), crimson, 'Classic');
   // (The browser is the other tests' too: nothing of this choice is left in it.)
   await page.evaluate(() => { localStorage.removeItem('shiori-accent'); localStorage.removeItem('shiori-theme'); localStorage.removeItem('shiori-mode'); });
   await page.close();
@@ -158,13 +171,13 @@ test('the reader keeps to the theme\'s dark palette in light mode', { skip: !chr
   await page.goto(`${origin}/reader?g=${IDS[0]}`, { waitUntil: 'load' });
   await until(page, () => document.documentElement.hasAttribute('data-reader') && !!document.querySelector('#topbar'), null, { what: 'the reader' });
   const read = await page.evaluate(() => { const s = getComputedStyle(document.documentElement); return { first: window.__firstFrame, ground: s.backgroundColor, scheme: s.colorScheme, card: s.getPropertyValue('--card').trim(), font: s.fontFamily.split(',')[0].replace(/["']/g, '') }; });
-  assert.deepEqual(read, { first: { frame: 'reader', theme: 'mochi', mode: 'light' }, ground: 'rgb(12, 10, 16)', scheme: 'dark', card: '#1c1924', font: 'Nunito' });
+  assert.deepEqual(read, { first: { frame: 'reader', theme: 'mochi', mode: 'light', ...FIRST }, ground: 'rgb(12, 10, 16)', scheme: 'dark', card: '#1c1924', font: 'Nunito' });
   await page.close();
 });
 
 for (const scale of [1, 1.25]) {
-  test(`Marshmallow's header floats, held as the page scrolls, and a page scrollbar or a resize moves nothing (${scale} device pixels a pixel)`, { skip: !chromePath() }, async () => {
-    const page = await open(scaled[scale], '/tasks', { theme: 'marshmallow', mode: 'light' });
+  test(`the floating bar floats (Marshmallow, light), held as the page scrolls, and a page scrollbar or a resize moves nothing (${scale} device pixels a pixel)`, { skip: !chromePath() }, async () => {
+    const page = await open(scaled[scale], '/tasks', { theme: 'marshmallow', mode: 'light' }, undefined, FLOATING);
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: scale });
     await seed(page);
     await page.goto(`${origin}/library`, { waitUntil: 'load' });
@@ -305,22 +318,23 @@ for (const [name, look, scale, size, stored] of [
   });
 }
 
-test('one header on every page of a theme; Settings\' side nav stands under Marshmallow\'s', { skip: !chromePath() }, async () => {
-  for (const theme of ['marshmallow', 'mochi']) {
+test('one header on every page of a theme; Settings\' side nav stands under the floating bar', { skip: !chromePath() }, async () => {
+  for (const [theme, stored] of [['marshmallow', FLOATING], ['mochi', null]]) {
     const places = {};
     for (const [path, ready] of [['/library', (p) => until(p, () => !!document.querySelector('.app-header .page-nav'), null, { what: 'the library' })], ['/settings', settings], ['/tasks', (p) => until(p, () => !!document.getElementById('tkList'), null, { what: 'Tasks' })]]) {
-      const page = await open(browser, path, { theme, mode: 'dark' });
+      const context = await browser.createBrowserContext();
+      const page = await open(context, path, { theme, mode: 'dark' }, undefined, stored);
       await ready(page);
       await page.evaluate(() => document.fonts.ready);
       places[path] = await page.evaluate((box) => ['.app-header', '.brand-icon', '.brand-text', '.app-header .page-nav'].map((s) => { const b = new Function(`return (${box})`)()(s); return s === '.app-header' ? b.filter((_, i) => i !== 2) : b.slice(0, 2).concat(b[3]); }), box.toString());
-      if (path === '/settings' && theme === 'marshmallow') {
+      if (path === '/settings' && stored) {
         assert.equal(await page.evaluate(() => document.getElementById('settingsNav').getBoundingClientRect().top), 108, 'the nav 36px under the header\'s 72');
         await page.evaluate(() => { document.querySelector('.settings-page').style.minHeight = '3000px'; scrollTo(0, 900); });
         await page.evaluate(frames);
         assert.equal(await page.evaluate(() => document.getElementById('settingsNav').getBoundingClientRect().top), 108, 'and stays there as the page scrolls');
       }
       if (path === '/tasks') places.fits = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
-      await page.close();
+      await context.close();
     }
     assert.deepEqual(places['/settings'], places['/library'], `${theme}: Settings' header as the library's`);
     assert.equal(places.fits, true, `${theme}: a page no taller than its window does not scroll`);
@@ -343,7 +357,8 @@ test('a library card is as tall as the next in every theme, and a phone\'s heade
     assert.equal(inside, true, `${theme} ${mode}: a card's lines inside it`);
     await page.close();
   }
-  const phone = await open(browser, '/tasks', { theme: 'marshmallow', mode: 'light' }, { width: 390, height: 844, hasTouch: true, isMobile: true });
+  const context = await browser.createBrowserContext();
+  const phone = await open(context, '/tasks', { theme: 'marshmallow', mode: 'light' }, { width: 390, height: 844, hasTouch: true, isMobile: true }, FLOATING);
   await seed(phone);
   await phone.goto(`${origin}/library`, { waitUntil: 'load' });
   await library(phone);
@@ -351,7 +366,7 @@ test('a library card is as tall as the next in every theme, and a phone\'s heade
     targets: [...document.querySelectorAll('.app-header .header-right button')].map((b) => { const r = b.getBoundingClientRect(); return Math.min(r.width, r.height); }) }; });
   assert.deepEqual({ inner: small.inner, left: small.left, right: small.right, top: small.top, wide: small.wide }, { inner: 390, left: 8, right: 8, top: 8, wide: 390 });
   assert.ok(small.targets.length > 0 && small.targets.every((size) => size >= 40), `the header's buttons a finger's size, as Classic's are (${small.targets})`);
-  await phone.close();
+  await context.close();
 });
 
 // One gallery with a tag of every kind (beside whatever the tests before it left in the library).
@@ -375,14 +390,20 @@ const tagLooks = (selector) => {
     const mark = tag.querySelector('.card-tag-mark');
     return [tag.dataset.original, { ...of(tag), text: tag.textContent, height: tag.getBoundingClientRect().height, mark: mark && { text: mark.textContent, words: getComputedStyle(mark).color } }];
   }));
-  return { card: getComputedStyle(card.querySelector('.card-body')).backgroundColor, cardOwn: getComputedStyle(card).backgroundColor, tags };
+  // (The card's own ground under its body: --card, below the frame's colour behind the cover's corners, both one
+  // gradient of the card's: gallery-card.css.)
+  const probe = card.appendChild(document.createElement('i'));
+  probe.style.backgroundColor = 'var(--card)';
+  const cardOwn = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return { card: getComputedStyle(card.querySelector('.card-body')).backgroundColor, cardOwn, tags };
 };
 const channels = (colour) => colour.match(/[\d.]+/g).map(Number);
 const luminance = (colour) => { const [r, g, b] = channels(colour).slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('a card\'s tags are told apart by kind in every theme; hovered, a tag keeps its ground; Shift held, it is the removal preview; Classic\'s are as they were', { skip: !chromePath() }, async () => {
+test('a card\'s tags are told apart by kind in every theme; hovered, a tag keeps its ground; Shift held, it is the removal preview', { skip: !chromePath() }, async () => {
   const TEXT = { manga: 'manga', someone: 'someone', plain: 'plain', glasses: 'glasses ♀', beard: 'beard ♂' };
   for (const [theme, mode] of [['classic', 'dark'], ['marshmallow', 'light'], ['marshmallow', 'dark'], ['mochi', 'dark'], ['mochi', 'light']]) {
     const at = `${theme} ${mode}`;
@@ -399,13 +420,6 @@ test('a card\'s tags are told apart by kind in every theme; hovered, a tag keeps
     assert.deepEqual(Object.fromEntries(Object.entries(rest.tags).map(([name, tag]) => [name, tag.text])), TEXT, `${at}: each tag's words`);
     assert.deepEqual([manga.mark, someone.mark, plain.mark, glasses.mark.text, beard.mark.text], [null, null, null, ' ♀', ' ♂'], `${at}: the marks`);
     assert.equal(new Set(Object.values(rest.tags).map((tag) => tag.height)).size, 1, `${at}: every tag one height, a mark or none`);
-    if (theme === 'classic') {
-      // As before the themes: a female or male tag is a plain one, its mark in its words' colour.
-      for (const tag of [glasses, beard]) assert.deepEqual([tag.ground, tag.words, tag.frame, tag.mark.words], [plain.ground, plain.words, plain.frame, plain.words], `${at}: a plain tag's look`);
-      assert.deepEqual([manga.ground, someone.ground], [plain.ground, plain.ground], `${at}: one ground, the kinds told by their words and frames`);
-      await page.close();
-      continue;
-    }
     const ground = rest.card === 'rgba(0, 0, 0, 0)' ? rest.cardOwn : rest.card;   // (the card's body, or the card it is clear over)
     const grounds = [manga.ground, someone.ground, plain.ground, glasses.ground, beard.ground];
     assert.equal(new Set(grounds.slice(0, 3)).size, 3, `${at}: a category, an artist and a plain tag, three grounds`);
@@ -443,9 +457,10 @@ test('a card\'s tags are told apart by kind in every theme; hovered, a tag keeps
   }
 });
 
-// The ring of a focused box is its line and 1px of shadow outside it. The header's left cut the search
-// box's at the box's own edge above and below (it is as tall as the box), so the ring was whole at its
-// sides and half elsewhere: plain on Marshmallow's round box, and the same on Classic's.
+// The ring of a focused box is a 2px outline in the ring colour over its edge (focus.ts, since v1.4.2;
+// before, its line and 1px of shadow outside it). The header's left cut the search box's at the box's
+// own edge above and below (it is as tall as the box), so the ring was whole at its sides and half
+// elsewhere: plain on Marshmallow's round box, and the same on Classic's.
 test('the focused search box\'s ring is whole: as thick above and below as at its sides', { skip: !chromePath() }, async () => {
   for (const [theme, mode] of [['classic', 'dark'], ['marshmallow', 'light'], ['mochi', 'dark']]) {
     const page = await open(browser, '/library', { theme, mode });
@@ -453,7 +468,7 @@ test('the focused search box\'s ring is whole: as thick above and below as at it
     await page.focus('.header-search');
     await page.keyboard.press('Shift');   // (a key: the focus is the keyboard's)
     await sleep(400);
-    const box = await page.evaluate(() => { const el = document.querySelector('.header-search'), b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, ring: getComputedStyle(el).borderTopColor, keyboard: el.matches(':focus-visible') }; });
+    const box = await page.evaluate(() => { const el = document.querySelector('.header-search'), b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, ring: getComputedStyle(el).outlineColor, keyboard: el.matches(':focus-visible') }; });
     assert.equal(box.keyboard, true, `${theme}: focused by the keyboard`);
     const clip = { x: Math.floor(box.x) - 6, y: Math.floor(box.y) - 6, width: 160, height: Math.ceil(box.h) + 12 };
     const png = await page.screenshot({ clip, encoding: 'base64' });
@@ -476,15 +491,17 @@ test('the focused search box\'s ring is whole: as thick above and below as at it
 });
 
 // The owner (2026-11-26): the browser's scrollbar in a rounded box keeps to the straight part of its
-// side. A theme rounds its boxes more (a dialog 26px in Marshmallow, 20 in Mochi; a select's list 14
-// and 10). A dialog's room at its ends is its rounding, so what scrolls in it ends where the curve
+// side. A theme rounds its boxes more than 1.3 did, every theme alike since v1.4.2 (themes.css: a dialog
+// --radius-12, 26px, --radius-10 in the phone form; a select's list --radius-6, 14; read from the tokens
+// here). A dialog's room at its ends is its rounding, so what scrolls in it ends where the curve
 // begins, bar and all (dialog.tsx). A select's list is 4px inside its line at each end whatever its
 // rounding, so there the bar alone stops short: its track stands off the rows' end by what the curve
 // reaches past it (corner-clear: scroll-box.css; ui-dialog.browser and ui-select.browser hold Classic's).
 test('in a theme\'s rounder boxes the scrollbar stops where the corners begin to curve: a dialog\'s scrolling box ends there, a select list\'s bar does', { skip: !chromePath() }, async () => {
   // How far a corner's curve has left the side at `from` px along it: 0 past the rounding.
   const leaves = (radius, from) => (radius <= from ? 0 : radius - Math.sqrt(radius * radius - (radius - from) ** 2));
-  for (const [theme, rounding] of [['marshmallow', { dialog: 26, phone: 22, list: 14 }], ['mochi', { dialog: 20, phone: 16, list: 10 }]]) {
+  for (const theme of ['marshmallow', 'mochi']) {
+    let rounding;
     // Every dialog the components page draws, in a window too short for them, wide and in the phone's form.
     // (240 tall: room for a sectioned dialog's header and footer whole, with a body between them. In less,
     // its footer runs out of the frame and the body's end is measured against a frame that cuts it.)
@@ -492,6 +509,13 @@ test('in a theme\'s rounder boxes the scrollbar stops where the corners begin to
       const page = await open(browser, '/components', { theme, mode: 'dark' }, { width, height: 240 });
       await until(page, () => !!document.querySelector('[data-slot="dialog"][data-specimen]'), null, { what: 'the components page' });
       await page.evaluate(() => document.fonts.ready);
+      rounding = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        const of = (token) => { probe.style.borderRadius = `var(${token})`; return parseFloat(getComputedStyle(probe).borderTopLeftRadius); };
+        const out = { dialog: of('--radius-12'), phone: of('--radius-10'), list: of('--radius-6') };
+        probe.remove();
+        return out;
+      });
       const shapes = await page.evaluate(() => [...document.querySelectorAll('[data-slot="dialog"][data-specimen]')].map((frame) => {
         const f = frame.getBoundingClientRect(), fs = getComputedStyle(frame);
         const scrollers = [frame, ...frame.querySelectorAll('*')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1)
@@ -575,13 +599,22 @@ test('in a theme\'s rounder boxes the scrollbar stops where the corners begin to
 // modal": the room at a dialog's ends is its rounding wherever that is more than Classic's 21px, at
 // rest too; a panel's list ends its rounding less 4px short of the panel.
 test('a select list is a menu in every look: its rows 4px inside it all round and rounded with its corners, their words under the box\'s; drawn bars: the last row as near the end, the bar short of the corner; a dialog keeps its rounding clear at its ends', { skip: !chromePath() }, async () => {
-  const LOOKS = [['classic', 'dark', 4, 5], ['marshmallow', 'dark', 4, 9], ['mochi', 'dark', 4, 5]];
+  const LOOKS = [['classic', 'dark', 4], ['marshmallow', 'dark', 4], ['mochi', 'dark', 4]];
   const words = {};
-  for (const [theme, mode, inset, rounded] of LOOKS) {
+  for (const [theme, mode, inset] of LOOKS) {
     // The page menu (a list of its own, rounded at both ends) and the language list (joined to its box,
     // square at the seam): every row showing in the first, the first eight in the second.
     let page = await open(browser, '/settings', { theme, mode });
     await settings(page);
+    // A row's rounding: the list's (--radius-6, every theme's own: themes.css) less the 4px it stands in and the
+    // line, 5px at least (lists.css's list-row).
+    const rounded = await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.borderRadius = 'var(--radius-6)';
+      const list = parseFloat(getComputedStyle(probe).borderTopLeftRadius);
+      probe.remove();
+      return Math.max(5, list - 4 - 1);
+    });
     words[theme] = {};
     for (const [name, opener] of [['menu', '.app-header .page-nav'], ['joined', '#langSelect']]) {
       await page.click(opener);
