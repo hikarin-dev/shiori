@@ -11,7 +11,7 @@
 //   - A drop's folders are read first (import-files.js droppedImports), the reading told as it goes.
 //
 // The import, the backups and the batch are the app's modules, as 1.3's page called them.
-import { IMPORT_ACCEPT, droppedImports, groupImports, isImportable } from '@lib/import-files.js';
+import { IMPORT_ACCEPT, droppedImports, groupImports, isImportable, pickedFolders } from '@lib/import-files.js';
 import type { DropItems } from './drop-items';
 
 // What Import's picker offers: what imports, and the backups (1.3's #cbzFileInput).
@@ -36,6 +36,12 @@ export async function handleImportFiles(files: File[], folders: Folder[] = [], {
   if (!media.length && !folders.length) return;
   const { importDropped } = await import('@lib/import-tracker.js');
   await (importDropped as (groups: unknown[], what: object) => Promise<void>)(groupImports(media, folders as never), { files: media, folders, leftOut });
+}
+
+// A folder picked with Import (the folder choice): imported as a dropped folder is.
+export function importPickedFolder(files: File[], { reread }: { reread: () => Promise<unknown> }) {
+  const { folders, leftOut } = (pickedFolders as (files: File[]) => { folders: Folder[]; leftOut: number })(files);
+  return handleImportFiles([], folders, { leftOut, reread });
 }
 
 // The drop's files and folders read (its folders' lists in full), the reading told as it goes:

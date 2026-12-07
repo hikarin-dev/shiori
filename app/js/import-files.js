@@ -125,6 +125,23 @@ export async function droppedImports(dataTransfer, onProgress = () => {}) {
   return { files, folders, leftOut: count.leftOut };
 }
 
+// A folder picked with Import's folder choice (an input with webkitdirectory, which lists every file
+// in it with its path from the folder up) → { folders, leftOut }, as droppedImports reads a dropped
+// folder: hidden files and folders left out, what is none of the imported kinds (nor the format's
+// JSON files) counted in leftOut.
+export function pickedFolders(fileList) {
+  const byName = new Map();
+  let leftOut = 0;
+  for (const file of fileList) {
+    const [name, ...rest] = (file.webkitRelativePath || file.name).split('/');
+    if (!rest.length || rest.some((part) => part.startsWith('.'))) continue;
+    if (!isImportable(file) && !/\.json$/i.test(file.name)) { leftOut++; continue; }
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push({ file, path: rest.join('/') });
+  }
+  return { folders: [...byName].map(([name, entries]) => ({ name, entries })), leftOut };
+}
+
 async function _readFolder(dir, prefix, count) {
   const out = [];
   const reader = dir.createReader();

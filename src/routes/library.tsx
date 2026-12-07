@@ -55,7 +55,6 @@ import { canDownload, galleryLink, galleryShownId, siteName } from '@lib/sites.j
 import { GalleryCard, cardModes, type CardHandlers } from '@/components/gallery-card';
 import { Button } from '@/components/ui/button';
 import { DropOverlay } from '@/components/ui/drop-overlay';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { cardView, ratedSafe, type CardEnv, type CardGallery } from '@/lib/card-view';
@@ -88,6 +87,7 @@ import { LibraryHeader } from './library/header';
 import { prefs, usePref } from './library/prefs';
 import type { RerunAsk } from '@/components/rerun-menu';
 import { useRunners } from './library/runners';
+import { LibraryNoMatch, LibraryWelcome } from './library/welcome';
 import type { SeriesTranslateAsk } from './library/series-translate';
 
 // What a card opens, loaded the first time it is asked for (the page draws none of it at rest): the
@@ -631,6 +631,14 @@ export default function Library() {
       input.click();
     }, (err) => console.error(err));
   }, []);
+  // Import's folder choice (the welcome's): a picker of folders, whose folder is imported as a dropped one.
+  const folderInput = useRef<HTMLInputElement>(null);
+  const pickFolder = useCallback(() => {
+    const input = folderInput.current;
+    if (!input) return;
+    input.webkitdirectory = true;   // (no attribute of React's)
+    input.click();
+  }, []);
   // ?import=1: the picker opened once the page has loaded (on a change of route to it, at once).
   useEffect(() => {
     if (new URLSearchParams(location.search).get('import') !== '1') return;
@@ -691,7 +699,7 @@ export default function Library() {
 
   return (
     <>
-      <LibraryHeader t={t} query={typed} onQueryChange={onQueryChange} totals={totals.data} showTotals={showTotals} onImport={pickImport}
+      <LibraryHeader t={t} query={typed} onQueryChange={onQueryChange} totals={totals.data} showTotals={showTotals} onImportFiles={pickImport} onImportFolder={pickFolder}
         safe={safe} onSafe={toggleSafe} />
       <main className="library-page">
         <div className="toolbar flex items-center justify-center gap-[12px] px-[24px] py-[12px] [@media(max-width:600px)]:px-[12px] [@media(max-width:600px)]:py-[10px]">
@@ -708,7 +716,9 @@ export default function Library() {
           className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] auto-rows-fr items-start gap-[16px] px-[24px] pb-[40px] max-w-[1512px] mx-auto [@media(max-width:600px)]:grid-cols-[repeat(2,minmax(0,1fr))] [@media(max-width:600px)]:gap-[10px] [@media(max-width:600px)]:px-[12px] [@media(max-width:600px)]:pb-[32px]">
           {galleries.map((g) => <LibraryCard key={String(g.id)} g={g} env={env} covers={covers} icons={icons} jobs={jobs} on={on} safe={safe} scrambler={scrambler} />)}
           {data && galleries.length === 0 && (
-            <EmptyState loose className="empty">{t('lib.empty_title')}<br />{t('lib.empty_sub')}</EmptyState>
+            (query || filtering(filter)
+              ? <LibraryNoMatch t={t} query={query} filtered={filtering(filter)} onClearSearch={() => onQueryChange('', 'cleared')} onClearFilters={() => setFilter(NO_FILTER)} />
+              : <LibraryWelcome t={t} onFiles={pickImport} onFolder={pickFolder} />)
           )}
         </div>
         {continuous
@@ -732,6 +742,12 @@ export default function Library() {
           const files = [...(e.currentTarget.files ?? [])];
           e.currentTarget.value = '';
           importFiles(files);
+        }} />
+      <input ref={folderInput} type="file" id="folderInput" hidden
+        onChange={(e) => {
+          const files = [...(e.currentTarget.files ?? [])];
+          e.currentTarget.value = '';
+          if (files.length) libraryImport().then((m) => m.importPickedFolder(files, { reread: actions.reread })).catch((err) => console.error(err));
         }} />
       {/* (1.3's words for it were its stylesheet's, in English for every language: A6.) */}
       <DropOverlay shown={dragOver}>Drop to import</DropOverlay>

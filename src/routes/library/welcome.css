@@ -1,0 +1,89 @@
+/* welcome.css — the library's bookmark (welcome.tsx): idle, it floats (a new library) or looks round
+   (a search that found nothing); pressed, it wiggles, hops or turns like a page, and blinks now and
+   then. Every motion eases registered numbers that a transform reads, never the transform itself
+   (rule 29, motion.css): an animated transform is the compositor's, and the words under it would be
+   lifted onto layers of their own and smoothed another way for as long as it runs, which here is
+   always. Less motion asked for (document.css): each motion is over at once, at rest. */
+@property --mascot-y { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --mascot-r { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@property --mascot-shade { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --mascot-move-y { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --mascot-move-r { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@property --mascot-sx { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --mascot-sy { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --mascot-blink { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --mascot-look { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
+@layer components {
+  /* 96px of bookmark over its shadow; what it says hangs over it, in the empty state's room above. */
+  .mascot-stage { position: relative; width: 96px; height: 104px; margin: 0 auto; }
+  .mascot {
+    position: absolute; inset: 0 0 auto; display: block; width: 96px; height: 96px; padding: 0;
+    border: 0; border-radius: var(--radius-12); background: none;
+    transform: translateY(var(--mascot-y)) rotate(var(--mascot-r));
+  }
+  button.mascot { cursor: pointer; }
+  button.mascot:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  .mascot-move {
+    display: block; width: 100%; height: 100%; transform-origin: 50% 82%;
+    transform: translateY(var(--mascot-move-y)) rotate(var(--mascot-move-r)) scale(var(--mascot-sx), var(--mascot-sy));
+  }
+  .mascot-shadow {
+    position: absolute; left: 30px; top: 94px; width: 36px; height: 7px; border-radius: var(--radius-circle);
+    background: color-mix(in srgb, var(--foreground) 12%, transparent);
+    transform: scale(var(--mascot-shade), 1);
+  }
+  .mascot-art { display: block; width: 100%; height: 100%; overflow: visible; }
+  .mascot-fill { fill: var(--primary); }
+  .mascot-cheek { fill: var(--mascot-cheek); }
+  .mascot-smile { fill: none; stroke: var(--mascot-ink); stroke-width: 2.8; stroke-linecap: round; }
+  .mascot-eyes {
+    fill: var(--mascot-ink); transform-box: fill-box; transform-origin: center;
+    transform: translateX(var(--mascot-look)) scaleY(var(--mascot-blink));
+    animation: mascot-blink 4.2s infinite;
+  }
+
+  /* Idle. */
+  [data-idle="float"] > .mascot { animation: mascot-float 3.6s ease-in-out infinite; }
+  [data-idle="float"] > .mascot-shadow { animation: mascot-shade 3.6s ease-in-out infinite; }
+  [data-idle="look"] > .mascot { transform-origin: 50% 85%; animation: mascot-look 6s ease-in-out infinite; }
+  [data-idle="look"] .mascot-eyes { animation: mascot-blink 4.2s infinite, mascot-glance 6s ease-in-out infinite; }
+
+  /* Pressed: one of three, once. */
+  .mascot-move[data-move="wiggle"] { animation: mascot-wiggle .9s ease-in-out; }
+  .mascot-move[data-move="hop"] { animation: mascot-hop .8s ease-out; }
+  .mascot-move[data-move="turn"] { animation: mascot-turn .8s ease-in-out; }
+
+  /* What it says: the app's tooltip-sized words on a list's ground, centred over it, its tail down. */
+  .mascot-bubble {
+    position: absolute; z-index: 1; bottom: calc(100% + 2px); left: 50%; translate: -50% 0;
+    width: max-content; max-width: 260px; padding: 7px 11px;
+    border: 1px solid var(--border); border-radius: var(--radius-8);
+    background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-popover);
+    font-size: var(--text-12); line-height: 1.45; text-align: center;
+  }
+  .mascot-bubble:empty { visibility: hidden; }
+  .mascot-bubble::after {
+    content: ""; position: absolute; top: 100%; left: 50%; width: 9px; height: 9px;
+    translate: -50% -4px; rotate: 45deg;
+    border: solid var(--border); border-width: 0 1px 1px 0; background: var(--popover);
+  }
+}
+
+@keyframes mascot-float { 0%, 100% { --mascot-y: 0px; --mascot-r: -3deg; } 50% { --mascot-y: -8px; --mascot-r: 3deg; } }
+@keyframes mascot-shade { 0%, 100% { --mascot-shade: 1; } 50% { --mascot-shade: .7; } }
+@keyframes mascot-look { 0%, 30%, 100% { --mascot-r: 0deg; } 38%, 52% { --mascot-r: -8deg; } 60%, 74% { --mascot-r: 7deg; } 82% { --mascot-r: 0deg; } }
+@keyframes mascot-glance { 0%, 30%, 100% { --mascot-look: 0px; } 38%, 52% { --mascot-look: -2.5px; } 60%, 74% { --mascot-look: 2.5px; } 82% { --mascot-look: 0px; } }
+@keyframes mascot-blink { 0%, 93%, 100% { --mascot-blink: 1; } 96% { --mascot-blink: .1; } }
+@keyframes mascot-wiggle {
+  0%, 100% { --mascot-move-r: 0deg; } 15% { --mascot-move-r: -10deg; } 35% { --mascot-move-r: 9deg; }
+  55% { --mascot-move-r: -6deg; } 75% { --mascot-move-r: 3deg; }
+}
+@keyframes mascot-hop {
+  0%, 100% { --mascot-move-y: 0px; --mascot-sx: 1; --mascot-sy: 1; }
+  15% { --mascot-move-y: 0px; --mascot-sx: 1.1; --mascot-sy: .88; }
+  45% { --mascot-move-y: -22px; --mascot-sx: .94; --mascot-sy: 1.07; }
+  75% { --mascot-move-y: 0px; --mascot-sx: 1.08; --mascot-sy: .9; }
+  88% { --mascot-move-y: 0px; --mascot-sx: 1; --mascot-sy: 1; }
+}
+@keyframes mascot-turn { 0%, 100% { --mascot-sx: 1; --mascot-move-y: 0px; } 50% { --mascot-sx: -1; --mascot-move-y: -6px; } }

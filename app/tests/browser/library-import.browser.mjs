@@ -137,9 +137,16 @@ async function settle(page, timeout = 30000) {
   }
 }
 
+// Import's Files: the header's Import, then the first of its menu's two choices.
+async function pressImportFiles(page) {
+  await page.click('#uploadCbzBtn');
+  // (Unrolled whole: a press on a row not yet shown falls through it, as on any dropdown.)
+  await until(page, () => document.querySelectorAll('.import-menu [role="menuitem"]').length === 2 && !document.querySelector('.import-menu').hasAttribute('data-starting-style') && !document.querySelector('.import-menu').getAnimations().length, null, { what: 'the Import menu' });
+  await page.click('.import-menu [role="menuitem"]');
+}
 // A pick with Import: what the picker offered, then `files` chosen.
 async function pick(page, files, seen) {
-  const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 8000 }), page.click('#uploadCbzBtn')]);
+  const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 8000 }), pressImportFiles(page)]);
   seen.push({ picker: { multiple: chooser.isMultiple(), accept: await page.$eval('#cbzFileInput', (i) => i.accept) } });
   await chooser.accept(files);
 }
@@ -421,6 +428,9 @@ function countHeld() {
       if (key && !key.has(k)) {
         key.add(k); held.listeners++;
         opts?.signal?.addEventListener('abort', () => { if (key.delete(k)) held.listeners--; }, { once: true });
+        // (A listener added once is given back by the browser as it runs: a menu's button takes the press's
+        // mouseup so.)
+        if (typeof opts === 'object' && opts?.once) add.call(this, type, () => { if (key.delete(k)) held.listeners--; }, { once: true, capture: !!opts.capture });
       }
       return add.call(this, type, fn, opts);
     };
@@ -503,7 +513,7 @@ test('leaving the page five times with a drop being read, a batch running, a dra
     await page.mouse.up();
     await back();
     // A backup's window open as the page is left.
-    const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 8000 }), page.click('#uploadCbzBtn')]);
+    const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 8000 }), pressImportFiles(page)]);
     await chooser.accept([at('library.shi')]);
     await until(page, () => !!document.querySelector('[data-notice="operation"]'), null, { what: 'the backup\'s window' });
     await page.evaluate(() => { const a = document.createElement('a'); a.href = '/settings'; document.body.append(a); a.click(); a.remove(); });
