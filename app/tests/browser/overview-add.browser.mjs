@@ -170,9 +170,12 @@ const CASES = [
   ['in the volumes\' view: added as its own kind', { view: 'volumes' }, async (d) => { await type(d, 'F gal'); await pickRow(d, 'F gallery'); await look(d, 'after'); }],
   ['the addition refused: told so, nothing added', { prep: 'refuse' }, async (d) => { await type(d, 'F gal'); await pickRow(d, 'F gallery'); await dialog(d); await answer(d.page, 'ok'); await look(d, 'after'); }],
   // ── Files dropped on the bar ──
-  // §5.3 F10: the tint 6% → 8%.
+  // The bar's colours are named by the look's tokens they are: 1.3's line (#2a2a30) is --border, which
+  // v1.4.2 retoned in Classic dark (e5ea7ec), and its brand and tint are --primary and --primary-tint,
+  // the tint 6% → 8% (§5.3 F10) and mixed from the accent since v1.4.2.
   ['files over the bar light it, not text; gone on leaving and on a drop; over the page elsewhere, not', { differs: (was) => {
-    for (const step of was.seen) for (const v of Object.values(step)) if (v?.ground === 'rgba(237, 39, 84, 0.06)') v.ground = 'rgba(237, 39, 84, 0.08)';
+    const TOKEN = { 'rgb(42, 42, 48)': 'var(--border)', 'rgb(237, 39, 84)': 'var(--primary)', 'rgba(237, 39, 84, 0.06)': 'var(--primary-tint)' };
+    for (const step of was.seen) for (const v of Object.values(step)) if (v?.frame) { v.frame = TOKEN[v.frame] ?? v.frame; v.ground = TOKEN[v.ground] ?? v.ground; }
   } }, async (d) => {
     await d.page.evaluate(async () => {
       const c = new OffscreenCanvas(40, 60); c.getContext('2d').fillRect(0, 0, 40, 60);
@@ -183,7 +186,15 @@ const CASES = [
       if (kind === 'files') data.items.add(window.__picture); else data.setData('text/plain', 'some words');
       document.querySelector(where).dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
     }, type, kind, where);
-    const bar = async (what) => { await sleep(250); d.seen.push({ [what]: await d.page.evaluate(() => { const b = document.getElementById('addBar'); const s = getComputedStyle(b); return { lit: b.classList.contains('drag'), frame: s.borderTopColor, ground: s.backgroundColor }; }) }); };
+    const bar = async (what) => { await sleep(250); d.seen.push({ [what]: await d.page.evaluate(() => {
+      const b = document.getElementById('addBar'); const s = getComputedStyle(b);
+      const probe = document.body.appendChild(document.createElement('div'));
+      const token = (colour) => ['--border', '--primary', '--primary-tint'].map((t) => { probe.style.color = `var(${t})`; return [t, getComputedStyle(probe).color]; }).find(([, c]) => c === colour)?.[0];
+      const named = (colour) => (token(colour) ? `var(${token(colour)})` : colour);
+      const out = { lit: b.classList.contains('drag'), frame: named(s.borderTopColor), ground: named(s.backgroundColor) };
+      probe.remove();
+      return out;
+    }) }); };
     await fire('dragenter', 'text'); await fire('dragover', 'text'); await bar('text over it');
     await fire('dragleave', 'text');
     await fire('dragenter', 'files', '#ovSection'); await fire('dragover', 'files', '#ovSection'); await bar('files over the page elsewhere');
