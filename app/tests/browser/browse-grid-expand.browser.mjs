@@ -61,10 +61,14 @@ test('a grid card with many tags grows over the cards below as the library\'s, n
   assert.ok(grown.height > many.height + 40, `it grows (${many.height} → ${grown.height})`);
   assert.equal(grown.tagsAll, true, 'every tag shown');
   unmoved(hovered, 'hovered');
-  const below = await page.evaluate((ref) => {
+  // (Read at its foot, or at the window's foot where it grows past it: since v1.4.2's 20px tags, e5ea7ec,
+  // it reaches 929px in a 900px window, and nothing is found at a point outside the window. That point
+  // is still on the card below, past this card's foot at rest.)
+  const below = await page.evaluate((ref, restBottom) => {
     const c = document.querySelector(`.browse-grid > .browse-card[data-ref="${ref}"]`), r = c.getBoundingClientRect();
-    return document.elementFromPoint(r.left + r.width / 2, r.bottom - 8)?.closest('.browse-card')?.dataset.ref;
-  }, 'alpha-popular-2');
+    const y = Math.min(r.bottom, innerHeight) - 8;
+    return y > restBottom + 16 ? document.elementFromPoint(r.left + r.width / 2, y)?.closest('.browse-card')?.dataset.ref : `not over the card below (${y})`;
+  }, 'alpha-popular-2', m.y + m.h);
   assert.equal(below, 'alpha-popular-2', 'drawn over the card below');
 
   // Away: back to rest.
