@@ -1,10 +1,11 @@
 // first-paint.browser.mjs — what the one page shows and fetches before its app runs (index.html,
 // start.js, build/start.mjs): the common header's frame, painted from the page itself on the routes
-// that have it and drawn again by React on the same pixels — 1.3's header and brand — with nothing
-// shifting; and every module the page runs to draw an address asked for at once, by the list.
+// that have it and drawn again by React on the same pixels — the header and brand of the look shown
+// (with nothing chosen, Classic: src/styles/themes.css, themes/classic.css) — with nothing shifting;
+// and every module the page runs to draw an address asked for at once, by the list.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer, chromePath, launch, until } from './harness.mjs';
 import { builtSite } from '../../../build/built.mjs';
@@ -62,28 +63,46 @@ const frame = () => {
     html: header?.outerHTML ?? null, mounted: !!document.querySelector('#root main'),
     band: box('#root > header'), clientWidth: document.documentElement.clientWidth,
     brand: box('.brand-wrap'), icon: box('.brand-icon'), text: box('.brand-text'), font: getComputedStyle(document.querySelector('.brand-text')).fontFamily,
+    uiFont: getComputedStyle(document.body).fontFamily, gap: parseFloat(getComputedStyle(document.querySelector('.brand-wrap')).columnGap),
+    // (The middle of the band's room, the line under it left out.)
+    middle: header && header.getBoundingClientRect().top + header.clientTop + header.clientHeight / 2,
     painted: performance.getEntriesByType('paint').some((e) => e.name === 'first-contentful-paint') };
 };
+// The brand's typeface there (its first family, as the brand is set in it: the theme's, whose faces
+// start.js asks for after the first frame), and its tile's picture.
+const brandFont = async () => {
+  const s = getComputedStyle(document.querySelector('.brand-text'));
+  await document.fonts.ready;
+  return document.querySelector('.brand-icon img').complete && document.fonts.check(`${s.fontWeight} ${s.fontSize} ${s.fontFamily.split(',')[0]}`);
+};
 
-// The header on every page (1.3's, by the baseline's tasks page, plans/frontend-react-probes): the band
-// 54px high, the brand 20px from the left; 12px at 600px or less, on every page alike (1.3's library
-// and Settings had 12 there and its Tasks 20: one header now, so the logo does not move between pages).
-const BRAND_AT = (x) => ({ brand: [x, 14.5, 84.203125, 24], icon: [x, 14.5, 24, 24], text: [x + 32, 16.5, 52.203125, 20] });
-const BRAND = BRAND_AT(20);
+// The header on every page: the band 54px high, the brand 20px from the left; 12px at 600px or less, on
+// every page alike (1.3's library and Settings had 12 there and its Tasks 20: one header now, so the
+// logo does not move between pages). The brand as the look draws it (the tile's and the name's sizes are
+// the look's: themes.css): the tile square, it and the name each on the middle of the band's room, the
+// name the brand's gap after the tile, in the UI font.
+function brandAt(seen, x, what) {
+  const near = (a, b) => Math.abs(a - b) < 0.01;
+  const { icon, text, brand } = seen;
+  assert.deepEqual([brand[0], icon[0]], [x, x], `${what}: the brand ${x}px from the left`);
+  assert.equal(icon[2], icon[3], `${what}: the tile square (${icon})`);
+  for (const [name, b] of [['brand', brand], ['tile', icon], ['name', text]]) assert.ok(near(b[1] + b[3] / 2, seen.middle), `${what}: the ${name} on the band's middle (${b}; ${seen.middle})`);
+  assert.ok(near(text[0], icon[0] + icon[2] + seen.gap), `${what}: the name ${seen.gap}px after the tile (${text}; ${icon})`);
+  assert.equal(seen.font, seen.uiFont, `${what}: the name in the UI font`);
+}
 
 for (const [name, size] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
-  test(`${name}: the header's frame is painted before the app runs, as 1.3 draws it, and React draws it on the same pixels`, async (t) => {
+  test(`${name}: the header's frame is painted before the app runs, the brand where every page has it, and React draws it on the same pixels`, async (t) => {
     const page = await fresh(t, { size });
     if (!page) return;
     await page.goto(`${origin}/components`, { waitUntil: 'domcontentloaded' });
-    await until(page, async () => { await document.fonts.ready; return document.querySelector('.brand-icon img').complete && document.fonts.check('700 15px "JetBrains Mono"'); },
+    await until(page, brandFont,
       undefined, { what: 'the frame\'s font and icon' });
     await until(page, () => performance.getEntriesByType('paint').length > 0, undefined, { what: 'a paint' });
     const painted = await page.evaluate(frame);
     assert.equal(painted.mounted, false, 'the app has not run (its entry is held back)');
     assert.deepEqual([painted.frame, painted.shown, painted.painted], ['header', true, true], 'the frame shows, painted');
-    assert.match(painted.font, /JetBrains Mono/);
-    for (const part of ['brand', 'icon', 'text']) assert.deepEqual(painted[part], BRAND_AT(size.width <= 600 ? 12 : 20)[part], `${part}: where every page has it`);
+    brandAt(painted, size.width <= 600 ? 12 : 20, 'painted');
     assert.deepEqual(painted.band, [0, 0, size.width, 54], 'the band: the window\'s width, 54px');
 
     page.release();
@@ -102,12 +121,12 @@ test('/tasks: the frame painted before the app runs; the page fills it with the 
   const page = await fresh(t);
   if (!page) return;
   await page.goto(`${origin}/tasks`, { waitUntil: 'domcontentloaded' });
-  await until(page, async () => { await document.fonts.ready; return document.querySelector('.brand-icon img').complete && document.fonts.check('700 15px "JetBrains Mono"'); },
+  await until(page, brandFont,
     undefined, { what: 'the frame\'s font and icon' });
   await until(page, () => performance.getEntriesByType('paint').length > 0, undefined, { what: 'a paint' });
   const painted = await page.evaluate(frame);
   assert.deepEqual([painted.frame, painted.shown, painted.painted, painted.mounted], ['header', true, true, false], 'the frame shows, painted, before the app');
-  for (const part of ['brand', 'icon', 'text']) assert.deepEqual(painted[part], BRAND[part], `${part}: where 1.3 has it`);
+  brandAt(painted, 20, 'painted');
   page.release();
   await until(page, () => document.title === 'Shiori — Tasks' && !!document.getElementById('tkCount') && !document.getElementById('tkEmpty').hidden, undefined, { what: 'the page drawn' });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -124,12 +143,12 @@ for (const path of ['/', '/library']) test(`${path}: the frame painted before th
   const page = await fresh(t);
   if (!page) return;
   await page.goto(`${origin}${path}`, { waitUntil: 'domcontentloaded' });
-  await until(page, async () => { await document.fonts.ready; return document.querySelector('.brand-icon img').complete && document.fonts.check('700 15px "JetBrains Mono"'); },
+  await until(page, brandFont,
     undefined, { what: 'the frame\'s font and icon' });
   await until(page, () => performance.getEntriesByType('paint').length > 0, undefined, { what: 'a paint' });
   const painted = await page.evaluate(frame);
   assert.deepEqual([painted.frame, painted.shown, painted.painted, painted.mounted], ['header', true, true, false], 'the frame shows, painted, before the app');
-  for (const part of ['brand', 'icon', 'text']) assert.deepEqual(painted[part], BRAND[part], `${part}: where 1.3 has it`);
+  brandAt(painted, 20, 'painted');
   page.release();
   await until(page, () => document.title === 'Shiori — Library' && !!document.getElementById('searchBox') && document.getElementById('hTotalGalleries')?.textContent !== '—', undefined, { what: 'the page drawn' });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -194,18 +213,17 @@ for (const path of ['/library', '/settings', '/tasks', '/overview?g=1', '/reader
 
 // Settings' header is the common one (1.3's Settings page had a header of its own: the brand on a 1.2
 // line, 12px in at 520px or less).
-const SETTINGS_BRAND = BRAND_AT;
 for (const [name, size, x] of [['desktop', { width: 1280, height: 900 }, 20], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }, 12]]) {
   test(`${name}, Settings (/settings): the frame is painted before the app runs, the brand where every page has it; the page fills it with the brand where it was`, async (t) => {
     const page = await fresh(t, { size });
     if (!page) return;
     await page.goto(`${origin}/settings`, { waitUntil: 'domcontentloaded' });
-    await until(page, async () => { await document.fonts.ready; return document.querySelector('.brand-icon img').complete && document.fonts.check('700 15px "JetBrains Mono"'); },
+    await until(page, brandFont,
       undefined, { what: 'the frame\'s font and icon' });
     await until(page, () => performance.getEntriesByType('paint').length > 0, undefined, { what: 'a paint' });
     const painted = await page.evaluate(frame);
     assert.deepEqual([painted.frame, painted.shown, painted.painted, painted.mounted], ['header', true, true, false], 'the frame shows, painted, before the app');
-    for (const part of ['brand', 'icon', 'text']) assert.deepEqual(painted[part], SETTINGS_BRAND(x)[part], `${part}: where every page has it`);
+    brandAt(painted, x, 'painted');
     page.release();
     await until(page, () => document.title === 'Shiori — Settings' && !!document.getElementById('libMergeSeries'), undefined, { what: 'the page drawn' });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -310,11 +328,20 @@ test('a hard load of /components asks for every module it runs at once, by the l
     return all.filter((e) => e.startTime >= first.responseEnd && e.startTime < upkeep).map((e) => `${new URL(e.name).pathname} at ${Math.round(e.startTime)} ms, the entry arrived at ${Math.round(first.responseEnd)}`);
   }, entry);
   assert.deepEqual(late, [], 'asked for later, by an import');
-  // The UI font's faces with them, each once, there before the app drew its text.
-  const faces = readdirSync(join(builtSite(), 'app', 'fonts')).filter((f) => /^JetBrainsMono-.+\.woff2$/.test(f)).map((f) => `/app/fonts/${f}`);
+  // The UI font's faces with them (the theme's typeface, the body's first family: start.js asks for
+  // every face of it), each once, there before the app drew its text; besides, only faces of the
+  // fallbacks in the same list (for words the UI font has no letters for: a language's own name), and
+  // nothing of a typeface the page is not set in.
   const fonts = page.asked.filter((r) => r.url.startsWith('/app/fonts/')).map((r) => r.url);
-  assert.deepEqual(fonts.toSorted(), faces.toSorted());
-  assert.deepEqual(await page.evaluate(() => [...document.fonts].filter((f) => /JetBrains Mono/.test(f.family)).map((f) => f.status)), ['loaded', 'loaded', 'loaded']);
+  assert.deepEqual(fonts.filter((url, i) => fonts.indexOf(url) !== i), [], 'a face asked for twice');
+  const faces = await page.evaluate(() => {
+    const families = getComputedStyle(document.body).fontFamily.split(',').map((f) => f.trim().replace(/["']/g, ''));
+    return { families, all: [...document.fonts].map((f) => ({ family: f.family.replace(/["']/g, ''), weight: f.weight, status: f.status })) };
+  });
+  const ui = faces.all.filter((f) => f.family === faces.families[0]);
+  assert.ok(ui.length > 0 && ui.every((f) => f.status === 'loaded'), `every face of the UI font loaded: ${JSON.stringify(ui)}`);
+  assert.ok(fonts.length >= ui.length, `the UI font's ${ui.length} faces among the ${fonts.length} asked for`);
+  assert.deepEqual(faces.all.filter((f) => f.status !== 'unloaded' && !faces.families.includes(f.family)), [], 'a face of a typeface the page is not set in');
   assert.deepEqual(await page.evaluate(() => window.__shifts), [], 'nothing shifted, the coming of the font included');
   assert.deepEqual(page.problems, []);
 });
