@@ -215,10 +215,15 @@ export function boxDiff(a, b, tolerance = 1) {
   return out;
 }
 
-// Every id of the run in `value` named by its part.
+// Every id of the run in `value` named by its part, and every time in the past told from today
+// ("Added · 2 months ago", "Posted · last year": view.ts relTime) named as one: its words follow the
+// clock, not the page (the run's galleries are dated by their fixed ids, so the records, measured on
+// 2026-11-25, read "2 months ago" until 2026-12-05 and "3 months ago" after). A time to come stays as it
+// reads.
 export function named(value, base) {
   let text = JSON.stringify(value);
   for (const [part, n] of Object.entries(PARTS).sort((a, b) => b[0].length - a[0].length)) text = text.split(String(base + n)).join(`<${part}>`);
+  text = text.replace(/ · (?:\d+ (?:second|minute|hour|day|week|month|year)s? ago|yesterday|last (?:week|month|year))"/g, ' · <a while ago>"');
   return JSON.parse(text);
 }
 

@@ -141,7 +141,7 @@
             "text": "2026/09/22 00:45",
             "icon": true,
             "cls": "",
-            "tip": "Added · 2 months ago",
+            "tip": "Added · <a while ago>",
             "shift": null,
             "badge": null,
             "tag": null
@@ -804,7 +804,7 @@
             "text": "2023/11/15 06:13",
             "icon": true,
             "cls": "",
-            "tip": "Posted · 3 years ago",
+            "tip": "Posted · <a while ago>",
             "shift": null,
             "badge": null,
             "tag": null
@@ -813,7 +813,7 @@
             "text": "2026/09/22 00:45",
             "icon": true,
             "cls": "",
-            "tip": "Added · 2 months ago",
+            "tip": "Added · <a while ago>",
             "shift": null,
             "badge": null,
             "tag": null
