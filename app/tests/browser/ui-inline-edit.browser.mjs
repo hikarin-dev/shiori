@@ -1,12 +1,12 @@
 // ui-inline-edit.browser.mjs — InlineEdit (src/components/ui/inline-edit.tsx) as /components shows it:
-// 1.3's two sizes (the title 34px, 20px bold, 4px 8px, 9px into its left; a chapter's 24.3px, 13px,
-// 3px 5px, as wide as its words), no frame until hovered, focused the ring colour's frame (F13) on the
+// 1.3's two sizes (the title 34px, 20px bold, 4px 8px, 9px into its left; a chapter's --text-13 on a
+// 1.25 line, 3px 5px, as wide as its words), no frame until hovered, focused the ring colour's frame (F13) on the
 // page's ground; read-only text outside edit mode; Enter saves, Escape puts the saved text back,
 // leaving it saves, only a changed (trimmed) text.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, until } from './harness.mjs';
-import { componentsPage, spec } from './specimens.mjs';
+import { componentsPage, spec, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -18,22 +18,27 @@ after(async () => { await browser?.close(); server?.close(); });
 
 const look = (page, sel) => page.$eval(sel, (el) => {
   const s = getComputedStyle(el), r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
-  return [+r.width.toFixed(2), +r.height.toFixed(2), s.padding, s.fontSize, s.fontWeight, s.lineHeight, s.borderTopLeftRadius, s.borderTopColor, s.backgroundColor, +(r.left - p.left).toFixed(2)];
+  return [+r.width.toFixed(2), +r.height.toFixed(2), s.padding, s.fontSize, s.fontWeight, s.lineHeight, s.borderTopLeftRadius, s.borderTopColor, s.backgroundColor, +(r.left - p.left).toFixed(2), s.outlineColor];
 });
 const saved = (page) => page.$eval('[data-inline-saved]', (el) => el.textContent);
 
+// The corners, the line, the ring and a chapter's type are the look's tokens since v1.4.2 (every theme,
+// Classic too: --radius-6/--radius-5, --border, --text-13; the focused frame is the ring colour's outline
+// over a border let go, focus.ts), held as the page computes them.
 test('1.3\'s sizes and looks, at rest, hovered, focused and as text', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
   const clear = 'rgba(0, 0, 0, 0)';
-  assert.deepEqual(await look(page, spec('inline-title', 'title')), [320, 34, '4px 8px', '20px', '700', '24px', '6px', clear, clear, 0]);
-  assert.equal((await look(page, spec('inline-title', 'title', 'hover')))[7], 'rgb(42, 42, 48)');
+  const tk = await tokens(page, { r6: ['width', '--radius-6'], r5: ['width', '--radius-5'], line: '--border', ring: '--ring', ground: '--background', text: ['font-size', '--text-13'] });
+  assert.deepEqual((await look(page, spec('inline-title', 'title'))).slice(0, 10), [320, 34, '4px 8px', '20px', '700', '24px', tk.r6, clear, clear, 0]);
+  assert.equal((await look(page, spec('inline-title', 'title', 'hover')))[7], tk.line);
   const focused = await look(page, spec('inline-title', 'title', 'focus'));
-  assert.deepEqual([focused[7], focused[8]], ['rgb(251, 113, 133)', 'rgb(13, 13, 15)'], 'F13: the ring colour, on the page\'s ground');
+  assert.deepEqual([focused[10], focused[7], focused[8]], [tk.ring, clear, tk.ground], 'F13: the ring colour, on the page\'s ground');
   // The title stands 9px into its left: its words line up with the text around it.
   assert.equal(await page.$eval(spec('inline-title', 'title'), (el) => el.getBoundingClientRect().left + 9 - el.parentElement.getBoundingClientRect().left), 9);
   const row = await look(page, spec('inline-title', 'row'));
-  assert.deepEqual(row.slice(1, 8), [24.25, '3px 5px', '13px', '400', '16.25px', '5px', clear]);
+  const line = 1.25 * parseFloat(tk.text);
+  assert.deepEqual(row.slice(1, 8), [+(line + 3 + 3 + 2).toFixed(2), '3px 5px', tk.text, '400', `${line}px`, tk.r5, clear]);
   // As wide as its words, plus its padding and frame.
   const words = await page.$eval(spec('inline-title', 'row'), (el) => {
     const c = document.createElement('canvas').getContext('2d'), s = getComputedStyle(el);
