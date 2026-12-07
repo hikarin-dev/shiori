@@ -8,6 +8,10 @@
 // through the page; the arrows and A/D paging. What 1.3's page gave is each table's record
 // (records/<this file>.<table>.json, records.mjs), 1.3's behaviour as measured on 2026-11-25, which a
 // deliberate change of the library's behaviour edits in the same commit.
+// The header table's boxes are v1.4.3's, Classic dark, measured on 2026-12-07: v1.4.2's look (e5ea7ec:
+// Nunito with type half a pixel larger, the 28px brand, the card's type and tags) moved the brand, the page
+// menu, the search, the totals, the sort box's width and the cards' height, and v1.4.3 (7918a63) gave
+// Import its Files/Folder menu's chevron (13.5px wider in the bar). Import's frame is 1.3's.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
