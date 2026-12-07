@@ -248,19 +248,34 @@ test('About: opens with its close focused, the version and the changelog drawn; 
     repo: 'https://github.com/hikarin-dev/shiori/', scrolls: true });
   assert.match(shown.firstVersion, /^v\d+\.\d+\.\d+$/);
   // No footer follows its changelog, so what scrolls ends where the box's bottom corners begin to curve
-  // (the browser's scrollbar keeps to the straight side: owner, 2026-11-26), 12px up and 10 in the
-  // phone form; the space under the last line is the 20px (14) it was, the rest of it the box's.
+  // (the browser's scrollbar keeps to the straight side: owner, 2026-11-26), its rounding up (the
+  // look's --radius-12; --radius-10 in the phone form); the space under the last line is the 20px (14)
+  // it was, or the rounding's room inside the frame's line where that is more (a dialog's room at its
+  // ends is its rounding wherever that is more than 1.3's: owner, 2026-12-05; dialog.tsx).
   const ends = () => page.evaluate(() => {
     const box = document.getElementById('aboutBox'), log = document.getElementById('aboutChangelog'), b = box.getBoundingClientRect();
     log.scrollTop = log.scrollHeight;
     const under = b.bottom - 1 - log.lastElementChild.getBoundingClientRect().bottom;
     log.scrollTop = 0;
-    return [parseFloat(getComputedStyle(box).borderBottomRightRadius), b.bottom - log.getBoundingClientRect().bottom, Math.round(under)];
+    return [parseFloat(getComputedStyle(box).borderBottomRightRadius), b.bottom - log.getBoundingClientRect().bottom, under];
   });
-  assert.deepEqual(await ends(), [12, 12, 20]);
+  // (The last line stands where the scroll leaves it: a scroll offset is a whole pixel, the lines' heights are not.)
+  const endsAt = async ([radius, room], what) => {
+    const [r, end, under] = await ends();
+    assert.deepEqual([r, end], [radius, radius], `${what}: rounded ${radius}px, what scrolls ending there`);
+    assert.ok(under >= room - 0.01 && under < room + 1, `${what}: ${under}px under the last line, for ${room}`);
+  };
+  const radius = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    const of = (token) => { probe.style.borderRadius = `var(${token})`; return parseFloat(getComputedStyle(probe).borderTopLeftRadius); };
+    const out = { wide: of('--radius-12'), phone: of('--radius-10') };
+    probe.remove();
+    return out;
+  });
+  await endsAt([radius.wide, Math.max(radius.wide - 1, 20)], 'wide');
   const viewport = page.viewport();
   await page.setViewport({ width: 500, height: 700 });
-  assert.deepEqual(await ends(), [10, 10, 14]);
+  await endsAt([radius.phone, Math.max(radius.phone - 1, 14)], 'the phone form');
   await page.setViewport(viewport);
   // Focus held inside: Tab from the close goes round to the repository link, not to the page.
   await page.keyboard.press('Tab');
