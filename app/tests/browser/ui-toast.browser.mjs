@@ -1,11 +1,14 @@
 // ui-toast.browser.mjs — Toast (src/components/ui/toast.tsx) as /components shows it: the update
 // toast at 1.3's size, 22px over the window's bottom and centred by layout, its action going busy, its
 // close; the reader's status pill 28px over the bottom, going 3.5s after it was said (a busy one
-// staying), by its colours; both in a polite status region that is there before they are.
+// staying), by its colours; both in a polite status region that is there before they are. Their
+// corner, type and line are the look's (since v1.4.2, e5ea7ec, every theme's, Classic too): the toast
+// rounded by --radius-10 (22px, where 1.3's was 10), its type --text-12.5 on a 1.4 line, the pill's
+// --text-12 framed in --border (Classic dark's retoned); type half a pixel over 1.3's.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, until } from './harness.mjs';
-import { componentsPage, spec, textMotion } from './specimens.mjs';
+import { componentsPage, spec, textMotion, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -23,7 +26,8 @@ test('the toast: 1.3\'s size, its place, busy, closed', async (t) => {
     const close = el.querySelector('[data-variant="ghost"]');
     return [+r.height.toFixed(2), s.padding, s.borderTopLeftRadius, s.fontSize, s.lineHeight, s.gap, close.getAttribute('aria-label'), close.getBoundingClientRect().width, close.querySelector('svg').getBoundingClientRect().width];
   });
-  assert.deepEqual(look, [58, '10px 10px 10px 16px', '10px', '12.5px', '17.5px', '12px', 'Later', 28, 15]);
+  const { corner, size } = await tokens(page, { corner: ['width', '--radius-10'], size: ['font-size', String.raw`--text-12\.5`] });
+  assert.deepEqual(look, [58, '10px 10px 10px 16px', corner, size, `${+(parseFloat(size) * 1.4).toFixed(2)}px`, '12px', 'Later', 28, 15]);
   // The region is there, empty, before any toast.
   const region = '[data-specimen-region="toast"]';
   assert.deepEqual(await page.$eval(region, (el) => [el.getAttribute('role'), el.getAttribute('aria-live'), el.children.length]), ['status', 'polite', 0]);
@@ -54,7 +58,8 @@ test('the status pill: its look, its place, gone after 3.5s by its colours, a bu
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
   const pill = spec('page-status', 'status');
-  assert.deepEqual(await page.$eval(pill, (el) => { const s = getComputedStyle(el); return [s.padding, s.borderTopLeftRadius, s.fontSize, s.borderTopColor]; }), ['8px 14px', '999px', '12px', 'rgb(42, 42, 48)']);
+  const { size, line } = await tokens(page, { size: ['font-size', '--text-12'], line: '--border' });
+  assert.deepEqual(await page.$eval(pill, (el) => { const s = getComputedStyle(el); return [s.padding, s.borderTopLeftRadius, s.fontSize, s.borderTopColor]; }), ['8px 14px', '999px', size, line]);
   assert.equal(await page.$eval(spec('page-status', 'error'), (el) => getComputedStyle(el).borderTopColor), 'rgb(237, 39, 84)');
   assert.equal(await page.$eval(spec('page-status', 'busy'), (el) => getComputedStyle(el.querySelector('[data-slot="spinner"]')).width), '13px');
   const live = '[data-slot="toast-region"]:has([data-slot="status-pill"]):not(:has([data-specimen]))';
