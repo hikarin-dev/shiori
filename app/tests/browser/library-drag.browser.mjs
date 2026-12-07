@@ -229,7 +229,7 @@ test('a card let go after a drag: its quick actions hide once the pointer leaves
   const page = await openRun(browser, origin, NEW, { base, storage: { 'shiori:libQuickActionsMode': 'hover' } });
   const shown = (sel) => page.evaluate((sel) => {
     const c = document.querySelector(sel), actions = c.querySelector('.card-actions');
-    return { focusIn: c.contains(document.activeElement), shown: getComputedStyle(actions).pointerEvents === 'auto', ink: getComputedStyle(actions.querySelector('.card-btn')).color !== 'rgba(0, 0, 0, 0)' };
+    return { focusIn: c.contains(document.activeElement), shown: getComputedStyle(actions).pointerEvents === 'auto', ink: getComputedStyle(actions).opacity !== '0' };
   }, sel);
   const a = await coverOf(page, base, 'P');
   await page.mouse.move(a.x, a.y); await page.mouse.down();

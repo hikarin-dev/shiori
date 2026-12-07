@@ -11,7 +11,10 @@
 //     card round it (Browse's) is not set in, and its title starts under its left edge.
 //   - A card's tag is as high as the row that shows one row of tags, at every zoom (zoomed out, a tag's
 //     1px frame is a whole device pixel: a tag taller than its row had its bottom cut off).
-//   - Hovering a card styles that card again and no other, however many cards come before it.
+//   - Hovering a card styles that card again and no other, however many cards come before it; going
+//     from card to card lifts nothing onto a layer (its text would lose its smoothing).
+//   - What stands in a card's corner keeps the corner's curve (the first tag always; the badge and the
+//     heart on a cover to the card's edges). The card's whole layout contract: plans/gallery-card-spec.md.
 //   - A switch's knob when on and a slider's thumb are white in every look and mode.
 //   - A suggestion list scrolled to its end leaves its last row as far from its end as its first is
 //     from its start, and the drawn scrollbar's track ends clear of the frame's corner.
@@ -19,6 +22,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { layerWatch } from './layers.mjs';
 
 const LOOKS = [['classic', 'dark'], ['marshmallow', 'dark'], ['marshmallow', 'light'], ['mochi', 'dark'], ['mochi', 'light']];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -276,6 +280,35 @@ test('hovering a card styles that card again and no other, however many come bef
 
 // What holds cards is a layer over what follows it in the page: a card grown under the pointer covers the
 // page buttons under the grid, in every look (they are positioned, and were drawn over the card).
+// The pointer going from one card to the next lifts nothing onto a layer of its own (rule 29): a card's
+// quick actions and heart fade by their colours and slide by `top`, never by opacity or a transform,
+// whose animation is the compositor's and lifts whatever is drawn over it (the card's frame, then the
+// card's number and title) onto a layer, where its text loses its smoothing for the animation's time.
+test('the pointer going from card to card lifts nothing onto a layer, framed or on a shadow', { skip: !chromePath() }, async () => {
+  for (const border of ['solid', 'shadow']) {
+    const page = await open(browser, '/tasks', look('classic', 'dark', { 'shiori-border': border }), { width: 1280, height: 900 });
+    await page.evaluate(async () => {
+      const api = await import('/app/js/api.js');
+      const tags = Array.from({ length: 30 }, (_, i) => ({ type: 'tag', name: `tag number ${i}`, url: '' }));
+      for (let i = 0; i < 6; i++) {
+        const gid = String(1790000009501 + i);
+        const c = new OffscreenCanvas(300, 450); const x = c.getContext('2d'); x.fillStyle = `hsl(${i * 40} 60% 50%)`; x.fillRect(0, 0, 300, 450);
+        await api.meta.put({ galleryId: gid, title: { english: `Card ${i} with a long title that runs over several lines`, japanese: '', pretty: '' }, tags, numPages: 1 });
+        await api.pages.put(gid, 1, await c.convertToBlob({ type: 'image/png' }));
+      }
+    });
+    await page.goto(`${origin}/library`, { waitUntil: 'load' });
+    await until(page, () => document.querySelectorAll('#grid > .card .card-thumb[src]').length >= 2, null, { what: 'the cards' });
+    const at = await page.evaluate(() => [...document.querySelectorAll('#grid > .card')].slice(0, 2).map((c) => { const r = c.getBoundingClientRect(); return [r.left + r.width / 2, r.top + 40]; }));
+    await page.mouse.move(...at[0]); await sleep(800);
+    const watch = await layerWatch(page);
+    const seen = await watch.during(() => page.mouse.move(...at[1]));
+    await watch.close();
+    assert.deepEqual({ animated: seen.animated, gained: seen.gained }, { animated: [], gained: [] }, `${border}: from card to card (running: ${seen.running.join(', ')})`);
+    await page.close();
+  }
+});
+
 test('a card grown under the pointer is drawn over the page buttons under the grid', { skip: !chromePath() }, async () => {
   const context = await browser.createBrowserContext();
   const page = await open(context, '/tasks', look('classic', 'dark', { 'shiori:libPerPage': JSON.stringify('25') }), { width: 1400, height: 900 });
