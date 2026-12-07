@@ -246,14 +246,16 @@ test('a batch of two titles: each title on its own card', async (t) => {
 
 // ── The overlay, the reading panel, the tracker's place, ?import=1 ──
 
-// In the page: the drop overlay as it shows now (1.3 drew it as the body's ::after), with its look.
+// In the page: the drop overlay as it shows now (1.3 drew it as the body's ::after), with its look; its
+// face as the body's (the UI font: 1.3's JetBrains Mono, since v1.4.2 Nunito, e5ea7ec).
 function overlay() {
   const old = document.body.classList.contains('drag-over');
   const el = document.querySelector('[data-slot="drop-overlay"]');
   if (!old && !el) return null;
   const s = old ? getComputedStyle(document.body, '::after') : getComputedStyle(el);
   const words = old ? s.content.replace(/^"|"$/g, '') : el.textContent;
-  return { words, ...Object.fromEntries(['position', 'top', 'left', 'right', 'bottom', 'zIndex', 'display', 'alignItems', 'justifyContent', 'fontSize', 'fontFamily', 'color', 'backgroundColor', 'borderTopWidth', 'borderTopStyle', 'borderTopColor', 'pointerEvents'].map((k) => [k, s[k]])) };
+  const face = s.fontFamily === getComputedStyle(document.body).fontFamily ? "the body's" : s.fontFamily;
+  return { words, ...Object.fromEntries(['position', 'top', 'left', 'right', 'bottom', 'zIndex', 'display', 'alignItems', 'justifyContent', 'fontSize', 'fontFamily', 'color', 'backgroundColor', 'borderTopWidth', 'borderTopStyle', 'borderTopColor', 'pointerEvents'].map((k) => [k, s[k]])), fontFamily: face };
 }
 
 test('the overlay: while files are dragged over the window, never for text; gone on leaving, on a drop, on a drag ending outside', async (t) => {
@@ -328,7 +330,9 @@ test('a drop being read: the tracker\'s reading panel during a slow listing, gon
 });
 
 // The tracker's panel and its host, as boxes, with a batch under way: at every width 1.3 has a rule
-// for, on a phone, and at 125% and 150%.
+// for, on a phone, and at 125% and 150%. Its place and margins are 1.3's; its height and its first
+// button's width are its words', since v1.4.2 (e5ea7ec: Nunito, type half a pixel larger) 6px taller
+// and the button 51.78 wide (1.3's 119 or 115, and 61.61).
 const SIZES = [
   { width: 1600, height: 900 }, { width: 1280, height: 900 }, { width: 760, height: 900 }, { width: 601, height: 900 }, { width: 600, height: 900 },
   { width: 400, height: 800 }, { width: 390, height: 844, isMobile: true, hasTouch: true },
