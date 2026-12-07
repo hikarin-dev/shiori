@@ -134,7 +134,9 @@ test('the layout checklist on a row\'s head with its icon and Select: a finger\'
     const phone = await page.evaluate(() => {
       const head = document.querySelector('[data-row="alpha:popular"] .browse-row-head');
       const [icon, title, select, all] = ['.browse-source-icon', '.browse-row-title', 'select', '.browse-see-all'].map((s) => head.querySelector(s).getBoundingClientRect());
-      const mid = (b) => Math.round((b.top + b.bottom) * 50) / 100;
+      // (Middles to the half pixel: since v1.4.2, e5ea7ec, the title's line is 1.4 of --text-14, 20.3px,
+      // laid out in 64ths of a pixel, so its middle is 134.99 where the others' are 135.)
+      const mid = (b) => Math.round(b.top + b.bottom) / 2;
       return {
         inner: innerWidth, wide: document.documentElement.scrollWidth - innerWidth, head: head.getBoundingClientRect().height, icon: [icon.width, icon.height], select: select.height, all: all.height,
         line: new Set([mid(icon), mid(title), mid(select), mid(all)]).size, order: icon.right <= title.left && title.right <= select.left && select.right <= all.left,
