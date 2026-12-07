@@ -8,7 +8,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
-import { componentsPage, spec, centreOf, textMotion } from './specimens.mjs';
+import { componentsPage, spec, centreOf, textMotion, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -20,14 +20,19 @@ after(async () => { await browser?.close(); server?.close(); });
 
 const FIELD = spec('select-field', 'field');
 const settled = (page) => page.evaluate(() => new Promise((done) => setTimeout(done, 350)));
-// The open list against its box, read in one frame.
+// The open list against its box, read in one frame. The box's edges as the browser paints them, in
+// device pixels (the list's are rounded so: select.tsx), the box standing at a fraction of a pixel
+// where the page's type puts it (since v1.4.2 sizes are half pixels: --text-13 13.5px).
 const fit = (page, sel) => page.evaluate((sel) => {
-  const box = document.querySelector(sel).getBoundingClientRect();
+  const px = (v) => Math.round(v * devicePixelRatio) / devicePixelRatio;
+  const b = document.querySelector(sel).getBoundingClientRect(), box = { top: px(b.top), bottom: px(b.bottom), left: px(b.left), width: px(b.right) - px(b.left) };
   const list = document.querySelector('[data-slot="select-list"][data-open]');
   if (!list) return null;
   const l = list.getBoundingClientRect();
   return { top: l.top - (box.bottom - 1), bottom: l.bottom - (box.top + 1), left: l.left - box.left, width: l.width - box.width, height: l.height, up: list.parentElement.hasAttribute('data-up') };
 }, sel);
+// The page's corner for a box and a list (--radius-6: every theme's, Classic's too, since v1.4.2).
+const rounding = async (page) => parseFloat((await tokens(page, { r: ['width', '--radius-6'] })).r);
 
 test('a combobox and its listbox: opened, moved through and chosen by the keyboard, closed by Escape', async (t) => {
   const page = await componentsPage(t, browser, origin);
@@ -72,13 +77,16 @@ test('the list hangs off the box at its width, eight rows at most, and stays on 
   await settled(page);
   const open = await fit(page, FIELD);
   assert.deepEqual([open.top, open.left, open.width, open.up], [0, 0, 0, false], 'under the box, its edge over the box\'s, as wide');
-  assert.ok(Math.abs(open.height - (8 * 28.8 + 10)) < 0.5, `eight rows (${open.height})`);
+  const row = await page.$eval('[data-slot="select-list"][data-open] [data-slot="select-option"]', (el) => el.getBoundingClientRect().height);
+  assert.ok(Math.abs(open.height - (8 * row + 10)) < 0.5, `eight rows of ${row} (${open.height})`);
   assert.equal(await page.$eval(FIELD, (el) => getComputedStyle(el.querySelector('svg')).rotate), '180deg', 'the chevron turned');
   const after = await page.$$eval('[data-section="select"] [data-shape]', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.top, r.height]; }));
   assert.deepEqual(after, before, 'opening it moved nothing on the page');
-  // Scrolled, then the very next frame painted: the list's seam right under the box's bottom edge and
-  // its ground below. (Read in the picture: Chrome keeps an anchored box on its anchor through a
-  // scroll as it paints, while its DOM box catches up a frame later.)
+  // Scrolled, then the very next frame painted: the list's seam (the page's line, --border) right under
+  // the box's bottom edge and its ground (the box's) below. (Read in the picture: Chrome keeps an anchored
+  // box on its anchor through a scroll as it paints, while its DOM box catches up a frame later.)
+  const rgb = (c) => c.match(/\d+/g).slice(0, 3).join();
+  const seam = rgb((await tokens(page, { line: '--border' })).line), ground = rgb(await page.$eval(FIELD, (el) => getComputedStyle(el).backgroundColor));
   const cdp = await page.createCDPSession();
   const column = async (x, y0, n) => {
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
@@ -93,7 +101,7 @@ test('the list hangs off the box at its width, eight rows at most, and stays on 
     await page.evaluate((dy) => scrollBy(0, dy), dy);
     const [x, bottom] = await page.$eval(FIELD, (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.left + 40), Math.round(r.bottom)]; });
     const px = await column(x, bottom - 1, 4);
-    assert.deepEqual(px, ['42,42,48', '17,17,20', '17,17,20', '17,17,20'], `scrolled ${dy}px: the seam on the box's edge and the list under it, in the first frame`);
+    assert.deepEqual(px, [seam, ground, ground, ground], `scrolled ${dy}px: the seam on the box's edge and the list under it, in the first frame`);
   }
   // The box narrows: the list follows its width and place.
   await page.$eval(FIELD, (el) => { el.parentElement.style.width = '200px'; });
@@ -107,8 +115,9 @@ test('the list hangs off the box at its width, eight rows at most, and stays on 
 // The owner (2026-11-26), of the browser's own scrollbar in "modals and dropdown": kept to the straight
 // part of the side; and (2026-12-05) with nothing else moved for it: the rows run to the list's ends.
 // The rows' box is the list's whole height, its 4px at each end inside it, and the scrollbar's track
-// stands 4px off the list's rounded end (corner-clear: scroll-box.css): the corner's curve has left the
-// side by less than a quarter of a pixel where the bar ends. The end by the box is square. Where the
+// stands the list's rounding less 2px off its rounded end (corner-clear: scroll-box.css; 4px in 1.3's
+// 6px corner, 12 in --radius-6's 14 since v1.4.2): the corner's curve has left the side by less than a
+// quarter of a pixel where the bar ends. The end by the box is square. Where the
 // bar cannot be shortened (here: the browser's own in forced colours) it is the rows' box that ends
 // there. The rows themselves stand 4px inside the list all round, each a rounded block (the owner,
 // 2026-12-05: a list drawn as a menu is, in every look).
@@ -139,35 +148,36 @@ test('the rows run to the list\'s ends, each a rounded block 4px inside it, and 
   };
   const close = async () => { await page.keyboard.press('Escape'); await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), undefined, { what: 'the list closed', timeout: 5000 }); await settled(page); };
 
-  // Down: twelve languages, eight showing. Square by the box, the rows from the seam (1px) to the list's line, the bar to 4px short of that.
+  // Down: twelve languages, eight showing. Square by the box, the rows from the seam (1px) to the list's line, the bar to the rounding less 2px short of that.
+  const r = await rounding(page);
   const down = await open(FIELD);
-  assert.deepEqual([down.scrolls, down.listScrolls, down.radius, down.ends, down.bar], [true, false, [0, 6], [1, 1], [1, 5]]);
+  assert.deepEqual([down.scrolls, down.listScrolls, down.radius, down.ends, down.bar], [true, false, [0, r], [1, 1], [1, r - 1]]);
   assert.ok(down.curve[1] < 0.25, `the curve ${down.curve[1]}px off the side where the bar ends`);
   // (As tall as it was, and its last row as far from its end: eight rows, 4px above and below, the seam and the frame.)
   const row = await page.$eval('[data-slot="select-list"][data-open] [data-slot="select-option"]', (el) => el.getBoundingClientRect().height);
   assert.ok(Math.abs(down.height - (8 * row + 10)) < 0.01, `${down.height} for eight rows of ${row}`);
   assert.ok(Math.abs(down.lastRowFromEnd - 5) < 1, `the last row ${down.lastRowFromEnd}px from the end`);   // (a scroll offset is a whole pixel)
   assert.deepEqual(down.rowsRadius, ['0px', '0px']);
-  assert.deepEqual(down.row, [5, 5, '5px'], 'a row 4px inside the list\'s line at each side, rounded 5px');
+  assert.deepEqual(down.row, [5, 5, `${Math.max(5, r - 4 - 1)}px`], 'a row 4px inside the list\'s line at each side, rounded with the list (lists.css list-row)');
   await close();
 
   // The ghost's: rounded at both ends.
   const ghost = await open(spec('page-nav', 'ghost'));
-  assert.deepEqual([ghost.listScrolls, ghost.radius, ghost.ends, ghost.bar], [false, [6, 6], [1, 1], [5, 5]]);
+  assert.deepEqual([ghost.listScrolls, ghost.radius, ghost.ends, ghost.bar], [false, [r, r], [1, 1], [r - 1, r - 1]]);
   assert.ok(ghost.curve[0] < 0.25 && ghost.curve[1] < 0.25, `${ghost.curve}`);
   await close();
 
   // Up: the rounded end is the top.
   await page.$eval(FIELD, (el) => { const p = el.parentElement; Object.assign(p.style, { position: 'fixed', bottom: '10px', left: '20px', zIndex: 5 }); });
   const up = await open(FIELD);
-  assert.deepEqual([up.scrolls, up.listScrolls, up.radius, up.ends, up.bar, up.height], [true, false, [6, 0], [1, 1], [5, 1], down.height]);
+  assert.deepEqual([up.scrolls, up.listScrolls, up.radius, up.ends, up.bar, up.height], [true, false, [r, 0], [1, 1], [r - 1, 1], down.height]);
   assert.ok(up.curve[0] < 0.25, `the curve ${up.curve[0]}px off the side where the bar ends`);
   await close();
 
-  // Forced colours: the browser's own bar, the box's whole height. There the rows' box ends 4px short, as tall a list.
+  // Forced colours: the browser's own bar, the box's whole height. There the rows' box ends as far short, as tall a list.
   await (await page.createCDPSession()).send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
   const forced = await open(FIELD);
-  assert.deepEqual([forced.scrolls, forced.ends, forced.height], [true, [5, 1], down.height], 'the rows\' box ends where the bar must');
+  assert.deepEqual([forced.scrolls, forced.ends, forced.height], [true, [r - 1, 1], down.height], 'the rows\' box ends where the bar must');
   assert.deepEqual(page.problems, []);
 });
 
@@ -182,14 +192,14 @@ test('near the bottom of the window it opens upward, its top corners squared off
   const open = await fit(page, FIELD);
   assert.deepEqual([open.bottom, open.left, open.width, open.up], [0, 0, 0, true], 'above the box, its edge over the box\'s');
   const corners = await page.$eval(FIELD, (el) => { const s = getComputedStyle(el); return [s.borderTopLeftRadius, s.borderBottomLeftRadius]; });
-  assert.deepEqual(corners, ['0px', '6px']);
+  assert.deepEqual(corners, ['0px', `${await rounding(page)}px`]);
 });
 
 test('under a coarse pointer it is the system\'s select, drawn closed as the other', async (t) => {
   const page = await componentsPage(t, browser, origin, { width: 390, height: 844, hasTouch: true, isMobile: true });
   if (!page) return;
   const box = await page.$eval(FIELD, (el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return [el.localName, r.height, s.backgroundColor, s.borderTopColor, s.appearance, el.options.length]; });
-  assert.deepEqual(box, ['select', 36, 'rgb(17, 17, 20)', 'rgb(63, 63, 72)', 'none', 12]);
+  assert.deepEqual(box, ['select', 36, 'rgb(17, 17, 20)', (await tokens(page, { line: '--input' })).line, 'none', 12]);
   await page.select(FIELD, 'fr');
   assert.equal(await page.$eval(FIELD, (el) => el.value), 'fr');
 });
@@ -206,7 +216,7 @@ test('in a browser without CSS anchor positioning it is the system\'s select, as
   await page.goto(`${origin}/components`, { waitUntil: 'load' });
   await until(page, () => !!document.querySelector('[data-specimen]'), undefined, { what: 'the components page' });
   const box = await page.$eval(FIELD, (el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return [el.localName, r.height, s.backgroundColor, s.borderTopColor, el.options.length]; });
-  assert.deepEqual(box, ['select', 36, 'rgb(17, 17, 20)', 'rgb(63, 63, 72)', 12]);
+  assert.deepEqual(box, ['select', 36, 'rgb(17, 17, 20)', (await tokens(page, { line: '--input' })).line, 12]);
   assert.equal(await page.$$eval('[data-slot="select-trigger"]', (els) => els.length), 0, 'no drawn list anywhere');
   assert.deepEqual(page.problems, []);
 });
@@ -335,15 +345,16 @@ for (const [variant, sel] of JOINED) {
       await until(page, () => !document.querySelector('[data-slot="select-list"]')?.getClientRects().length, null, { what: 'the list gone' });
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       const frames = await joinSeen(page);
+      const round = `${await rounding(page)}px`;
 
       const withList = frames.filter((f) => f.list);
       const moving = new Set(withList.map((f) => f.clip)).size;
       assert.ok(moving >= 6, `the unrolling and the rolling up were watched as they moved (${moving} places of the clip seen)`);
       assert.deepEqual([...new Set(withList.map((f) => f.byList.join(' ')))], ['0px 0px'], 'the corners by the list: square in every frame the list is there');
       assert.deepEqual(withList.filter((f) => f.frame !== f.listFrame).map((f) => `${f.frame} beside ${f.listFrame}`).slice(0, 3), [], 'the box\'s frame is the list\'s in every frame the list is there');
-      assert.deepEqual([...new Set(frames.map((f) => f.away.join(' ')))], ['6px 6px'], 'the corners away from the list never change');
+      assert.deepEqual([...new Set(frames.map((f) => f.away.join(' ')))], [`${round} ${round}`], 'the corners away from the list never change');
       const last = frames[frames.length - 1];
-      assert.deepEqual([last.list, last.byList.join(' ')], [false, '6px 6px'], 'the list gone: the box round again');
+      assert.deepEqual([last.list, last.byList.join(' ')], [false, `${round} ${round}`], 'the list gone: the box round again');
       // Nothing of it eases a corner (it would curve while the list still hangs there).
       assert.equal(await page.$eval(sel, (el) => getComputedStyle(el).transitionProperty.includes('border-radius') || getComputedStyle(el).transitionProperty === 'all'), false);
     });
