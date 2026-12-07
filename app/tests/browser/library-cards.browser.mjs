@@ -124,8 +124,12 @@ test('a hovered card grows over the cards below without moving anything, then sh
   await sleep(200);
 
   // Down into B: A shrinks back still drawn over B's cover, until it has (read in the frame B is hovered).
+  // The pointer goes to B's foot, past A grown: where A is drawn over B, A is under the pointer and stays
+  // hovered (since v1.4.2's tags, 20px pills, a grown A reaches 300px into B, where 1.3's did not).
+  const footB = B.y + B.height - 40;
+  assert.ok(footB > A.y + hovered.cards[2].height + 10, `B's foot (${footB}) below A grown (${A.y + hovered.cards[2].height})`);
   await arm(page, 'hovered', 6, overB);
-  await page.mouse.move(x, B.y + 300);
+  await page.mouse.move(x, footB);
   assert.equal((await seen(page)).at, 3, 'the earlier card shrinks back over the hovered one');
   assert.deepEqual(await textLayersDuring(200), [], 'no card text on a layer while they trade places');
   await sleep(250);
@@ -378,7 +382,7 @@ test('no card\'s text is lifted onto a compositor layer while cards grow and tra
   const B = await (await page.$('#grid > .card:nth-child(7)')).boundingBox();
   await page.mouse.move(A.x + A.width / 2, A.y + 60);
   assert.deepEqual(await textLayersDuring(250), [], 'while it grows');
-  await page.mouse.move(A.x + A.width / 2, B.y + 300);
+  await page.mouse.move(A.x + A.width / 2, B.y + B.height - 40);   // B's foot, past A grown
   assert.deepEqual(await textLayersDuring(250), [], 'while they trade places');
   await page.mouse.move(A.x + A.width / 2, A.y + 60);
   assert.deepEqual(await textLayersDuring(250), [], 'and back');
