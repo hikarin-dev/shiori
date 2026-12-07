@@ -4952,10 +4952,6 @@ function setReaderSettingsOpen(open) {
   }
 }
 
-// The settings are set in the UI font's semibold and bold, which the reader's own chrome hardly
-// uses: asked for now, so the settings open at their size instead of growing once a face arrives.
-for (const weight of [600, 700]) document.fonts?.load(`${weight} 1em "JetBrains Mono"`).catch(() => {});
-
 readerSettingsBtn.addEventListener('click', () => setReaderSettingsOpen(!_settingsOpen), { signal: _rsSignal });
 initDropdowns();
 
