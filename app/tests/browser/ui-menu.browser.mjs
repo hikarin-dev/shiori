@@ -1,6 +1,7 @@
 // ui-menu.browser.mjs — Menu and ContextMenu (src/components/ui/menu.tsx) as /components shows them:
-// 1.3's sizes (items, a title, a detail line, a key cap, a danger item, the menu's separator, the
-// checklist's options), one floating shadow and layer; and working: under its button or at the
+// a standing dropdown's frame and rows (dropdown.ts: ui-dropdowns.browser.mjs measures them against the
+// page menu's list), and what is a menu's own (a title, a detail line, a key cap, a danger item, the
+// menu's separator, the checklist's options); and working: under its button or at the
 // pointer, the page's scrollbar kept, the keyboard of a menu (arrows, Home, End, a letter, Enter,
 // Escape, focus back to the button; opened from its button reached by Tab, in Chrome and Firefox), closed by a
 // scroll; a right-click's menu slid back inside the window at its edge; one opened from code at a point placed
@@ -11,7 +12,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import puppeteer from 'puppeteer-core';
 import { startServer, chromePath, launch, until } from './harness.mjs';
-import { componentsPage, spec, centreOf, textMotion } from './specimens.mjs';
+import { componentsPage, spec, centreOf, textMotion, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -23,28 +24,33 @@ after(async () => { await browser?.close(); server?.close(); });
 
 const frame = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 const highlighted = (page, menu) => page.evaluate((sel) => document.querySelector(`${sel} [data-highlighted]`)?.textContent ?? null, menu);
+// A menu unrolled whole (its clip run: a press on a row not yet shown falls through it).
+// (Opened, a list keeps its starting style a frame before its unrolling begins: no motion yet, all of it clipped.)
+const unrolled = (page, menu) => until(page, (m) => { const el = document.querySelector(m); return !!el && !el.hasAttribute('data-starting-style') && !el.getAnimations().length; }, menu, { what: 'the menu unrolled' });
 
-test('the menus at rest: 1.3\'s sizes, one frame', async (t) => {
+test('the menus at rest: a standing dropdown\'s frame and rows, a menu\'s own parts', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
   const style = (sel, ...props) => page.$eval(sel, (el, props) => { const s = getComputedStyle(el); return props.map((p) => s.getPropertyValue(p)); }, props);
-  assert.deepEqual(await style(spec('ctx-menu', 'rerun'), 'padding', 'border-top-left-radius', 'border-top-color', 'background-color', 'max-width', 'width'), ['5px', '8px', 'rgb(42, 42, 48)', 'rgb(22, 22, 26)', '320px', '320px']);
-  assert.deepEqual(await style(spec('ctx-menu', 'item'), 'padding', 'border-top-left-radius', 'font-size', 'background-color'), ['7px 9px', '5px', '12px', 'rgba(0, 0, 0, 0)']);
-  assert.equal((await style(spec('ctx-menu', 'item', 'hover'), 'background-color'))[0], 'rgb(42, 42, 48)');   // F30: the border's grey, as 1.3
+  // (The page menu's list's: rounded --radius-6, the lists' line, the popover's ground; items 4px in, rounded
+  // with it, their words 10px in, lit on the raised ground.)
+  const { radius, line, ground, lit, text, muted, danger, cap, small, smaller } = await tokens(page, { radius: ['width', '--radius-6'], line: '--list-line', ground: '--popover', lit: '--secondary', text: '--foreground', muted: '--muted-foreground', danger: '--destructive', cap: ['width', '--radius-4'], small: ['font-size', '--text-12'], smaller: ['font-size', '--text-11'] });
+  const row = `${Math.max(5, parseFloat(radius) - 5)}px`;
+  assert.deepEqual(await style(spec('ctx-menu', 'rerun'), 'padding', 'border-top-left-radius', 'border-top-color', 'background-color', 'max-width', 'width'), ['4px', radius, line, ground, '320px', '320px']);
+  assert.deepEqual(await style(spec('ctx-menu', 'item'), 'padding', 'border-top-left-radius', 'font-size', 'background-color', 'color'), ['6px', row, small, 'rgba(0, 0, 0, 0)', text]);
+  assert.deepEqual(await style(spec('ctx-menu', 'item', 'hover'), 'background-color', 'color'), [lit, text]);
   assert.equal((await style(spec('ctx-menu', 'item', 'disabled'), 'opacity'))[0], '0.55');
-  assert.equal((await style(spec('ctx-menu', 'danger'), 'color'))[0], 'rgb(255, 54, 48)');
+  assert.equal((await style(spec('ctx-menu', 'danger'), 'color'))[0], danger);
   const detail = await page.$eval(`${spec('ctx-menu', 'item')} [data-slot="menu-detail"]`, (el) => { const s = getComputedStyle(el); return [s.fontSize, s.lineHeight, s.marginTop, s.color]; });
-  assert.deepEqual(detail, ['11px', '14.85px', '2px', 'rgb(161, 161, 170)']);
-  // A key cap: 1.3's 17px in its line (F32: its text the text colour, radius 4).
-  const cap = await page.$eval(`${spec('ctx-menu', 'shortcut')} kbd`, (el) => { const s = getComputedStyle(el); return [el.getBoundingClientRect().height, s.color, s.borderTopLeftRadius]; });
-  assert.deepEqual(cap, [17, 'rgb(244, 244, 245)', '4px']);
+  assert.deepEqual(detail, [smaller, `${+(parseFloat(smaller) * 1.35).toFixed(3)}px`, '2px', muted]);
+  // A key cap: 19px in its line (1.3's 17 at its 11px) (F32: its text the text colour, rounded --radius-4).
+  const kbd = await page.$eval(`${spec('ctx-menu', 'shortcut')} kbd`, (el) => { const s = getComputedStyle(el); return [el.getBoundingClientRect().height, s.color, s.borderTopLeftRadius]; });
+  assert.deepEqual(kbd, [19, text, cap]);
   // The folder menu's line: 4px above and below, 2px in.
   assert.deepEqual(await page.$eval(`${spec('ctx-menu', 'folder')} [data-slot="separator"]`, (el) => getComputedStyle(el).margin), '4px 2px');
-  // The checklist: 290 wide, 4px above and below, options 7px 11px, under the pointer the raised surface.
-  assert.deepEqual(await style(spec('bench-tier-menu', 'checklist'), 'width', 'padding', 'border-top-left-radius', 'background-color'), ['290px', '4px', '8px', 'rgb(22, 22, 26)']);
-  // (Its options 4px inside it all round, each a rounded block, as every list's: the owner, 2026-12-05.
-  // Their words where they were, 11px in.)
-  assert.deepEqual(await style(spec('bench-tier-menu', 'option'), 'padding', 'gap', 'font-size', 'border-top-left-radius'), ['7px', '8px', '12px', '5px']);
+  // The checklist: 290 wide, the same frame; its options as the items, a tick 8px before their words.
+  assert.deepEqual(await style(spec('bench-tier-menu', 'checklist'), 'width', 'padding', 'border-top-left-radius', 'background-color'), ['290px', '4px', radius, ground]);
+  assert.deepEqual(await style(spec('bench-tier-menu', 'option'), 'padding', 'gap', 'font-size', 'border-top-left-radius'), ['6px', '8px', small, row]);
   assert.deepEqual(await textMotion(page, '[data-section="menu"]'), []);
   assert.deepEqual(page.problems, []);
 });
@@ -149,6 +155,7 @@ test('a right-click menu at the pointer, and a checklist that stays open', async
   const list = '[data-specimen-menu="checklist"]';
   await page.click('[data-specimen-open="checklist"]');
   await page.waitForSelector(list);
+  await unrolled(page, list);
   const ticks = () => page.$$eval(`${list} [role="menuitemcheckbox"]`, (els) => els.map((e) => e.getAttribute('aria-checked')));
   assert.deepEqual(await ticks(), ['true', 'false', 'false']);
   await page.click(`${list} [role="menuitemcheckbox"]:nth-child(2)`);

@@ -2,15 +2,18 @@
 // benchmark's tiers) or by a right-click (a translated gallery's "Re-run from…", the reader's page
 // menu). On Base UI's menu and context menu.
 //
-//   variant  context    the app's menus (.ctx-menu): 5px round, at most 320 wide; a title in 11px
-//                       muted, items 12px with 7px 9px round them, radius 5, a detail line under the
-//                       label (11px, muted) and a key cap at its end (Kbd, menu size); a danger item
-//                       in red; a separator 4px 2px off (Separator, menu spacing);
-//            checklist  the benchmark's tier filter: 290 wide, 4px above and below, ticks before each
-//                       option (7px 11px round).
-// Each item answers the pointer and the keyboard alike (Base UI's highlight): the border's grey under
-// a context menu's item, the raised surface under a checklist's, as each had it (F30: two hovers, as
-// today). Disabled: .55.
+// Each is a standing dropdown (dropdown.ts), drawn as the header's page menu's list is: its frame,
+// rounding and shadow, its items 4px inside it all round with their words 10px in, an item lit under the
+// pointer or the keyboard (Base UI's highlight) as that list's rows are, and it unrolls from the side it
+// hangs from as it opens and rolls back up as it closes (the owner, 2026-12-07: one look for every
+// dropdown, where the menus had a darker hover of their own and showed and went at once).
+//
+//   variant  context    the app's menus (.ctx-menu): at most 320 wide; a title in 11px muted, items
+//                       12px, a detail line under the label (11px, muted) and a key cap at its end
+//                       (Kbd, menu size); a danger item in red; a separator 4px 2px off (Separator,
+//                       menu spacing);
+//            checklist  the benchmark's tier filter: 290 wide, ticks before each option.
+// Disabled: .55.
 //
 // The keyboard as a menu's: the arrows move (and wrap), Home and End, typing a name goes to it,
 // Enter or Space chooses, Escape closes and gives focus back to what opened it. It opens at once and
@@ -18,30 +21,28 @@
 // page keeps its scrollbar (Base UI's modal menu hides it).
 //
 // Placed as Popover places its panel (popover.tsx): fixed to the window, 8px inside it; under its
-// button (6px for a context-menu style list opened by a button, 4px for a folder's), or at the
+// button, as far off it as every standing dropdown (STAND_OFF), or at the
 // pointer, slid back inside the window where it would leave it; or, opened from code at a point
 // (`point`: the reader's page menu, whose right-click the reader's own script takes), placed as a
-// right-click's is. A menu opened from code (its `open` given) closes on a scroll or a resize too. §5.3 F30: one layer (900; 9000, 900 and 430 before); the checklist takes the menu's
-// frame (the surface, the plain frame, radius 8; 1.3: the subtle ground, the strong frame, radius 6),
-// keeping its own 4px 0 padding (a candidate: the menu's 5px would move its options 5px in). F31:
-// one floating shadow (the checklist's 0 10px 24px .35). F32: a key cap's text in the text colour.
+// right-click's is. A menu opened from code (its `open` given) closes on a scroll or a resize too. §5.3 F30: one layer (900; 9000, 900 and 430 before).
+// F32: a key cap's text in the text colour.
 import { useEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 'react';
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { ContextMenu as ContextMenuPrimitive } from '@base-ui/react/context-menu';
 import { cva } from 'class-variance-authority';
-import { FLOATING, POSITIONER } from './popover';
+import { POSITIONER } from './popover';
+import { FRAME, LIT, ROW, STANDING, STAND_OFF, UNROLL, UNROLL_BY_SIDE } from './dropdown';
 import { Kbd } from './kbd';
 import { Separator } from './separator';
 import { cn } from '@/lib/utils';
 
 type Variant = 'context' | 'checklist';
 
-const popup = cva(cn(FLOATING, 'border-border shadow-popover'), {
+const popup = cva(cn(FRAME, STANDING, 'p-(--list-inset)', UNROLL, UNROLL_BY_SIDE), {
   variants: {
     variant: {
-      // (Each the one list look, lists.css: its items inside it all round, rounded with its corners.)
-      context: 'max-w-[320px] rounded-8 p-(--list-inset) [--list-radius:var(--radius-8)] [--list-inset:5px]',
-      checklist: 'w-[290px] rounded-8 p-(--list-inset) [--list-radius:var(--radius-8)] [--list-inset:4px]',
+      context: 'max-w-[320px]',
+      checklist: 'w-[290px]',
     },
   },
 });
@@ -93,11 +94,11 @@ function ContextMenuTrigger(props: ContextMenuPrimitive.Trigger.Props) {
 }
 
 type Side = 'top' | 'bottom' | 'left' | 'right';
+// (No offset of its own: a menu stands as far off its button as every standing dropdown.)
 type ContentProps = Omit<MenuPrimitive.Popup.Props, 'className'> & {
   variant?: Variant;
   side?: Side;
   align?: 'start' | 'center' | 'end';
-  sideOffset?: number;
   className?: string;
   // Opened by a right-click: at the pointer.
   context?: boolean;
@@ -116,11 +117,11 @@ const AT_POINTER = { sideOffset: 0, alignOffset: 0, collisionAvoidance: { side: 
 // its point because Base UI knows it for one; `sticky` lets this one too.)
 const AT_POINT = { ...AT_POINTER, side: 'bottom', align: 'start', sticky: true } as const;
 
-function MenuContent({ variant = 'context', side = 'bottom', align = 'start', sideOffset = 0, context, point, anchor, className, ...props }: ContentProps) {
+function MenuContent({ variant = 'context', side = 'bottom', align = 'start', context, point, anchor, className, ...props }: ContentProps) {
   const Positioner = context ? ContextMenuPrimitive.Positioner : MenuPrimitive.Positioner;
   const x = point?.x, y = point?.y;
   const atPoint = useMemo(() => (x == null || y == null ? null : { getBoundingClientRect: () => DOMRect.fromRect({ x, y, width: 0, height: 0 }) }), [x, y]);
-  const place = context ? AT_POINTER : atPoint ? AT_POINT : { side, align, sideOffset };
+  const place = context ? AT_POINTER : atPoint ? AT_POINT : { side, align, sideOffset: STAND_OFF };
   const at = anchor ?? atPoint;
   return (
     <MenuPrimitive.Portal>
@@ -133,20 +134,22 @@ function MenuContent({ variant = 'context', side = 'bottom', align = 'start', si
 
 // The menu drawn where it stands, still (the /components page's specimens): no Base UI.
 function MenuPanel({ variant = 'context', className, ...props }: ComponentProps<'div'> & { variant?: Variant }) {
-  return <div data-slot="menu" data-variant={variant} className={cn(popup({ variant }), className)} {...props} />;
+  return <div role="menu" data-slot="menu" data-variant={variant} className={cn(popup({ variant }), className)} {...props} />;
 }
 
 // A menu's title: what it is about (its items' group label).
 function MenuTitle({ className, ...props }: Omit<MenuPrimitive.GroupLabel.Props, 'className'> & { className?: string }) {
   return <MenuPrimitive.GroupLabel data-slot="menu-title" className={cn(TITLE, className)} {...props} />;
 }
-const TITLE = 'px-[9px] pt-[5px] pb-[6px] text-11 text-muted-foreground';
+const TITLE = 'px-[6px] pt-[5px] pb-[6px] text-11 text-muted-foreground';
 
+// (Its words in the text colour at rest: a menu's items are things to do, none of them chosen.)
 const ITEM = cn(
-  'list-row block w-full cursor-pointer px-[9px] py-[7px] text-left text-12 text-foreground outline-none select-none',
-  'data-highlighted:bg-border hover:bg-border',
+  ROW, 'block w-full cursor-pointer px-[6px] py-[6px] text-left text-12 text-foreground select-none', LIT.pointer, LIT.highlight,
   'data-disabled:cursor-default data-disabled:opacity-55',
 );
+// A danger item's words stay red when it is lit.
+const DANGER = 'text-destructive hover:text-destructive data-highlighted:text-destructive';
 
 type ItemParts = { danger?: boolean; detail?: ReactNode; shortcut?: string; icon?: ReactNode };
 
@@ -166,7 +169,7 @@ function ItemBody({ children, detail, shortcut, icon }: ItemParts & { children?:
 
 function MenuItem({ danger, detail, shortcut, icon, className, children, ...props }: Omit<MenuPrimitive.Item.Props, 'className'> & ItemParts & { className?: string }) {
   return (
-    <MenuPrimitive.Item data-slot="menu-item" data-danger={danger ? '' : undefined} className={cn(ITEM, danger && 'text-destructive', className)} {...props}>
+    <MenuPrimitive.Item data-slot="menu-item" data-danger={danger ? '' : undefined} className={cn(ITEM, danger && DANGER, className)} {...props}>
       <ItemBody detail={detail} shortcut={shortcut} icon={icon}>{children}</ItemBody>
     </MenuPrimitive.Item>
   );
@@ -175,14 +178,14 @@ function MenuItem({ danger, detail, shortcut, icon, className, children, ...prop
 // An item drawn still, for the specimens.
 function MenuItemStill({ danger, detail, shortcut, icon, disabled, className, children, ...props }: ComponentProps<'div'> & ItemParts & { disabled?: boolean }) {
   return (
-    <div role="menuitem" data-slot="menu-item" data-disabled={disabled ? '' : undefined} className={cn(ITEM, danger && 'text-destructive', className)} {...props}>
+    <div role="menuitem" data-slot="menu-item" data-disabled={disabled ? '' : undefined} className={cn(ITEM, danger && DANGER, className)} {...props}>
       <ItemBody detail={detail} shortcut={shortcut} icon={icon}>{children}</ItemBody>
     </div>
   );
 }
 
 // A checklist's option: a tick box (drawn as Checkbox draws one) before what it is.
-const CHECK_ITEM = 'list-row group flex w-full cursor-pointer items-center gap-[8px] px-[7px] py-[7px] text-left text-12 text-foreground outline-none select-none data-highlighted:bg-secondary hover:bg-secondary data-disabled:cursor-default data-disabled:opacity-55';
+const CHECK_ITEM = cn(ROW, 'group flex w-full cursor-pointer items-center gap-[8px] px-[6px] py-[6px] text-left text-12 text-foreground select-none', LIT.pointer, LIT.highlight, 'data-disabled:cursor-default data-disabled:opacity-55');
 function Tick() {
   return (
     <span aria-hidden className="relative inline-flex size-[13px] shrink-0 items-center justify-center rounded-2 border border-solid border-check-border bg-check-ground text-primary-foreground group-data-checked:border-primary group-data-checked:bg-primary">

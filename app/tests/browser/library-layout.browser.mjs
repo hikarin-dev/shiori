@@ -144,11 +144,13 @@ test('the re-run menu: under its button, upward at the window\'s foot, back insi
     const now = { top: await place(120, 1280), foot: await place(-60, 1280), narrow: await place(120, 400) };
     await page.close();
     const was = record(FILE, 'rerun-menu');
-    assert.equal(now.top.below, 6, 'under its button, 6px down');
-    assert.equal(now.foot.above, 6, 'above it at the window\'s foot');
+    // As far off its button as every standing dropdown (dropdown.ts STAND_OFF: 1.3's was 6px; one look, the
+    // owner's, 2026-12-07).
+    assert.equal(now.top.below, 4, 'under its button, 4px down');
+    assert.equal(now.foot.above, 4, 'above it at the window\'s foot');
     assert.ok(now.narrow.right >= 8, 'back inside the window at its right edge');
     for (const r of [now.top, now.foot, now.narrow]) assert.notEqual(r.ring.slice(0, 5), 'drawn', 'no keyboard ring drawn after a press');
-    // Up or down, and how far from its button, as 1.3's. Slid back inside at the right: 8px from the
+    // Up or down as 1.3's (its record kept with the distance above). Slid back inside at the right: 8px from the
     // page's scrollbar (§5.3 F51; 1.3's reached the scrollbar, placed against the window's whole width).
     const where = (r) => ({ top: r.top.below, foot: r.foot.above, narrow: r.narrow.below });
     assert.deepEqual(where(now), where(was));

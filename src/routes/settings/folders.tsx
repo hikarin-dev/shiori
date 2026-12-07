@@ -187,7 +187,7 @@ function FolderRow({ card, place }: { card: Card; place: Place }) {
               <MenuTrigger render={<Button variant="ghost" size="icon" className="lf-more" data-act="more" aria-label={t('lf.more')} data-tip={t('lf.more')} />}>
                 <MoreIcon />
               </MenuTrigger>
-              <MenuContent align="end" sideOffset={4} className="lf-menu min-w-[170px] leading-[1.5]">
+              <MenuContent align="end" className="lf-menu min-w-[170px] leading-[1.5]">
                 {items.map((item, i) => (item === '-'
                   ? <MenuSeparator key={`sep-${i}`} />
                   : <MenuItem key={item.label} danger={item.danger} className={cn('ctx-menu-item', item.danger && 'danger')} onClick={() => item.run()}>{item.label}</MenuItem>))}

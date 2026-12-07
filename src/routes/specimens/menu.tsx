@@ -56,7 +56,7 @@ export function MenuSpecimens() {
         <div className="flex flex-wrap items-start gap-[16px]">
           <Menu>
             <MenuTrigger render={<Button variant="quiet" size="icon" aria-label={t('lf.open')} data-specimen-open="menu" />}><Ellipsis aria-hidden /></MenuTrigger>
-            <MenuContent align="end" sideOffset={4} className="min-w-[170px]" data-specimen-menu="folder">
+            <MenuContent align="end" className="min-w-[170px]" data-specimen-menu="folder">
               <MenuItem icon={<FolderOpen />}>{t('lf.open')}</MenuItem>
               <MenuItem>{t('lf.rescan_one')}</MenuItem>
               <MenuSeparator />
@@ -88,7 +88,7 @@ export function MenuSpecimens() {
           </Menu>
           <Menu>
             <MenuTrigger render={<Button data-specimen-open="checklist" />}>{t('rd.tab_pages')}</MenuTrigger>
-            <MenuContent variant="checklist" align="end" sideOffset={4} data-specimen-menu="checklist">
+            <MenuContent variant="checklist" align="end" data-specimen-menu="checklist">
               {TIERS.map(([id, name]) => (
                 <MenuCheckboxItem key={id} checked={!!tiers[id]} onCheckedChange={(on) => setTiers((all) => ({ ...all, [id]: on }))}>
                   <Badge variant="inverse">{id}</Badge><span>{name}</span>

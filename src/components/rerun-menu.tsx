@@ -1,5 +1,5 @@
 // "Re-run from…" (1.3's app/js/rerun-menu.js) on the design system's Menu: under a translated card's
-// translate button that was right-clicked, 6px below it (above it where the window has no room), each
+// translate button that was right-clicked, below it as any menu stands off its button (above it where the window has no room), each
 // step with what choosing it would do (how many pages have what it needs, or why it can't be used),
 // the steps that can't be used drawn off. A step chosen closes it and asks the card's question; Escape,
 // a press outside, a scroll or a resize close it, focus going back to the button.
@@ -25,7 +25,7 @@ export function RerunMenu({ t, ask, onPick, onClose }: { t: Translate; ask: Reru
   return (
     <Menu open={!!ask} onOpenChange={(open) => { if (!open) onClose(); }}>
       {ask && (
-        <MenuContent anchor={ask.anchor} sideOffset={6} className="rerun-menu" finalFocus={() => ask.anchor}>
+        <MenuContent anchor={ask.anchor} className="rerun-menu" finalFocus={() => ask.anchor}>
           <MenuGroup>
             <MenuTitle>{t('rerun.title')}</MenuTitle>
             {ask.steps.map((step) => (

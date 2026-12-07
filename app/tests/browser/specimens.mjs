@@ -16,6 +16,20 @@ export async function componentsPage(t, browser, origin, viewport) {
 
 export const spec = (shape, variant, state = 'rest') => `[data-specimen="${shape}"][data-variant="${variant}"][data-specimen-state="${state}"]`;
 
+// The page's tokens as the browser computes them, to compare a look with (a colour as rgb(), a length in
+// px): `{ name: '--token' }` for a colour, `{ name: ['width', '--token'] }` for another property's value.
+export const tokens = (page, names) => page.evaluate((names) => {
+  const probe = document.body.appendChild(document.createElement('div'));
+  const out = {};
+  for (const [name, want] of Object.entries(names)) {
+    const [property, token] = Array.isArray(want) ? want : ['color', want];
+    probe.style.cssText = `position:absolute;${property}:var(${token})`;
+    out[name] = getComputedStyle(probe).getPropertyValue(property);
+  }
+  probe.remove();
+  return out;
+}, names);
+
 // Puts a specimen in the middle of the window and gives its centre.
 export async function centreOf(page, selector) {
   const box = await page.evaluate((sel) => {

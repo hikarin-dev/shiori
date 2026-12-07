@@ -27,6 +27,7 @@ import { ListFilter, Search, X } from 'lucide-react';
 import { closeSuggestions, initSearchField, pickSuggestion, searchQuery, setSearchQuery } from '@lib/search-field.js';
 import { Button } from './button';
 import { FOCUS_BOX } from './focus';
+import { STAND_OFF } from './dropdown';
 import { Listbox, ListboxHead, ListboxOption, ListboxSeparator, useCombobox } from './listbox';
 import { FILTER_TAG, TAG_KEY, Tag } from './tag';
 import { cn } from '@/lib/utils';
@@ -39,11 +40,11 @@ const LIST_ID = 'searchSuggest';
 // Whether two lists show the same rows (plain data, a few dozen rows at most).
 const sameList = (a: Group[] | null, b: Group[] | null) => JSON.stringify(a) === JSON.stringify(b);
 
-// Under the box, as 1.3's list was placed.
+// Under the box, as far off it as every standing dropdown (1.3's was 6px).
 function place(box: HTMLElement): CSSProperties {
   const r = box.getBoundingClientRect();
   const width = Math.min(Math.max(r.width, 320), innerWidth - 16);
-  const top = r.bottom + 6;
+  const top = r.bottom + STAND_OFF;
   return { left: Math.max(8, Math.min(r.left, innerWidth - width - 8)), top, width, maxHeight: Math.max(160, Math.min(480, innerHeight - top - 12)) };
 }
 

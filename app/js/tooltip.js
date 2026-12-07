@@ -114,11 +114,11 @@ function _setModifiers(shift, alt) {
 }
 
 // An open dropdown list is over everything, this tooltip included — the system's sits in the top
-// layer, the app's drawn one is layered over whatever it opens from — so no tips while one is open.
-// It is looked for when it can have changed, not per move: the system's opens or closes on a press
-// or a key; the drawn one a moment after either, so its box, which says when it is open
-// (data-popup-open), is watched.
-const _DRAWN_LIST = '[data-slot="select-trigger"][data-popup-open]';
+// layer, the app's drawn one (a select's list, a menu) is layered over whatever it opens from — so no
+// tips while one is open. It is looked for when it can have changed, not per move: the system's
+// opens or closes on a press or a key; the drawn one a moment after either, so its button, which
+// says when it is open (data-popup-open), is watched.
+const _DRAWN_LIST = '[data-slot="select-trigger"][data-popup-open], [aria-haspopup="menu"][data-popup-open]';
 const _OPEN_LIST = CSS.supports('selector(select:open)') ? `select:open, ${_DRAWN_LIST}` : _DRAWN_LIST;
 let _listOpen = false;
 const _tipOf = (el) => {

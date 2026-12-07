@@ -218,7 +218,7 @@ export function BenchmarkSection({ offered }: { offered: boolean }) {
                 <span>{tierFilterText(tiers)}</span>
                 <ChevronDown aria-hidden strokeWidth={2} className="turns size-[11px] text-muted-dim transition-[--turn] duration-open group-aria-expanded:[--turn:1]" />
               </MenuTrigger>
-              <MenuContent variant="checklist" align="end" sideOffset={4}>
+              <MenuContent variant="checklist" align="end">
                 {TIERS.map((tier: { id: string; name: string }, i: number) => (
                   <MenuCheckboxItem key={tier.id} checked={tiers.has(tier.id)} onCheckedChange={(on) => setTiers((all) => { const next = new Set(all); if (on) next.add(tier.id); else next.delete(tier.id); return next; })}>
                     <Badge variant="inverse">{tier.id}</Badge><span>{tier.name}</span><small className="text-11 text-muted-foreground">{tierRange(i)}</small>

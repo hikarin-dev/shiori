@@ -1,11 +1,11 @@
 // ui-listbox.browser.mjs — Listbox and useCombobox (src/components/ui/listbox.tsx) as /components
-// shows them: one frame for the three lists (F16, F31) at 1.3's sizes; and the combobox pattern on a
+// shows them: one frame for the three lists, a standing dropdown's (dropdown.ts), at 1.3's sizes; and the combobox pattern on a
 // text box: the box keeps focus, the arrows move the active option (none, then not past either end),
 // Enter or a press picks, Escape closes the list and nothing round it.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, until } from './harness.mjs';
-import { componentsPage, spec, centreOf, textMotion } from './specimens.mjs';
+import { componentsPage, spec, centreOf, textMotion, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -17,26 +17,29 @@ after(async () => { await browser?.close(); server?.close(); });
 
 const SHADOW = 'rgba(0, 0, 0, 0.45) 0px 8px 24px 0px';
 
-test('the lists: one frame, 1.3\'s sizes', async (t) => {
+test('the lists: a standing dropdown\'s frame and rows, 1.3\'s sizes', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
+  // (The page menu's list's: rounded --radius-6, the lists' line, the popover's ground; rows 4px in, rounded
+  // with it, lit on the raised ground. ui-dropdowns.browser.mjs measures them against that list itself.)
+  const { radius, line, ground, lit, small } = await tokens(page, { radius: ['width', '--radius-6'], line: '--list-line', ground: '--popover', lit: '--secondary', small: ['font-size', '--text-12'] });
+  const row = `${Math.max(5, parseFloat(radius) - 5)}px`;
   const look = (sel) => page.$eval(sel, (el) => {
     const s = getComputedStyle(el);
     const shadow = s.boxShadow.split(/,(?![^(]*\))/).map((x) => x.trim()).filter((x) => x !== 'rgba(0, 0, 0, 0) 0px 0px 0px 0px').join(', ');
     return [el.getAttribute('role'), s.padding, s.borderTopLeftRadius, s.borderTopColor, s.backgroundColor, shadow];
   });
-  assert.deepEqual(await look(spec('search-suggest', 'search')), ['listbox', '6px', '8px', 'rgb(63, 63, 72)', 'rgb(22, 22, 26)', SHADOW]);
-  // (Each drawn as a menu is, the owner, 2026-12-05: its options 4px inside it all round, rounded with
-  // its corners, their words where they were, 10px in.)
-  assert.deepEqual(await look(spec('tag-ed-list', 'tag')), ['listbox', '4px', '8px', 'rgb(63, 63, 72)', 'rgb(22, 22, 26)', SHADOW]);
-  assert.deepEqual(await look(spec('add-results', 'rich')), ['listbox', '4px', '8px', 'rgb(63, 63, 72)', 'rgb(22, 22, 26)', SHADOW]);
+  // (Each its options 4px inside it all round, rounded with its corners, their words 10px in.)
+  for (const [shape, variant] of [['search-suggest', 'search'], ['tag-ed-list', 'tag'], ['add-results', 'rich']]) {
+    assert.deepEqual(await look(spec(shape, variant)), ['listbox', '4px', radius, line, ground, SHADOW], variant);
+  }
   const opt = (sel) => page.$eval(sel, (el) => { const s = getComputedStyle(el); return [el.getAttribute('role'), s.padding, s.borderTopLeftRadius, s.fontSize, s.gap, +el.getBoundingClientRect().height.toFixed(2)]; });
-  assert.deepEqual(await opt(spec('search-suggest', 'option')), ['option', '6px 8px', '5px', '12px', '10px', 34]);
-  assert.deepEqual(await opt(spec('search-suggest', 'option-hint')), ['option', '6px 8px', '5px', '12px', '10px', 42]);
-  assert.deepEqual(await opt(spec('tag-ed-list', 'option')), ['option', '6px', '5px', '12px', '10px', 28]);
-  assert.deepEqual(await opt(spec('add-results', 'row')), ['option', '8px 6px', '5px', '12px', '10px', 58.42]);
-  // The active option and the one under the pointer: the raised surface.
-  assert.equal(await page.$eval(spec('search-suggest', 'option-hint', 'on'), (el) => [el.getAttribute('aria-selected'), getComputedStyle(el).backgroundColor].join()), 'true,rgb(28, 28, 33)');
+  assert.deepEqual(await opt(spec('search-suggest', 'option')), ['option', '6px', row, small, '10px', 34]);
+  assert.deepEqual(await opt(spec('search-suggest', 'option-hint')), ['option', '6px', row, small, '10px', 45]);
+  assert.deepEqual(await opt(spec('tag-ed-list', 'option')), ['option', '6px', row, small, '10px', 29]);
+  assert.deepEqual(await opt(spec('add-results', 'row')), ['option', '8px 6px', row, small, '10px', 58.42]);
+  // The active option and the one under the pointer: the raised ground.
+  assert.equal(await page.$eval(spec('search-suggest', 'option-hint', 'on'), (el) => [el.getAttribute('aria-selected'), getComputedStyle(el).backgroundColor].join()), `true,${lit}`);
   assert.equal(await page.$eval(spec('search-suggest', 'option', 'rest'), (el) => el.getAttribute('aria-selected')), 'false');
   // A line between groups and a group's head: not options, nothing a screen reader stops at.
   assert.deepEqual(await page.$eval(spec('search-suggest', 'separator'), (el) => [el.getAttribute('role'), getComputedStyle(el).margin]), ['presentation', '6px 4px']);

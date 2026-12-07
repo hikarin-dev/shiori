@@ -51,6 +51,7 @@ import { ChevronDown } from 'lucide-react';
 import { cva } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 import { FOCUS_BOX } from './focus';
+import { FRAME, JOINED_BOX, LIT, ROW as LIST_ROW, STANDING, STAND_OFF, UNROLL, UNROLL_DOWN, UNROLL_UP } from './dropdown';
 
 // An option's `title` shows under the pointer (the system's tip, as 1.3's option titles did); a
 // disabled one is listed but can't be chosen. Its `icon` goes before its label in the drawn box and
@@ -63,8 +64,9 @@ type Size = 'default' | 'toolbar' | 'xs';
 const ROW = 28;        // an option's row, roughly: only to judge whether the list fits below
 const MAX_ROWS = 8;    // the list shows at most this many and scrolls the rest
 
-// The box. Its ground at rest is also the open list's (they read as one).
-const GROUND: Record<Variant, string> = { field: 'bg-surface-subtle', inset: 'bg-background', toolbar: 'bg-card', ghost: 'bg-card' };
+// The box. Its ground at rest is also its joined list's (they read as one); the ghost's list stands on its own
+// (dropdown.ts).
+const GROUND: Record<Variant, string> = { field: 'bg-surface-subtle', inset: 'bg-background', toolbar: 'bg-card', ghost: STANDING };
 // The pointer over it, as each had it: Settings' and the dialogs' the arrow, the toolbar's and the
 // header's the hand. Its list's options take the same.
 const CURSOR: Record<Variant, string> = { field: 'cursor-auto', inset: 'cursor-auto', toolbar: 'cursor-pointer', ghost: 'cursor-pointer' };
@@ -104,7 +106,7 @@ const TEXT: Record<Size, string> = { default: 'text-12 leading-[1.4]', toolbar: 
 // (rounding them while a strip of the list still hangs there showed its sides past the curve), and
 // the box takes the joined look at once, nothing of it eased (a press in the first moments of a hover
 // would otherwise show its frame still on its way to the list's): it eases back once the list is gone.
-const BOX_STATES = 'hover:bg-secondary hover:border-border-hover data-unrolled:border-border-hover data-unrolled:transition-none';
+const BOX_STATES = cn('hover:bg-secondary hover:border-border-hover data-unrolled:transition-none', JOINED_BOX);
 const OPEN_EDGE: Record<Variant, string> = {
   field: 'data-unrolled:not-data-up:rounded-b-none data-unrolled:data-up:rounded-t-none',
   inset: 'data-unrolled:not-data-up:rounded-b-none data-unrolled:data-up:rounded-t-none',
@@ -282,32 +284,31 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, varia
           alignItemWithTrigger={false}
           data-slot="select-positioner"
           data-up={up ? '' : undefined}
-          style={{ positionAnchor: anchor, '--dp': `${dp}px` } as CSSProperties}
+          style={{ positionAnchor: anchor, '--dp': `${dp}px`, '--stand-off': `${STAND_OFF}px` } as CSSProperties}
           className={cn(
             // Placed by CSS against the box, whatever the positioner computed.
             holder ? 'absolute!' : 'fixed!', 'inset-auto! m-0! transform-none!',
             inPage ? 'z-page-popup' : 'z-select',
             variant === 'ghost'
-              ? 'top-[calc(anchor(bottom)+4px)]! left-[anchor(left)]! w-max! min-w-[anchor-size(width)]!'
+              ? 'top-[calc(anchor(bottom)+var(--stand-off))]! left-[anchor(left)]! w-max! min-w-[anchor-size(width)]!'
               : cn(JOINED_SIDES, up ? JOINED_UP : JOINED_DOWN),
           )}
         >
           <SelectPrimitive.Popup
             data-slot="select-list"
             className={cn(
-              // The outline's three sides (the fourth is the box's): the seam is the rows' own line, inside
-              // them, so the sides run from box to list in one colour with nothing crossing them.
-              'box-border border border-solid border-border-hover text-foreground shadow-popover outline-none',
+              // A dropdown's frame (dropdown.ts). Joined, the outline's three sides (the fourth is the box's):
+              // the seam is the rows' own line, inside them, so the sides run from box to list in one colour
+              // with nothing crossing them.
+              FRAME,
               // (The one list look: lists.css. Its rows follow this rounding.)
               '[--list-radius:var(--radius-6)]',
               GROUND[variant],
               TEXT[s],
               // (Cut at its corners: a row scrolled to a rounded end would stand out of them.)
-              'overflow-hidden', variant === 'ghost' ? 'rounded-6' : up ? 'rounded-t-6 border-b-0' : 'rounded-b-6 border-t-0',
-              // It unrolls away from the box (a clip, not a fade: rule 11).
-              'transition-[clip-path] duration-open ease-out',
-              up ? '[clip-path:inset(-24px_-24px_0_-24px)] data-starting-style:[clip-path:inset(100%_-24px_0_-24px)] data-ending-style:[clip-path:inset(100%_-24px_0_-24px)]'
-                : '[clip-path:inset(0_-24px_-24px_-24px)] data-starting-style:[clip-path:inset(0_-24px_100%_-24px)] data-ending-style:[clip-path:inset(0_-24px_100%_-24px)]',
+              'overflow-hidden', variant !== 'ghost' && (up ? 'rounded-t-6 border-b-0' : 'rounded-b-6 border-t-0'),
+              // It unrolls away from the box.
+              UNROLL, up ? UNROLL_UP : UNROLL_DOWN,
             )}
           >
             <SelectPrimitive.List
@@ -331,10 +332,10 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, varia
                   onClick={onReselect && o.value === current ? () => onReselect(o.value) : undefined}
                   data-slot="select-option"
                   className={cn(
-                    'list-row py-[6px] whitespace-normal text-muted-foreground outline-none transition-[background-color,color] duration-fast ease-standard', cursor,
-                    // Under the pointer, or reached by the keyboard (not merely the one the list
+                    LIST_ROW, 'py-[6px] whitespace-normal text-muted-foreground', cursor,
+                    // Lit under the pointer, or reached by the keyboard (not merely the one the list
                     // opened on), as 1.3's list showed it.
-                    'data-[selected]:font-semibold data-[selected]:text-foreground hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground',
+                    'data-[selected]:font-semibold data-[selected]:text-foreground', LIT.pointer, LIT.focus,
                     // Listed, not to be chosen (as Chromium's list greyed a disabled option).
                     'data-disabled:cursor-default data-disabled:text-muted-dim data-disabled:hover:bg-transparent data-disabled:hover:text-muted-dim',
                     INSET[s], o.className,

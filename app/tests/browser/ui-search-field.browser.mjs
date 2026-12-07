@@ -44,13 +44,13 @@ test('typing: blocks made, the list and its keys, a press picks, the X clears', 
   await page.$eval('#searchClear', (b) => b.click());
   assert.equal(await page.$eval(BOX, (el) => [el.childNodes.length, document.activeElement === el].join()), '0,true', 'cleared, and the box keeps focus');
   assert.equal(await page.$eval('#searchClear', (b) => b.hidden), true, 'no query, no X');
-  // Focused: the filters, under the box, 6px down, as wide.
+  // Focused: the filters, under the box, 4px down as every standing dropdown (dropdown.ts), as wide.
   await until(page, () => !!document.getElementById('searchSuggest'), undefined, { what: 'the list' });
   const placed = await page.evaluate((sel) => {
     const l = document.getElementById('searchSuggest').getBoundingClientRect(), b = document.querySelector(sel).getBoundingClientRect();
     return [l.top - b.bottom, l.left - b.left, l.width - b.width, getComputedStyle(document.getElementById('searchSuggest')).position];
   }, BOX);
-  assert.deepEqual(placed, [6, 0, 0, 'fixed']);
+  assert.deepEqual(placed, [4, 0, 0, 'fixed']);
   assert.equal((await list(page)).heads[0], 'Filters');
   assert.equal(await page.$eval(BOX, (el) => [el.getAttribute('aria-expanded'), el.getAttribute('aria-controls')].join()), 'true,searchSuggest');
   // A filter typed with its quotes becomes a block; one typed bare, at the space.
