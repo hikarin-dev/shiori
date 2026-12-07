@@ -7,6 +7,12 @@
 // actions, and a finger on a cover never lifts it.
 // What 1.3's page gave is the record (records/<this file>.<table>.json, records.mjs), 1.3's behaviour as
 // measured on 2026-11-25, which a deliberate change of the library's behaviour edits in the same commit.
+// The boxes and text sizes (records form, widths, tap) are v1.4.2's look's, Classic dark, measured on
+// 2026-12-07: e5ea7ec's card (its cover edge to edge inside the ring, its body in from the corner, the
+// title --text-13 bold, the id 15px, tags as 20px pills: gallery-card-spec.md) is 401 tall where 1.3's
+// was 374, and Nunito, narrower than 1.3's face, fits the header's buttons on its first row at 320px
+// (two rows, 103 tall, where 1.3's took three, 137). No sideways scroll, two columns, a tap growing
+// nothing and a finger lifting nothing are 1.3's.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
