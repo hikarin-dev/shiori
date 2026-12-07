@@ -79,7 +79,7 @@
       ],
       "address": "?page=2&q=manga"
     },
-    "scroll": 1541,
+    "scroll": "where it was left",
     "search": "manga",
     "kept": true
   },
@@ -163,7 +163,7 @@
       ],
       "address": "?page=2&q=manga"
     },
-    "scroll": 700,
+    "scroll": "where it was left",
     "search": "manga",
     "kept": true
   }

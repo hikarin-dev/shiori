@@ -166,7 +166,9 @@ test('Back from Settings lands on what the page showed, as 1.3\'s did', async (t
 
 // Back from the overview (a card's cover pressed: a page of its own) and from the reader (gone to by
 // its address) to the library: where it was, its page, its search and its scroll. Whether the browser
-// kept the library's document (`kept`: a mark left in it is still there) is recorded too.
+// kept the library's document (`kept`: a mark left in it is still there) is recorded too. The scroll is
+// held to where the library was left: the press on the card scrolls it into view first (the driver's),
+// so where that is follows the cards' height (1.3's 1541, 1623 since v1.4.2's card, e5ea7ec).
 test('Back from the overview and from the reader lands where the library was: its page, its search, its scroll, as 1.3\'s did', async (t) => {
   if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
   const page = await openPage(browser, origin);
@@ -179,13 +181,13 @@ test('Back from the overview and from the reader lands where the library was: it
     const before = await read(page, `${NEW}?page=2&q=manga`);
     await page.evaluate(() => { window.scrollTo(0, 700); window.__mark = 'kept'; });
     await new Promise((r) => setTimeout(r, 400));
-    const at = await page.evaluate(() => scrollY);
+    const at = await page.evaluate(() => { window.__left = scrollY; document.addEventListener('pointerdown', () => { window.__left = scrollY; }, { capture: true, once: true }); return scrollY; });
     await away();
     await page.goBack();
     await until(page, (path) => location.pathname === path, NEW, { what: `back from ${name}` });
     const after = await settled(page);
     await new Promise((r) => setTimeout(r, 600));
-    now[name] = { at, before: { ...before, totals: null }, after: { ...after, totals: null }, scroll: await page.evaluate(() => scrollY),
+    now[name] = { at, before: { ...before, totals: null }, after: { ...after, totals: null }, scroll: await page.evaluate(() => (scrollY === window.__left ? 'where it was left' : `${scrollY}, left at ${window.__left}`)),
       search: await page.evaluate(() => document.getElementById('searchBox').textContent), kept: await page.evaluate(() => window.__mark === 'kept') };
   }
   const was = record(FILE, 'back-from-pages');
