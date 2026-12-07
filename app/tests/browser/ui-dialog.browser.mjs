@@ -6,7 +6,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, until } from './harness.mjs';
-import { componentsPage, spec, centreOf, textMotion } from './specimens.mjs';
+import { componentsPage, spec, centreOf, textMotion, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -18,9 +18,14 @@ after(async () => { await browser?.close(); server?.close(); });
 
 const OUTER = '[data-specimen-dialog="outer"]', INNER = '[data-specimen-dialog="inner"]';
 
+// The look's figures are its tokens (v1.4.2: every theme, Classic too, rounds a dialog by --radius-12, sets
+// type half a pixel larger, draws its line in --input and its shadow in its own tone, --shadow-color),
+// held as the page computes them.
 test('the shapes: widths, one frame, one title, the sizes of each layout', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
+  const tk = await tokens(page, { radius: ['width', '--radius-12'], frame: '--input', ground: '--popover', shade: '--shadow-color', title: ['font-size', '--text-15'], note: ['font-size', '--text-11'] });
+  const rounding = parseFloat(tk.radius);
   const look = (sel) => page.$eval(sel, (el) => {
     const s = getComputedStyle(el), r = el.getBoundingClientRect();
     const title = el.querySelector('[data-slot="dialog-title"]'), ts = getComputedStyle(title);
@@ -36,24 +41,26 @@ test('the shapes: widths, one frame, one title, the sizes of each layout', async
     const [shape, variant] = id.split('/');
     const l = await look(spec(shape, variant));
     assert.equal(l.w, w, id);
-    assert.equal(l.radius, '12px', id);
-    assert.equal(l.frame, 'rgb(63, 63, 72)', id);
-    assert.equal(l.ground, 'rgb(22, 22, 26)', id);
-    assert.equal(l.shadow, 'rgba(0, 0, 0, 0.5) 0px 20px 50px 0px', id);   // F26
-    assert.deepEqual(l.title, ['15px', '700', '20px'], id);                // F28
+    assert.equal(l.radius, tk.radius, id);
+    assert.equal(l.frame, tk.frame, id);
+    assert.equal(l.ground, tk.ground, id);
+    assert.equal(l.shadow, `${tk.shade} 0px 20px 50px 0px`, id);          // F26
+    assert.deepEqual(l.title, [tk.title, '700', '20px'], id);             // F28
     assert.equal(l.transform, 'none', id);
     if (l.pad === '0px') {
       // Sectioned: the header 16 20 round a 20px title (52, its rule under), the footer 13 20 round a 36px button.
       assert.ok(l.header === 53 || l.header > 53, `${id} header ${l.header}`);
       if (l.footer != null) assert.equal(l.footer, 63, id);
     } else {
-      // S16, 20px every side: the frame's 11 above and below (12 with its line: its rounding) and its
-      // contents' 9, the contents' 20 at the sides.
-      assert.deepEqual([l.pad, l.contents], ['11px 0px', '9px 20px'], id);
+      // S16, 20px at the sides; at the ends the larger of 20 and the rounding (the owner, 2026-12-05): the
+      // frame's line and its own space reach the rounding, the contents keep the rest, never less than the
+      // 2px a focus ring needs (taken from the frame's then).
+      const contents = Math.max(2, 21 - rounding);
+      assert.deepEqual([l.pad, l.contents], [`${Math.max(rounding - 1, 20) - contents}px 0px`, `${contents}px 20px`], id);
     }
   }
-  // The settings dialog with a description: 16 + 20 + 4 + 16.5 + 16 and its rule.
-  assert.equal((await look(spec('settings-dialog', 'sectioned'))).header, 73.5);
+  // The settings dialog with a description: 16 + 20 + 4 + the description's line (1.5 of --text-11) + 16 and its rule.
+  assert.equal((await look(spec('settings-dialog', 'sectioned'))).header, 16 + 20 + 4 + 1.5 * parseFloat(tk.note) + 16 + 1);
   // The corner close (F29): a borderless 28px button with its icon alone at 16, named.
   const close = await page.$eval(`${spec('feedback', 'simple')} [data-slot="dialog-close"]`, (el) => [el.getAttribute('aria-label'), el.getBoundingClientRect().width, el.querySelector('svg').getBoundingClientRect().width]);
   assert.deepEqual(close, ['Close', 28, 16]);
@@ -65,19 +72,29 @@ test('the shapes: widths, one frame, one title, the sizes of each layout', async
 // "curve part", and the browser's own bar, not one drawn to look like it. The browser draws a box's
 // scrollbar the whole height of the box that scrolls, so the measure is that box: in a window too
 // short for a dialog, what scrolls in it starts and ends at least the frame's rounding from the
-// frame's top and bottom, and the frame itself does not scroll.
+// frame's top and bottom, and the frame itself does not scroll. Two windows: 170px, where most
+// dialogs scroll, and 220, where a sectioned one's header, body room and footer (180px in a look
+// rounded by 26px, as every theme's since v1.4.2) fit: in a window shorter than those the footer is cut
+// by the frame whatever scrolls, and such a dialog is measured in the taller window alone.
 test('what scrolls in a dialog stops where its corners begin to curve, so the browser\'s scrollbar keeps to the straight side', async (t) => {
   const page = await componentsPage(t, browser, origin, { width: 1280, height: 170 });
   if (!page) return;
-  const read = () => page.evaluate(() => [...document.querySelectorAll('[data-slot="dialog"][data-specimen]')].map((frame) => {
+  const read = () => page.evaluate(() => [...document.querySelectorAll('[data-slot="dialog"][data-specimen]')].filter((frame) => {
+    const f = frame.getBoundingClientRect();
+    return [...frame.children].every((part) => part.getBoundingClientRect().bottom <= f.bottom + 0.01);
+  }).map((frame) => {
     const f = frame.getBoundingClientRect(), fs = getComputedStyle(frame);
     const scrollers = [frame, ...frame.querySelectorAll('*')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1)
       .map((el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); const track = getComputedStyle(el, '::-webkit-scrollbar-track'); return { slot: el.dataset.slot, fromTop: r.top + parseFloat(s.borderTopWidth) - f.top, fromBottom: f.bottom - (r.bottom - parseFloat(s.borderBottomWidth)), atSide: f.right - r.right < 2, trackTop: parseFloat(track.marginTop) || 0, trackBottom: parseFloat(track.marginBottom) || 0 }; });
     return { id: `${frame.dataset.specimen}/${frame.dataset.variant}`, layout: frame.dataset.layout, radius: [parseFloat(fs.borderTopRightRadius), parseFloat(fs.borderBottomRightRadius)], frameScrolls: /auto|scroll/.test(fs.overflowY), scrollers };
   }));
   const shapes = await read();
+  await page.setViewport({ width: 1280, height: 220 });
+  await until(page, () => innerHeight === 220);
+  const taller = await read();
+  shapes.push(...taller.filter((s) => !shapes.some((x) => x.id === s.id)));
   const scrolling = shapes.filter((s) => s.scrollers.length);
-  assert.ok(scrolling.filter((s) => s.layout === 'simple').length >= 4 && scrolling.some((s) => s.layout === 'sectioned'), `dialogs of both layouts scroll in this window: ${scrolling.map((s) => s.id)}`);
+  assert.ok(scrolling.filter((s) => s.layout === 'simple').length >= 4 && scrolling.some((s) => s.layout === 'sectioned'), `dialogs of both layouts scroll in these windows: ${scrolling.map((s) => s.id)}`);
   for (const s of shapes) {
     assert.equal(s.frameScrolls, false, `${s.id}: the frame does not scroll`);
     // The bar keeps out of the curve; the box itself reaches no further into it than a focus ring's 2px, its
