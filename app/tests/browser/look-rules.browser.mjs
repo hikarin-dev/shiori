@@ -132,19 +132,28 @@ test('what is drawn over a card\'s cover is as far in on both sides, the cover\'
     const seen = await page.evaluate(() => {
       const card = [...document.querySelectorAll('.card')].find((c) => c.querySelector('.card-fav') && c.querySelector('.card-series-badge'));
       const cover = card.querySelector('.card-thumb-wrap'), c = cover.getBoundingClientRect(), k = card.getBoundingClientRect(), f = card.querySelector('.card-fav').getBoundingClientRect(), b = card.querySelector('.card-series-badge').getBoundingClientRect();
-      const cs = getComputedStyle(card), inset = c.left - k.left - parseFloat(cs.borderLeftWidth);
+      // The frame is the card's ring (its ::after), the cover's room its own transparent border, its
+      // picture clipped to the box inside that border (gallery-card-spec.md rules 1, 2).
+      const cs = getComputedStyle(card), ring = parseFloat(getComputedStyle(card, '::after').borderLeftWidth), ws = getComputedStyle(cover), room = parseFloat(ws.borderLeftWidth);
+      const inset = c.left + room - k.left - ring;
       // A cover and a title as Browse draws them: in a tile that is no card.
       const tile = document.createElement('div'); tile.className = 'browse-tile'; tile.style.width = '200px';
       tile.innerHTML = '<a class="card-thumb-wrap" style="height: 120px"></a><div class="card-title">A title</div>'; document.body.append(tile);
       const ts = getComputedStyle(tile.querySelector('.card-thumb-wrap')), margins = [ts.marginTop, ts.marginRight, ts.marginBottom, ts.marginLeft];
       tile.hidden = true;
-      return { fav: [f.top - c.top, c.right - f.right], badge: [b.top - c.top, b.left - c.left], inset, radius: [parseFloat(cs.borderTopLeftRadius) - parseFloat(cs.borderLeftWidth), parseFloat(getComputedStyle(cover).borderTopLeftRadius)],
+      return { fav: [f.top - c.top, c.right - f.right], badge: [b.top - c.top, b.left - c.left], inset, radius: [parseFloat(cs.borderTopLeftRadius) - ring, parseFloat(ws.borderTopLeftRadius) - room], room,
         tile: margins };
     });
     const what = `${theme} ${mode}`;
-    assert.deepEqual(seen.fav, seen.badge, `${what}: the favourite is ${seen.fav} from the cover's top and side, the badge ${seen.badge}`);
-    assert.equal(seen.fav[0], seen.fav[1], `${what}: as far from the top as from the side`);
-    assert.ok(Math.abs(seen.radius[1] - Math.max(0, seen.radius[0] - seen.inset)) <= 0.01, `${what}: a cover set in ${seen.inset}px is rounded ${seen.radius[1]}px inside a card rounded ${seen.radius[0]}px`);
+    // (Each as far in on both sides. Not as far in as each other: since v1.4.2, e5ea7ec, each round end is
+    // centred on the card's corner's centre, the heart's 13px and the badge's 12px, so the heart is a pixel
+    // nearer the edges; the next test holds that, gallery-card-spec.md rule 5.)
+    assert.equal(seen.fav[0], seen.fav[1], `${what}: the favourite as far from the cover's top as from its side (${seen.fav})`);
+    assert.equal(seen.badge[0], seen.badge[1], `${what}: the badge as far from the cover's top as from its side (${seen.badge})`);
+    // Set in, the cover's curve is the frame's inner one less the inset (concentric); against the frame
+    // (since v1.4.2, e5ea7ec) it is three quarters of the frame's width tighter, so the picture's smoothed
+    // corner lies under the frame (rule 4): the one figure, its room being the frame's width there, 0 set in.
+    assert.ok(Math.abs(seen.radius[1] - Math.max(0, seen.radius[0] - seen.inset - 0.75 * seen.room)) <= 0.01, `${what}: a cover set in ${seen.inset}px (its room ${seen.room}px) is rounded ${seen.radius[1]}px inside a frame rounded ${seen.radius[0]}px`);
     assert.deepEqual(seen.tile, ['0px', '0px', '0px', '0px'], `${what}: a cover with no card round it has no margin, so what is under it starts at its edge`);
     await page.close();
   }
