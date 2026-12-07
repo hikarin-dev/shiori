@@ -1,5 +1,7 @@
 // Pagination — the library's page buttons under its grid: ← 1 … 8 9 [10] 11 12 … 20 →.
-// Its own small buttons (32×28, radius 5, on the surface), not Button's: §3 keeps their look. Under a
+// Its own small buttons (32×30, radius 5, on the surface), not Button's: §3 keeps their look. Every one
+// is 30 tall, its words in the middle (1.3's 28 was its type's line; the owner, 2026-12-07, took 30 for
+// v1.4.2's, where an arrow drawn in the fallback face stood a pixel taller than a number). Under a
 // coarse pointer each takes presses 9px past its frame above and below too (a 44px tall target; as
 // wide as it is: eleven 44px targets do not fit across a phone). Where the buttons don't fit across
 // (three-digit pages on a phone) they wrap onto a second row, 18 apart so no two targets meet.
@@ -33,7 +35,7 @@ export function PageButton({ current, className, ...props }: PageButtonProps) {
       aria-current={current ? 'page' : undefined}
       className={cn(
         'relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-[9px]',
-        'min-w-[32px] cursor-pointer rounded-5 border border-solid border-border bg-card px-[11px] py-[6px] text-center text-11 text-muted-foreground',
+        'inline-flex h-[30px] min-w-[32px] items-center justify-center cursor-pointer rounded-5 border border-solid border-border bg-card px-[11px] text-center text-11 text-muted-foreground',
         'transition-[color,background-color,border-color] duration-fast ease-standard',
         'hover:not-aria-[current=page]:border-primary hover:not-aria-[current=page]:text-primary',
         'aria-[current=page]:border-primary aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground',

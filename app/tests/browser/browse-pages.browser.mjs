@@ -162,7 +162,7 @@ test('the buttons\' layout: under the grid, their row held while a page\'s cards
     assert.ok(before.top >= before.gridBottom, 'under the grid');
     assert.ok(before.left >= 0 && before.right <= before.width, 'inside the window');
     if (viewport.isMobile) assert.ok(before.heights.every((h) => h >= 40) && before.least >= 40, `a finger's 40 (${before.heights}, ${before.least})`);
-    else assert.deepEqual(before.heights, [28]);
+    else assert.deepEqual(before.heights, [30]);
     assert.ok(Math.abs((before.left + before.right) / 2 - before.width / 2) <= 1, 'centred');
     // White at rest: the page buttons' words in the text colour (the page shown filled).
     const colours = await page.$$eval('.browse-pager [data-slot="page-button"]:not([aria-current]):not(:disabled)', (bs) => [...new Set(bs.map((b) => getComputedStyle(b).color))]);

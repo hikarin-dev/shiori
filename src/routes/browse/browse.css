@@ -79,7 +79,7 @@
   .browse-more { min-height: 1px; padding-top: 20px; }
   /* A grid in pages: its buttons under it (the library's), their row held from the first frame, as tall as a button
      (a finger's 40 too), so nothing below moves as the page's cards or the buttons come. */
-  .browse-pager { display: flex; min-height: calc(20px + 28px); flex-direction: column; gap: 12px; padding-top: 20px; }
+  .browse-pager { display: flex; min-height: calc(20px + 30px); flex-direction: column; gap: 12px; padding-top: 20px; }
   @media (pointer: coarse) { .browse-pager { min-height: calc(20px + 40px); } }
 
   /* A single work's pages (./thumbs.tsx): the overview's tiles (../overview/gallery.css), each a button, its picture
