@@ -8,6 +8,8 @@
 // moves it 1.1px). A row's pages opened and closed again; the view's choice written and followed.
 // What 1.3's page gave is the record (records/<this file>.<table>.json, records.mjs), 1.3's behaviour as
 // measured on 2026-11-25, which a deliberate change of the overview's behaviour edits in the same commit.
+// The words, links and tips are still 1.3's; the boxes are v1.4.2's look (e5ea7ec: Nunito, type half a
+// pixel larger, in every theme), re-measured on 2026-12-07, with the hero's actions 34 tall as 1.3's.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
