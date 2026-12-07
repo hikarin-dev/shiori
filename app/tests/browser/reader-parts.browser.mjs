@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { tokens } from './specimens.mjs';
 
 const GALLERY = '1790000000981';
 const COUNT = 6;
@@ -338,7 +339,11 @@ test('page properties\' box is as tall as what it holds, at most 860px, and stan
   await openProperties(page);
   const plain = await box();
   assert.ok(plain.height < 760 && !plain.scrolls, `its box is ${plain.height}px tall and does not scroll`);
-  assert.ok(plain.emptyBelow <= 24, `${plain.emptyBelow}px under its last section (the body's own space)`);
+  // (The body's own space is a dialog's room at its end, its rounding where that is more than 21px, as
+  // every sectioned dialog's (dialog.tsx): 21 with 1.3's 12px corners, 26 since v1.4.2's --radius-12,
+  // e5ea7ec; 3px more allowed, as before.)
+  const end = Math.max(parseFloat((await tokens(page, { r: ['width', '--radius-12'] })).r), 21);
+  assert.ok(plain.emptyBelow <= end + 3, `${plain.emptyBelow}px under its last section (the body's own space, ${end}px)`);
   assert.ok(Math.abs(plain.top - plain.under) <= 1, `in the window's middle: ${plain.top}px above, ${plain.under}px under`);
 });
 
