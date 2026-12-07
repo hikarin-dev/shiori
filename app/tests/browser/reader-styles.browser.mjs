@@ -5,7 +5,9 @@
 // reader's own page did, the reader's sheets give it what it had there: each control computes as on 1.3's
 // reader page, whose controls are the record (records/reader-styles.browser.mjs.controls.json, measured
 // on 2026-11-26, three runs the same; each look kept once, every control by the look it had). A
-// deliberate change of a control's look edits the record in the same commit.
+// deliberate change of a control's look edits the record in the same commit: v1.4.2's (e5ea7ec) did, on
+// 2026-12-07: the reader takes the theme's typeface (Nunito, Classic's too) and Classic's dark lines
+// (--border #242429, themes/classic.css) where 1.3 had JetBrains Mono and #2a2a30.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
