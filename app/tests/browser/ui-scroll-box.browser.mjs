@@ -7,7 +7,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 import { startServer, chromePath, openPage, until } from './harness.mjs';
-import { spec, centreOf } from './specimens.mjs';
+import { spec, centreOf, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -129,7 +129,8 @@ test('with the drawn scrollbars asked for, scrollbar.js takes it', async (t) => 
   await until(page, () => document.documentElement.classList.contains('custom-scrollbars'), undefined, { what: 'the drawn scrollbars on' });
   await until(page, (sel) => document.querySelector(sel).classList.contains('overlay-scroll-target'), BOX, { what: 'the box taken by scrollbar.js' });
   // Its drawn bar, under the pointer, has no arrows; its thumb's track runs the box's length less the
-  // frame's corners at each end (corner-clear: a box rounded 8px, 6px each); the page's has both arrows.
+  // frame's corners at each end (corner-clear: a box rounded by --radius-8, that less 2px each, the
+  // box's line and its 1px off it: lists.css); the page's has both arrows.
   await page.$eval(BOX, (el) => el.scrollIntoView({ block: 'center' }));
   const bar = await page.$eval(`${BOX} > .scrollbar-host .scrollbar-overlay`, (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
   await page.mouse.move(bar.x, bar.y);
@@ -137,7 +138,8 @@ test('with the drawn scrollbars asked for, scrollbar.js takes it', async (t) => 
     shown: [...el.querySelectorAll('.scrollbar-arrow')].filter((a) => getComputedStyle(a).display !== 'none' && getComputedStyle(a).opacity === '1').length,
     short: el.getBoundingClientRect().height - el.querySelector('.os-scrollbar-track').getBoundingClientRect().height,
   }));
-  assert.deepEqual(await arrows(`${BOX} > .scrollbar-host .scrollbar-overlay`), { shown: 0, short: 12 }, "a box's bar");
+  const rounding = parseFloat((await tokens(page, { r: ['width', '--radius-8'] })).r);
+  assert.deepEqual(await arrows(`${BOX} > .scrollbar-host .scrollbar-overlay`), { shown: 0, short: 2 * (rounding - 2) }, "a box's bar");
   await page.mouse.move(await page.evaluate(() => innerWidth - 6), 300);
   const ofPage = await arrows('.page-scrollbar .scrollbar-overlay');
   assert.deepEqual([ofPage.shown, ofPage.short > 0], [2, true], "the page's bar");
