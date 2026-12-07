@@ -97,18 +97,18 @@ test('what each part of a card shows, for the fixture\'s galleries', async (t) =
   }));
   const TABLE = [
     ['tagged', { id: '1790000001060', idLink: null, local: false, href: 'overview?g=1790000001060', title: 'A Card With Many Tags', meta: '4 / 4 pages · 21.9KB',
-      tags: ['doujinshi', 'studio north', 'ito', ...Array.from({ length: 22 }, (_, i) => `tag number ${i + 1}`), 'glasses ♀', 'long hair ♀', 'ponytail ♀', 'suit ♂'],
+      tags: ['doujinshi', 'studio north', 'ito', ...Array.from({ length: 22 }, (_, i) => `tag number ${i + 1}`), 'glasses ♀', 'long hair ♀', 'ponytail ♀', 'suit ♂', '+'],
       badge: null, favorite: 'false', cover: 'picture', pages: ['600×860, 0.52 MP\n4.2KB/page average', 'T1'], size: 'Original pages\t16.7KB\nOther data\t5.2KB', sfw: false }],
     ['long', { id: '1790000001059', idLink: null, local: false, href: 'overview?g=1790000001059',
       title: 'The Extraordinarily Long and Winding Chronicle of a Librarian Who Catalogued Every Single Volume in the Kingdom, Twice, and Then Started Over From the Very Beginning',
-      meta: '5 / 5 pages · 23.6KB', tags: ['flag:ja:japanese:/app/flags/JP.svg', 'manga', 'aoki ren', 'library', 'slice of life', 'comedy'], badge: null, favorite: 'true', cover: 'picture',
+      meta: '5 / 5 pages · 23.6KB', tags: ['flag:ja:japanese:/app/flags/JP.svg', 'manga', 'aoki ren', 'library', 'slice of life', 'comedy', '+'], badge: null, favorite: 'true', cover: 'picture',
       pages: ['600×860, 0.52 MP\n4.1KB/page average', 'T1'], size: 'Original pages\t20.6KB\nOther data\t2.9KB', sfw: true }],
     ['series', { id: '1790000001057', idLink: null, local: false, href: 'overview?g=1790000001057', title: 'Harbor Lights', meta: '26 pages · 213KB',
-      tags: ['manga', 'kanzaki', 'sea', 'mystery'], badge: '4 chapters', favorite: 'true', cover: 'picture', pages: ['600×860, 0.52 MP\n4.2KB/page average', 'T1'],
+      tags: ['manga', 'kanzaki', 'sea', 'mystery', '+'], badge: '4 chapters', favorite: 'true', cover: 'picture', pages: ['600×860, 0.52 MP\n4.2KB/page average', 'T1'],
       size: 'Original pages\t109KB\nOther data\t104KB', sfw: true }],
     ['series-volumes', { badge: '2 volumes' }],
     ['sourced', { id: '48213', idLink: [`${origin}/g/48213`, '_blank', 'noopener noreferrer'], title: 'Gallery With a Source', sfw: false }],
-    ['pageless', { id: '1790000001052', meta: '0 / 18 pages · 608B', cover: '📁', pages: null, size: 'Original pages\t0B\nOther data\t608B', tags: ['manga', 'waiting'] }],
+    ['pageless', { id: '1790000001052', meta: '0 / 18 pages · 608B', cover: '📁', pages: null, size: 'Original pages\t0B\nOther data\t608B', tags: ['manga', 'waiting', '+'] }],
     ['local', { id: '1790000001101', local: true }],
     ['missing', { meta: '3 / 3 pages · 14.1KB · Files missing' }],
     ['no-cover', { cover: 'coming', title: 'Plain' }],
@@ -118,12 +118,6 @@ test('what each part of a card shows, for the fixture\'s galleries', async (t) =
     const got = await read(card(variant));
     assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])), want, variant);
   }
-  // "+" is drawn only for a card that can add a tag (on.addTag: since v1.4.2, e5ea7ec, a Browse card's
-  // chips have none). The cards above are given no handlers; the driven one has every handler the
-  // library's has: its chips are the same, then "+".
-  await drive(page, { g: 'tagged', cover: 'tagged', env: {}, job: null, pending: null });
-  await until(page, (sel) => document.querySelector(`${sel} .card-title`)?.textContent === 'A Card With Many Tags', DRIVEN, { what: 'the driven card' });
-  assert.deepEqual((await read(DRIVEN)).tags, [...TABLE[0][1].tags, '+'], 'with the library\'s handlers: "+" last');
   // The missing mark in the danger colour; the local id in the second accent; the brand's red id.
   assert.equal(await page.$eval(`${card('missing')} .card-missing`, (e) => getComputedStyle(e).color), 'rgb(255, 54, 48)');
   assert.equal(await page.$eval(`${card('local')} .card-id`, (e) => getComputedStyle(e).color), 'rgb(255, 209, 102)');

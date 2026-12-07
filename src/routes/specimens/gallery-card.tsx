@@ -138,6 +138,9 @@ const PHONE: Spec[] = [
 
 const gallery = (name: Spec['g']): CardGallery => (name in MADE ? MADE[name as keyof typeof MADE] : GALLERIES[name as FixtureName]);
 
+// The library's card, whose tags end in "+" (a card shows it only when it can add a tag: Browse's has none).
+const LIBRARY_CARD: CardHandlers = { addTag() {} };
+
 function Specimen({ spec, t, covers }: { spec: Spec; t: Translate; covers: Partial<Record<FixtureName, string>> }) {
   const g = gallery(spec.g);
   const coverOf = spec.cover === undefined ? (spec.g in GALLERIES ? spec.g as FixtureName : null) : spec.cover;
@@ -158,7 +161,7 @@ function Specimen({ spec, t, covers }: { spec: Spec; t: Translate; covers: Parti
   return (
     <div className="flex flex-col gap-[4px]" style={{ width: spec.width ?? CARD_WIDTH.desktop }}>
       <div ref={ref} className={spec.shift ? 'shift-held' : undefined} data-card-modes={cardModes(spec.modes ?? {})} data-card-grid="">
-        <GalleryCard view={view} job={spec.job ?? null} interrupted={spec.interrupted} pending={spec.pending ?? null} lingerMs={Infinity} {...tags} />
+        <GalleryCard view={view} job={spec.job ?? null} interrupted={spec.interrupted} pending={spec.pending ?? null} lingerMs={Infinity} on={LIBRARY_CARD} {...tags} />
       </div>
       <span className="text-10 text-muted-dim">{spec.variant} · {state} — {spec.note}</span>
     </div>
