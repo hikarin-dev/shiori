@@ -9,6 +9,11 @@
 // after a press, the phone's targets. The new page alone: the menu closed when the page is left.
 // What 1.3's page gave is the record (records/<this file>.<table>.json, records.mjs), 1.3's behaviour as
 // measured on 2026-11-25, which a deliberate change of the library's behaviour edits in the same commit.
+// The boxes and the open menu's look (records widths, scales) are v1.4.2's look's, Classic dark, measured
+// on 2026-12-07: e5ea7ec's face (Nunito, type half a pixel larger), brand (a 28px tile, the name 19px),
+// corners (the menu's --radius-8) and Classic dark's lines (the menu's --border) moved every part's box
+// but the header's own and the search's size; what they guard (no sideways scroll, the menu inside the
+// window, drawn at once, the ring after a press, final in the frame after a resize) is 1.3's still.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
