@@ -1,13 +1,13 @@
 // ui-spinner.browser.mjs — Spinner (src/components/ui/spinner.tsx) as /components shows it, held to
 // 1.3's stylesheet values (nothing of it was captured): the ring 32px with a 3px border (the reader's
-// .spinner, a pending page's marker) and 13px with a 2px one (the status line's), the border's grey
-// with a brand-coloured arc, one turn in .8s at an even pace; an icon given turns, 16px, in the
+// .spinner, a pending page's marker) and 13px with a 2px one (the status line's), the look's line
+// (--border: Classic dark's retoned to #242429 in v1.4.2) with a brand-coloured arc, one turn in .8s at an even pace; an icon given turns, 16px, in the
 // colour around it. A lone spinner is a status with a name; one beside words is hidden from a screen
 // reader. With less motion asked for, it stands still.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch } from './harness.mjs';
-import { componentsPage, spec } from './specimens.mjs';
+import { componentsPage, spec, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -29,15 +29,16 @@ test('the ring in two sizes and an icon, each turning once in .8s; a status when
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
   const TURN = ['spin', '0.8s', 'linear', 'infinite'];
+  const { line: LINE } = await tokens(page, { line: '--border' });
   const lg = await read(page, spec('spinner', 'ring'));
   assert.deepEqual(lg.box, [32, 32, 'border-box']);
-  assert.deepEqual(lg.border, ['3px', 'rgb(42, 42, 48)', 'rgb(237, 39, 84)']);
+  assert.deepEqual(lg.border, ['3px', LINE, 'rgb(237, 39, 84)']);
   assert.equal(lg.radius, '50%');
   assert.deepEqual(lg.animation, TURN);
   assert.deepEqual([lg.role, lg.label, lg.hidden], ['status', 'Loading…', null], 'alone: a status, named');
   const sm = await read(page, spec('spinner-inline', 'ring'));
   assert.deepEqual(sm.box, [13, 13, 'border-box']);
-  assert.deepEqual(sm.border, ['2px', 'rgb(42, 42, 48)', 'rgb(237, 39, 84)']);
+  assert.deepEqual(sm.border, ['2px', LINE, 'rgb(237, 39, 84)']);
   assert.deepEqual(sm.animation, TURN);
   assert.deepEqual([sm.role, sm.hidden], [null, 'true'], 'beside its words: decoration');
   const icon = await read(page, spec('spinner-inline', 'icon'));

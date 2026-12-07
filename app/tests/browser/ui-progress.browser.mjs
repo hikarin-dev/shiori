@@ -2,12 +2,13 @@
 // them: a progressbar with its value, range and name, and none of a value when it has no figure; a
 // job's fill in the second accent, the success colour once done; with no figure, F22's one motion (a
 // block 35% wide travelling from off the start to off the end in 1.2s, at an even pace), resting at
-// the start when less motion is asked for; the fill's width easing as each bar's did; Meter a meter,
+// the start when less motion is asked for; the track the look's line (--border: Classic dark's retoned
+// to #242429 in v1.4.2); the fill's width easing as each bar's did; Meter a meter,
 // drawn as Chromium drew one.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch } from './harness.mjs';
-import { componentsPage, spec, textMotion } from './specimens.mjs';
+import { componentsPage, spec, textMotion, tokens } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -27,17 +28,18 @@ const fill = (page, sel) => page.$eval(sel, (el) => {
 test('a progressbar with its value, range and name; a job in the second accent, done in the success colour; a dialog\'s in the brand colour', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
+  const { line: LINE } = await tokens(page, { line: '--border' });
   assert.deepEqual(await aria(page, spec('prog', 'job')), ['progressbar', 'Downloading', '40', '0', '100', '40%']);
   const job = await fill(page, spec('prog', 'job'));
   assert.deepEqual([job.share, job.height, job.ground], [0.4, 3, 'rgb(255, 209, 102)']);
-  assert.deepEqual(job.track, [3, 'rgb(42, 42, 48)', '2px']);
+  assert.deepEqual(job.track, [3, LINE, '2px']);
   assert.deepEqual(job.transition, ['width', '0.25s'], 'its width eases as a job bar\'s did');
   const done = await fill(page, spec('prog', 'job', 'on'));
   assert.deepEqual([done.share, done.ground], [1, 'rgb(6, 214, 160)']);
   assert.deepEqual(await aria(page, spec('notice-bar', 'accent')), ['progressbar', 'Restoring', '1', '0', '3', '33%']);
   const dialog = await fill(page, spec('notice-bar', 'accent'));
   assert.deepEqual([dialog.share, dialog.ground], [0.3333, 'rgb(237, 39, 84)']);
-  assert.deepEqual(dialog.track, [6, 'rgb(42, 42, 48)', '999px']);
+  assert.deepEqual(dialog.track, [6, LINE, '999px']);
   assert.deepEqual(dialog.transition, ['width', '0.2s'], 'a dialog\'s eases as it did');
   assert.deepEqual(await textMotion(page, '[data-section="progress"]'), []);
   assert.deepEqual(page.problems, []);
