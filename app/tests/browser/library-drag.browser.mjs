@@ -9,6 +9,8 @@
 // a drag the page leaves leaves nothing behind.
 // What 1.3's page gave is the record (records/<this file>.<table>.json, records.mjs), 1.3's behaviour as
 // measured on 2026-11-25, which a deliberate change of the library's behaviour edits in the same commit.
+// The copy is the card at rest, so its height and the cover's middle in it are the card's own: since
+// v1.4.2's card (e5ea7ec: its type, tags and corners) 568 and 208.4 down, where 1.3's were 540.6 and 208.9.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
