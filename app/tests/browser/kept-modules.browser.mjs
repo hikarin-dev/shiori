@@ -45,13 +45,18 @@ test('an element carrying data-tip shows the app\'s tooltip, in its look', async
   await until(page, () => getComputedStyle(document.querySelector('.shiori-tip')).display === 'block', undefined, { what: 'the tip' });
   const tip = await page.evaluate(() => {
     const el = document.querySelector('.shiori-tip'), s = getComputedStyle(el), r = el.getBoundingClientRect();
-    return { count: document.querySelectorAll('.shiori-tip').length, text: el.textContent, left: r.left, top: r.top,
+    // Its corner and size are the look's tokens (a theme rounds and sizes them: themes.css).
+    const token = document.body.appendChild(document.createElement('i'));
+    token.style.cssText = 'border-radius: var(--radius-4); font-size: var(--text-11)';
+    const tokens = [getComputedStyle(token).borderTopLeftRadius, getComputedStyle(token).fontSize];
+    token.remove();
+    return { count: document.querySelectorAll('.shiori-tip').length, text: el.textContent, left: r.left, top: r.top, tokens,
       look: [s.position, s.zIndex, s.backgroundColor, s.color, s.borderTopColor, s.borderTopLeftRadius, s.fontSize, s.paddingTop, s.paddingLeft, s.pointerEvents] };
   });
   assert.equal(tip.count, 1, 'one tooltip for the page');
   assert.equal(tip.text, 'Hello');
   assert.deepEqual([tip.left, tip.top], [140 + 14, 215 + 16], 'under the cursor, as tooltip.js places it');
-  assert.deepEqual(tip.look, ['fixed', '9999', 'rgb(34, 34, 34)', 'rgb(238, 238, 238)', 'rgb(85, 85, 85)', '4px', '11px', '3px', '7px', 'none']);
+  assert.deepEqual(tip.look, ['fixed', '9999', 'rgb(34, 34, 34)', 'rgb(238, 238, 238)', 'rgb(85, 85, 85)', ...tip.tokens, '3px', '7px', 'none'], 'its look: --radius-4, --text-11');
 
   await page.mouse.move(340, 215);
   await until(page, () => document.querySelector('.shiori-tip').textContent === 'First lineA dimmer line', undefined, { what: 'the second tip' });

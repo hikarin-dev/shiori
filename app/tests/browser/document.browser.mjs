@@ -1,7 +1,9 @@
 // document.browser.mjs — the one page's document defaults are today's, not Tailwind's: a bare element
 // computes as it did on a 1.3 page where app/base.css or the browser decided it (src/styles/
-// document.css), the tokens are all there and shown on /components, and a control's keyboard-focus
-// ring is the one ring, for the keyboard only.
+// document.css), in the UI font at the body's size as the look gives them (--font-sans and --text-13:
+// a theme sets both, Classic too, since v1.4.2's Nunito half a pixel larger than 1.3's JetBrains Mono
+// at 13px), the tokens are all there and shown on /components, and a control's keyboard-focus ring is
+// the one ring, for the keyboard only.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -31,7 +33,7 @@ async function components(t) {
 
 const FOREGROUND = 'rgb(244, 244, 245)';
 
-test('a bare element computes as on a 1.3 page: the UI font at 13px, line height normal, the palette\'s text', async (t) => {
+test('a bare element computes as on a 1.3 page: the UI font at the body\'s size, line height normal, the palette\'s text', async (t) => {
   const page = await components(t);
   if (!page) return;
   const seen = await page.evaluate(() => {
@@ -41,6 +43,10 @@ test('a bare element computes as on a 1.3 page: the UI font at 13px, line height
     const link = host.appendChild(document.createElement('span'));
     link.style.color = 'LinkText';
     const out = { linkText: getComputedStyle(link).color };
+    // The look's UI font and body size, as an element given the tokens computes them.
+    const token = host.appendChild(document.createElement('span'));
+    token.style.fontFamily = 'var(--font-sans)'; token.style.fontSize = 'var(--text-13)';
+    out.token = { family: getComputedStyle(token).fontFamily, size: getComputedStyle(token).fontSize };
     for (const el of host.querySelectorAll('div, p, h2, a, button, input, textarea')) {
       const s = getComputedStyle(el);
       out[el.localName] = { family: s.fontFamily, size: s.fontSize, weight: s.fontWeight, line: s.lineHeight, color: s.color,
@@ -60,19 +66,19 @@ test('a bare element computes as on a 1.3 page: the UI font at 13px, line height
     return out;
   });
   for (const tag of ['div', 'p', 'h2', 'a', 'button', 'input', 'textarea']) {
-    assert.match(seen[tag].family, /^"?JetBrains Mono"?, monospace$/, `${tag}: the UI font`);
+    assert.equal(seen[tag].family, seen.token.family, `${tag}: the UI font`);
     assert.equal(seen[tag].line, 'normal', `${tag}: line height normal, not Tailwind's 1.5`);
     assert.notEqual(seen[tag].outlineColor, 'rgba(251, 113, 133, 0.5)', `${tag}: no outline in the ring colour on every element`);
     assert.equal(seen[tag].outline, 'none', `${tag}: no outline at rest`);
   }
   for (const tag of ['div', 'p', 'button', 'input', 'textarea']) {
-    assert.equal(seen[tag].size, '13px', `${tag}: 13px`);
+    assert.equal(seen[tag].size, seen.token.size, `${tag}: the body's size`);
     assert.equal(seen[tag].color, FOREGROUND, `${tag}: the palette's text colour`);
   }
   // Today's, where base.css left it to the browser: a heading's size and weight, a link's colour and
   // underline.
-  assert.deepEqual([seen.h2.size, seen.h2.weight, seen.h2.color], ['19.5px', '700', FOREGROUND], 'h2: the browser\'s 1.5em, bold');
-  assert.deepEqual([seen.a.size, seen.a.color, seen.a.decoration], ['13px', seen.linkText, 'underline'], 'a: the browser\'s link');
+  assert.deepEqual([seen.h2.size, seen.h2.weight, seen.h2.color], [`${parseFloat(seen.token.size) * 1.5}px`, '700', FOREGROUND], 'h2: the browser\'s 1.5em, bold');
+  assert.deepEqual([seen.a.size, seen.a.color, seen.a.decoration], [seen.token.size, seen.linkText, 'underline'], 'a: the browser\'s link');
   // A control takes the text around it and has no ground of its own (A2).
   for (const tag of ['button', 'input', 'textarea']) assert.equal(seen[tag].background, 'rgba(0, 0, 0, 0)', `${tag}: no ground`);
   for (const tag of ['button', 'input', 'textarea']) assert.equal(seen[tag].ligatures, 'none', `${tag}: no code ligatures`);

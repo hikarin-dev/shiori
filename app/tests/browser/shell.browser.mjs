@@ -73,19 +73,25 @@ test('the one page draws /components: tokens, every button shape, the UI font, n
   const seen = await page.evaluate(async () => {
     await document.fonts.ready;
     const body = getComputedStyle(document.body);
-    return { path: location.pathname, family: body.fontFamily, size: body.fontSize, background: body.backgroundColor,
+    // The look's UI font and body size, as an element given the tokens computes them.
+    const token = document.body.appendChild(document.createElement('span'));
+    token.style.fontFamily = 'var(--font-sans)'; token.style.fontSize = 'var(--text-13)';
+    const ui = { family: getComputedStyle(token).fontFamily, size: getComputedStyle(token).fontSize };
+    token.remove();
+    return { path: location.pathname, family: body.fontFamily, size: body.fontSize, ui, background: body.backgroundColor,
+      loaded: [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/["']/g, '')),
       primary: getComputedStyle(document.querySelector('[data-specimen="btn"][data-variant="primary"][data-specimen-state="rest"]')).backgroundColor,
       swatches: document.querySelectorAll('[data-token]').length,
       policy: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content || '' };
   });
   assert.equal(seen.path, '/components', 'the address stays clean');
-  assert.match(seen.family, /JetBrains Mono/);
-  assert.equal(seen.size, '13px');
+  assert.deepEqual([seen.family, seen.size], [seen.ui.family, seen.ui.size], 'the UI font at the body\'s size (the look\'s --font-sans, --text-13)');
+  assert.ok(seen.loaded.includes(seen.family.split(',')[0].replace(/["']/g, '')), `the UI font is there (${seen.loaded})`);
   assert.equal(seen.background, 'rgb(13, 13, 15)', 'the page\'s background is the palette\'s');
   assert.equal(seen.primary, 'rgb(237, 39, 84)', 'the brand colour is the primary one');
   assert.ok(seen.swatches > 10, 'the tokens are shown');
   assert.match(seen.policy, /script-src 'self';/, 'the built page carries its policy');
-  assert.ok(fonts.length && fonts.every((f) => f.startsWith('/app/fonts/JetBrainsMono-')), `the UI font comes from app/fonts/: ${fonts}`);
+  assert.ok(fonts.length && fonts.every((f) => f.startsWith('/app/fonts/')), `the UI font comes from app/fonts/: ${fonts}`);
   assert.deepEqual(page.problems, []);
 });
 
@@ -177,8 +183,11 @@ test('with the worker installed and the server gone, the library and the one pag
   await until(page, () => document.title === 'Shiori — Library' && !!document.querySelector('#root main.library-page #grid'), undefined, { what: 'the library, offline' });
   assert.equal(await page.evaluate(address), '/');
   assert.ok(SHELL.some((f) => /^assets\/library-[\w-]+\.js$/.test(f)), 'the library\'s chunk is in the list');
-  assert.match(await page.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family).join(); }),
-    /JetBrains Mono/, 'the UI font comes from the worker too');
+  const font = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return { ui: getComputedStyle(document.body).fontFamily.split(',')[0].replace(/["']/g, ''), loaded: [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/["']/g, '')) };
+  });
+  assert.ok(font.loaded.includes(font.ui), `the UI font (${font.ui}) comes from the worker too (${font.loaded})`);
 
   // The one page itself opens too, its frame painted, its start-up run: everything but the
   // comparison page's own chunk, which the worker doesn't install (src/routes.ts, installed).
