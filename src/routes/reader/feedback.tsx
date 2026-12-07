@@ -82,10 +82,11 @@ function Form({ draft }: { draft: FeedbackDraft }) {
         <Textarea variant="inset" name="note" rows={5} maxLength={10000} value={draft.note} disabled={draft.busy}
           onChange={(e) => draft.setNote(e.currentTarget.value)} className="mt-[8px] block w-full resize-y" />
       </label>
-      {/* The other bubbles, in a box that scrolls inside the frame's straight sides. */}
+      {/* The other bubbles, in a box that scrolls inside the frame's straight sides; 2px out to the left and in
+          again, for the keyboard ring of a box at its edge (it reaches 1px past it, and what scrolls clips). */}
       <fieldset data-feedback="related" disabled={draft.busy} className={FIELDSET}>
         <legend className={LEGEND}>{t('feedback.related')}</legend>
-        <div className="scroll-box max-h-[180px]">
+        <div className="scroll-box -ml-[2px] max-h-[180px] pl-[2px]">
           {draft.related.map(({ index, text }) => (
             <label key={index} className={CHECK}>
               <Checkbox name="related" value={String(index)} checked={draft.ticked.has(index)} disabled={draft.busy} onCheckedChange={(on) => draft.setRelated(index, !!on)} />

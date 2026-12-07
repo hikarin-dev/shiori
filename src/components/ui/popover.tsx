@@ -100,7 +100,8 @@ function PopoverItem({ current, number, className, children, ...props }: Compone
       aria-current={current ? 'true' : undefined}
       className={cn(
         'flex w-full cursor-pointer items-baseline gap-[10px] rounded-8 px-[10px] py-[9px] text-left text-13 text-foreground',
-        'hover:bg-secondary disabled:cursor-default disabled:text-muted-dim',
+        // (The list scrolls and ends at its last row, clipping what passes it: the keyboard ring inside the row.)
+        'hover:bg-secondary focus-visible:outline-offset-[-2px] disabled:cursor-default disabled:text-muted-dim',
         'data-current:bg-[color-mix(in_srgb,var(--primary)_16%,var(--card))] data-current:text-primary',
         className,
       )}

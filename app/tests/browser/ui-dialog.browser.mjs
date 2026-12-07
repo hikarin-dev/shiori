@@ -72,7 +72,7 @@ test('what scrolls in a dialog stops where its corners begin to curve, so the br
   const read = () => page.evaluate(() => [...document.querySelectorAll('[data-slot="dialog"][data-specimen]')].map((frame) => {
     const f = frame.getBoundingClientRect(), fs = getComputedStyle(frame);
     const scrollers = [frame, ...frame.querySelectorAll('*')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1)
-      .map((el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return { slot: el.dataset.slot, fromTop: r.top + parseFloat(s.borderTopWidth) - f.top, fromBottom: f.bottom - (r.bottom - parseFloat(s.borderBottomWidth)), atSide: f.right - r.right < 2 }; });
+      .map((el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); const track = getComputedStyle(el, '::-webkit-scrollbar-track'); return { slot: el.dataset.slot, fromTop: r.top + parseFloat(s.borderTopWidth) - f.top, fromBottom: f.bottom - (r.bottom - parseFloat(s.borderBottomWidth)), atSide: f.right - r.right < 2, trackTop: parseFloat(track.marginTop) || 0, trackBottom: parseFloat(track.marginBottom) || 0 }; });
     return { id: `${frame.dataset.specimen}/${frame.dataset.variant}`, layout: frame.dataset.layout, radius: [parseFloat(fs.borderTopRightRadius), parseFloat(fs.borderBottomRightRadius)], frameScrolls: /auto|scroll/.test(fs.overflowY), scrollers };
   }));
   const shapes = await read();
@@ -80,13 +80,57 @@ test('what scrolls in a dialog stops where its corners begin to curve, so the br
   assert.ok(scrolling.filter((s) => s.layout === 'simple').length >= 4 && scrolling.some((s) => s.layout === 'sectioned'), `dialogs of both layouts scroll in this window: ${scrolling.map((s) => s.id)}`);
   for (const s of shapes) {
     assert.equal(s.frameScrolls, false, `${s.id}: the frame does not scroll`);
+    // The bar keeps out of the curve; the box itself reaches no further into it than a focus ring's 2px, its
+    // bar's track shortened as much (a simple dialog's contents in a rounder look: dialog.tsx).
     for (const box of s.scrollers.filter((b) => b.atSide)) {
-      assert.ok(box.fromTop >= s.radius[0], `${s.id} ${box.slot}: ${box.fromTop}px from the top, the rounding ${s.radius[0]}`);
-      assert.ok(box.fromBottom >= s.radius[1], `${s.id} ${box.slot}: ${box.fromBottom}px from the bottom, the rounding ${s.radius[1]}`);
+      assert.ok(box.fromTop + box.trackTop >= s.radius[0] && box.fromTop >= s.radius[0] - 2, `${s.id} ${box.slot}: ${box.fromTop}px from the top, its bar ${box.trackTop}px further, the rounding ${s.radius[0]}`);
+      assert.ok(box.fromBottom + box.trackBottom >= s.radius[1] && box.fromBottom >= s.radius[1] - 2, `${s.id} ${box.slot}: ${box.fromBottom}px from the bottom, its bar ${box.trackBottom}px further, the rounding ${s.radius[1]}`);
     }
   }
-  // A simple dialog's contents: exactly the rounding off each end (the rest of its 20px goes with what scrolls).
-  for (const s of scrolling.filter((x) => x.layout === 'simple')) assert.deepEqual(s.scrollers.map((b) => [b.slot, b.fromTop, b.fromBottom]), [['dialog-contents', 12, 12]], s.id);
+  // A simple dialog's contents: the rounding off each end (the rest of its 20px goes with what scrolls), less what
+  // a focus ring needs of the 2px where the rounding leaves it none.
+  for (const s of scrolling.filter((x) => x.layout === 'simple')) {
+    const end = Math.max(s.radius[0], 21) - Math.max(2, 21 - s.radius[0]);
+    assert.deepEqual(s.scrollers.map((b) => [b.slot, b.fromTop, b.fromBottom]), [['dialog-contents', end, end]], s.id);
+  }
+  assert.deepEqual(page.problems, []);
+});
+
+// The owner (2026-12-07): a notice's buttons, reached by Tab, had their ring cut off at the bottom. The
+// keyboard ring (document.css) reaches 1px past a control, and a box that scrolls or clips cuts what
+// passes its edge: every control in a dialog keeps that 1px inside each such box round it, in every
+// look (a theme's rounder dialog left its contents no room of their own).
+test('a control\'s focus ring is never cut by the dialog it is in, in every look', async (t) => {
+  const page = await componentsPage(t, browser, origin);
+  if (!page) return;
+  for (const theme of [null, 'classic', 'marshmallow', 'mochi']) {
+    if (theme) {
+      await page.evaluate((name) => localStorage.setItem('shiori-theme', name), theme);
+      await page.reload({ waitUntil: 'load' });
+      await until(page, (name) => document.documentElement.dataset.theme === name && !!document.querySelector('[data-slot="dialog"][data-specimen]'), theme, { what: `the components page in ${theme}` });
+      await page.evaluate(() => document.fonts.ready);
+    }
+    const cut = await page.evaluate(() => {
+      const CONTROLS = 'button, a[href], input, select, textarea, summary, [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="slider"], [tabindex]:not([tabindex="-1"])';
+      const out = [];
+      for (const frame of document.querySelectorAll('[data-slot="dialog"][data-specimen]')) {
+        for (const el of frame.querySelectorAll(CONTROLS)) {
+          const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+          if (r.width < 2 || r.height < 2 || s.visibility !== 'visible' || s.opacity === '0' || el.tabIndex < 0) continue;
+          for (let box = el.parentElement; box && frame.contains(box); box = box.parentElement) {
+            const bs = getComputedStyle(box);
+            if (bs.overflowX === 'visible' && bs.overflowY === 'visible') continue;
+            const b = box.getBoundingClientRect(), l = b.left + box.clientLeft, top = b.top + box.clientTop, right = l + box.clientWidth, bottom = top + box.clientHeight;
+            if (r.left < l - 0.5 || r.right > right + 0.5 || r.top < top - 0.5 || r.bottom > bottom + 0.5) break;   // scrolled out or cut itself
+            const sides = [r.left - 1 < l - 0.01 && 'left', r.right + 1 > right + 0.01 && 'right', r.top - 1 < top - 0.01 && 'top', r.bottom + 1 > bottom + 0.01 && 'bottom'].filter(Boolean);
+            if (sides.length) { out.push(`${frame.dataset.specimen}/${frame.dataset.variant}: "${(el.getAttribute('aria-label') || el.textContent).trim().slice(0, 30)}" at its ${sides.join(', ')} by ${box.dataset.slot || box.className}`); break; }
+          }
+        }
+      }
+      return out;
+    });
+    assert.deepEqual(cut, [], theme ?? 'the first look');
+  }
   assert.deepEqual(page.problems, []);
 });
 

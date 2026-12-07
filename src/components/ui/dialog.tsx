@@ -26,8 +26,10 @@
 // there and not at the frame. The rounding is a token (--radius-12; the phone form's --radius-10) and
 // a theme may give it another value (themes.css), so every one of these spaces is worked out from it:
 // the frame's is the rounding less its line, and what scrolls keeps what is left of the 20px (14),
-// none where the rounding is more than that. A rounder box so has more room at its ends, at rest too
-// (the owner, 2026-12-05: with Classic's 20px its contents stood too near a theme's corners).
+// none where the rounding is more than that but the 2px a focus ring needs, which the frame gives up
+// (the box that scrolls so reaches 2px into the curve, and only its bar is kept out: corner-clear). A
+// rounder box so has more room at its ends, at rest too (the owner, 2026-12-05: with Classic's 20px
+// its contents stood too near a theme's corners).
 //
 // T16, rules 10–12, as 1.3's overlays were:
 //   - Focus is trapped in the box (modal 'trap-focus') and goes back to what had it when the box
@@ -89,8 +91,9 @@ const box = cva(
         xl: 'w-[min(620px,100%)]', '2xl': 'w-[min(760px,100%)]', '3xl': 'w-[min(960px,100%)]', '4xl': 'w-[min(1120px,100%)]',
       },
       layout: {
-        // (With its 1px line: the rounding. 11px as the app's first look has it.)
-        simple: 'flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden py-[calc(var(--radius-12)_-_1px)]',
+        // (With its 1px line and the contents' own room: the rounding, or the 20px if that is more. 11px
+        // as the app's first look has it.)
+        simple: 'flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden [--contents-py:max(2px,21px_-_var(--radius-12))] py-[calc(max(var(--radius-12)_-_1px,20px)_-_var(--contents-py))]',
         sectioned: 'flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden max-[520.02px]:max-h-[calc(100dvh-16px)] max-[520.02px]:rounded-10',
       },
     },
@@ -99,8 +102,13 @@ const box = cva(
 
 // A simple dialog's contents, which scroll. A block, as 1.3's notice box: the space between what it
 // says and its buttons is the larger of the two margins, not their sum.
-// (9px there: what is left of the 20px the frame's line and space do not take.)
-const SIMPLE_CONTENTS = 'scroll-box min-h-0 px-[20px] py-[max(0px,21px_-_var(--radius-12))]';
+// (9px there: what is left of the 20px the frame's line and space do not take; never less than 2px,
+// the room a focus ring needs, which reaches 1px past a control: what scrolls clips it at its edge.
+// Those 2px are taken off the frame's, so a rounder box's spaces at rest stay as they were, and its
+// contents then run that far past where the curve begins: corner-clear keeps the bar out of it, or,
+// where no bar can be shortened, ends the box at the curve again while it scrolls (--off-t, --off-b).)
+const SIMPLE_CONTENTS = cn('scroll-box corner-clear min-h-0 px-[20px] [--clear-t:calc(var(--contents-py)_+_min(0px,var(--radius-12)_-_21px))] [--clear-b:var(--clear-t)]',
+  'mt-(--off-t) mb-(--off-b) pt-[calc(var(--contents-py)_-_var(--off-t))] pb-[calc(var(--contents-py)_-_var(--off-b))]');
 
 type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl';
 type ContentProps = Omit<DialogPrimitive.Popup.Props, 'className'> & {

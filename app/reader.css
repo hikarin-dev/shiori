@@ -290,6 +290,9 @@ body[data-bar="top"] .auto-bar[data-at="top"] { top: var(--line); }
 .seg:hover { color: var(--foreground); }
 .seg.active { color: #fff; }
 .seg.disabled { opacity: 0.3; pointer-events: none; }
+/* The keyboard ring (document.css) a step further in: the segments fill the toggle, which clips them to its
+   rounding, so the ring's usual pixel past the edge would be lost under its line. */
+.seg:focus-visible { outline-offset: -2px; }
 .seg-indicator {
   position: absolute; top: 0; left: 0; z-index: 0; width: 30px; height: 100%;
   background-color: transparent;
@@ -381,6 +384,8 @@ body[data-bar="top"] .auto-bar[data-at="top"] { top: var(--line); }
   #topbar .tb-rows svg { flex: none; width: 18px; height: 18px; stroke-width: 1.8; }
   #topbar .tb-rows > .tb-btn:hover, #topbar .tb-go > .tb-row:hover { background: var(--secondary); }
   #topbar .tb-rows > .tb-btn.active:is(*, :hover) { background: color-mix(in srgb, var(--primary) 8%, transparent); color: var(--primary); }
+  /* The rows run the list's width, and the list scrolls, clipping at its edges: the keyboard ring inside them. */
+  #topbar :is(.tb-rows > *, .tb-go > .tb-row):focus-visible { outline-offset: -2px; }
   /* The gallery's number and title, a rule under them (here, where the bar hides them at 420px). */
   #topbar .tb-rows > #tbMeta { display: flex; }
   #topbar .tb-rows > .tb-meta { gap: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; overflow-wrap: normal; }
@@ -1230,6 +1235,8 @@ body.reader-side-nav.sn-pop-open #snChapters { display: flex; }
 .sn-ch:hover:not(:disabled, .current) { background: var(--secondary); }
 .sn-ch.current { background: color-mix(in srgb, var(--primary) 16%, var(--popover)); color: var(--primary); }
 .sn-ch:disabled { color: var(--muted-dim); cursor: default; }
+/* The list scrolls and ends at its last row, clipping what passes it: the keyboard ring inside the row. */
+.sn-ch:focus-visible { outline-offset: -2px; }
 .sn-ch-num { flex-shrink: 0; font-weight: 700; }
 .sn-ch-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .sn-ch.current .sn-ch-title { color: inherit; }

@@ -41,7 +41,9 @@
   }
   :is(.overlay-scroll-target, :root.custom-scrollbars body *)::-webkit-scrollbar-thumb:horizontal:hover {
     border-width: calc(3 * var(--scrollbar-unit)) 0;
-    border-radius: var(--scrollbar-unit) / calc(6 * var(--scrollbar-unit));
+    /* (Round ends, as the drawn vertical thumb's at its 6 units: the curve inside the transparent border is
+       the radius less that border, so 3 across and 3 + 3 down.) */
+    border-radius: calc(3 * var(--scrollbar-unit)) / calc(6 * var(--scrollbar-unit));
   }
   :is(.overlay-scroll-target, :root.custom-scrollbars body *)::-webkit-scrollbar-thumb:horizontal:active { background-color: var(--scrollbar-thumb-active); }
   .overlay-scroll-target[data-overlayscrollbars-viewport],

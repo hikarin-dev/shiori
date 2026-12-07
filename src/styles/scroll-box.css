@@ -21,8 +21,8 @@
    an arrow button of that length would do, with nothing there to see or press. The box is as it was.
    The bars scrollbar.js draws (Settings → Experimental; only where those pseudo-elements are) are
    shortened the same way, their track being an element of ours (scrollbars.css).
-   (A dialog's contents and a panel's list need none of this: they end where the curve begins, the room
-   at a dialog's ends being its rounding: dialog.tsx.)
+   (A sectioned dialog's body and a panel's list need none of this: they end where the curve begins.
+   A simple dialog's contents reach 2px past it, the room a focus ring needs: dialog.tsx.)
 
    No other bar can be shortened (the standard properties have nothing for it): a browser's own in
    forced colours, a browser without the pseudo-elements. There the box
