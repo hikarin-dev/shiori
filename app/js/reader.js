@@ -1626,15 +1626,20 @@ async function _waitForImgLayout(imgs) {
 const _vhProbe = _rsOwn(document.body.appendChild(document.createElement('div')));
 _vhProbe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:100vh;visibility:hidden;pointer-events:none';
 
+// How far down the window scrolls: in single and double page, how much of the page shown is off screen
+// (0: all of it on screen). (scrollHeight is a whole number, 100vh rarely is: down, so a fraction left
+// over isn't scrolled into.)
+function _scrollEnd() {
+  return Math.max(0, Math.floor(document.documentElement.scrollHeight - Math.max(window.innerHeight, _vhProbe.getBoundingClientRect().height)));
+}
+
 function _scrollPageModeToStart() {
   if (!readerPinned) _hideReaderNav();
   const navH = topbar?.offsetHeight || parseInt(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h'), 10) || 54;
   const inner = mode === 'double' ? doubleInner : mode === 'single' ? singleInner : null;
   if (!inner) { window.scrollTo(0, 0); return; }
   const innerTop = inner.getBoundingClientRect().top + window.scrollY;
-  // (scrollHeight is a whole number, 100vh rarely is: down, so a fraction left over isn't scrolled into.)
-  const end = Math.max(0, Math.floor(document.documentElement.scrollHeight - Math.max(window.innerHeight, _vhProbe.getBoundingClientRect().height)));
-  window.scrollTo(0, Math.min(end, Math.max(0, Math.round(innerTop - (_pinOffset() ? navH : 0)))));
+  window.scrollTo(0, Math.min(_scrollEnd(), Math.max(0, Math.round(innerTop - (_pinOffset() ? navH : 0)))));
 }
 
 function _scrollPageModeToStartSoon(nav) {
@@ -4108,17 +4113,19 @@ window.addEventListener('wheel', (e) => {
   _clickWheelPageNav(dir);
 }, { passive: false, capture: true, signal: _rsSignal });
 
-// Single and double page fitted to the window's height have nothing to scroll: there each notch of
-// the wheel turns a page, with no wait between them. Down reads on and up goes back, whatever the
-// navigation direction. Finer input (a trackpad) travels as far as a notch for each page. Not over
-// what scrolls on its own (the thumbnails, the chapter list, the settings), a dialog, a pinch-zoom or
-// a sideways turn; a hold-click skim (above) has the wheel first. The wheel spent on a turn doesn't
-// count toward revealing an unpinned header.
+// Single and double page with the page all on screen (fitted to the window's height, or zoomed out as
+// far or further) have nothing to scroll: there each notch of the wheel turns a page, with no wait
+// between them. Down reads on and up goes back, whatever the navigation direction. Finer input (a
+// trackpad) travels as far as a notch for each page. Not over what scrolls on its own (the thumbnails,
+// the chapter list, the settings), a dialog, a pinch-zoom or a sideways turn; a hold-click skim
+// (above) has the wheel first. The wheel spent on a turn doesn't count toward revealing an unpinned
+// header. Where the page runs off the screen, the wheel scrolls it.
 let _fitWheelDelta = 0;
 window.addEventListener('wheel', (e) => {
-  if (mode === 'strip' || readerFitMode !== 'height' || e.ctrlKey) return;
+  if (mode === 'strip' || e.ctrlKey) return;
   if (propertiesOpen() || feedbackOpen() || _keysOpen || _ownScroller(e.target)) return;
   if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  if (_scrollEnd()) return;
   const delta = _eventDominantWheelDelta(e);
   if (!delta) return;
   e.preventDefault();

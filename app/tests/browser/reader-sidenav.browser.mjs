@@ -744,7 +744,7 @@ test('on a page that fits, the wheel turned down turns the page and leaves auto-
   assert.equal(await isOn(page, '#snAuto'), false, 'turned up, it stops');
 });
 
-test('fitted to the height, single and double page turn a page for each notch of the wheel, at once: down reads on and up goes back, whatever the direction', { skip: !chromePath() }, async t => {
+test('with the page all on screen, single and double page turn a page for each notch of the wheel, at once: down reads on and up goes back, whatever the direction', { skip: !chromePath() }, async t => {
   const text = page => page.$eval('#pageCounter', el => el.textContent.trim());
   for (const mode of ['single', 'double']) {
     for (const direction of ['ltr', 'rtl']) {
@@ -764,13 +764,25 @@ test('fitted to the height, single and double page turn a page for each notch of
       assert.equal(await page.evaluate(() => scrollY), 0, `${mode}, ${direction}: nothing scrolled`);
     }
   }
-  // Not fitted to the height, the wheel scrolls the page as before.
+  // The page running off the screen (fitted to the width), the wheel scrolls it as before.
   const page = await reader(t, { mode: 'single', at: 3, fit: 'width' });
+  const runsOff = () => page.evaluate(() => document.documentElement.scrollHeight > innerHeight);
+  assert.equal(await runsOff(), true, 'fitted to the width, the page runs off the screen');
   await page.mouse.move(700, 450);
   await page.mouse.wheel({ deltaY: 100 });
   await settle(300);
   assert.equal(await counter(page), 3, 'fitted to the width, the page stays');
   assert.ok(await page.evaluate(() => scrollY) > 0, 'and scrolls');
+  // Zoomed out from there till all of it is on screen (no fit): the wheel turns pages, as fitted to the height.
+  for (let i = 0; i < 20 && await runsOff(); i++) { await page.keyboard.press('-'); await settle(150); }
+  assert.equal(await runsOff(), false, 'zoomed out, the page all on screen');
+  await page.mouse.wheel({ deltaY: 100 });
+  await settle(300);
+  assert.equal(await counter(page), 4, 'zoomed out, a notch turns the page');
+  await page.mouse.wheel({ deltaY: -100 });
+  await settle(300);
+  assert.equal(await counter(page), 3, 'and back up, back');
+  assert.equal(await page.evaluate(() => scrollY), 0, 'nothing scrolled');
 });
 
 test('auto-play waits while a dialog is open, and goes on once it closes; not the reader settings', { skip: !chromePath() }, async t => {
