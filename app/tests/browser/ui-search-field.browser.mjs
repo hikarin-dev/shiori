@@ -1,6 +1,6 @@
 // ui-search-field.browser.mjs — SearchField (src/components/ui/search-field.tsx) on /components, its
-// editing app/js/search-field.js's: the box (1.3's 40px, 12 and 34 in, a 38px line, one line scrolling
-// sideways with no scrollbar), a finished filter as a block in Tag's look (typed with its quotes, or
+// editing app/js/search-field.js's: the box (1.3's 40px, 34 in at its end, a 38px line, one line scrolling
+// sideways with no scrollbar; since v1.4.2, e5ea7ec, round, its words --field-pad in), a finished filter as a block in Tag's look (typed with its quotes, or
 // bare and ended by a space), the list under the box (6px under it, as wide, the filters then the
 // tags), its keys (the arrows from none, Enter or Tab takes the active one, Escape closes it; Enter
 // with none active finishes the filter being typed), a press picking without the box losing focus,
@@ -8,7 +8,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, until } from './harness.mjs';
-import { componentsPage, spec } from './specimens.mjs';
+import { componentsPage, spec, tokens as tokensOf } from './specimens.mjs';
 
 let server, origin, browser;
 before(async () => {
@@ -25,14 +25,19 @@ const list = (page) => page.evaluate(() => {
   return l ? { heads: [...l.querySelectorAll('[data-slot="eyebrow"]')].map((h) => h.textContent), options: [...l.querySelectorAll('[role="option"]')].map((o) => o.textContent), active: l.querySelector('[aria-selected="true"]')?.textContent ?? null } : null;
 });
 
+// The box's type, line and corners are the look's tokens since v1.4.2 (every theme, Classic too: --text-12
+// half a pixel larger, Classic dark's --border #242429; "every search box is round", e5ea7ec: --radius-pill,
+// its words --field-pad in where 1.3's were 12px), held as the page computes them.
 test('the box at rest: 1.3\'s, a filter a block in Tag\'s look, the X showing while there is a query', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
-  const box = await page.$eval(BOX, (el) => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); return [r.width, r.height, s.padding, s.fontSize, s.lineHeight, s.whiteSpace, s.overflowX, s.scrollbarWidth, s.borderTopColor, s.backgroundColor, s.borderTopLeftRadius, el.getAttribute('role'), el.getAttribute('contenteditable')]; });
-  assert.deepEqual(box, [670, 40, '0px 34px 0px 12px', '12px', '38px', 'pre', 'auto', 'none', 'rgb(42, 42, 48)', 'rgb(13, 13, 15)', '6px', 'combobox', 'plaintext-only']);
+  const tk = await tokensOf(page, { text: ['font-size', '--text-12'], line: '--border', ground: '--background', round: ['width', '--radius-pill'], tagLine: '--input', tagCorner: ['width', '--radius-4'] });
+  const box = await page.$eval(BOX, (el) => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); return [r.width, r.height, s.padding, s.fontSize, s.lineHeight, s.whiteSpace, s.overflowX, s.scrollbarWidth, s.borderTopColor, s.backgroundColor, s.borderTopLeftRadius, el.getAttribute('role'), el.getAttribute('contenteditable'), s.getPropertyValue('--field-pad').trim()]; });
+  const pad = box.pop();
+  assert.deepEqual(box, [670, 40, `0px 34px 0px ${pad}`, tk.text, '38px', 'pre', 'auto', 'none', tk.line, tk.ground, tk.round, 'combobox', 'plaintext-only']);
   assert.deepEqual(await tokens(page), ['category:"manga"']);
   const chip = await page.$eval(`${BOX} .search-chip`, (el) => { const s = getComputedStyle(el); return [el.getBoundingClientRect().height, s.padding, s.lineHeight, s.fontWeight, s.backgroundColor, s.borderTopColor, s.borderTopLeftRadius, el.contentEditable, getComputedStyle(el.firstElementChild).color, getComputedStyle(el.firstElementChild).fontWeight]; });
-  assert.deepEqual(chip, [22, '0px 6px', '20px', '600', 'rgb(28, 28, 33)', 'rgb(63, 63, 72)', '4px', 'false', 'rgb(161, 161, 170)', '400']);
+  assert.deepEqual(chip, [22, '0px 6px', '20px', '600', 'rgb(28, 28, 33)', tk.tagLine, tk.tagCorner, 'false', 'rgb(161, 161, 170)', '400']);
   const x = await page.$eval('#searchClear', (el) => { const r = el.getBoundingClientRect(), b = el.parentElement.getBoundingClientRect(); return [r.width, r.height, +(b.right - r.right).toFixed(2), +(r.top - b.top - (b.height - r.height) / 2).toFixed(2), el.hidden, el.getAttribute('aria-label')]; });
   assert.deepEqual(x, [22, 22, 8, 0, false, 'Clear search']);
   assert.deepEqual(page.problems, []);
@@ -196,7 +201,13 @@ test('on a phone, the library header\'s form: the search on a row of its own und
     return { header: [r.width, r.height], padding: getComputedStyle(h).padding, text: getComputedStyle(h.querySelector('.brand-text')).display, sep: getComputedStyle(h.querySelector('.brand-sep')).display, brand: box('.brand-wrap'), search: box('.header-search'), browse: box('.btn-browse') };
   });
   // Where 1.3's phone library header has them (baseline: phone/library-default), the search sharing its row with
-  // Browse, which follows it at its word's width (as the library's own header has the two, 8 apart).
-  assert.deepEqual(form, { header: [390, 103], padding: '7px 12px', text: 'none', sep: 'none', brand: [12, 15, 24, 24], search: [12, 55, 289.19, 40], browse: [309.19, 55, 68.81, 40] });
+  // Browse, which follows it at its word's width (as the library's own header has the two, 8 apart). The
+  // brand's tile is the look's (28px in every theme since v1.4.2, where 1.3's was 24), held square on the
+  // middle of the first row (7px down, 40 tall), as 1.3's was; Browse's width is its word's in the UI font.
+  const { brand, search, browse, ...rest } = form;
+  assert.deepEqual(rest, { header: [390, 103], padding: '7px 12px', text: 'none', sep: 'none' });
+  assert.ok(brand[0] === 12 && brand[2] === brand[3] && brand[1] + brand[3] / 2 === 7 + 40 / 2, `the brand 12px in, square, on the first row's middle: ${brand}`);
+  assert.deepEqual([search[0], search[1], search[3], browse[1], browse[3]], [12, 55, 40, 55, 40], 'the second row: both 40 tall, 8px under the first');
+  assert.ok(Math.abs(search[0] + search[2] + 8 - browse[0]) < 0.01 && Math.abs(browse[0] + browse[2] - (390 - 12)) < 0.01, `the search to Browse, 8 apart, Browse 12px in from the right: ${search}; ${browse}`);
   assert.deepEqual(page.problems, []);
 });
