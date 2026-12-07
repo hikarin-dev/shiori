@@ -174,10 +174,13 @@ test('the rows run to the list\'s ends, each a rounded block 4px inside it, and 
   assert.ok(up.curve[0] < 0.25, `the curve ${up.curve[0]}px off the side where the bar ends`);
   await close();
 
-  // Forced colours: the browser's own bar, the box's whole height. There the rows' box ends as far short, as tall a list.
+  // Forced colours: the browser's own bar, the box's whole height. There the rows' box ends as far short, and
+  // the list grows by what that takes beyond the 4px it had (the rounding less 2px, less 4), so its eight rows
+  // stay whole and the last one lit keeps its rounded end (the owner, 2026-12-07, of Firefox and forced
+  // colours: the list taller there, Chrome's untouched).
   await (await page.createCDPSession()).send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
   const forced = await open(FIELD);
-  assert.deepEqual([forced.scrolls, forced.ends, forced.height], [true, [r - 1, 1], down.height], 'the rows\' box ends where the bar must');
+  assert.deepEqual([forced.scrolls, forced.ends, forced.height], [true, [r - 1, 1], down.height + Math.max(0, r - 2 - 4)], 'the rows\' box ends where the bar must, eight rows whole');
   assert.deepEqual(page.problems, []);
 });
 
