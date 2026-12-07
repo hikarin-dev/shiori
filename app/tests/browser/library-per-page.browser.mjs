@@ -242,6 +242,9 @@ test('the setting changed lays the library out again at once, from page 1: from 
 
 // The paging under the grid: centred, inside the window, nothing of the page wider than the window;
 // on a phone a middle page of many (1 … 5 6 [7] 8 9 … 14) still fits and each button is a 44px target.
+// (Its rows are counted by the buttons' middles: since v1.4.2, e5ea7ec, the arrows are drawn in the
+// signs' face, M PLUS Rounded 1c, whose line is a pixel taller than Nunito's figures, so ← and → are 31
+// tall where a number is 30, and their tops are half a pixel apart on one row.)
 test('the paging at 1280 and on a phone: centred, inside the window, its buttons targets', async (t) => {
   if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
   const shots = process.env.SHOTS_DIR;
@@ -255,7 +258,7 @@ test('the paging at 1280 and on a phone: centred, inside the window, its buttons
         const grid = document.getElementById('grid').getBoundingClientRect();
         const buttons = [...document.querySelectorAll('#pagination button')].map((b) => b.getBoundingClientRect());
         return { left: nav.left, right: nav.right, top: nav.top, gridBottom: grid.bottom, gridMid: (grid.left + grid.right) / 2, mid: (nav.left + nav.right) / 2,
-          inner: innerWidth, scrollWidth: document.documentElement.scrollWidth, rows: new Set(buttons.map((b) => Math.round(b.top))).size,
+          inner: innerWidth, scrollWidth: document.documentElement.scrollWidth, rows: new Set(buttons.map((b) => Math.round(b.top + b.height / 2))).size,
           // Whether each button still takes a press 21.5px above and below its middle (a 44px target).
           tall: [...document.querySelectorAll('#pagination button')].every((b) => {
             const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
