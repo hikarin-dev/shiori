@@ -84,7 +84,8 @@ const box = cva(
       },
       size: {
         default: 'min-h-[36px] px-[10px] py-[8px]',
-        toolbar: 'min-h-[34px] px-[12px] py-[8px]',
+        // (Fixed, as the toolbar's buttons beside it: the 34 holds whatever the face's line, F49.)
+        toolbar: 'h-[34px] px-[12px] py-[8px]',
         xs: 'h-[26px] px-[6px]',
       },
       width: { fill: 'w-full', widest: '', content: '' },
