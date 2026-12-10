@@ -22,5 +22,5 @@
       "@lib/*": ["./app/js/*"]
     }
   },
-  "include": ["src", "vite.config.ts", "build"]
+  "include": ["src", "vite.config.ts", "build", "desktop/source-library", "desktop/tests/**/*.ts"]
 }

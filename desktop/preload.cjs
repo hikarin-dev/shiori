@@ -5,6 +5,9 @@
 // tells the main process which language the app is in, so its dialogs, tray and title bar speak it too. And it
 // carries the requests of the app's built-in sources (`sourceFetch(sourceId, request)`: source-fetch.js), and their
 // sign-ins (`sourceSignIn(sourceId)`, answered once its window is closed; `sourceSignOut(sourceId)`: source-sign-in.js).
+// And, for the runner page alone (the main process refuses any other), the installed sources (`sources`:
+// source-library/surface.ts): a frame's port arrives as a message on the window, { shioriSourcePort: frame }
+// with the port, since a port can't cross into the page any other way.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const config = ipcRenderer.sendSync('shiori:config');
@@ -16,7 +19,20 @@ if (config) {
     sourceFetch: (sourceId, request) => ipcRenderer.invoke('shiori:source-fetch', sourceId, request),
     sourceSignIn: (sourceId) => ipcRenderer.invoke('shiori:source-sign-in', sourceId),
     sourceSignOut: (sourceId) => ipcRenderer.invoke('shiori:source-sign-out', sourceId),
+    sources: {
+      list: () => ipcRenderer.invoke('sources:list'),
+      open: (id) => ipcRenderer.invoke('sources:open', id),
+      close: (frame) => ipcRenderer.invoke('sources:close', frame),
+      send: (id, request) => ipcRenderer.invoke('sources:send', id, request),
+      read: async (ask, most, progress) => {
+        const heard = (_event, of, received) => { if (of === ask) progress?.(received); };
+        ipcRenderer.on('sources:progress', heard);
+        try { return await ipcRenderer.invoke('sources:read', ask, most); } finally { ipcRenderer.off('sources:progress', heard); }
+      },
+      stop: (ask) => ipcRenderer.invoke('sources:stop', ask),
+    },
   });
+  ipcRenderer.on('sources:port', (event, frame) => window.postMessage({ shioriSourcePort: frame }, '*', event.ports));
   // The language chosen in Settings (i18n.js keeps it in localStorage), else the one the app picked
   // and set on <html lang> once its page loaded; reported again whenever it changes.
   const report = () => {

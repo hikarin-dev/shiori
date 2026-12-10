@@ -1,0 +1,115 @@
+// surface.ts — what the runner page asks of the main process for the installed sources, and only the runner page:
+// the sources and what each can't do here (packages.ts); a port to a source's frame, opened in the wall (wall.ts)
+// with the frame's boot script and the source's own script already in it, and closing it; and a request sent by
+// the sender (sender.ts), its answer's body read as it comes. What a page opened or sent goes with it when it
+// navigates, crashes or closes.
+//
+// The calls (preload.cjs `shioriDesktop.sources`), each refused to any page but the runner's:
+//   'sources:list' ()                 → Installed[] without their scripts
+//   'sources:open' (id)               → a frame's number. The port comes first, as the message 'sources:port'
+//                                       (the frame's number, the port), which the preload posts on the window
+//   'sources:close' (frame)
+//   'sources:send' (id, Asked)        → { ask, status, url, headers }: the answer's head (the gate's Incoming)
+//   'sources:read' (ask, most)        → { bytes } | { over: true } | { failed }; 'sources:progress' (ask, received) meanwhile
+//   'sources:stop' (ask)
+import type { IpcMain, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron';
+import type { Incoming } from '../../src/sources/gate.ts';
+import { declaredHosts } from '../../src/sources/hosts.ts';
+import { realClock } from '../../src/sources/clock.ts';
+import { initFor } from '../../src/sources/running.ts';
+import type { Installed } from './packages.ts';
+import { sender, type SenderNet, type SourceSender } from './sender.ts';
+import type { Opened, Wall } from './wall.ts';
+
+/** An answer whose body no one reads is let go after this long: the gate gives no request longer. */
+const UNREAD = 60_000;
+
+interface Asker { frames: Map<number, Opened>; asks: Map<number, { incoming: Incoming; stop: AbortController; unread: ReturnType<typeof setTimeout> }> }
+
+export function sourceLibrary(o: {
+  ipc: Pick<IpcMain, 'handle'>;
+  /** Whether `contents` is the runner page's. */
+  isRunner(contents: WebContents): boolean;
+  /** The installed sources, read afresh. */
+  installed(): Promise<Installed[]>;
+  /** The frame's boot script. */
+  boot(): Promise<string>;
+  /** The wall, made when a frame is first opened. */
+  wall(): Wall;
+  network(): SenderNet;
+  /** The app's own name and version, for a request sent as the app's. */
+  client: string;
+}): void {
+  let known: Promise<Installed[]> | null = null;
+  const runnable = async (id: unknown) => (await (known ??= o.installed())).find((p) => p.id === id && p.script !== undefined && p.manifest);
+  let sending: SourceSender | null = null;
+  const send = () => (sending ??= sender({ ...o.network(), client: o.client,
+    hostsOf: async (id) => { const p = await runnable(id); return p ? declaredHosts(p.manifest!.hosts) : null; } }));
+
+  let walled: Wall | null = null;
+
+  let seq = 0;
+  const askers = new Map<WebContents, Asker>();
+  const end = (contents: WebContents) => {
+    const asker = askers.get(contents);
+    askers.delete(contents);
+    for (const frame of asker?.frames.values() ?? []) frame.close();
+    for (const ask of asker?.asks.values() ?? []) { clearTimeout(ask.unread); ask.stop.abort(); }
+  };
+  const askerOf = (contents: WebContents): Asker => {
+    let asker = askers.get(contents);
+    if (!asker) {
+      askers.set(contents, asker = { frames: new Map(), asks: new Map() });
+      contents.once('destroyed', () => end(contents));
+      contents.on('render-process-gone', () => end(contents));
+      contents.on('did-navigate', () => end(contents));
+    }
+    return asker;
+  };
+  const handle = (channel: string, answer: (asker: Asker, contents: WebContents, ...args: unknown[]) => unknown) => {
+    o.ipc.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+      if (!o.isRunner(event.sender) || !event.senderFrame || event.senderFrame.parent) throw new Error('not available');
+      return answer(askerOf(event.sender), event.sender, ...args);
+    });
+  };
+
+  handle('sources:list', async () => (await (known = o.installed())).map(({ script: _script, ...listed }) => listed));
+
+  handle('sources:open', async (asker, contents, id) => {
+    const p = await runnable(id);
+    if (!p) throw new Error(`"${String(id)}" is no source that runs here`);
+    const opened = await (walled ??= o.wall()).open({ boot: await o.boot(), source: p.script!, init: initFor(p.manifest!, { clock: realClock }) });
+    if (askers.get(contents) !== asker) { opened.close(); throw new Error('the page that asked is gone'); }
+    const frame = ++seq;
+    asker.frames.set(frame, opened);
+    contents.postMessage('sources:port', frame, [opened.port as MessagePortMain]);
+    return frame;
+  });
+  handle('sources:close', (asker, _contents, frame) => {
+    asker.frames.get(frame as number)?.close();
+    asker.frames.delete(frame as number);
+  });
+
+  handle('sources:send', async (asker, _contents, id, asked) => {
+    const stop = new AbortController();
+    const incoming = await send().send(String(id), asked, stop.signal);
+    const ask = ++seq;
+    asker.asks.set(ask, { incoming, stop, unread: setTimeout(() => { asker.asks.delete(ask); stop.abort(); }, UNREAD) });
+    return { ask, status: incoming.status, url: incoming.url, headers: incoming.headers };
+  });
+  handle('sources:read', async (asker, contents, ask, most) => {
+    const asked = asker.asks.get(ask as number);
+    if (!asked || typeof most !== 'number') return { failed: 'there is no such answer to read' };
+    clearTimeout(asked.unread);
+    try {
+      return { bytes: await asked.incoming.read(most, (received) => { if (!contents.isDestroyed()) contents.send('sources:progress', ask, received); }) };
+    } catch (e) {
+      return e instanceof RangeError ? { over: true } : { failed: (e as Error).message };
+    } finally { asker.asks.delete(ask as number); }
+  });
+  handle('sources:stop', (asker, _contents, ask) => {
+    const asked = asker.asks.get(ask as number);
+    asker.asks.delete(ask as number);
+    if (asked) { clearTimeout(asked.unread); asked.stop.abort(); }
+  });
+}

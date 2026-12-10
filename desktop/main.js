@@ -34,6 +34,10 @@ const { BackupJobs, backupName } = await import('./server/backup.js');
 const { sourceRegistry } = await import('./server/shared.js');
 const { sourceFetcher, netSend } = await import('./source-fetch.js');
 const { prepareSession, signInHandlers, signInWindows } = await import('./source-sign-in.js');
+const { NO_HINTS, WALL, wall } = await import('./source-library/wall.ts');
+const { readInstalled } = await import('./source-library/packages.ts');
+const { onSession } = await import('./source-library/sender.ts');
+const { sourceLibrary } = await import('./source-library/surface.ts');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
 function hide(dir) {
@@ -51,9 +55,11 @@ const PAGES = new Set(['library', 'reader', 'overview', 'settings', 'tasks']);
 const TITLEBAR_HEIGHT = 32;
 const FRAME = { bg: '#0d0d0f', symbols: '#a1a1aa' };   // the app's palette (src/styles/tokens.css --background, --muted-foreground)
 
-// (A standard, secure origin of its own: storage, modules and fetch as on the web.)
+// (A standard, secure origin of its own: storage, modules and fetch as on the web. And the walled windows' relay
+// page's: source-library/wall.ts, with the wall's one setting for the whole app.)
 protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME,
-  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } }]);
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } }, WALL]);
+app.commandLine.appendSwitch(...NO_HINTS);
 
 // ── Settings: { libraryDir, port, lan, bounds, lang, closeToTray, sites, devUpdates, extensions,
 //    windowOrigin, archiveAfter, archiveFormat } in the app's data folder ──
@@ -350,6 +356,18 @@ const signIns = signInHandlers({ fromApp, windows: () => (signingIn ??= signInWi
   session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png') })) });
 ipcMain.handle('shiori:source-sign-in', signIns.signIn);
 ipcMain.handle('shiori:source-sign-out', signIns.signOut);
+
+// Installed sources (source-library/), for the runner page alone: the packages of the index in the folder
+// SHIORI_SOURCE_PACKAGES names, and one working folder SHIORI_SOURCE_WORKING names (with neither, there are none).
+// Each runs in a walled window of its own, on a session of its own; its requests go out on the sources' session.
+sourceLibrary({
+  ipc: ipcMain, isRunner: (contents) => contents === runnerContents(), client: `Shiori/${app.getVersion()}`,
+  installed: () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING }),
+  boot: () => fs.promises.readFile(path.join(UI_ROOT, 'source-frame', 'boot.js'), 'utf8'),
+  wall: () => wall({ session: session.fromPartition('source-wall'), BrowserWindow,
+    dir: path.join(UI_ROOT, 'source-frame'), preload: path.join(here, 'source-relay-preload.cjs') }),
+  network: () => onSession(net, sourcesSessionOf()),
+});
 
 // ── Settings → System (and the library folders' card in Settings → Storage) ──
 function shellState() {
