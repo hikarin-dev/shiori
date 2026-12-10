@@ -16,7 +16,8 @@
 // The library may be the desktop app's (library-location.js); `library_location` tells the embedder
 // so, and an agent page the desktop app serves at its own address, handed the site's token in its
 // address, holds that library and is paired by that token.
-//   port: host → agent { id, op, data } · agent → host { __shioriAgentReply, id, ok, data|error }
+//   port: host → agent { id, op, data } · agent → host { __shioriAgentReply, id, ok, data|error, code? }
+//                  (`code`, on some errors: what went wrong in a way the caller can act on)
 
 import * as platform from './platform.js';
 import { isValidGalleryId } from './sanitize.js';
@@ -26,6 +27,7 @@ import { isSeriesMeta, effectiveTagsOf } from './gallery-model.js';
 import { translatedImage } from './page-image.js';
 import { pickTitle } from './titles.js';
 import { activeDesktop, servedLibrary } from './library-location.js';
+import * as live from './translate-live.js';
 
 // A gallery's pages as data URLs for the caller across the bridge, the translated image preferred
 // (stored, or composed from its study layers): every page up to `capBytes`, or those from `start`
@@ -116,6 +118,23 @@ const _resolveGallery = (id, source) => {
 };
 const _cap = (arr, n, what) => { const a = Array.isArray(arr) ? arr : []; if (a.length > n) throw new Error(`${what} exceeds the allowed size`); return a; };
 const _bytesOk = (bytes, max) => bytes == null || ((bytes.byteLength ?? bytes.length ?? 0) <= max);
+// Pictures handed in for translation: [{ key, blob }], each key a short string, each picture raw
+// bytes or a data URL within a page's cap.
+const MAX_PICTURES = 60;
+async function _pictures(images) {
+  return Promise.all(_cap(images, MAX_PICTURES, 'images').map(async ({ key, bytes, dataUrl, mime } = {}) => {
+    if (typeof key !== 'string' || !key || key.length > 2048) throw new Error('invalid picture key');
+    if (bytes ? !_bytesOk(bytes, MAX_PAGE_BYTES) : !(typeof dataUrl === 'string' && dataUrl.startsWith('data:') && _bytesOk(dataUrl, MAX_PAGE_BYTES * 1.4))) {
+      throw new Error('invalid picture');
+    }
+    return { key, blob: bytes ? new Blob([bytes], { type: mime || 'application/octet-stream' }) : await imageToBlob(dataUrl) };
+  }));
+}
+const _pageKeys = (urls) => _cap(urls, MAX_PAGES, 'urls').map((url) => {
+  if (typeof url !== 'string' || !url || url.length > 2048) throw new Error('invalid page key');
+  return url;
+});
+
 function _checkMetaIds(meta) {
   _id(meta.galleryId);
   if (meta.parentId != null) _id(meta.parentId);
@@ -374,6 +393,17 @@ const OPS = {
     return { ok: true };
   },
 
+  // ── Translating pictures as they come (translate-live.js), with this library's translation
+  // settings: a session is opened, pictures are added to it over time, and polls return what is done.
+  // Pictures the caller holds come back translated, each as one image; nothing is stored.
+  async translate_open() { return live.openHeld(); },
+  async translate_add({ session, images }) { return live.addHeld(session, await _pictures(images)); },
+  // Pages of a gallery in the library: those without a translation are added to the gallery's session
+  // and stored as its translation as they are done.
+  async translate_pages({ galleryId, urls }) { return live.translatePages(_id(galleryId), _pageKeys(urls)); },
+  async translate_poll({ session }) { return live.poll(session); },
+  async translate_close({ session }) { await live.close(session); return { ok: true }; },
+
   // Relay job status into the app's live job channel (registry + broadcast to every tab). A download is
   // lasting work: one starting for a temporary gallery keeps it first (storage/temporary.js).
   async publish_job({ job }) {
@@ -421,7 +451,8 @@ function _openSession(source, origin) {
     Promise.resolve()
       .then(() => { const handler = OPS[op]; if (!handler) throw new Error(`unknown op: ${op}`); return handler(data || {}); })
       .then((result) => channel.port1.postMessage({ __shioriAgentReply: true, id, ok: true, data: result }))
-      .catch((err) => channel.port1.postMessage({ __shioriAgentReply: true, id, ok: false, error: String(err && err.message || err) }));
+      .catch((err) => channel.port1.postMessage({ __shioriAgentReply: true, id, ok: false, error: String(err && err.message || err),
+        ...(typeof err?.code === 'string' ? { code: err.code } : {}) }));
   };
   source.postMessage({ __shioriAgentPaired: true, protocol: AGENT_PROTOCOL }, origin, [channel.port2]);
 }

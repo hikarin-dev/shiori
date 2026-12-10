@@ -365,3 +365,54 @@ test('a gallery\'s pages are not added while a translation of it runs; a page th
   assert.equal((await api.pages.get(gid, 1)).pipeline.regions, undefined, 'which translation made it, and nothing else');
   await live.close(session);
 });
+
+test('the agent\'s ops: pictures checked at the door, refusals with their code, a held picture there and back', async (t) => {
+  const listeners = [];
+  globalThis.window = { addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); } };
+  globalThis.location = new URL('http://localhost:5500/app/agent.html');
+  const secret = 'live-test-pairing-secret-0123456789';
+  localStorage.setItem('shiori:agentPairSecret', JSON.stringify(secret));
+  await import('../js/agent.js');
+  const replies = [];
+  for (const fn of listeners) fn({ data: { __shioriAgentHello: true, secret }, origin: 'chrome-extension://abcdefghijklmnop',
+    source: { postMessage: (msg, origin, transfer) => replies.push(transfer?.[0]) } });
+  for (let i = 0; i < 50 && !replies.length; i++) await new Promise((r) => setTimeout(r, 10));
+  const port = replies[0];
+  assert.ok(port, 'paired');
+  t.after(() => port.close());
+  let id = 0;
+  const call = (op, data) => new Promise((resolve) => {
+    const mine = ++id;
+    const on = (ev) => { if (ev.data?.id === mine) { port.removeEventListener('message', on); resolve(ev.data); } };
+    port.addEventListener('message', on);
+    port.start();
+    port.postMessage({ id: mine, op, data });
+  });
+
+  useSettings(null);
+  useServer();
+  const unset = await call('translate_open', {});
+  assert.equal(unset.ok, false);
+  assert.equal(unset.code, 'not_set_up', 'a code the caller can act on');
+  assert.deepEqual(server.requests, []);
+
+  useSettings(SETTINGS);
+  const opened = await call('translate_open', {});
+  assert.equal(opened.ok, true);
+  const { session } = opened.data;
+  const away = await call('translate_add', { session, images: [{ key: 'a', dataUrl: 'https://example.test/a.png' }] });
+  assert.equal(away.ok, false, 'a picture is bytes or a data URL, never an address to fetch');
+  assert.match(away.error, /invalid picture/);
+  assert.equal(away.code, undefined);
+  assert.equal((await call('translate_add', { session, images: [{ key: '', bytes: PNG(1) }] })).ok, false);
+  const added = await call('translate_add', { session, images: [{ key: 'a', bytes: PNG(1).buffer, mime: 'image/png' }, { key: 'b', dataUrl: dataUrl(PNG(2), 'image/png') }] });
+  assert.deepEqual(added.data, { added: ['a', 'b'], failed: [] });
+  assert.deepEqual(new Uint8Array(await server.adds.at(-1).images[1].arrayBuffer()), PNG(2), 'a data URL is sent as its bytes');
+  finish('a');
+  const polled = await call('translate_poll', { session });
+  assert.deepEqual(polled.data.done.map((d) => d.key), ['a']);
+  assert.deepEqual(polled.data.pending, [{ key: 'b', state: 'waiting' }]);
+  assert.deepEqual((await call('translate_close', { session })).data, { ok: true });
+  assert.equal((await call('translate_poll', { session })).code, 'no_session');
+  assert.match((await call('translate_pages', { galleryId: 'x', urls: [] })).error, /invalid gallery id/);
+});
