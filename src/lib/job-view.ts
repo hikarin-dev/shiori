@@ -8,11 +8,13 @@
 //   pct     the bar's fill, 0–100; null when there is no figure yet (the bar says so by its motion);
 //           undefined (a card, on an error) when the bar stays where it was
 //   done    the fill in the colour of success
+//   layers  what lies behind the fill, widest first, 0–100 each: a running translation's pages
+//           uploaded, then read, behind those finished
 //   label   the line under the bar
 // A card does not draw some news at all (a status it doesn't know, a library folder's check): null.
 //
-// The bar: a download's bytes fill it to 85%, its pages the rest; a translation says its own figure
-// (weighted across its stages) where it has one.
+// The bar: a download's bytes fill it to 85%, its pages the rest; a translation's is the pages
+// finished, over those read and those uploaded where its news counts them (or the figure it gives).
 
 export type JobNews = {
   gid?: string | number;
@@ -21,6 +23,8 @@ export type JobNews = {
   label?: string; labelKey?: string; labelArgs?: Record<string, string | number>;
   error?: string; errorKey?: string; errorArgs?: Record<string, string | number>;
   done?: number; total?: number; pct?: number;
+  // A translation's pages that have reached the server, and those whose text is read.
+  uploaded?: number; read?: number;
   downloaded?: number; pages?: number;
   // A download's pages come out of a file fetched first (its 'downloading' and 'extracting' words): they are the
   // bar's last 15%. Without it the pages are the whole download, and the whole bar.
@@ -37,7 +41,7 @@ export type JobFormat = {
   bytes: (n: number) => string;
 };
 
-export type JobView = { pct: number | null | undefined; done: boolean; label: string };
+export type JobView = { pct: number | null | undefined; done: boolean; label: string; layers?: number[] };
 
 export const TERMINAL: ReadonlySet<string> = new Set(['done', 'error', 'cancelled']);
 export const isRunning = (job: JobNews) => !TERMINAL.has(job.status ?? '');
@@ -47,7 +51,11 @@ export const isRunning = (job: JobNews) => !TERMINAL.has(job.status ?? '');
 export type JobButton = 'download' | 'translate';
 export const jobButton = (job: JobNews): JobButton | null => (job.kind === 'sync' ? null : job.kind === 'translate' ? 'translate' : 'download');
 
-const view = (pct: number | null | undefined, label: string, done = false): JobView => ({ pct, done, label });
+const view = (pct: number | null | undefined, label: string, done = false, layers?: number[]): JobView => ({ pct, done, label, ...(layers ? { layers } : {}) });
+
+// A running translation's pages uploaded and read, as shares of the bar.
+const stageLayers = (job: JobNews, total: number) => (job.kind === 'translate' && job.status === 'progress' && total > 0 && typeof job.uploaded === 'number'
+  ? [job.uploaded, job.read ?? 0].map((pages) => Math.min(100, Math.round((pages / total) * 100))) : undefined);
 
 // A finished folder job's counts (folder-scan.js): galleries read again, things it couldn't read,
 // galleries a move couldn't take.
@@ -109,7 +117,7 @@ export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'ta
     if (job.kind === 'translate') {
       return view(pct, isDone
         ? `${t('prog.translated')} ${tally}${job.failed ? ` (${count(job.failed)} failed)` : ''}${(job.stale ?? 0) > 0 ? ` · ${t('prog.stale_pages', { n: count(job.stale!) })}` : ''}${job.costNote ? ` · ${job.costNote}` : ''}`
-        : label || `${t('prog.translating')} ${count(done)} / ${count(total)}`, isDone);
+        : label || `${t('prog.translating')} ${count(done)} / ${count(total)}`, isDone, stageLayers(job, total));
     }
     if (job.kind === 'sync') return view(pct, isDone ? t('prog.synced') : `${t('prog.syncing')} · ${tally}`, isDone);
     return view(pct, isDone ? `${t('prog.done')} — ${tally}${skipped}`
@@ -125,7 +133,7 @@ export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'ta
       ? `${t('prog.translated')} ${tally}${(job.stale ?? 0) > 0 ? ` · ${t('prog.stale_pages', { n: count(job.stale!) })}` : ''}`
       : job.kind === 'sync' ? t('prog.synced') : `${t('prog.done')} — ${tally}${skipped}`, true);
   }
-  if (job.kind === 'translate') return view(pct, label || `${t('prog.translating')} ${shortTally}`);
+  if (job.kind === 'translate') return view(pct, label || `${t('prog.translating')} ${shortTally}`, false, stageLayers(job, total));
   if (job.kind === 'sync') return view(pct, [t('prog.syncing'), shortTally].filter(Boolean).join(' · '));
   return view(pct, [label, shortTally].filter(Boolean).join(' · ') + skipped || t('prog.starting'));
 }

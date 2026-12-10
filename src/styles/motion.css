@@ -16,3 +16,43 @@
     from { transform: translateX(-100%); }
     to { transform: translateX(290%); }
 }
+
+/* A bar's shares, eased as percentages (Progress): how much is finished and, behind that, how much
+   is read and how much uploaded.
+   The bar draws its own ground from them as one picture, each pixel coloured once: the fill, what
+   lies behind it in two tones between the fill and the track, then the track (a share behind a
+   larger one takes no room: a stop written at 0 starts where the one before it ends). Each
+   stretch ends round: its end is a box of its own (`bar-end`) as wide as the bar is tall, with the
+   bar's corners, and the ground changes colour under the middle of it. So an end lies half on its
+   own colour and half on the one behind it, and nowhere else does one colour lie over another.
+   Why: a fill laid over a rounded track let the track show around the fill's edge (both are
+   smoothed at the same corner, and at a bar's long edges when they fall between pixels, so the
+   lower colour comes through).
+   Where the ground changes: a stretch's length less half the bar's height; half the stretch while
+   it is shorter than the bar is tall, its end then being all of it; and the bar's own end when the
+   stretch is the whole bar. */
+@property --bar-done { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@property --bar-read { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@property --bar-sent { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@utility bar-shares {
+    position: relative;
+    height: var(--bar-h);
+    --bar-read-tone: color-mix(in srgb, var(--bar-fill) 58%, var(--bar-track));
+    --bar-sent-tone: color-mix(in srgb, var(--bar-fill) 28%, var(--bar-track));
+    background-image: linear-gradient(90deg,
+        var(--bar-fill) 0 max(var(--bar-done) - var(--bar-h) / 2, var(--bar-done) / 2, var(--bar-done) - (100% - var(--bar-done)) * 1000),
+        var(--bar-read-tone) 0 max(var(--bar-read) - var(--bar-h) / 2, var(--bar-read) / 2, var(--bar-read) - (100% - var(--bar-read)) * 1000),
+        var(--bar-sent-tone) 0 max(var(--bar-sent) - var(--bar-h) / 2, var(--bar-sent) / 2, var(--bar-sent) - (100% - var(--bar-sent)) * 1000),
+        var(--bar-track) 0);
+    transition-property: --bar-done, --bar-read, --bar-sent;
+}
+/* A stretch's round end: --end is where the stretch ends, --end-past where the one over it does
+   (an end no further than that is not drawn: it would lie under the other, a second colour at one
+   edge). A stretch shorter than the bar is tall is all end. */
+@utility bar-end {
+    position: absolute;
+    inset-block: 0;
+    left: max(0%, var(--end) - var(--bar-h));
+    width: min(var(--bar-h), var(--end), max(0%, (var(--end) - var(--end-past)) * 1000));
+    border-radius: inherit;
+}

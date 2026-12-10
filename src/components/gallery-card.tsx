@@ -267,6 +267,9 @@ export function useCardJob({ job = null, interrupted = false, lingerMs = JOB_LIN
   const barRef = useRef<number | null>(0);
   const shown = !!live && (live.shown || wasShown.current) || pending === 'download' || pending === 'translate';
   const bar = live ? (live.bar === undefined ? barRef.current ?? 0 : live.bar) : 0;
+  // The same list while its figures are the same: the card's memoised part takes it.
+  const layerKey = live?.layers?.join();
+  const layers = useMemo(() => live?.layers, [layerKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   const label = live ? live.label : pending === 'download' ? pendingLabel ?? t('prog.fetching_meta') : pending === 'translate' ? t('prog.translating') : '';
   useEffect(() => {
     drawnRef.current = drawn;
@@ -277,16 +280,16 @@ export function useCardJob({ job = null, interrupted = false, lingerMs = JOB_LIN
   // The buttons a job or a press holds: the latest news' own, another job's still running, a press.
   const dlForm: Form = live?.hold === 'download' ? live.form : holding?.download ? buttonForm(holding.download) : pending === 'download' ? 'pending' : 'rest';
   const trForm: Form = live?.hold === 'translate' ? live.form : holding?.translate ? buttonForm(holding.translate) : pending === 'translate' || pending === 'revert' ? 'pending' : 'rest';
-  return { shown, bar, done: !!live?.done, label, dlForm, trForm };
+  return { shown, bar, done: !!live?.done, layers, label, dlForm, trForm };
 }
 
 // A job's bar and its line, in the place of the meta line and the tags while its place shows (gallery-card.css
 // .card-progress).
-export function CardProgress({ bar, done, label }: { bar: number | null; done: boolean; label: string }) {
+export function CardProgress({ bar, done, layers, label }: { bar: number | null; done: boolean; layers?: number[]; label: string }) {
   const labelId = useId();
   return (
     <div className="card-progress">
-      <Progress value={bar} done={done} className="prog-track" indicatorClassName="prog-fill" aria-labelledby={labelId} />
+      <Progress value={bar} done={done} layers={layers} className="prog-track" indicatorClassName="prog-fill" aria-labelledby={labelId} />
       <span className="card-prog-label" id={labelId}>{label}</span>
     </div>
   );
@@ -297,8 +300,8 @@ export function CardProgress({ bar, done, label }: { bar: number | null; done: b
 // Everything of the card but its cover. A component of its own, drawn again only when something it
 // shows changes: a cover arriving (the commonest change of a card, thirty to a page) draws the cover
 // alone.
-const Rest = memo(function Rest({ view, on, shown, bar, done, label, dlForm, trForm, exporting }: {
-  view: CardView; on: CardHandlers; shown: boolean; bar: number | null; done: boolean; label: string; dlForm: Form; trForm: Form; exporting: boolean;
+const Rest = memo(function Rest({ view, on, shown, bar, done, layers, label, dlForm, trForm, exporting }: {
+  view: CardView; on: CardHandlers; shown: boolean; bar: number | null; done: boolean; layers?: number[]; label: string; dlForm: Form; trForm: Form; exporting: boolean;
 }) {
   const t = useT();
   const id = view.id;
@@ -389,7 +392,7 @@ const Rest = memo(function Rest({ view, on, shown, bar, done, label, dlForm, trF
           <span className="card-size" data-tip={view.size.tip}>{view.size.text}</span>
           {view.missing != null && <>{' · '}<span className="card-missing">{view.missing}</span></>}
         </div>
-        <CardProgress bar={bar} done={done} label={label} />
+        <CardProgress bar={bar} done={done} layers={layers} label={label} />
         <CardTags id={id} tags={view.tags} shown={view.safe?.tags} on={on} />
       </div>
     </>
@@ -400,7 +403,7 @@ function GalleryCardImpl({ view, cover, job = null, interrupted = false, lingerM
   const id = view.id;
   const onRef = useRef(on);
   onRef.current = on;
-  const { shown, bar, done, label, dlForm, trForm } = useCardJob({ job, interrupted, lingerMs, pending, pendingLabel, holding, settled: () => onRef.current.jobSettled?.(id) });
+  const { shown, bar, done, layers, label, dlForm, trForm } = useCardJob({ job, interrupted, lingerMs, pending, pendingLabel, holding, settled: () => onRef.current.jobSettled?.(id) });
 
   const coverDown = useCallback((e: PointerEvent<HTMLAnchorElement>) => {
     // The left button of a mouse or pen: a finger on a cover scrolls the library.
@@ -412,7 +415,7 @@ function GalleryCardImpl({ view, cover, job = null, interrupted = false, lingerM
   return (
     <div className={cn('card', view.sfw && 'card-sfw', className)} data-gallery-id={id} {...rest}>
       <Cover id={id} href={view.href} src={src} expected={view.cover.expected || !!src} badge={view.series ? view.badge : ''} onPointerDown={coverDown} />
-      <Rest view={view} on={on} shown={shown} bar={bar} done={done} label={label} dlForm={dlForm} trForm={trForm} exporting={exporting} />
+      <Rest view={view} on={on} shown={shown} bar={bar} done={done} layers={layers} label={label} dlForm={dlForm} trForm={trForm} exporting={exporting} />
     </div>
   );
 }

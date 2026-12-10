@@ -116,7 +116,7 @@ const Row = memo(function Row({ row, store }: { row: TaskRow; store: TaskStore }
         </div>
         <div className="tk-sub overflow-hidden text-11 text-ellipsis whitespace-nowrap text-muted-dim">{sub}</div>
         <div className="tk-prog mt-[2px] flex flex-col gap-[3px]">
-          <Progress value={v.pct ?? null} done={v.done} aria-labelledby={labelId} className="prog-track"
+          <Progress value={v.pct ?? null} done={v.done} layers={v.layers} aria-labelledby={labelId} className="prog-track"
             indicatorClassName={cn('prog-fill', v.pct == null && 'indeterminate', v.done && 'done')} />
           <span id={labelId} className={cn('tk-label overflow-hidden text-11 text-ellipsis whitespace-nowrap text-muted-foreground', job.status === 'error' && 'text-destructive')}>
             {row.stopping && running ? t('tasks.stopping') : v.label}

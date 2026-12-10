@@ -1,5 +1,6 @@
 // Progress's and Meter's specimens, at today's widths and figures: a task row's job (40%, and one
-// done), a folder's check with no figure yet, a dialog's operation (one step of three, and one with
+// done), a translation's (pages uploaded and read behind those finished, at a task row's width and
+// a library card's), a folder's check with no figure yet, a dialog's operation (one step of three, and one with
 // no figure yet), the benchmark chart's bar.
 import { Meter, Progress } from '@/components/ui/progress';
 import { Line, Section, Shape, tag } from './specimen';
@@ -14,6 +15,12 @@ export function ProgressSpecimens() {
           </div>)} />
         <Line label="no figure yet" states={['rest']} render={(state) => (
           <div className="w-[782px] max-w-[calc(100vw-200px)]"><Progress value={null} aria-label="Downloading" {...tag('prog', 'job-unknown', state)} /></div>)} />
+        <Line label="translation · uploaded, read, finished" states={['rest', 'on']} render={(state) => (
+          <div className="w-[782px] max-w-[calc(100vw-200px)]">
+            <Progress value={state === 'on' ? 100 : 20} done={state === 'on'} layers={[80, 50]} aria-label="Translating" {...tag('prog', 'job-layers', state)} />
+          </div>)} />
+        <Line label="translation · card width" states={['rest']} render={(state) => (
+          <div className="w-[180px]"><Progress value={20} layers={[80, 50]} aria-label="Translating" {...tag('prog', 'job-layers-card', state)} /></div>)} />
       </Shape>
       <Shape id="lf-bar" name="Folder job bar" used="Settings → Storage → library folders: a check or a rescan (the job bar, F22's motion).">
         <Line label="no figure yet" states={['rest']} render={(state) => (
