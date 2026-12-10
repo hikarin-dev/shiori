@@ -149,6 +149,9 @@ test('galleries started one after another are each a job of their own, in that o
   const k = downloading();
   await k.gallery('g1', 'w', { numPages: 4 });
   await k.gallery('g2', 'v', { numPages: 3 });
+  // (The first slowest to keep: each still takes its place as started.)
+  const keep = k.library.galleries.keep;
+  k.library.galleries.keep = async (gid) => { if (gid === 'g1') await new Promise((resolve) => setTimeout(resolve, 50)); return keep(gid); };
   await Promise.all([k.downloads.run({ galleryId: 'g1' }), k.downloads.run({ galleryId: 'g2' })]);
   assert.deepEqual(paths(k.sent).filter((p) => p.startsWith('pages/')), ['pages/w', 'pages/v']);
   assert.equal(k.of('g2')[0]!.labelKey, 'prog.waiting_download');

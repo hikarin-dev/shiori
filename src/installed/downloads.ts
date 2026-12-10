@@ -60,6 +60,8 @@ export class Downloads {
   private readonly running = new Map<string, Run>();
   /** Whether each gallery's latest queue job was an overwrite. */
   private readonly overwriting = new Map<string, boolean>();
+  /** Settles once the latest run started has its job in the queue (or has ended without one). */
+  private line: Promise<void> = Promise.resolve();
 
   constructor(o: { installed: Installed; library: Library; queue: Queue; unit: (source: string, gallery: string) => Promise<Unit>; publish: Publish }) {
     this.installed = o.installed;
@@ -80,7 +82,12 @@ export class Downloads {
     const end = new Promise<void>((resolve) => { ended = resolve; });
     const run: Run = { gid, overwrite, skipped: null, counted: false, keys: new Map(), stopped: false, over: false, saying: Promise.resolve(), ended };
     this.running.set(gid, run);
+    // Its place taken at once: its job joins the queue after those started before it, whatever each reads first.
+    const before = this.line;
+    let joined = () => {};
+    this.line = new Promise<void>((resolve) => { joined = resolve; });
     try {
+      await before;
       await this.library.galleries.keep(gid).catch(() => {});
       const meta = await this.library.meta.get(gid);
       if (!meta) { this.end(run, { status: 'cancelled' }); return; }   // deleted meanwhile
@@ -96,11 +103,13 @@ export class Downloads {
           this.overwriting.set(gid, overwrite);
           await this.queue.download({ id: gid, source, units: [unit], overwrite });
         }
+        joined();
         await end;
       });
     } catch (thrown) {
       this.end(run, { status: 'error', error: asSourceError(thrown).message, errorKey: `browse.err.${failureOf(thrown).code}` });
     } finally {
+      joined();
       await run.saying;
       if (this.running.get(gid) === run) this.running.delete(gid);
     }
