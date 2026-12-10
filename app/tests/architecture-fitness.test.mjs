@@ -615,7 +615,9 @@ test('no third-party acquisition URLs are constructed in the app', () => {
     // Nor are the names set aside for examples and tests, which no site can have (RFC 2606, RFC 6761:
     // example.com, .net and .org, and anything under .example, .test, .invalid or .localhost). The source
     // library's own tests ask those in a site's place.
-    .filter((u) => !/^https?:\/\/(?:[^/?#]*@)?(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|example|test|invalid|localhost)(?::\d+)?(?:[/?#]|$)/i.test(u));
+    .filter((u) => !/^https?:\/\/(?:[^/?#]*@)?(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|example|test|invalid|localhost)(?::\d+)?(?:[/?#]|$)/i.test(u))
+    // Nor is a scheme before a placeholder an address: it names no host (`https://${host}` in a template).
+    .filter((u) => !/^https?:\/\/\$\{/.test(u));
   for (const f of modules) {
     if (builtInSource(f)) continue;
     const hits = outside(code(read(f)));
@@ -630,8 +632,6 @@ test('no third-party acquisition URLs are constructed in the app', () => {
   // named here, so an address that is neither one of these nor allowed above fails.
   const libraryDocs = /^https:\/\/(?:react\.dev|reactrouter\.com|base-ui\.com|tailwindcss\.com)(?:\/|$)/;
   for (const [f, text] of uiBundle()) {
-    // (The installed sources' host, built for the desktop app's runner page, holds src/ alone, checked above.)
-    if (f.endsWith('/assets/installed-sources.js')) continue;
     const hits = [...new Set(outside(text).filter((u) => !libraryDocs.test(u)))];
     if (hits.length) offenders.push(`${f}: ${hits.join(', ')}`);
   }
