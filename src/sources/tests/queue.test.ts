@@ -1,0 +1,189 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { Outgoing } from '../gate.ts';
+import { Queue, type Job, type Progress, type Unit } from '../queue.ts';
+import type { Chapter, Item, Manifest, Open, PictureAnswer } from '../types.ts';
+import { png, sourceOver, type Reply } from './kit.ts';
+
+// A series source: a chapter's page list is one request, and each page a plain address.
+const open: Open = (h) => ({
+  list: async () => ({ items: [], next: null }),
+  item: async (ref) => {
+    const { json } = await h.fetch(`https://api.example.org/series/${ref}`, { as: 'json' });
+    return json as unknown as Item;
+  },
+  pages: async (ref) => {
+    const { json } = await h.fetch(`https://api.example.org/pages/${ref}`, { as: 'json' });
+    return (json as string[]).map((picture) => ({ picture }));
+  },
+  derive: (kept) => kept as unknown as Item,
+});
+const pictures = (ref: string, n: number, token = '') => Array.from({ length: n }, (_, i) => `https://a.cdn.example.net/${ref}/${i + 1}.png${token}`);
+const site = (counts: Record<string, number>, more: (request: Outgoing, n: number) => Reply | undefined = () => undefined) => (request: Outgoing, n: number): Reply => {
+  const special = more(request, n);
+  if (special) return special;
+  const ref = /\/pages\/(.+)$/.exec(request.url)?.[1];
+  if (ref) return counts[ref] === undefined ? { status: 404 } : { body: JSON.stringify(pictures(ref, counts[ref]!)) };
+  return { body: png(), headers: { 'content-length': String(png().length) }, took: 10 };
+};
+
+async function queueOver(script: (request: Outgoing, n: number) => Reply, more: Partial<Manifest> = {}) {
+  const k = await sourceOver(open, script, { refs: { item: { link: '{home}/title/{ref}' }, chapter: {} }, ...more });
+  const shelves = new Map<string, Map<number, string>>();
+  const reports: Progress[] = [];
+  const roster: { written: Chapter[][]; counted: [string, number][]; gone: boolean } = { written: [], counted: [], gone: false };
+  const queue = new Queue({
+    clock: k.clock,
+    source: async () => k.source,
+    store: {
+      stored: async (gallery) => new Set(shelves.get(gallery)?.keys()),
+      store: async (gallery, n, key, _picture: PictureAnswer) => { shelves.set(gallery, (shelves.get(gallery) ?? new Map()).set(n, key)); },
+    },
+    series: {
+      write: async (_gallery, _item, chapters) => { roster.written.push(chapters); },
+      counted: async (_gallery, chapter, pages) => { roster.counted.push([chapter, pages]); },
+      exists: async () => !roster.gone,
+    },
+    report: (progress) => reports.push(progress),
+  });
+  const ended = (id: string) => new Promise<Progress>((resolve) => {
+    const look = () => {
+      const last = queue.progress(id);
+      if (last && ['done', 'failed', 'stopped'].includes(last.state)) resolve(last); else setTimeout(look, 1);
+    };
+    look();
+  });
+  const fetched = () => k.sent.filter((s) => s.url.includes('.cdn.')).map((s) => s.url.replace('https://a.cdn.example.net/', ''));
+  const listed = () => k.sent.filter((s) => s.url.includes('/pages/')).map((s) => s.url.split('/pages/')[1]);
+  return { ...k, queue, shelves, reports, roster, ended, fetched, listed };
+}
+const chapter = (ref: string, more: Partial<Unit> = {}): Unit => ({ gallery: ref, ref, of: 'chapter', ...more });
+const job = (id: string, units: Unit[], more: Partial<Job> = {}): Job => ({ id, source: 'example', units, ...more });
+
+test('L5.1 L5.7 a download skips the pages already stored, and its bar starts where it stands', async () => {
+  const k = await queueOver(site({ c1: 5 }));
+  k.shelves.set('c1', new Map([[1, 'old'], [2, 'old'], [4, 'old']]));
+  await k.queue.download(job('j', [chapter('c1', { pages: 5 })]));
+  assert.deepEqual([k.reports[0]!.pages, k.reports[0]!.fraction], [{ done: 3, of: 5, sure: true }, 0.6], 'the first report counts what was there');
+  const last = await k.ended('j');
+  assert.deepEqual(k.fetched(), ['c1/3.png', 'c1/5.png']);
+  assert.deepEqual([last.state, last.pages, last.fraction, last.units], ['done', { done: 5, of: 5, sure: true }, 1, { done: 1, of: 1 }]);
+  assert.equal(k.shelves.get('c1')!.get(3), 'example://c1/3.png', 'L6.3 a page\'s key ends with its number and its picture\'s real type');
+  assert.equal(k.shelves.get('c1')!.get(1), 'old');
+  k.close();
+});
+
+test('L5.1 overwriting stores each page over its old copy', async () => {
+  const k = await queueOver(site({ c1: 3 }));
+  k.shelves.set('c1', new Map([[1, 'old'], [2, 'old'], [3, 'old']]));
+  await k.queue.download(job('j', [chapter('c1')], { overwrite: true }));
+  assert.equal(k.reports[0]!.pages.done, 0);
+  await k.ended('j');
+  assert.deepEqual(k.fetched(), ['c1/1.png', 'c1/2.png', 'c1/3.png']);
+  assert.deepEqual([...k.shelves.get('c1')!.values()], ['example://c1/1.png', 'example://c1/2.png', 'example://c1/3.png']);
+  k.close();
+});
+
+test('L2.4 jobs on one source take turns by unit, so a short job finishes soon behind a long one', async () => {
+  const k = await queueOver(site({ a1: 1, a2: 1, a3: 1, b1: 1, c1: 1 }));
+  await k.queue.download(job('long', [chapter('a1'), chapter('a2'), chapter('a3')]));
+  await k.queue.download(job('short', [chapter('b1')]));
+  await k.queue.download(job('third', [chapter('c1')]));
+  await Promise.all([k.ended('long'), k.ended('short'), k.ended('third')]);
+  assert.deepEqual(k.listed(), ['a1', 'b1', 'a2', 'c1', 'a3'], 'two jobs take turns at once, and the third waits for one to end');
+  k.close();
+});
+
+test('L5.5 a locked chapter is never asked for, and isn\'t counted', async () => {
+  const k = await queueOver(site({ c1: 2, c2: 2, c3: 2 }));
+  await k.queue.download(job('j', [chapter('c1'), chapter('c2', { locked: true }), chapter('c3')]));
+  const last = await k.ended('j');
+  assert.deepEqual(k.listed(), ['c1', 'c3']);
+  assert.deepEqual([last.state, last.units, last.pages.of], ['done', { done: 2, of: 2 }, 4]);
+  k.close();
+});
+
+test('L5.7 the bar of a series is by pages, never moves back, and shows a page while it arrives', async () => {
+  const k = await queueOver(site({ c1: 4, c2: 40, c3: 4 }));
+  await k.queue.download(job('j', [chapter('c1', { pages: 4 }), chapter('c2'), chapter('c3', { pages: 4 })]));
+  const last = await k.ended('j');
+  const fractions = k.reports.map((r) => r.fraction);
+  assert.deepEqual(fractions, [...fractions].sort((a, b) => a - b), 'it never moves back, though a chapter turned out ten times the size guessed');
+  assert.deepEqual([k.reports[0]!.pages.of, k.reports[0]!.pages.sure], [12, false], 'a chapter that hasn\'t said its count is guessed from the ones that have');
+  assert.deepEqual([last.pages, last.fraction], [{ done: 48, of: 48, sure: true }, 1]);
+  const afterFirstChapter = k.reports.find((r) => r.units.done === 1)!;
+  assert.ok(afterFirstChapter.fraction < 0.4, `one chapter of three done isn't a third of the pages (${afterFirstChapter.fraction})`);
+  const between = k.reports.filter((r) => r.pages.done === 0 && r.fraction > 0);
+  assert.ok(between.length > 0, 'the first page shows before it is whole');
+  k.close();
+});
+
+test('L2.6 a throttled answer holds the job until the time named, then it goes on where it stopped', async () => {
+  let refused = false;
+  const k = await queueOver(site({ c1: 3 }, (request) => {
+    if (request.url.endsWith('/c1/2.png') && !refused) { refused = true; return { status: 429, headers: { 'retry-after': '120' } }; }
+    return undefined;
+  }));
+  const from = k.clock.now();
+  await k.queue.download(job('j', [chapter('c1')]));
+  const last = await k.ended('j');
+  assert.equal(last.state, 'done');
+  const held = k.reports.find((r) => r.state === 'held')!;
+  assert.ok(held.until! >= from + 120_000, 'held until the time the site named');
+  assert.ok(k.sent.filter((s) => s.url.endsWith('/c1/2.png'))[1]!.at >= from + 120_000, 'and nothing asked sooner');
+  assert.deepEqual(k.fetched().filter((u) => u === 'c1/1.png').length, 1, 'a page already stored isn\'t fetched again');
+  k.close();
+});
+
+test('L2.7 a ban stops every job on the source until the person starts one again', async () => {
+  let banned = true;
+  const k = await queueOver(site({ c1: 1, c2: 1 }, (request) => (banned && request.url.includes('/pages/') ? { status: 403, body: 'banned' } : undefined)),
+    { signs: [{ is: 'banned', status: 403, text: 'banned' }] });
+  await k.queue.download(job('one', [chapter('c1')]));
+  await k.queue.download(job('two', [chapter('c2')]));
+  assert.deepEqual([(await k.ended('one')).code, (await k.ended('two')).code, k.sent.length], ['banned', 'banned', 1]);
+  banned = false;
+  await k.queue.resume('one');
+  assert.equal((await k.ended('one')).state, 'done');
+  assert.equal(k.queue.progress('two')!.state, 'stopped', 'only what the person started again');
+  k.close();
+});
+
+test('a chapter that is gone is skipped, a page that fails can be tried again, and an address gone stale is asked for once more', async () => {
+  let fresh = false;
+  const k = await queueOver(site({ c1: 2, c3: 2 }, (request, n) => {
+    if (request.url.includes('/pages/c3')) { const token = fresh ? '?t=2' : '?t=1'; fresh = true; return { body: JSON.stringify(pictures('c3', 2, token)) }; }
+    if (request.url.endsWith('?t=1')) return { status: 403 };
+    if (request.url.endsWith('/c1/2.png') && n < 8) return { status: 500 };
+    return undefined;
+  }));
+  await k.queue.download(job('j', [chapter('c1'), chapter('c2'), chapter('c3')]));
+  const last = await k.ended('j');
+  assert.deepEqual([last.state, last.failed, last.units], ['failed', { pages: 1, units: 2 }, { done: 1, of: 3 }]);
+  assert.deepEqual(k.listed(), ['c1', 'c2', 'c3', 'c3'], 'the stale page list was asked for again, once');
+  assert.deepEqual([...k.shelves.get('c3')!.keys()], [1, 2]);
+  await k.queue.resume('j');
+  const again = await k.ended('j');
+  assert.deepEqual([...k.shelves.get('c1')!.keys()].sort(), [1, 2], 'taken up again, the page that failed is fetched');
+  assert.deepEqual([again.state, again.failed.units], ['failed', 1], 'and the chapter that is gone still is');
+  k.close();
+});
+
+test('L5.2 read-ahead stores what\'s missing around the page on screen, nearest first', async () => {
+  const k = await queueOver(site({ c1: 10 }), { pace: { interval: 0, images: 1, basis: { from: 'measured', date: '2026-12-10' } } });
+  k.shelves.set('c1', new Map([[6, 'have']]));
+  await k.queue.readAhead('example', chapter('c1'), 5);
+  assert.deepEqual(k.fetched(), ['c1/5.png', 'c1/4.png', 'c1/7.png', 'c1/3.png'], 'that page, the page after (stored), the page before, then two away');
+  k.close();
+});
+
+test('L5.3 a series\' roster is written whole first, then the page counts the list lacks, nearest the chapter being read', async () => {
+  const chapters: Chapter[] = [{ ref: 'c1' }, { ref: 'c2', pages: 9 }, { ref: 'c3', lock: { kind: 'paid' } }, { ref: 'c4' }, { ref: 'c5' }];
+  const k = await queueOver(site({ c1: 3, c5: 7 }, (request) => (request.url.includes('/series/') ? { body: JSON.stringify({ ref: 's1', title: 'S', chapters }) } : undefined)));
+  const got = await k.queue.roster('example', { gallery: 's1', ref: 's1' }, 'c5');
+  assert.deepEqual([got.length, k.roster.written.length, k.roster.counted.length], [5, 1, 0], 'every chapter in one go, before any count');
+  await k.clock.wait(60_000).done;
+  assert.deepEqual(k.listed(), ['c5', 'c4', 'c1'], 'nearest first; one with a count and a locked one are never asked');
+  assert.deepEqual(k.roster.counted, [['c5', 7], ['c1', 3]], 'a chapter that fails is skipped');
+  k.close();
+});

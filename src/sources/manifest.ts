@@ -1,0 +1,260 @@
+// manifest.ts — a manifest read as data: whether it fits the schema (package.md), what a family's site takes
+// from its family, and the few things worked out from it (the library's numbers where it gives none, what it
+// asks of a host).
+import { either, exactly, faults, flag, json, list, number, object, record, text, word, type Check, type Fault } from './shape.ts';
+import { declaredHosts, httpsAddress, patternFault } from './hosts.ts';
+import { holes, templateFault } from './templates.ts';
+import {
+  CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
+  type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Words,
+} from './types.ts';
+
+/** A fault of the manifest, with the spec point it breaks. */
+export interface ManifestFault extends Fault { point: string }
+
+export const ID = /^[a-z0-9][a-z0-9.-]{1,62}$/;
+const LANG = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
+const NAME = /^[a-z][a-z0-9-]{0,39}$/;   // an id of the source's own: a list, a filter, a setting, a page, a route
+const HEADER = /^[a-z][a-z0-9-]*$/;
+const WORD = /^[a-z][a-z0-9]*(?: [a-z0-9]+){0,3}$/;   // a word of one of the model's lists: 'manga', 'artist cg'
+
+const lang = text({ fits: LANG, says: 'is a language code, such as "en" or "ja-Latn"' });
+const name = text({ max: 80 });
+const names = record(name, LANG);
+const id = text({ fits: NAME, says: 'is a short id in lower case' });
+const address: Check = (value, at, out) => { if (!httpsAddress(value)) out.push({ at, says: 'is an https address' }); };
+const hostPattern: Check = (value, at, out) => { const fault = patternFault(value); if (fault) out.push({ at, says: fault }); };
+const template: Check = (value, at, out) => { const fault = templateFault(value); if (fault) out.push({ at, says: fault }); };
+const status = number({ whole: true, min: 100, max: 599 });
+const header = text({ fits: HEADER, says: 'is a header name in lower case' });
+const named = (more: Record<string, Check> = {}) => object({ id, name, ...more }, { names });
+const option = either(id, named());
+const modelWord = text({ max: 40, fits: WORD, says: 'is a word in lower case, as "artist cg"' });
+const declared = list(object({ id: modelWord, name }, { names }), { min: 1 });
+
+const basis = either(
+  object({ from: either(exactly('published'), exactly('reference')), url: address }),
+  object({ from: exactly('measured'), date: text({ fits: /^\d{4}-\d{2}-\d{2}$/, says: 'is a date, as 2026-12-10' }) }),
+  object({ from: exactly('default') }),
+);
+const hostRule = object({ host: hostPattern }, {
+  referer: address,
+  origin: text({ fits: /^https:\/\/[^/]+$/, says: 'is an origin, as https://example.org' }),
+  session: flag,
+  as: word(['browser', 'client']),
+  retry: object({ on: list(status, { min: 1 }), wait: number({ whole: true, min: 0, max: 60000 }), times: number({ whole: true, min: 1, max: 5 }) }),
+  sees: list(header, { min: 1 }),
+});
+const sign = object({ is: word(SIGN_KINDS) }, {
+  on: list(hostPattern, { min: 1 }),
+  status: either(status, list(status, { min: 1 })),
+  header, value: text(), text: text(), empty: exactly(true), redirect: template,
+  wait: either(number({ min: 0 }), object({ header })),
+});
+const token = object({ from: id, on: list(hostPattern, { min: 1 }), refused: list(status, { min: 1 }) }, { param: text(), header });
+const sitePage = object({ name: id, url: address }, {
+  run: text({ fits: /^[A-Za-z_$][A-Za-z0-9_$]*$/, says: 'is a function name' }),
+  at: word(['start', 'ready']), routes: list(id, { min: 1 }), earns: either(exactly('session'), token),
+});
+const refRule = object({}, { shape: template, of: template, link: template, reads: list(template, { min: 1 }), short: template });
+const filter = object({ id, kind: word(FILTER_KINDS) }, { name, names, on: list(id, { min: 1 }), options: list(option, { min: 1 }), default: json });
+const setting = object({ id, name, kind: word(SETTING_KINDS) }, { names, options: list(option, { min: 1 }), default: json, min: number(), max: number() });
+
+const schema = object({
+  spec: text({ fits: /^\d+\.\d+$/, says: 'is major.minor, as "1.0"' }),
+  id: text({ fits: ID, says: `fits ${ID}` }),
+  name,
+  home: address,
+  kind: word(['works', 'series', 'both']),
+  adult: flag,
+  languages: list(lang, { min: 1 }),
+  hosts: list(either(hostPattern, hostRule), { min: 1 }),
+  pace: object({ basis }, {
+    interval: number({ whole: true, min: 0 }), jitter: number({ whole: true, min: 0 }),
+    images: number({ whole: true, min: 1, max: 16 }), concurrency: number({ whole: true, min: 1, max: 16 }),
+  }),
+  lists: list(either(id, named()), { min: 1 }),
+  refs: object({ item: refRule }, { chapter: refRule }),
+  gives: list(text()),
+}, {
+  names, icon: address, family: text({ fits: ID }), site: record(json),
+  signs: list(sign), shares: id,
+  buckets: list(object({ match: text(), basis }, {
+    interval: number({ whole: true, min: 1 }), perMinute: number({ min: 0.1 }),
+    hold: object({ remaining: header, resume: header }),
+  })),
+  rates: object({}, { ahead: number({ whole: true, min: 0, max: 20 }), pages: number({ whole: true, min: 1, max: 16 }), jobs: number({ whole: true, min: 1, max: 8 }) }),
+  pages: list(sitePage, { min: 1 }),
+  search: object({}, { tags: list(word(TAG_KINDS), { min: 1 }), sorts: list(either(id, named()), { min: 1 }) }),
+  filters: list(filter, { min: 1 }),
+  details: word(['inline', 'apart']),
+  defaults: object({}, { category: modelWord, rating: modelWord, language: lang, original: lang, direction: word(DIRECTIONS), title: lang }),
+  words: object({}, { category: declared, rating: declared }),
+  auth: object({ kind: word(['window', 'cookies', 'key']), unlocks: list(word(UNLOCKS), { min: 1 }) }, {
+    page: address, cookies: list(text(), { min: 1 }), asks: list(text(), { min: 1 }),
+    key: object({ setting: id, on: list(hostPattern, { min: 1 }) }, { header, param: text(), format: text({ fits: /\{key\}/, says: 'holds {key}' }) }),
+  }),
+  settings: list(setting, { min: 1 }),
+  continuity: object({}, { pageKey: template, moves: flag }),
+  na: record(object({ reason: text(), evidence: text() }), /^[SLH]\d+\.\d+$/),
+});
+
+/** The model's fields a manifest's `gives` may name. `ref` and `title` are always there, and `extra` is the source's own. */
+export const GIVES = [
+  'altTitles', 'description', 'cover', 'people', 'tags', 'category', 'rating', 'status', 'years', 'posted', 'updated',
+  'language', 'original', 'counts.pages', 'counts.chapters', 'counts.volumes', 'direction', 'schedule', 'links', 'related',
+  'uploader', 'chapters', 'pageHints', 'thumbs', 'stats.score', 'stats.votes', 'stats.favourites', 'stats.views', 'stats.rank',
+  'chapter.kind', 'chapter.number', 'chapter.volume', 'chapter.title', 'chapter.posted', 'chapter.groups', 'chapter.language',
+  'chapter.pages', 'chapter.lock', 'chapter.thumbnail',
+] as const;
+
+const POINT: [RegExp, string][] = [
+  [/^id$/, 'S1.6'], [/^defaults/, 'S1.7'], [/^words/, 'S1.16'], [/^na/, 'S1.9'], [/^(hosts|home|icon)/, 'S1.11'], [/^signs/, 'S4.7'],
+  [/^auth/, 'S7.1'], [/^settings/, 'S7.5'], [/^pace/, 'S8.1'], [/^buckets/, 'S8.3'],
+];
+const pointOf = (at: string) => POINT.find(([re]) => re.test(at))?.[1] ?? 'S1.1';
+
+/** Everything wrong with a manifest, each fault with the point it breaks. None: it fits the schema. */
+export function manifestFaults(value: unknown): ManifestFault[] {
+  const found = faults(schema, value);
+  const out = (at: string, says: string) => found.push({ at, says });
+  if (found.length) return found.map((f) => ({ ...f, point: pointOf(f.at) }));
+  const m = value as Manifest;
+
+  const [major, minor] = m.spec.split('.').map(Number), [ours, oursMinor] = SPEC.split('.').map(Number);
+  if (major !== ours || minor! > oursMinor!) out('spec', `this library reads ${SPEC}`);
+
+  const hosts = declaredHosts(m.hosts);
+  const onHost = (at: string, value?: string) => { if (value && !hosts.fits(new URL(value))) out(at, 'is on a host the manifest declares'); };
+  onHost('home', m.home); onHost('icon', m.icon); onHost('auth.page', m.auth?.page);
+  m.pages?.forEach((page, i) => onHost(`pages[${i}].url`, page.url));
+
+  const p = m.pace;
+  const numbers = p.interval !== undefined || p.jitter !== undefined || p.images !== undefined || p.concurrency !== undefined;
+  if (p.basis.from === 'default' && numbers) out('pace', 'gives no numbers with the basis "default": the library has its own');
+  if (p.basis.from !== 'default' && !numbers) out('pace', 'gives its numbers, since its basis says where they come from');
+  m.buckets?.forEach((bucket, i) => {
+    if ((bucket.interval === undefined) === (bucket.perMinute === undefined)) out(`buckets[${i}]`, 'has an interval or a number a minute, one of the two');
+    if (patternFault(bucket.match.split('/')[0])) out(`buckets[${i}].match`, 'starts with a host pattern');
+    if (bucket.basis.from === 'default') out(`buckets[${i}].basis`, 'says where the limit comes from');
+  });
+
+  const listIds = m.lists.map((l) => (typeof l === 'string' ? l : l.id));
+  if (new Set(listIds).size !== listIds.length) out('lists', 'names no list twice');
+  m.filters?.forEach((f, i) => {
+    if ((f.kind === 'one' || f.kind === 'many') !== !!f.options) out(`filters[${i}].options`, 'are for the kinds "one" and "many", and needed there');
+    if (!f.name) out(`filters[${i}].name`, 'is needed');
+    for (const on of f.on ?? []) if (on !== 'search' && !listIds.includes(on)) out(`filters[${i}].on`, `"${on}" is "search" or one of the lists`);
+    if (f.default !== undefined) choiceFault(f.kind, f.options, f.default, `filters[${i}].default`, out);
+  });
+  if ((m.filters?.some((f) => !f.on || f.on.includes('search')) || m.search?.sorts) && !m.search) out('search', 'is declared where a filter or an order is the search\'s');
+
+  const settingIds = new Map((m.settings ?? []).map((s) => [s.id, s]));
+  m.settings?.forEach((s, i) => {
+    if ((s.kind === 'one' || s.kind === 'many') !== !!s.options) out(`settings[${i}].options`, 'are for the kinds "one" and "many", and needed there');
+    if (s.kind === 'number' && s.default === undefined) out(`settings[${i}].default`, 'is needed for a number');
+    if (s.kind === 'secret' && s.default !== undefined) out(`settings[${i}].default`, 'a secret has none');
+    if (s.default !== undefined && s.kind !== 'secret') choiceFault(s.kind, s.options, s.default, `settings[${i}].default`, out, s);
+  });
+
+  const a = m.auth;
+  if (a) {
+    const wants = { window: ['page', 'cookies'], cookies: ['cookies', 'asks'], key: ['key'] }[a.kind];
+    for (const field of ['page', 'cookies', 'asks', 'key'] as const) {
+      if (wants.includes(field) !== (a[field] !== undefined)) out(`auth.${field}`, wants.includes(field) ? `is needed with the kind "${a.kind}"` : `is not for the kind "${a.kind}"`);
+    }
+    if (a.key) {
+      if (settingIds.get(a.key.setting)?.kind !== 'secret') out('auth.key.setting', 'names a setting of the kind "secret"');
+      if ((a.key.header === undefined) === (a.key.param === undefined)) out('auth.key', 'is sent as a header or as a parameter, one of the two');
+    }
+  }
+
+  m.pages?.forEach((page, i) => {
+    if (!!page.run !== !!page.routes) out(`pages[${i}]`, 'has a function to run and the routes it serves, both or neither');
+    if (!page.run && !page.earns) out(`pages[${i}]`, 'says what it is for: it runs a function, or it earns something');
+    if (typeof page.earns === 'object') {
+      if (!page.routes?.includes(page.earns.from)) out(`pages[${i}].earns.from`, 'is one of the page\'s routes');
+      if ((page.earns.header === undefined) === (page.earns.param === undefined)) out(`pages[${i}].earns`, 'is sent as a header or as a parameter, one of the two');
+    }
+  });
+  if (new Set(m.pages?.map((page) => page.name)).size !== (m.pages?.length ?? 0)) out('pages', 'names no page twice');
+
+  for (const [which, rule] of Object.entries(m.refs)) {
+    const parts = new Set(['ref', 'home', ...(rule.shape ? holes(rule.shape).map((h) => h.name) : [])]);
+    if (rule.shape && holes(rule.shape).some((h) => h.name === 'ref' || h.name === 'home' || h.take)) out(`refs.${which}.shape`, 'names the ref\'s own parts, each whole');
+    for (const field of ['of', 'short'] as const) {
+      if (rule[field] && holes(rule[field]!).some((h) => !parts.has(h.name))) out(`refs.${which}.${field}`, 'is made of the ref and its parts');
+    }
+    if (which === 'item' && rule.of) out('refs.item.of', 'is a chapter\'s');
+    if (rule.reads && !rule.shape && !rule.reads.every((t) => holes(t).some((h) => h.name === 'ref'))) out(`refs.${which}.reads`, 'each names {ref}, or every part of the shape');
+    if (rule.reads && rule.shape && !rule.reads.every((t) => holes(rule.shape!).every((part) => holes(t).some((h) => h.name === part.name)))) out(`refs.${which}.reads`, 'each names every part of the shape');
+  }
+  if (m.refs.chapter?.reads && !m.refs.chapter.of) out('refs.chapter.of', 'is needed for a chapter\'s address to open its series');
+  if (m.continuity?.pageKey && !/\/\{n\}\.\{ext\}$/.test(m.continuity.pageKey)) out('continuity.pageKey', 'ends /{n}.{ext}');
+
+  const known = wordsOf(m);
+  for (const list of ['category', 'rating'] as const) {
+    const base: readonly string[] = list === 'category' ? CATEGORIES : RATINGS;
+    const ids = (m.words?.[list] ?? []).map((w) => w.id);
+    ids.forEach((id, i) => {
+      if (base.includes(id)) out(`words.${list}[${i}].id`, `"${id}" is a word the app has already`);
+      else if (ids.indexOf(id) !== i) out(`words.${list}[${i}].id`, 'is declared once');
+    });
+    const value = m.defaults?.[list];
+    if (value !== undefined && !known[list].includes(value)) out(`defaults.${list}`, `"${value}" is a word of the model, or one \`words\` declares`);
+  }
+
+  const gives = new Set<string>(GIVES);
+  m.gives.forEach((field, i) => { if (!gives.has(field)) out(`gives[${i}]`, `"${field}" is a field of the model`); });
+  if (new Set(m.gives).size !== m.gives.length) out('gives', 'names no field twice');
+  if (!!m.family !== !!m.site && m.site) out('site', 'is for a site of a family');
+
+  return found.map((f) => ({ ...f, point: pointOf(f.at) }));
+}
+
+function choiceFault(kind: string, options: (string | { id: string })[] | undefined, value: Json, 
+  at: string, out: (at: string, says: string) => void, range?: { min?: number; max?: number }) {
+  const ids = (options ?? []).map((o) => (typeof o === 'string' ? o : o.id));
+  const ok = kind === 'toggle' ? typeof value === 'boolean'
+    : kind === 'text' ? typeof value === 'string'
+    : kind === 'one' ? typeof value === 'string' && ids.includes(value)
+    : kind === 'many' ? Array.isArray(value) && value.every((v) => typeof v === 'string' && ids.includes(v))
+    : kind === 'number' ? typeof value === 'number' && value >= (range?.min ?? -Infinity) && value <= (range?.max ?? Infinity)
+    : false;
+  if (!ok) out(at, `fits the kind "${kind}"`);
+}
+
+/** A site of a family: the family's fields, each replaced whole by the site's own, bar `site`, joined key by key. */
+export function withFamily(site: Record<string, Json>, family: Record<string, Json>): Record<string, Json> {
+  const joined = { ...(family.site as Record<string, Json> | undefined), ...(site.site as Record<string, Json> | undefined) };
+  return { ...family, ...site, ...(Object.keys(joined).length ? { site: joined } : {}) };
+}
+
+/** Each list's words for one source: the ones the app ships, then the ones the source declares, in its order. */
+export function wordsOf(manifest: Pick<Manifest, 'words'>): Record<keyof Words, string[]> {
+  return {
+    category: [...CATEGORIES, ...(manifest.words?.category ?? []).map((w) => w.id)],
+    rating: [...RATINGS, ...(manifest.words?.rating ?? []).map((w) => w.id)],
+  };
+}
+
+/** What a manifest asks of a host beyond requests. */
+export function needsOf(manifest: Pick<Manifest, 'pages'>): Need[] {
+  const pages = manifest.pages ?? [];
+  return [...(pages.length ? ['page' as const] : []), ...(pages.some((page) => page.earns === 'session') ? ['check' as const] : [])];
+}
+
+/** The library's own numbers, for a source that declares none (traffic.md). */
+export const DEFAULT_PACE = { interval: 1000, jitter: 0, images: 3, concurrency: 1 } as const;
+export const DEFAULT_RATES = { ahead: 2, pages: 3, jobs: 2 } as const;
+export type FullPace = Required<Omit<Pace, 'basis'>>;
+export const paceOf = (pace: Pace): FullPace => ({
+  interval: pace.interval ?? DEFAULT_PACE.interval, jitter: pace.jitter ?? DEFAULT_PACE.jitter,
+  images: pace.images ?? DEFAULT_PACE.images, concurrency: pace.concurrency ?? DEFAULT_PACE.concurrency,
+});
+export const ratesOf = (rates?: Rates): Required<Rates> => ({ ...DEFAULT_RATES, ...rates });
+/** A bucket's interval, whichever way it was declared. */
+export const bucketInterval = (bucket: Bucket): number => bucket.interval ?? Math.ceil(60000 / bucket.perMinute!);
+
+/** The headers a source may set, and so the only ones the gate takes from it. */
+export const mayset = (name: string): boolean => (SOURCE_HEADERS as readonly string[]).includes(name.toLowerCase());

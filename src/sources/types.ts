@@ -1,0 +1,329 @@
+// types.ts — the source spec's shapes, as code. A source answers in the model's shapes, declares itself in a
+// manifest, and is handed the handles; this file is all three, and the lists of words each field may hold.
+// Nothing here runs but those lists. A list that can grow is read leniently (model.ts): a word this version
+// doesn't know reads as the list's general one.
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+/** A BCP 47 code: 'en', 'ja', 'ja-Latn', 'zh-Hans'. */
+export type Lang = string;
+/** An absolute https address. */
+export type Address = string;
+/** A host pattern (hosts.ts). */
+export type HostPattern = string;
+export interface Named { name: string; names?: Record<Lang, string> }
+
+// ── The model ──
+
+export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export const ROLES = ['story', 'art', 'author', 'original', 'translator'] as const;
+export const TAG_KINDS = ['tag', 'tag:female', 'tag:male', 'tag:mixed', 'genre', 'theme', 'demographic', 'format',
+  'parody', 'character', 'group', 'cosplayer', 'magazine', 'publisher', 'event', 'location', 'other'] as const;
+// The categories and ratings the app ships. Both lists are extended by the sources that offer more: a word
+// outside these is declared in that source's manifest (`words`), with the name to show, and is known from then
+// on. So the app's own code carries no word its sources didn't bring.
+export const CATEGORIES = ['manga', 'doujinshi', 'manhwa', 'manhua', 'novel', 'artist cg', 'game cg', 'image set',
+  'cosplay', 'western', 'anime', 'misc'] as const;
+/** In order, mildest first. A rating a source declares ranks above every one of these. */
+export const RATINGS = ['safe', 'suggestive'] as const;
+export const STATUSES = ['ongoing', 'completed', 'hiatus', 'cancelled'] as const;
+export const RELATIONS = ['similar', 'translation', 'newer', 'older', 'prequel', 'sequel', 'other'] as const;
+export const LOCK_KINDS = ['paid', 'rental', 'sign-in', 'early', 'external'] as const;
+export const DIRECTIONS = ['rtl', 'ltr', 'vertical'] as const;
+
+export type Weekday = typeof WEEKDAYS[number];
+export type Role = typeof ROLES[number];
+export type TagKind = typeof TAG_KINDS[number];
+export type Category = typeof CATEGORIES[number] | (string & {});
+export type Rating = typeof RATINGS[number] | (string & {});
+export type Status = typeof STATUSES[number];
+export type Relation = typeof RELATIONS[number];
+export type LockKind = typeof LOCK_KINDS[number];
+export type Direction = typeof DIRECTIONS[number];
+
+/** One text, or the same text by language. */
+export type Text = string | Record<Lang, string>;
+/** Seconds since 1970, UTC. */
+export type Seconds = number;
+/** An address the library fetches, or a value for the source's own `cover()` / `page()`. */
+export type Picture = Address | Json;
+export interface Stats { score?: number; votes?: number; favourites?: number; views?: number; rank?: number }
+
+export interface Item {
+  ref: string;
+  title: Text;
+  altTitles?: { lang?: Lang; text: string }[];
+  description?: Text;
+  cover?: Picture;
+  people?: { name: string; roles?: Role[] }[];
+  tags?: { kind: TagKind; name: string }[];
+  category?: Category;
+  rating?: Rating;
+  status?: Status;
+  years?: { start?: number; end?: number };
+  posted?: Seconds;
+  updated?: Seconds;
+  language?: Lang;
+  original?: Lang;
+  counts?: { pages?: number; chapters?: number; volumes?: number };
+  direction?: Direction;
+  schedule?: Weekday[];
+  links?: { site: string; id?: string; url: Address }[];
+  related?: { ref: string; relation: Relation; title?: string }[];
+  uploader?: string;
+  chapters?: Chapter[];
+  pageHints?: { width: number; height: number }[];
+  thumbs?: boolean;
+  stats?: Stats;
+  extra?: Json;
+}
+/** An item as a list or a search gives it: the same shape, with whatever of it the list's answer carries. */
+export type Card = Item;
+
+export interface Chapter {
+  ref: string;
+  kind?: 'volume';
+  number?: number;
+  volume?: number;
+  title?: string;
+  posted?: Seconds;
+  groups?: string[];
+  language?: Lang;
+  pages?: number;
+  /** A lock whose kind this version doesn't know has none: locked, with no more said. */
+  lock?: { kind?: LockKind; freeAt?: Seconds };
+  thumbnail?: Picture;
+  extra?: Json;
+}
+
+// ── The calls ──
+
+export interface Part<T> { items: T[]; next: Json }
+export interface Page { picture: Picture; width?: number; height?: number }
+export interface Thumb { page: number; picture: Picture | { picture: Picture; x: number; y: number; w: number; h: number } }
+export interface How { filters?: Record<string, Json>; sort?: string; tags?: { kind: TagKind; name: string }[] }
+export interface Read { ref: string; kept?: Json; chapter?: string }
+
+/** What `open` answers. Every call that reaches the site is asynchronous; the last five make no request. */
+export interface Calls {
+  list(kind: string, next: Json, how?: How): Promise<Part<Card>>;
+  search?(query: string, next: Json, how?: How): Promise<Part<Card>>;
+  detailsOf?(cards: Card[]): Promise<Card[]>;
+  item(ref: string, kept?: Json): Promise<Item>;
+  chapters?(ref: string, next: Json, kept?: Json): Promise<Part<Chapter>>;
+  pages(ref: string, kept?: Json): Promise<Page[]>;
+  page?(picture: Json): Promise<PictureAnswer>;
+  cover?(picture: Json): Promise<PictureAnswer>;
+  thumbs?(ref: string, next: Json, kept?: Json): Promise<Part<Thumb>>;
+  archive?(ref: string, kept?: Json): Promise<{ url: Address }>;
+  account?(): Promise<{ name: string } | null>;
+  derive(kept: Json): Item;
+  link?(ref: string, kept?: Json): Address | null;
+  reads?(address: Address): Read | null;
+  shortId?(ref: string): string;
+  moved?(ref: string, kept: Json): string | null;
+}
+export const CALLS = ['list', 'search', 'detailsOf', 'item', 'chapters', 'pages', 'page', 'cover', 'thumbs', 'archive',
+  'account', 'derive', 'link', 'reads', 'shortId', 'moved'] as const;
+export type CallName = typeof CALLS[number];
+/** The calls that make no request and wait for nothing. */
+export const PLAIN_CALLS: readonly CallName[] = ['derive', 'link', 'reads', 'shortId', 'moved'];
+
+/** `source.ts`'s default export. `site` is the manifest's `site`, for a site of a family. */
+export type Open = (h: Handles, site: Record<string, Json>) => Calls;
+/** `site.ts`'s default export: like `open`, handed the family's own calls, answering only what it replaces. */
+export type OpenSite = (h: Handles, site: Record<string, Json>, family: Calls) => Partial<Calls>;
+
+export interface Handles {
+  fetch(url: Address, o?: FetchOptions): Promise<Answer>;
+  picture(url: Address, o?: { see?: number[] }): Promise<PictureAnswer>;
+  arrange(picture: PictureAnswer, moves: Move[]): Promise<PictureAnswer>;
+  page(name: string, route: string, value?: Json): Promise<Json>;
+  cache: {
+    get(key: string): Promise<Json | undefined>;
+    set(key: string, value: Json, seconds: number): Promise<void>;
+    drop(key: string): Promise<void>;
+  };
+  setting(id: string): Promise<Json>;
+  tell(url: Address, json: Json): void;
+}
+export const SOURCE_HEADERS = ['accept', 'x-requested-with', 'range'] as const;
+export interface FetchOptions {
+  method?: 'GET' | 'POST';
+  json?: Json;
+  form?: Record<string, string>;
+  headers?: { accept?: string; 'x-requested-with'?: string; range?: string };
+  as?: 'text' | 'json' | 'bytes';
+  see?: number[];
+}
+export interface Answer {
+  url: Address;
+  status: number;
+  headers: Record<string, string>;
+  text?: string; json?: Json; bytes?: ArrayBuffer;
+  total?: number;
+}
+export interface PictureAnswer {
+  bytes: ArrayBuffer;
+  type: string;
+  width: number; height: number;
+  took: number;
+  headers: Record<string, string>;
+}
+export type Move = [x: number, y: number, width: number, height: number, toX: number, toY: number];
+
+// ── Errors ──
+
+export const CODES = ['unavailable', 'throttled', 'not-found', 'sign-in', 'check', 'banned', 'quota', 'changed'] as const;
+export type Code = typeof CODES[number];
+
+// ── The manifest ──
+
+export interface Manifest {
+  spec: string;
+  id: string;
+  name: string;
+  names?: Record<Lang, string>;
+  home: Address;
+  icon?: Address;
+  kind: 'works' | 'series' | 'both';
+  adult: boolean;
+  languages: Lang[];
+  family?: string;
+  site?: Record<string, Json>;
+
+  hosts: (HostPattern | HostRule)[];
+  signs?: Sign[];
+  pace: Pace;
+  buckets?: Bucket[];
+  shares?: string;
+  rates?: Rates;
+  pages?: SitePage[];
+
+  lists: List[];
+  search?: Search;
+  filters?: Filter[];
+  details?: 'inline' | 'apart';
+  refs: { item: RefRule; chapter?: RefRule };
+  defaults?: Defaults;
+  words?: Words;
+  gives: string[];
+
+  auth?: Auth;
+  settings?: Setting[];
+
+  continuity?: Continuity;
+  na?: Record<string, { reason: string; evidence: string }>;
+}
+/** What the release job adds. An author never writes these. */
+export interface Published extends Manifest { version: number; calls: CallName[]; needs: Need[]; sourceHash: string }
+export const NEEDS = ['page', 'check'] as const;
+export type Need = typeof NEEDS[number];
+
+export interface HostRule {
+  host: HostPattern;
+  referer?: Address;
+  origin?: string;
+  session?: boolean;
+  as?: 'browser' | 'client';
+  retry?: { on: number[]; wait: number; times: number };
+  sees?: string[];
+}
+export const SIGN_KINDS = ['throttled', 'banned', 'quota', 'sign-in', 'check', 'not-found', 'unavailable'] as const;
+export interface Sign {
+  is: typeof SIGN_KINDS[number];
+  on?: HostPattern[];
+  status?: number | number[];
+  header?: string;
+  value?: string;
+  text?: string;
+  empty?: true;
+  redirect?: string;
+  wait?: number | { header: string };
+}
+export interface SitePage {
+  name: string;
+  url: Address;
+  run?: string;
+  at?: 'start' | 'ready';
+  routes?: string[];
+  earns?: 'session' | Token;
+}
+export interface Token { from: string; param?: string; header?: string; on: HostPattern[]; refused: number[] }
+
+export type Basis =
+  | { from: 'published'; url: Address }
+  | { from: 'reference'; url: Address }
+  | { from: 'measured'; date: string }
+  | { from: 'default' };
+export interface Pace { interval?: number; jitter?: number; images?: number; concurrency?: number; basis: Basis }
+export interface Bucket {
+  match: string;
+  interval?: number;
+  perMinute?: number;
+  hold?: { remaining: string; resume: string };
+  basis: Basis;
+}
+export interface Rates { ahead?: number; pages?: number; jobs?: number }
+
+export type List = string | (Named & { id: string });
+export interface Search { tags?: TagKind[]; sorts?: List[] }
+export const FILTER_KINDS = ['one', 'many', 'toggle', 'text'] as const;
+export interface Filter extends Partial<Named> {
+  id: string;
+  kind: typeof FILTER_KINDS[number];
+  on?: string[];
+  options?: (string | (Named & { id: string }))[];
+  default?: Json;
+}
+export interface Defaults {
+  category?: Category;
+  rating?: Rating;
+  language?: Lang;
+  original?: Lang;
+  direction?: Direction;
+  title?: Lang;
+}
+/** A word a source adds to one of the model's lists: the word its answers carry, and the name to show for it. */
+export type Word = Named & { id: string };
+/** The words a source adds. Ratings in order, mildest first: each ranks above every rating the app ships. */
+export interface Words { category?: Word[]; rating?: Word[] }
+export interface RefRule { shape?: string; of?: string; link?: string; reads?: string[]; short?: string }
+
+export const UNLOCKS = ['all', 'adult', 'bought', 'original', 'limits'] as const;
+export interface Auth {
+  kind: 'window' | 'cookies' | 'key';
+  unlocks: typeof UNLOCKS[number][];
+  page?: Address;
+  cookies?: string[];
+  asks?: string[];
+  key?: { setting: string; header?: string; param?: string; format?: string; on: HostPattern[] };
+}
+export const SETTING_KINDS = ['toggle', 'one', 'many', 'text', 'secret', 'number'] as const;
+export interface Setting extends Named {
+  id: string;
+  kind: typeof SETTING_KINDS[number];
+  options?: (string | (Named & { id: string }))[];
+  default?: Json;
+  min?: number; max?: number;
+}
+export interface Continuity { pageKey?: string; moves?: boolean }
+
+// ── The index of published packages ──
+
+export interface Index { format: 1; spec: string; made: string; packages: IndexEntry[] }
+export interface IndexEntry {
+  id: string;
+  version: number;
+  spec: string;
+  name: string; names?: Record<Lang, string>;
+  kind: Manifest['kind'];
+  adult: boolean;
+  languages: Lang[];
+  hosts: HostPattern[];
+  needs: Need[];
+  path: string;
+  files: Record<string, string>;
+}
+
+/** The spec this code implements. A package of another major, or of a later minor, isn't run. */
+export const SPEC = '1.0';
