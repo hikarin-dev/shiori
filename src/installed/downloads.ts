@@ -10,7 +10,8 @@
 // keys go. A gallery made without its page count is given it once the source's page list says it.
 //
 // Said on the jobs channel as any download is (kind 'download'), from the queue's report alone (L5.7), each word after
-// the one before it: progress (`done` of `total` pages, `skipped` those the first report counted stored already, and
+// the one before it: started while its page count is still a guess (the words of a download waiting, or starting);
+// progress (`done` of `total` pages, `skipped` those the first report with a sure count counted stored already, and
 // `fraction`, the bar's fill, which moves as a page arrives and never back; while its turn hasn't come, the words of a
 // download waiting), then done; error (the code's words for the person where the job stopped on one, else how many
 // pages are left); or cancelled: stopped (stop(), STOP_DOWNLOAD on the jobs channel), or its gallery deleted meanwhile.
@@ -24,7 +25,7 @@ import { failureOf } from './today.ts';
 export interface News {
   gid: string;
   kind: 'download';
-  status: 'progress' | 'done' | 'error' | 'cancelled';
+  status: 'started' | 'progress' | 'done' | 'error' | 'cancelled';
   done?: number; total?: number; skipped?: number; fraction?: number;
   labelKey?: string;
   error?: string; errorKey?: string; errorArgs?: Record<string, number>;
@@ -128,12 +129,18 @@ export class Downloads {
     const run = this.running.get(p.job);
     // (none after its end, nor an earlier job's of the same gallery: its in-flight page told late)
     if (!run || run.over || this.queue.progress(p.job)?.state !== p.state) return;
-    run.skipped ??= p.pages.done;
-    const counts = { done: p.pages.done, total: p.pages.of, skipped: run.skipped, fraction: p.fraction };
+    // (Until its page count is sure, the job's numbers are a guess: it says only that it waits or starts, as a download
+    // whose page list isn't read yet does.)
+    if (p.pages.sure) run.skipped ??= p.pages.done;
+    const counts = p.pages.sure ? { done: p.pages.done, total: p.pages.of, skipped: run.skipped ?? 0, fraction: p.fraction } : {};
     switch (p.state) {
-      case 'waiting': this.say(run, { status: 'progress', labelKey: 'prog.waiting_download', ...counts }); return;
-      case 'running': case 'held':
-        if (!run.counted && p.pages.sure && p.state === 'running') {
+      case 'waiting': case 'running': case 'held':
+        if (!p.pages.sure) {
+          this.say(run, { status: 'started', labelKey: p.state === 'waiting' ? 'prog.waiting_download' : 'prog.starting' });
+          return;
+        }
+        if (p.state === 'waiting') { this.say(run, { status: 'progress', labelKey: 'prog.waiting_download', ...counts }); return; }
+        if (!run.counted && p.state === 'running') {
           run.counted = true;
           void this.library.galleries.mutate(run.gid, { numPages: p.pages.of }, { touch: false, onlyIfExists: true }).catch(() => {});
         }

@@ -28,15 +28,17 @@ function downloading(o: { status?: (url: string) => number | undefined; hold?: (
   const pictures = () => paths(k.sent).filter((p) => p.endsWith('.png'));
   return { ...k, gallery, of, pictures, downloads: k.reading.downloads };
 }
-const ended = (news: News[]) => news.filter((n) => n.status !== 'progress');
+const ended = (news: News[]) => news.filter((n) => n.status !== 'started' && n.status !== 'progress');
 
-test('the pages stored already count from the first word; the bar moves as a page arrives, never back, and is whole only at its end', async () => {
+test('the pages stored already count from the first word with numbers; the bar moves as a page arrives, never back, and is whole only at its end', async () => {
   const k = downloading();
   await k.gallery('g1', 'w', {}, [1, 3]);
   await k.downloads.run({ galleryId: 'g1' });
-  const news = k.of('g1');
+  const all = k.of('g1');
   assert.deepEqual(k.kept, ['g1'], 'its gallery kept first');
-  assert.deepEqual([news[0]!.done, news[0]!.skipped], [2, 2], 'the first word counts what was there');
+  assert.deepEqual(all[0], { gid: 'g1', kind: 'download', status: 'started', labelKey: 'prog.waiting_download' }, 'no numbers while its page count is a guess');
+  const news = all.filter((n) => n.status !== 'started');
+  assert.deepEqual([news[0]!.done, news[0]!.skipped, news[0]!.total], [2, 2, 4], 'the first word with numbers counts what was there');
   assert.deepEqual(news.map((n) => n.skipped), news.map(() => 2), 'and every word after says so');
   assert.deepEqual(k.pictures(), ['w/2.png', 'w/4.png'], 'only what was missing fetched');
   const fill = news.map((n) => n.fraction!);
