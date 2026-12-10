@@ -1,11 +1,14 @@
 // runner.ts — the installed sources in the app's hidden runner page, for every page of the app: app/js/runner.js
 // loads it (built into the site as assets/installed-sources.js: build/plugins.ts) where Shiori Desktop gives the
 // runner page the sources' surface. One instance (./host.ts) answers every page's calls, in the shapes Browse speaks
-// today (./today.ts), and reads their galleries into the app's library (./reading.ts); the main process hands them
-// over (desktop/source-library/asking.ts).
+// today (./today.ts), and reads and downloads their galleries into the app's library (./reading.ts, ./downloads.ts);
+// the main process hands them over (desktop/source-library/asking.ts). serve() gives the runner page the downloads,
+// which it runs for a gallery of a source installed here (app/js/submit-job.js); each is stopped as any download is
+// (STOP_DOWNLOAD on the jobs channel).
 import * as api from '../../app/js/api.js';
 import * as platform from '../../app/js/platform.js';
 import { portsOn, type Surface } from './desktop.ts';
+import type { Downloads } from './downloads.ts';
 import { Installed } from './host.ts';
 import { Reading } from './reading.ts';
 import { reply, type Reply } from './today.ts';
@@ -15,8 +18,12 @@ export interface RunnerSurface extends Surface {
   serve(answer: (source: string | null, call: string, args: unknown[]) => Promise<Reply>): void;
 }
 
-export function serve(surface = (globalThis as unknown as { shioriDesktop: { sources: RunnerSurface } }).shioriDesktop.sources): void {
+export function serve(surface = (globalThis as unknown as { shioriDesktop: { sources: RunnerSurface } }).shioriDesktop.sources): Downloads {
   const installed = new Installed({ surface, port: portsOn(window) });
-  const reading = new Reading({ installed, library: api, signal: (event) => platform.jobs.signal(event) });
+  const reading = new Reading({ installed, library: api, signal: (event) => platform.jobs.signal(event), publish: (news) => platform.jobs.publish(news) });
   surface.serve((source, call, args) => reply(reading, source, call, Array.isArray(args) ? args : []));
+  platform.jobs.subscribe((event: { type?: string; galleryId?: unknown } | null) => {
+    if (event?.type === 'STOP_DOWNLOAD') reading.downloads.stop(String(event.galleryId));
+  });
+  return reading.downloads;
 }

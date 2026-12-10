@@ -1,0 +1,158 @@
+// downloads.test.ts — an installed source's galleries downloaded (../downloads.ts) on the runner's one queue, over the
+// stand-ins of ./kit.ts: what the jobs channel hears, from the queue's report alone, and what the library then holds.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { manifest, png } from '../../sources/tests/kit.ts';
+import type { Open } from '../../sources/types.ts';
+import type { News } from '../downloads.ts';
+import { json, paths, soon, standIn } from './kit.ts';
+
+// A source of works: a work's page list is one request saying how many pages it has, each page a plain address.
+const WORKS: Open = (h) => ({
+  list: async () => ({ items: [], next: null }),
+  item: async (ref: string) => ({ ref, title: ref }),
+  pages: async (ref: string) => Array.from({ length: await json(h, `pages/${ref}`) as number }, (_, i) => ({ picture: `https://img.cdn.example.net/${ref}/${i + 1}.png` })),
+  derive: async () => ({ ref: 'x', title: 'x' }),
+} as never);
+const COUNTS: Record<string, number> = { w: 4, v: 3, y: 8 };
+const body = (url: string) => (url.endsWith('.png') ? null : COUNTS[/\/pages\/(\w+)$/.exec(url)?.[1] ?? ''] ?? {});
+
+function downloading(o: { status?: (url: string) => number | undefined; hold?: (url: string) => Promise<void> | undefined } = {}) {
+  const k = standIn({ manifests: [manifest({ kind: 'works' })], opens: { example: WORKS }, body, ...o });
+  // A gallery of the source, as Read or Download made it; `stored`: pages it has already, under the source's keys.
+  const gallery = async (gid: string, ref: string, more: Record<string, unknown> = {}, stored: number[] = []) => {
+    k.metas.set(gid, { source: 'example', sourceId: ref, ...more });
+    for (const n of stored) await k.library.pages.put(gid, n, new Blob([png()], { type: 'image/png' }), { key: `example://${ref}/${n}.png`, mediaId: gid, existing: true });
+  };
+  const of = (gid: string) => k.said.filter((n) => n.gid === gid);
+  const pictures = () => paths(k.sent).filter((p) => p.endsWith('.png'));
+  return { ...k, gallery, of, pictures, downloads: k.reading.downloads };
+}
+const ended = (news: News[]) => news.filter((n) => n.status !== 'progress');
+
+test('the pages stored already count from the first word; the bar moves as a page arrives, never back, and is whole only at its end', async () => {
+  const k = downloading();
+  await k.gallery('g1', 'w', {}, [1, 3]);
+  await k.downloads.run({ galleryId: 'g1' });
+  const news = k.of('g1');
+  assert.deepEqual(k.kept, ['g1'], 'its gallery kept first');
+  assert.deepEqual([news[0]!.done, news[0]!.skipped], [2, 2], 'the first word counts what was there');
+  assert.deepEqual(news.map((n) => n.skipped), news.map(() => 2), 'and every word after says so');
+  assert.deepEqual(k.pictures(), ['w/2.png', 'w/4.png'], 'only what was missing fetched');
+  const fill = news.map((n) => n.fraction!);
+  assert.deepEqual(fill, [...fill].sort((a, b) => a - b), `it never moves back: ${fill.join(', ')}`);
+  assert.ok(news.some((n) => n.status === 'progress' && n.total && n.fraction! * n.total > n.done! && n.fraction! < (n.done! + 1) / n.total),
+    'a page still arriving moves it');
+  assert.ok(fill.slice(0, -1).every((f) => f < 1), 'whole only at its end');
+  assert.deepEqual(ended(news), [{ gid: 'g1', kind: 'download', status: 'done', done: 4, total: 4, skipped: 2, fraction: 1 }]);
+  assert.deepEqual([...k.shelves.get('g1')!.keys()].sort(), [1, 2, 3, 4]);
+  assert.equal(k.metas.get('g1')!.numPages, 4, 'a gallery made without its page count is given the page list\'s');
+  assert.ok(k.told.some((e) => (e as { pageNum: number }).pageNum === 2), 'each page told as any page arriving is');
+});
+
+test('a gallery with its page count says it from the first word, and keeps it', async () => {
+  const k = downloading();
+  await k.gallery('g1', 'w', { numPages: 4 });
+  const mutate = k.library.galleries.mutate;
+  let changed = 0;
+  k.library.galleries.mutate = async (...args) => { changed++; return mutate(...args); };
+  await k.downloads.run({ galleryId: 'g1' });
+  assert.deepEqual([k.of('g1')[0]!.total, changed, ended(k.of('g1'))[0]!.status], [4, 0, 'done']);
+});
+
+test('stopped part-way it ends cancelled, what was arriving stored; started again its first word says where it stands, and it ends whole', async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let holding = true;
+  // (Every page from the third on waits until released: those asked by then are arriving as it stops.)
+  const k = downloading({ hold: (url) => (holding && Number(/\/(\d+)\.png$/.exec(url)?.[1]) >= 3 ? held : undefined) });
+  await k.gallery('g1', 'y', { numPages: 8 });
+  const first = k.downloads.run({ galleryId: 'g1' });
+  await soon(() => k.pictures().includes('y/3.png') && k.shelves.get('g1')?.size === 2);
+  k.downloads.stop('g1');
+  await first;
+  assert.deepEqual(ended(k.of('g1')), [{ gid: 'g1', kind: 'download', status: 'cancelled' }]);
+  const arriving = k.pictures().length;
+  assert.ok(arriving < 8, 'stopped part-way');
+  holding = false;
+  release();
+  await soon(() => k.shelves.get('g1')?.size === arriving);
+  assert.equal(k.shelves.get('g1')!.size, arriving, 'the pages arriving as it stopped are stored');
+  assert.equal(k.pictures().length, arriving, 'nothing more asked');
+
+  const before = k.said.length;
+  await k.downloads.run({ galleryId: 'g1' });
+  const again = k.said.slice(before);
+  assert.deepEqual([again[0]!.status, again[0]!.done, again[0]!.total], ['progress', arriving, 8], 'its first word: where it stands');
+  assert.deepEqual(ended(again), [{ gid: 'g1', kind: 'download', status: 'done', done: 8, total: 8, skipped: arriving, fraction: 1 }]);
+  assert.deepEqual(new Set(k.pictures()).size, k.pictures().length, 'no page asked twice');
+});
+
+test('a stop before its job reaches the queue ends it cancelled, nothing asked', async () => {
+  const k = downloading();
+  await k.gallery('g1', 'w');
+  const running = k.downloads.run({ galleryId: 'g1' });
+  k.downloads.stop('g1');
+  await running;
+  assert.deepEqual([ended(k.of('g1')).map((n) => n.status), k.pictures()], [['cancelled'], []]);
+});
+
+test('its gallery deleted meanwhile, it ends cancelled, nothing thrown', async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const k = downloading({ hold: (url) => (url.endsWith('/w/2.png') ? held : undefined) });
+  await k.gallery('g1', 'w', { numPages: 4 });
+  const running = k.downloads.run({ galleryId: 'g1' });
+  await soon(() => k.pictures().includes('w/2.png'));
+  k.metas.delete('g1');
+  release();
+  await running;
+  assert.deepEqual(ended(k.of('g1')).map((n) => n.status), ['cancelled']);
+  // And one deleted before it starts.
+  await k.downloads.run({ galleryId: 'gone' });
+  assert.deepEqual(ended(k.of('gone')), [{ gid: 'gone', kind: 'download', status: 'cancelled' }]);
+});
+
+test('pages that failed end it with how many are left; started again, it fetches them and ends whole', async () => {
+  let failing = true;
+  const k = downloading({ status: (url) => (failing && url.endsWith('/w/2.png') ? 500 : undefined) });
+  await k.gallery('g1', 'w', { numPages: 4 });
+  await k.downloads.run({ galleryId: 'g1' });
+  assert.deepEqual(ended(k.of('g1')).map(({ status, done, total, errorKey, errorArgs }) => ({ status, done, total, errorKey, errorArgs })),
+    [{ status: 'error', done: 3, total: 4, errorKey: 'err.download_left', errorArgs: { n: 1 } }]);
+  failing = false;
+  const before = k.said.length;
+  await k.downloads.run({ galleryId: 'g1' });
+  const again = k.said.slice(before);
+  assert.deepEqual([again[0]!.done, ended(again).map((n) => n.status)], [3, ['done']]);
+  assert.deepEqual([...k.shelves.get('g1')!.keys()].sort(), [1, 2, 3, 4]);
+});
+
+test('a code the source stopped on is said in its words', async () => {
+  const k = downloading({ status: (url) => (url.endsWith('/pages/w') ? 401 : undefined) });
+  await k.gallery('g1', 'w', { numPages: 4 });
+  await k.downloads.run({ galleryId: 'g1' });
+  assert.deepEqual(ended(k.of('g1')).map(({ status, errorKey }) => ({ status, errorKey })), [{ status: 'error', errorKey: 'browse.err.sign-in' }]);
+});
+
+test('overwritten: each page stored over its old copy, and the copies an earlier download stored under other keys go once it is whole', async () => {
+  const k = downloading();
+  await k.gallery('g1', 'w', { numPages: 4 }, [1, 2]);
+  await k.library.pages.put('g1', 3, new Blob([png()], { type: 'image/png' }), { key: 'local://g1/3.jpg', mediaId: 'g1', existing: true });
+  await k.downloads.run({ galleryId: 'g1', overwrite: true });
+  assert.deepEqual([k.of('g1')[0]!.done, k.pictures()], [0, ['w/1.png', 'w/2.png', 'w/3.png', 'w/4.png']], 'every page again');
+  assert.deepEqual([...k.copies.get('g1')!].sort(), ['example://w/1.png', 'example://w/2.png', 'example://w/3.png', 'example://w/4.png']);
+  assert.equal(ended(k.of('g1'))[0]!.status, 'done');
+});
+
+test('galleries started one after another are each a job of their own, in that order: one waits its turn and says so', async () => {
+  const k = downloading();
+  await k.gallery('g1', 'w', { numPages: 4 });
+  await k.gallery('g2', 'v', { numPages: 3 });
+  await Promise.all([k.downloads.run({ galleryId: 'g1' }), k.downloads.run({ galleryId: 'g2' })]);
+  assert.deepEqual(paths(k.sent).filter((p) => p.startsWith('pages/')), ['pages/w', 'pages/v']);
+  assert.equal(k.of('g2')[0]!.labelKey, 'prog.waiting_download');
+  assert.deepEqual([ended(k.of('g1'))[0]!.status, ended(k.of('g2'))[0]!.status], ['done', 'done']);
+  // Each gallery's words are its own.
+  assert.ok(k.of('g2').every((n) => n.total === 3));
+});

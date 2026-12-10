@@ -1,26 +1,15 @@
 // host.test.ts — the runner page's one instance of the installed sources (../host.ts), answering in today's shapes
-// (../today.ts), over a stand-in for the main process's surface: each frame served in this same process (as the
-// library's own tests serve one), each request answered by a script on the test's clock. What a call on an item is
-// handed back, and a gallery read into a stand-in for the app's library (../reading.ts). And the runner's sender
+// (../today.ts), over the stand-ins of ./kit.ts (the main process's surface, the app's library). What a call on an item
+// is handed back, and a gallery read into the library (../reading.ts). And the runner's sender
 // (../desktop.ts), stopping a request before its answer's head.
-import test, { afterEach } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { serve } from '../../sources/frame/serve.ts';
-import type { Port } from '../../sources/frame/wire.ts';
-import { initFor } from '../../sources/running.ts';
-import { VirtualClock } from '../../sources/testing/clock.ts';
 import { KEEP } from '../../sources/source.ts';
 import { manifest, png } from '../../sources/tests/kit.ts';
-import type { Handles, Json, Manifest, Open } from '../../sources/types.ts';
-import { senderFor, type Asked, type Listed, type Surface } from '../desktop.ts';
-import { Installed } from '../host.ts';
-import { Reading, type Library } from '../reading.ts';
-import { reply } from '../today.ts';
+import type { Json, Manifest, Open } from '../../sources/types.ts';
+import { senderFor, type Asked, type Surface } from '../desktop.ts';
+import { busy, json, paths, soon, standIn } from './kit.ts';
 
-const ports: { close(): void }[] = [];
-afterEach(() => { for (const port of ports.splice(0)) port.close(); });
-
-const json = (h: Handles, path: string) => h.fetch(`https://api.example.org/${path}`, { as: 'json' }).then((a) => a.json);
 // A source of the test's own: its lists, details apart, a series' chapters in parts, covers by their addresses.
 const EXAMPLE: Open = (h) => ({
   list: async (kind: string) => ({ items: await json(h, `list/${kind}`), next: null }),
@@ -31,65 +20,6 @@ const EXAMPLE: Open = (h) => ({
   pages: async () => [],
   derive: async () => ({ ref: 'x', title: 'x' }),
 } as never);
-
-interface Request extends Asked { ask: number; at: number }
-// The stand-in site's answers: a picture by its .png, else JSON by its path.
-function bodyOf(url: string): unknown {
-  const path = url.replace(/^https:\/\/[^/]+\//, '');
-  return path.endsWith('.png') ? null
-    : path.startsWith('list/') ? [{ ref: 'a', title: 'A', cover: 'https://img.cdn.example.net/a.png' }, { ref: 'b', title: { en: 'B' } }]
-    : path.startsWith('details/') ? { counts: { pages: path.endsWith('a') ? 10 : 20 }, tags: [{ kind: 'tag', name: 'x' }] }
-    : path.startsWith('search') ? [{ ref: 's', title: 'S' }] : {};
-}
-// The app's library stood in for: each gallery's metadata by its id, its pages by number (each its key and picture),
-// and what was told to every page.
-function libraryOf() {
-  const metas = new Map<string, Record<string, unknown>>(), shelves = new Map<string, Map<number, { key: string; image: Blob }>>(), told: unknown[] = [];
-  const library: Library = {
-    galleries: { findSource: async (refs, source) => [...metas].filter(([, m]) => m.source === source && refs.includes(String(m.sourceId))).map(([gid, m]) => ({ ref: String(m.sourceId), gid })) },
-    meta: { get: async (gid) => metas.get(gid) ?? null },
-    pages: {
-      list: async (gid) => [...(shelves.get(gid)?.keys() ?? [])].map((pageNum) => ({ pageNum })),
-      put: async (gid, n, image, o) => { shelves.set(gid, (shelves.get(gid) ?? new Map()).set(n, { key: o.key, image })); },
-    },
-  };
-  return { library, metas, shelves, told };
-}
-function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>; listed?: Partial<Listed>[] }) {
-  const clock = new VirtualClock(1_000_000);
-  const sent: Request[] = [], stopped: number[] = [], opened: string[] = [], closed: number[] = [];
-  const frames = new Map<number, Port>();
-  let seq = 0;
-  const surface: Surface = {
-    list: async () => o.manifests.map((m, i) => ({ id: m.id, version: 1, name: m.name, manifest: m, unavailable: [], without: [], ...o.listed?.[i] })),
-    async open(id) {
-      const m = o.manifests.find((x) => x.id === id)!;
-      const frame = ++seq, { port1, port2 } = new MessageChannel(), turns = new MessageChannel();
-      const later: (() => void)[] = [];
-      turns.port1.onmessage = () => later.shift()?.();
-      serve(port2 as unknown as Port, o.opens[id]!, initFor(m, { clock }), { later: (run) => { later.push(run); turns.port2.postMessage(0); } });
-      ports.push(port1, port2, turns.port1, turns.port2);
-      frames.set(frame, port1 as unknown as Port);
-      opened.push(id);
-      return frame;
-    },
-    async close(frame) { closed.push(frame); },
-    async send(_id, request, ask) {
-      sent.push({ ...request, ask, at: clock.now() });
-      return { status: 200, url: request.url, headers: { 'content-type': bodyOf(request.url) ? 'application/json' : 'image/png' } };
-    },
-    async read(ask) {
-      const body = bodyOf(sent.find((r) => r.ask === ask)!.url);
-      return { bytes: (body ? new TextEncoder().encode(JSON.stringify(body)) : png()).slice().buffer as ArrayBuffer };
-    },
-    async stop(ask) { stopped.push(ask); },
-  };
-  const installed = new Installed({ surface, port: async (frame) => frames.get(frame)!, clock });
-  const lib = libraryOf();
-  const reading = new Reading({ installed, library: lib.library, signal: (event) => lib.told.push(event) });
-  return { installed, clock, sent, stopped, opened, closed, ...lib, ask: (source: string | null, call: string, ...args: unknown[]) => reply(reading, source, call, args) };
-}
-const paths = (sent: Request[]) => sent.map((r) => r.url.replace(/^https:\/\/[^/]+\//, ''));
 
 test('one source opened once for every asker, its requests at one pace; cards as Browse shows them, covers as bytes', async () => {
   const k = standIn({ manifests: [manifest({ kind: 'both', search: {} })], opens: { example: EXAMPLE } });
@@ -183,14 +113,6 @@ const KEPT: Open = (h) => ({
   derive: async () => ({ ref: 'x', title: 'x' }),
 } as never);
 const keptManifest = (more: Partial<Manifest> = {}) => manifest({ kind: 'both', refs: { item: { link: '{home}/title/{ref}?t={t}' }, chapter: { link: '{home}/chapter/{ref}' } }, ...more });
-// (A call kept in flight, so the source isn't closed between the test's calls and the clock moves only as they ask.)
-function busy(k: ReturnType<typeof standIn>) {
-  let done = () => {};
-  void k.installed.use('example', () => new Promise<void>((resolve) => { done = resolve; }));
-  return () => done();
-}
-const soon = async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((resolve) => setTimeout(resolve, 5)); };
-
 test('kept handed back: a card\'s, then an item\'s and its chapters\', on item, thumbs, link and a page list; else what the gallery keeps', async () => {
   const k = standIn({ manifests: [keptManifest()], opens: { example: KEPT } });
   const free = busy(k);

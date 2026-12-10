@@ -1,6 +1,7 @@
-// reading.ts — an installed source's galleries read, in the runner page (./runner.ts): what a call on an item is handed
-// back of what the source kept (`kept`: calls.md), and the pages around where the reader is, fetched by the queue's
-// read-ahead (src/sources/queue.ts, L5.2) and stored in the app's library.
+// reading.ts — an installed source's galleries read and downloaded, in the runner page (./runner.ts): what a call on an
+// item is handed back of what the source kept (`kept`: calls.md), the pages around where the reader is, fetched by the
+// queue's read-ahead (src/sources/queue.ts, L5.2), and the galleries downloaded by the same queue (./downloads.ts), so
+// reading and downloading take a source's turns together; each page stored in the app's library.
 //
 // `kept` for a ref: its `extra` as an answer gave it lately (a list's or a search's card, an item, a chapter of its
 // roster), remembered for as long as a list's answer is kept; else what the library's gallery of it keeps
@@ -10,21 +11,28 @@
 // it goes. A newer place takes over from an older one, whichever page said it. A page is stored under the key the
 // source's template makes (L6.3; package.md, Continuity), so the pages a gallery has, whoever stored them, are found
 // by number and skipped; its picture as served (L4.5), announced to every page (PAGE_STORED) as any page arriving is.
-// Downloading (a series' roster, a job's report) is the next step's: nothing here starts one.
+// A series' roster isn't kept here: the chapters downloaded are the library's galleries the app made of them.
 import { SourceError } from '../sources/errors.ts';
 import { Kept } from '../sources/kept.ts';
 import { Queue, type Unit } from '../sources/queue.ts';
 import { KEEP } from '../sources/source.ts';
 import type { Card, Chapter, Item, Json } from '../sources/types.ts';
+import { Downloads, type Publish } from './downloads.ts';
 import type { Installed } from './host.ts';
 
 /** The app's library, as the runner page has it (app/js/api.js). */
 export interface Library {
-  galleries: { findSource(refs: string[], source: string): Promise<{ ref: string; gid: string | number }[]> };
+  galleries: {
+    findSource(refs: string[], source: string): Promise<{ ref: string; gid: string | number }[]>;
+    keep(gid: string): Promise<unknown>;
+    mutate(gid: string, patch: Record<string, unknown>, o: { touch: false; onlyIfExists: true }): Promise<unknown>;
+  };
   meta: { get(gid: string): Promise<Record<string, unknown> | null | undefined> };
   pages: {
     list(gid: string): Promise<{ pageNum: number }[]>;
     put(gid: string, n: number, image: Blob, o: { key: string; mediaId: string; existing: true }): Promise<unknown>;
+    /** Drops the gallery's pages whose keys aren't in `keep`. */
+    prune(gid: string, keep: string[]): Promise<unknown>;
   };
 }
 /** Tells every page of the app (app/js/platform.js jobs.signal). */
@@ -39,10 +47,11 @@ const keyOf = (source: string, ref: string) => `${source}\n${ref}`;
 const keptBy = (meta: Record<string, unknown>): Known => ({
   ...(meta.sourceMetadata !== undefined ? { kept: meta.sourceMetadata as Json } : {}), ...(meta.seriesSourceId != null ? { chapter: true } : {}),
 });
-const later = () => Promise.reject(new SourceError('unavailable', 'downloading isn\'t hosted here yet'));
+const later = () => Promise.reject(new SourceError('unavailable', 'a series\' roster isn\'t kept here'));
 
 export class Reading {
   readonly installed: Installed;
+  readonly downloads: Downloads;
   private readonly library: Library;
   private readonly said: Kept<Known>;
   private readonly queue: Queue;
@@ -50,7 +59,7 @@ export class Reading {
   private told = 0;
   private at: { source: string; gallery: string } | null = null;
 
-  constructor(o: { installed: Installed; library: Library; signal: Signal }) {
+  constructor(o: { installed: Installed; library: Library; signal: Signal; publish?: Publish }) {
     this.installed = o.installed;
     this.library = o.library;
     this.said = new Kept(o.installed.clock, MOST);
@@ -60,14 +69,23 @@ export class Reading {
       source: (id) => o.installed.use(id, async (source) => source),
       store: {
         stored: async (gallery) => new Set((await library.pages.list(gallery)).map((p) => p.pageNum)),
-        async store(gallery, n, key, picture) {
-          await library.pages.put(gallery, n, new Blob([picture.bytes], { type: picture.type }), { key, mediaId: gallery, existing: true });
+        store: async (gallery, n, key, picture) => {
+          try {
+            await library.pages.put(gallery, n, new Blob([picture.bytes], { type: picture.type }), { key, mediaId: gallery, existing: true });
+          } catch (e) {
+            // (refused as not found: the gallery was deleted meanwhile)
+            if ((e as { code?: unknown } | null)?.code === 'not-found') this.downloads.gone(gallery);
+            throw e;
+          }
+          this.downloads.stored(gallery, n, key);
           signal({ type: 'PAGE_STORED', galleryId: gallery, pageNum: n, url: key });
         },
       },
       series: { write: later, counted: later, exists: later },
-      report: () => { throw new SourceError('unavailable', 'downloading isn\'t hosted here yet'); },
+      report: (progress) => this.downloads.report(progress),
     });
+    this.downloads = new Downloads({ installed: o.installed, library, queue: this.queue, unit: (source, gallery) => this.unit(source, gallery),
+      publish: o.publish ?? (() => {}) });
   }
 
   /** What a list's or a search's cards kept, remembered. */
@@ -91,17 +109,25 @@ export class Reading {
     return meta ? keptBy(meta) : {};
   }
 
-  /** Gallery `gallery` of `source` read at page `page`: the pages around it fetched and stored, from now on. */
-  async read(source: string, gallery: string, page: number): Promise<null> {
-    const mine = ++this.told;
+  /** Gallery `gallery` of `source` as the queue has it: its ref, what the source kept of it (lately said, else what the
+   * gallery keeps), a chapter's or a work's, its page count where it has one, and a chapter's lock. Not found where the
+   * library has no such gallery of that source. */
+  async unit(source: string, gallery: string): Promise<Unit> {
     const meta = await this.library.meta.get(gallery);
     if (!meta || meta.source !== source || meta.sourceId == null) throw new SourceError('not-found', `no gallery ${gallery} of ${source}`);
     const ref = String(meta.sourceId);
     const { manifest } = await this.installed.find(source);
     const known = this.said.get(keyOf(source, ref)) ?? keptBy(meta);
+    const pages = Number(meta.numPages);
+    return { gallery, ref, of: known.chapter || manifest.kind === 'series' ? 'chapter' : 'item',
+      ...(known.kept !== undefined ? { kept: known.kept } : {}), ...(pages > 0 ? { pages } : {}), ...(known.locked ? { locked: true } : {}) };
+  }
+
+  /** Gallery `gallery` of `source` read at page `page`: the pages around it fetched and stored, from now on. */
+  async read(source: string, gallery: string, page: number): Promise<null> {
+    const mine = ++this.told;
+    const unit = await this.unit(source, gallery);
     if (mine !== this.told) return null;
-    const unit: Unit = { gallery, ref, of: known.chapter || manifest.kind === 'series' ? 'chapter' : 'item',
-      ...(known.kept !== undefined ? { kept: known.kept } : {}), ...(known.locked ? { locked: true } : {}) };
     this.at = { source, gallery };
     void this.installed.use(source, () => this.queue.readAhead(source, unit, page)).catch(() => {});
     return null;
