@@ -41,7 +41,7 @@ const FILES_ONLY = new URL(self.location.href).searchParams.get('library') === '
 // stays in charge, and the browser tries again later. The cache never takes a copy the list doesn't
 // name either: what it holds is this release, whole, and so is what a page is answered with.
 const CACHE_PREFIX = `shiori${ROOT.pathname.replace(/\//g, '_')}`;
-const SHELL_CACHE_REVISION = 73;
+const SHELL_CACHE_REVISION = 74;
 const CACHE_NAME = `${CACHE_PREFIX}-shell-v${SHELL_CACHE_REVISION}-${SHELL_ID}`;
 function cacheName() {
   return CACHE_NAME;
