@@ -19,8 +19,9 @@
 // helper's source named as an installed one is not listed (the installed one stands). An installed source or a
 // helper's is asked through the desktop app or the helper alone, with the same calls, answers, codes and five-minute
 // memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in sources'
-// alone). An installed source is not read or downloaded yet: it is listed `readable: false`, and an unreleased one
-// (a working folder's) says so in its name. A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
+// alone). An installed source's items are read, its pages fetched by the desktop app (read(), leave()), and not
+// downloaded yet: it is listed `downloadable: false`, and an unreleased one (a working folder's) says so in its name.
+// A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
 // the page says it shows them. A source may declare filters, of its search or of its lists, and its search's orders
 // (filtersOf, sortsOf); the page asks a search or a list with those it chose, and each set is kept as its own answer.
 // A source may declare the kinds of tag its search takes (tagsOf); a search's tag terms (termsOf: the library's search
@@ -306,10 +307,10 @@ export function createBrowse({
     return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
   };
   // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below; an
-  // installed source's where it says so. `readable: false`: its items are not read or downloaded here yet.)
+  // installed source's where it says so. `downloadable: false`: its items are not downloaded here yet.)
   const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: true, ...asking(s) });
   const all = () => ordered([...reached(),
-    ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s), detailsApart: !!s.detailsApart, readable: false })),
+    ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s), detailsApart: !!s.detailsApart, downloadable: false })),
     ...helped().map(provided)]);
   // Source `id`'s entry or the desktop app's or the helper's word for it, once their first words are in where it is
   // none of them (yet).
@@ -420,6 +421,18 @@ export function createBrowse({
       if (!(answer?.bytes?.byteLength <= ICON_MAX)) throw new BackendError('changed', `${id} icon: no picture of an icon's size`);
       return answer;
     },
+    // Whether the desktop app runs source `id` installed here, once its first word on them is in: a gallery of it has
+    // its pages fetched there (read(), leave()), never by this page or a helper.
+    async runsInstalled(id) {
+      if (!installed) return false;
+      await installed.heard();
+      return installedListed().some((s) => s.id === String(id ?? ''));
+    },
+    // An installed source's: how many pages its item or chapter `ref` has (its page list's); gallery `gid` of it read
+    // at page `page`, the desktop app fetching and storing the pages around it from now on; the reader gone from it.
+    length: (id, ref) => ask(id, 'length', ref),
+    read: (id, gid, page) => ask(id, 'read', String(gid), Number(page)),
+    leave: (id, gid) => ask(id, 'leave', String(gid)),
     // The address of item or chapter `ref`'s own page at the source, or null when its module offers none.
     async link(id, ref) {
       if (theirs((await described(id)).id)) return (await ask(id, 'link', ref)) || null;
@@ -449,4 +462,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });
+export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, runsInstalled, length, read, leave, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });

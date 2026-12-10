@@ -66,8 +66,7 @@ function Next({ onNear }: { onNear: () => void }) {
   return <span ref={self} className="browse-thumb-next" aria-hidden="true" />;
 }
 
-// (`onRead` none: its pages aren't read from here, and no tile is pressed.)
-export function Thumbs({ t, source, itemRef, count, onRead }: { t: Translate; source: string; itemRef: string; count: number; onRead?: (page: number) => void }) {
+export function Thumbs({ t, source, itemRef, count, onRead }: { t: Translate; source: string; itemRef: string; count: number; onRead: (page: number) => void }) {
   const grid = useRef<HTMLDivElement>(null);
   const near = useNear(grid, null, '0px 0px 800px');
   const { data, hasNextPage, isFetching, fetchNextPage } = useInfiniteQuery({
@@ -91,7 +90,7 @@ export function Thumbs({ t, source, itemRef, count, onRead }: { t: Translate; so
         {Array.from({ length: total }, (_, i) => {
           const n = i + 1, thumb = got.get(n);
           return (
-            <button key={n} type="button" className="ov-page browse-thumb" data-page={n} aria-label={t('page.of', { n, total })} disabled={!onRead} onClick={() => onRead?.(n)}>
+            <button key={n} type="button" className="ov-page browse-thumb" data-page={n} aria-label={t('page.of', { n, total })} onClick={() => onRead(n)}>
               {thumb && <Picture source={source} thumb={thumb} />}
               <span className="ov-page-num">{n}</span>
               {n === firstMissing && parts > 0 && hasNextPage && !isFetching && <Next key={parts} onNear={() => fetchNextPage()} />}

@@ -1,9 +1,10 @@
 // browse-installed.test.mjs — the sources installed in Shiori Desktop on the Browse page (browse-installed.js), through
 // the engine (browse.js) over a stand-in for the desktop app's answers: listed after the app's own and before a helper's,
 // a helper's source of the same id left out (the installed one stands), an unreleased one saying so in its name, none
-// signing in and none read or downloaded here; still awaited only until the app's first word, an app that refuses the
+// signing in and none downloaded here, each run installed (its galleries' pages the desktop app's); still awaited only until the app's first word, an app that refuses the
 // question having none, one that goes keeping what it said until it is back; every page call forwarded as a helper's
-// is, its answers as they come (a cover's bytes as they are), its codes, its short ids; a pasted address read by the
+// is, its answers as they come (a cover's bytes as they are), its codes, its short ids, and a page count, a gallery read
+// at a page and left asked of the desktop app; a pasted address read by the
 // app's own sources first, then the installed ones, then the helper's; turned off and ordered as every source is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,7 +46,7 @@ const own = { id: 'own', name: 'Own', hosts: ['own.test'], lists: ['popular'], s
   load: async () => ({ default: () => ({ reads: (a) => (a.startsWith('https://own.test/') ? 'o1' : null) }) }) };
 const transport = async (id, { url }) => ({ status: 200, url, headers: {}, body: new ArrayBuffer(1) });
 
-test('listed after the app\'s own and before a helper\'s; a helper\'s of the same id left out; an unreleased one says so; none signs in or is read here', async () => {
+test('listed after the app\'s own and before a helper\'s; a helper\'s of the same id left out; an unreleased one says so; none signs in or is downloaded here', async () => {
   const d = desktop({ listed: [
     { id: 'inst', name: 'Installed', names: { ja: 'インストール' }, lists: ['popular', { id: 'weekly', name: 'Weekly' }], search: true, tags: ['tag', 'genre'], detailsApart: true },
     { id: 'work', name: 'Working', unreleased: true, lists: ['latest'], search: false, detailsApart: false },
@@ -58,12 +59,16 @@ test('listed after the app\'s own and before a helper\'s; a helper\'s of the sam
   assert.deepEqual(browse.listed(), [
     { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [], tags: [] },
     { id: 'inst', name: 'Installed', lists: [{ id: 'popular', name: null }, { id: 'weekly', name: 'Weekly' }], search: true, signIn: false, detailsApart: true,
-      filters: [], sorts: [], tags: ['tag'], readable: false },
-    { id: 'work', name: 'Working (unreleased)', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: false, filters: [], sorts: [], tags: [], readable: false },
+      filters: [], sorts: [], tags: ['tag'], downloadable: false },
+    { id: 'work', name: 'Working (unreleased)', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: false, filters: [], sorts: [], tags: [], downloadable: false },
     { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [], tags: [] },
   ]);
   assert.deepEqual(browse.sources().map((s) => s.id), ['own'], 'the app\'s own reading and downloading know only its own');
   assert.equal(browse.builtIn('inst'), null);
+  assert.deepEqual(await Promise.all(['inst', 'work', 'own', 'side', 'none'].map((id) => browse.runsInstalled(id))), [true, true, false, false, false],
+    'run installed: the desktop app\'s, a working folder\'s too; never the app\'s own or a helper\'s');
+  const none = createBrowse({ registry: [own], transport, installed: null, helper: h.helper, off: null, order: null });
+  assert.equal(await none.runsInstalled('inst'), false, 'none where no desktop app answers');
 });
 
 test('every call forwarded as a helper\'s is, through the desktop app alone: answers as they come, codes, short ids, a cover\'s bytes', async () => {
@@ -74,6 +79,7 @@ test('every call forwarded as a helper\'s is, through the desktop app alone: ans
     item: () => ({ ok: true, value: { ref: 'lasting', title: 'Item', short: 'L' } }),
     cover: () => ({ ok: true, value: { bytes, type: 'image/png' } }),
     thumbs: () => ({ ok: false, code: 'throttled', message: 'slow down' }),
+    length: () => ({ ok: true, value: 12 }), read: () => ({ ok: true, value: null }), leave: () => ({ ok: true, value: null }),
   } });
   const h = helperOf([]);
   const browse = createBrowse({ registry: [own], transport, installed: d.installed, helper: h.helper, off: null, order: null });
@@ -93,6 +99,11 @@ test('every call forwarded as a helper\'s is, through the desktop app alone: ans
   await assert.rejects(browse.link('inst', 'x'), codeOf('not-found'));
   assert.deepEqual(h.asked.filter((m) => m.type === 'EXT_BROWSE'), [], 'nothing of an installed source asked of the helper');
   await assert.rejects(browse.pages('inst', 'lasting'), codeOf('not-found'), 'its pages are not fetched here');
+  assert.equal(await browse.length('inst', 'lasting'), 12);
+  await browse.read('inst', 1700000000001, '3');
+  await browse.leave('inst', 1700000000001);
+  assert.deepEqual(d.asked.slice(-3), [['inst', 'length', ['lasting']], ['inst', 'read', ['1700000000001', 3]], ['inst', 'leave', ['1700000000001']]],
+    'a gallery\'s id and its page as the desktop app takes them');
 });
 
 test('a pasted address: the app\'s own sources first, then the installed ones, then the helper\'s; one turned off reads none', async () => {

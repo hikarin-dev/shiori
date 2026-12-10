@@ -26,10 +26,10 @@ import type { Translate } from '@/lib/i18n';
 export type Filter = { id: string; name: string | null; kind: 'one' | 'many' | 'toggle' | 'text'; on: string[];
   options?: { id: string; name: string | null }[]; default: string | string[] | boolean };
 // (`detailsApart`: its lists' and searches' details come by an ask of their own: usePartDetails. `tags`: the kinds of tag
-// its search takes, in the library's types: app/js/browse.js tagsOf. `readable` false: its items are not read or
-// downloaded here yet, and nothing offers to.)
+// its search takes, in the library's types: app/js/browse.js tagsOf. `downloadable` false: its items are not downloaded
+// here yet, and nothing offers to.)
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean;
-  filters: Filter[]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean; readable?: boolean };
+  filters: Filter[]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean; downloadable?: boolean };
 // `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
 // page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
 // grid; an item's on its view, as the overview shows a gallery's.
@@ -123,8 +123,8 @@ export function addressOf(view: View): string {
 export const sources = (): Source[] => engine.listed();
 export const useSourcesSeen = () => useSyncExternalStore(engine.watch, () => JSON.stringify(sources()));
 export const sourceName = (id: string) => sources().find((s) => s.id === id)?.name ?? '';
-// Whether a source's items are read and downloaded here (Source.readable).
-export const readable = (id: string) => sources().find((s) => s.id === id)?.readable !== false;
+// Whether a source's items are downloaded here (Source.downloadable).
+export const downloadable = (id: string) => sources().find((s) => s.id === id)?.downloadable !== false;
 
 // The search box's keys for the kinds of tag `of` take (app/js/search-field.js: `female` for tag:female), each once.
 export const tagKeys = (of: Source[]) => [...new Set(of.flatMap((s) => s.tags.map((type) => type.replace(/^tag:/, ''))))];

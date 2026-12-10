@@ -1,6 +1,7 @@
 // browse-series.js — a built-in source's chapters that the library holds, as one series of the library (the library's
 // own series, planned by series-plan.js through api.series.*, as any series is), and a series downloaded from Browse.
-// Knows no source.
+// A source the desktop app runs installed (browse.js runsInstalled) has its chapters joined the same way. Knows no
+// source.
 //
 // A chapter read or downloaded from Browse carries what its series is at the source (browse-read.js: seriesSourceId,
 // seriesTitle, seriesSourceCover) and `joinsSeries`, the mark of a chapter still to join that series here. A temporary
@@ -137,7 +138,7 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     if (item) remember(source, ref, item);
     const key = keyOf(source, ref);
     const mine = (lines.get(key) || Promise.resolve()).catch(() => {}).then(async () => {
-      if (!engine.sources().some((s) => s.id === source)) return;   // nothing reaches the source here: later
+      if (!engine.sources().some((s) => s.id === source) && !await engine.runsInstalled(source)) return;   // nothing reaches the source here: later
       const chapters = await itemOf(source, ref);
       for (let tries = 1; ; tries++) {
         try { return await settleNow(source, ref, chapters); } catch (e) {

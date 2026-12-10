@@ -17,7 +17,8 @@
 // table names it, and it comes with the route's chunk (build/start.mjs, vite.config.ts). Leaving, or
 // another gallery, stops the engine (it saves the place) and takes all of it away again. While it runs, a gallery
 // of a built-in source has its pages fetched around where it is read (@lib/browse-read.js follow: it hears the
-// position the engine broadcasts, and does nothing where no built-in source can be reached).
+// position the engine broadcasts, and does nothing where no built-in source can be reached); one of a source the
+// desktop app runs installed, there, told where it is read.
 import { memo, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { startReader } from '@lib/reader.js';

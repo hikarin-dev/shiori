@@ -6,13 +6,15 @@
 // whoever in this window observes them (onSent), as they are sent: the app's own modules read the same
 // facts an independent observer would. A message about one of the app's own sources (its `source`:
 // browse.js builtIn) never goes out: the app alone supplies those, so a request about one is answered
-// null at once, and a fact about one is told only to this window's observers.
+// null at once, and a fact about one is told only to this window's observers. So is a fact about a source the
+// desktop app runs installed (browse.js runsInstalled): its galleries' pages are the desktop app's to fetch.
 
-import { builtIn } from './browse.js';
+import { builtIn, runsInstalled } from './browse.js';
 
 const _own = (msg) => !!builtIn(msg?.source);
 
 let _seq = 0;
+let _sent = 0;
 const _pending = new Map();
 let _lastSent = null;
 const _observers = new Set();
@@ -44,11 +46,18 @@ export function request(msg, timeoutMs = 8000) {
   });
 }
 
-// Send a one-way bridge message without tracking a reply.
+// Send a one-way bridge message without tracking a reply. (One about a source that isn't built in goes out once the
+// desktop app has said whether it runs that source, unless a newer one was sent meanwhile.)
 export function send(msg) {
-  const out = !_own(msg);
-  _lastSent = out ? msg : null;
-  if (out) window.postMessage({ __shiori: 'to-ext', msg }, location.origin);
+  const mine = ++_sent;
+  _lastSent = null;
+  if (!_own(msg)) {
+    runsInstalled(msg?.source).then((kept) => {
+      if (kept || mine !== _sent) return;
+      _lastSent = msg;
+      window.postMessage({ __shiori: 'to-ext', msg }, location.origin);
+    }, () => {});
+  }
   for (const observe of _observers) { try { observe(msg); } catch {} }
 }
 

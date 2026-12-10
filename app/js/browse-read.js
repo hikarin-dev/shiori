@@ -15,7 +15,11 @@
 // `item` is the engine's item() with its `ref`. A helper's item (browse-helper.js) is made the same way, its page count
 // the one it gives (`length`: the work's, or the chapter's; a chapter that gives none, the one item() of the chapter's
 // own ref gives) and nothing fetched here: its pages are the helper's to supply, as for any gallery of a source that
-// isn't the app's.
+// isn't the app's. So is an installed source's (one the desktop app runs: browse.js runsInstalled), its page count,
+// where its item or chapter gives none, the desktop app's length(); its gallery also keeps what the source keeps of
+// its own answer as it gave it (`extra`: a chapter's own as `sourceMetadata`, its series' item's as
+// `seriesSourceMetadata`; a work's as `sourceMetadata`), and the versions of the source and the spec that read it
+// (`versions`, as `sourceVersions`).
 //
 // hold(source, item, chapter) → the id of the library's own gallery for a chapter being downloaded: the one the library
 // has (a temporary one kept), else one made now as a library gallery, never temporary, with the same metadata less its
@@ -29,8 +33,9 @@
 // onSent), as any supplier of a source's pages would; when the position moves, work not started for pages no longer
 // near is dropped; stopped, nothing more is asked or stored. A chapter's page values are kept in memory for the
 // session, and asked for only when a page near is missing; a page the source no longer finds, its values kept a
-// while, is asked once more with fresh values. A gallery of a source the engine doesn't list is left to whoever
-// supplies it.
+// while, is asked once more with fresh values. A gallery of a source the desktop app runs installed has its pages
+// fetched there: the desktop app is told each position of it (read), and that the reader left it (leave) when stopped.
+// A gallery of any other source is left to whoever supplies it.
 //
 // values(source, ref) and fetchPage(gid, source, ref, n) are the same page values and the same storing for the
 // download job (browse-download.js).
@@ -94,10 +99,12 @@ export function createReading({ engine, library = api, signal = (event) => platf
     // A helper's item (a source the engine lists that isn't the app's own) gives its page count; its pages are the helper's.
     const own = engine.sources().some((s) => s.id === source);
     if (own && !chapter && Array.isArray(item.pages) && !kept.has(keyOf(source, ref))) kept.set(keyOf(source, ref), { at: now(), values: Promise.resolve(item.pages) });
-    // (a helper's chapter that gives no length — a source whose chapter list doesn't say — is asked by its own ref)
+    // (a helper's chapter that gives no length — a source whose chapter list doesn't say — is asked by its own ref; an
+    // installed source's item or chapter, the desktop app)
     const given = Number((chapter ?? item).length) || 0;
+    const installed = !own && !given && await engine.runsInstalled(source);
     const [count, cover, link] = await Promise.all([own ? valuesOf(source, ref).values.then((v) => v.length)
-      : given || !chapter ? given : engine.item(source, ref).then((it) => Number(it?.length) || 0),
+      : given ? given : installed ? engine.length(source, ref) : !chapter ? 0 : engine.item(source, ref).then((it) => Number(it?.length) || 0),
       Promise.resolve(held).catch(() => null).then((blob) => blob ?? (item.cover ? engine.cover(source, item.cover).then(({ bytes, type }) => new Blob([bytes], { type })) : null)).catch(() => null),
       engine.link(source, ref).catch(() => null)]);
     if (!count) throw new BackendError('changed', `${source} ${ref}: no pages`);
@@ -119,6 +126,9 @@ export function createReading({ engine, library = api, signal = (event) => platf
       : (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
     ...(!chapter && Number(item.details?.posted) > 0 ? { uploadDate: Number(item.details.posted) } : {}),
     ...(chapter ? { seriesSourceId: String(item.ref), seriesTitle: titleOf(item.title), seriesSourceCover: item.cover ?? null, joinsSeries: true } : {}),
+    ...((chapter ?? item).extra !== undefined ? { sourceMetadata: (chapter ?? item).extra } : {}),
+    ...(chapter && item.extra !== undefined ? { seriesSourceMetadata: item.extra } : {}),
+    ...(item.versions ? { sourceVersions: item.versions } : {}),
   });
   const made = async (gid) => {
     const [meta, stat] = await Promise.all([library.meta.get(gid), library.galleries.get(gid)]);
@@ -199,7 +209,7 @@ export function createReading({ engine, library = api, signal = (event) => platf
 
   // Fetching around the reader in this window, until the returned stop.
   function follow() {
-    let at = null, stopped = false, busy = 0, queue = [];
+    let at = null, stopped = false, busy = 0, queue = [], told = null;
     // gid → { stored: Promise<Set<page>>, total: Promise<its numPages, or 0>, asked: Set<page> (this reader's, fetched or
     // tried), broken (its page values couldn't be read) }
     const galleries = new Map();
@@ -229,7 +239,13 @@ export function createReading({ engine, library = api, signal = (event) => platf
     async function moved({ galleryId, source, sourceRef, page }) {
       queue = [];
       // (asked at each position: a site's page learns only after it starts that the sources are reached)
-      if (!engine.sources().some((s) => s.id === source)) { at = null; return; }
+      if (!engine.sources().some((s) => s.id === source)) {
+        at = null;
+        if (!await engine.runsInstalled(source) || stopped) return;
+        told = { source: String(source), gid: String(galleryId) };
+        engine.read(source, galleryId, page).catch(() => {});
+        return;
+      }
       const here = at = { gid: String(galleryId), source: String(source), ref: String(sourceRef), page: Number(page) };
       const g = galleryOf(here.gid);
       if (g.broken) return;
@@ -246,7 +262,10 @@ export function createReading({ engine, library = api, signal = (event) => platf
     }
 
     const off = observe((msg) => { if (!stopped && msg?.type === 'EXT_READER_POSITION') moved(msg); });
-    return () => { stopped = true; queue = []; off(); };
+    return () => {
+      stopped = true; queue = []; off();
+      if (told) engine.leave(told.source, told.gid).catch(() => {});
+    };
   }
 
   return { open, hold, holdAll, follow, fetchPage, values: (source, ref) => valuesOf(String(source), String(ref)).values };

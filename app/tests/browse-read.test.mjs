@@ -4,8 +4,9 @@
 // item's cover. Fetching as read: the pages a position asks for, nearest first; none stored twice; work not started
 // dropped when the position moves; nothing once stopped; nothing for a source the engine doesn't list; a page not found
 // with values kept a while asked once more with fresh ones; the library's own gallery of a source filled within its
-// numPages, nothing asked when it is whole. The reader's position is heard as the reader sends it
-// (ext-bridge.js send), through onSent.
+// numPages, nothing asked when it is whole. A source the desktop app runs installed: its gallery made keeping the
+// source's own data and the versions that read it, nothing of its pages fetched here, the desktop app told each place and
+// the leaving. The reader's position is heard as the reader sends it (ext-bridge.js send), through onSent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'fake-indexeddb/auto';
@@ -41,6 +42,7 @@ function standIn({ pages = 20 } = {}) {
     },
     cover: async (source, value) => { asked.cover.push(value); return { bytes: new Uint8Array([9, 9]).buffer, type: 'image/png' }; },
     link: async (source, ref) => (ref.startsWith('single') ? null : `https://example.com/${ref}`),
+    runsInstalled: async () => false,
   };
   return {
     engine, asked,
@@ -256,6 +258,37 @@ test('the library\'s own gallery of a source: only the pages it lacks, within it
     assert.deepEqual(pageNums(s.asked.page), [3, 4, 5]);
     assert.ok(!(await api.galleries.get(part)).temp, 'still the library\'s');
   } finally { stop(); }
+});
+
+test('a source the desktop app runs installed: its gallery keeps what the source keeps and the versions that read it, its page count asked where none is given; its pages the desktop app\'s, told each place and the leaving', async () => {
+  const s = standIn();
+  const told = [];
+  const engine = { ...s.engine, runsInstalled: async (source) => source === 'beta',
+    length: async (source, ref) => { told.push(['length', ref]); return 7; },
+    read: async (source, gid, page) => { told.push(['read', source, gid, page]); return null; },
+    leave: async (source, gid) => { told.push(['leave', source, gid]); return null; } };
+  const reading = createReading({ engine, signal: () => {} });
+  const versions = { source: 3, spec: '1.0' };
+  const series = { ref: 'inst-s', title: 'Installed', cover: null, extra: { token: 'series' }, versions,
+    chapters: [{ ref: 'inst-s~1', title: '#1', locked: false, extra: { token: 'one' } }, { ref: 'inst-s~2', title: '#2', locked: false, length: 4 }] };
+  const first = await reading.open('beta', series, series.chapters[0]);
+  const second = await reading.open('beta', series, series.chapters[1]);
+  const work = await reading.open('beta', { ref: 'inst-w', title: 'Work', length: 5, extra: { token: 'work' }, versions });
+  const fields = async (gid) => { const m = await api.meta.get(gid); return [m.numPages, m.sourceMetadata, m.seriesSourceMetadata, m.sourceVersions, m.seriesSourceId]; };
+  assert.deepEqual(await fields(first), [7, { token: 'one' }, { token: 'series' }, versions, 'inst-s'], 'a chapter: its own extra, its series\' beside it');
+  assert.deepEqual(await fields(second), [4, undefined, { token: 'series' }, versions, 'inst-s']);
+  assert.deepEqual(await fields(work), [5, { token: 'work' }, undefined, versions, undefined]);
+  assert.deepEqual(told, [['length', 'inst-s~1']], 'a count asked only where none was given');
+  assert.deepEqual(s.asked.pages, [], 'nothing of its pages asked here');
+  assert.equal(await reading.open('beta', series, series.chapters[0]), first, 'opened again: the same gallery');
+  const stop = reading.follow();
+  at(first, 'inst-s~1', 1, 'beta');
+  at(first, 'inst-s~1', 2, 'beta');
+  await until(() => told.length === 3, 'two places told');
+  stop();
+  await until(() => told.length === 4, 'the leaving told');
+  assert.deepEqual(told.slice(1), [['read', 'beta', first, 1], ['read', 'beta', first, 2], ['leave', 'beta', first]]);
+  assert.deepEqual(s.asked.page, [], 'no page fetched here');
 });
 
 test('a page not found with values kept a while is asked once more with fresh values; with fresh ones, not again', async () => {
