@@ -1,7 +1,7 @@
 // browse-installed.test.mjs — the sources installed in Shiori Desktop on the Browse page (browse-installed.js), through
 // the engine (browse.js) over a stand-in for the desktop app's answers: listed after the app's own and before a helper's,
 // a helper's source of the same id left out (the installed one stands), an unreleased one saying so in its name, none
-// signing in and none downloaded here, each run installed (its galleries' pages the desktop app's); still awaited only until the app's first word, an app that refuses the
+// signing in, each run installed (its galleries' pages the desktop app's); still awaited only until the app's first word, an app that refuses the
 // question having none, one that goes keeping what it said until it is back; every page call forwarded as a helper's
 // is, its answers as they come (a cover's bytes as they are), its codes, its short ids, and a page count, a gallery read
 // at a page and left asked of the desktop app; a pasted address read by the
@@ -46,7 +46,7 @@ const own = { id: 'own', name: 'Own', hosts: ['own.test'], lists: ['popular'], s
   load: async () => ({ default: () => ({ reads: (a) => (a.startsWith('https://own.test/') ? 'o1' : null) }) }) };
 const transport = async (id, { url }) => ({ status: 200, url, headers: {}, body: new ArrayBuffer(1) });
 
-test('listed after the app\'s own and before a helper\'s; a helper\'s of the same id left out; an unreleased one says so; none signs in or is downloaded here', async () => {
+test('listed after the app\'s own and before a helper\'s; a helper\'s of the same id left out; an unreleased one says so; none signs in', async () => {
   const d = desktop({ listed: [
     { id: 'inst', name: 'Installed', names: { ja: 'インストール' }, lists: ['popular', { id: 'weekly', name: 'Weekly' }], search: true, tags: ['tag', 'genre'], detailsApart: true },
     { id: 'work', name: 'Working', unreleased: true, lists: ['latest'], search: false, detailsApart: false },
@@ -59,11 +59,11 @@ test('listed after the app\'s own and before a helper\'s; a helper\'s of the sam
   assert.deepEqual(browse.listed(), [
     { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [], tags: [] },
     { id: 'inst', name: 'Installed', lists: [{ id: 'popular', name: null }, { id: 'weekly', name: 'Weekly' }], search: true, signIn: false, detailsApart: true,
-      filters: [], sorts: [], tags: ['tag'], downloadable: false },
-    { id: 'work', name: 'Working (unreleased)', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: false, filters: [], sorts: [], tags: [], downloadable: false },
+      filters: [], sorts: [], tags: ['tag'] },
+    { id: 'work', name: 'Working (unreleased)', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: false, filters: [], sorts: [], tags: [] },
     { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [], tags: [] },
   ]);
-  assert.deepEqual(browse.sources().map((s) => s.id), ['own'], 'the app\'s own reading and downloading know only its own');
+  assert.deepEqual(browse.sources().map((s) => s.id), ['own'], 'the app\'s own reading and downloading of a built-in source know only its own');
   assert.equal(browse.builtIn('inst'), null);
   assert.deepEqual(await Promise.all(['inst', 'work', 'own', 'side', 'none'].map((id) => browse.runsInstalled(id))), [true, true, false, false, false],
     'run installed: the desktop app\'s, a working folder\'s too; never the app\'s own or a helper\'s');

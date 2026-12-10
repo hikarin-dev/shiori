@@ -19,8 +19,8 @@
 // helper's source named as an installed one is not listed (the installed one stands). An installed source or a
 // helper's is asked through the desktop app or the helper alone, with the same calls, answers, codes and five-minute
 // memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in sources'
-// alone). An installed source's items are read, its pages fetched by the desktop app (read(), leave()), and not
-// downloaded yet: it is listed `downloadable: false`, and an unreleased one (a working folder's) says so in its name.
+// alone). An installed source's items are read, its pages fetched by the desktop app (read(), leave()), and downloaded
+// there too (submit-job.js); an unreleased one (a working folder's) says so in its name.
 // A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
 // the page says it shows them. A source may declare filters, of its search or of its lists, and its search's orders
 // (filtersOf, sortsOf); the page asks a search or a list with those it chose, and each set is kept as its own answer.
@@ -307,10 +307,10 @@ export function createBrowse({
     return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
   };
   // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below; an
-  // installed source's where it says so. `downloadable: false`: its items are not downloaded here yet.)
+  // installed source's where it says so.)
   const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: true, ...asking(s) });
   const all = () => ordered([...reached(),
-    ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s), detailsApart: !!s.detailsApart, downloadable: false })),
+    ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s), detailsApart: !!s.detailsApart })),
     ...helped().map(provided)]);
   // Source `id`'s entry or the desktop app's or the helper's word for it, once their first words are in where it is
   // none of them (yet).

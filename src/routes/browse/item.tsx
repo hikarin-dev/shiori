@@ -28,9 +28,6 @@
 // up). A single work's download shows the same bar right after its buttons (after Source), its Download its Stop
 // meanwhile (as wide either way, so nothing beside it moves).
 //
-// A source whose items aren't downloaded here (data.ts downloadable) offers no Download, and no row's Download (its place
-// kept).
-//
 // Where the source answers that it wants the person signed in (the item, a chapter, a download) and this window can
 // sign in to it (the desktop app's), Sign in stands beside the line: the source's sign-in window; once it is closed,
 // the item is read again and what failed tried again.
@@ -59,7 +56,7 @@ import { DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
 import { isEnded, type ChapterJobs } from '../overview/jobs';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
 import { accounts, useSignedChange } from '@/lib/source-accounts';
-import { addressOf, codeOf, downloadable, failureLine, lacks, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
+import { addressOf, codeOf, failureLine, lacks, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
 import { askSeries, downloader, opener, seriesLines } from './download';
 import { useChapterJobs, useJob } from './jobs';
 import { heldCover, useCover } from './covers';
@@ -226,8 +223,8 @@ function ChapterRow({ t, source, chapter, held, jobs, busy, downloading, idle, f
         {failed != null && signsIn(source, failed) && <SignIn t={t} source={source} onClosed={onRetry} />}
         {/* Its Download (its Stop while its download runs); a chapter held whole keeps the button's place. */}
         <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="44"
-          className={cn('browse-chapter-download mr-[5px] shrink-0 pointer-coarse:mr-0', running && 'cancelling', !running && ((owned && held!.whole) || !downloadable(source)) && 'invisible')}
-          aria-label={tip} data-tip={tip} disabled={!running && (!idle || (owned && held!.whole) || !downloadable(source))} aria-busy={downloading || undefined}
+          className={cn('browse-chapter-download mr-[5px] shrink-0 pointer-coarse:mr-0', running && 'cancelling', !running && owned && held!.whole && 'invisible')}
+          aria-label={tip} data-tip={tip} disabled={!running && (!idle || (owned && held!.whole))} aria-busy={downloading || undefined}
           onClick={() => (running ? intent.stopDownload(held!.gid).catch(() => {}) : onDownload())}>
           {running ? <StopIcon className="size-[13px]" /> : downloading ? <Spinner size="sm" /> : <Download />}
         </Button>
@@ -292,7 +289,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                     <ReadIcon /><span>{t('ov.read_start')}</span>
                     {reading && <Spinner size="sm" />}
                   </Button>
-                  {downloadable(source) && (item.chapters ? (
+                  {item.chapters ? (
                     <Button id="browseDownload" variant="secondary" size="md" className="ov-btn" disabled={opening.ref != null || !wanted.length}
                       aria-busy={opening.ref === item.ref || undefined} onClick={downloadSeries}>
                       <DownloadIcon /><span>{t('ov.download')}</span>
@@ -311,7 +308,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                         <span className={cn(!singleRuns && 'invisible')} aria-hidden={!singleRuns || undefined}><StopIcon className="size-[13px]" /><span>{t('tasks.stop')}</span></span>
                       </span>
                     </Button>
-                  ))}
+                  )}
                   <SourceLink t={t} source={source} itemRef={item.ref} />
                   {singleJob && <JobBar view={singleJob} className="browse-item-job" />}
                   {failedOf(item.ref) != null && <span className="browse-failure self-center text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
