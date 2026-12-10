@@ -2,7 +2,7 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { ROOT, servedModules, contentSecurityPolicy, firstPaint, siteFiles, devPages, routeDependencies } from './build/plugins.ts';
+import { ROOT, servedModules, contentSecurityPolicy, firstPaint, siteFiles, sourceFrame, devPages, routeDependencies } from './build/plugins.ts';
 
 // What every page runs as it starts is one chunk ('start'). Left to itself the bundler splits it by
 // which of the lazily loaded parts also use each piece, so a page's start fetched more files the more
@@ -39,7 +39,7 @@ export default defineConfig({
   // Relative, so the built site works at a domain's root and under a folder alike.
   base: './',
   publicDir: false,
-  plugins: [servedModules(), react(), tailwindcss(), contentSecurityPolicy(), firstPaint(), siteFiles(), devPages()],
+  plugins: [servedModules(), react(), tailwindcss(), contentSecurityPolicy(), firstPaint(), siteFiles(), sourceFrame(), devPages()],
   resolve: {
     alias: {
       '@': path.join(ROOT, 'src'),

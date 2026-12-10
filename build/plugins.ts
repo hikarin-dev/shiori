@@ -8,6 +8,7 @@
 // them by address and never carries its own.
 import fs from 'node:fs';
 import path from 'node:path';
+import { rolldown } from 'rolldown';
 import type { Plugin } from 'vite';
 import { APP_PAGE, movedTo, pageFile } from '../app/js/pages.js';
 import { ROUTES } from '../src/routes.ts';
@@ -141,6 +142,37 @@ export function siteFiles(): Plugin {
         if (file.endsWith('.js') && copied(path.join(SERVED_MODULES, file))) copyServed(path.join(SERVED_MODULES, file), path.join(outDir, 'app', 'js', file));
       }
       await writeWorker(outDir, leftOut);
+    },
+  };
+}
+
+// The frame an installed source runs in, for the desktop app, which gives each source's frame a window of its
+// own (src/sources/frame/): the frame's boot script, which the desktop app writes into the frame's page as text,
+// and the relay page with its script, which opens the frames in that window. Each script is one plain script
+// with nothing to import, built apart from the app.
+export const SOURCE_FRAME = 'source-frame';
+const RELAY_PAGE = '<!doctype html>\n<meta charset="utf-8">\n<title></title>\n<body>\n<script src="relay.js"></script>\n';
+
+async function plainScript(entry: string): Promise<string> {
+  const bundle = await rolldown({ input: entry, platform: 'browser',
+    onLog: (level, log) => { if (level === 'warn') throw new Error(`${path.relative(ROOT, entry)}: ${log.message}`); } });
+  try {
+    const { output } = await bundle.generate({ format: 'iife' });
+    if (output.length !== 1 || output[0].type !== 'chunk') throw new Error(`${path.relative(ROOT, entry)} built as ${output.length} files, not one`);
+    return output[0].code;
+  } finally { await bundle.close(); }
+}
+
+export function sourceFrame(): Plugin {
+  return {
+    name: 'shiori:source-frame',
+    apply: 'build',
+    async generateBundle() {
+      for (const name of ['boot', 'relay']) {
+        const source = await plainScript(path.join(ROOT, 'src', 'sources', 'frame', `${name}.ts`));
+        this.emitFile({ type: 'asset', fileName: `${SOURCE_FRAME}/${name}.js`, source });
+      }
+      this.emitFile({ type: 'asset', fileName: `${SOURCE_FRAME}/relay.html`, source: RELAY_PAGE });
     },
   };
 }
