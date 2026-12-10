@@ -3,8 +3,9 @@
 // source's frame in the wall, runs the library's own Source over it (src/sources/), and one call of the source
 // answers through the main process's sender, which a stand-in site on loopback answers. Cookies go with a request
 // only where its host's rule says, and an answer to one with none sets none; the app's name where the rule says; a
-// redirect is answered, never followed; the cap and stopping hold; a source that hangs is closed with its window,
-// alone; and only the runner page is answered. The site's log is the truth of what was sent.
+// redirect is answered, never followed; the cap and stopping hold, stopping from the moment a request is handed
+// over; a source that hangs is closed with its window, alone; and only the runner page is answered. The site's log
+// is the truth of what was sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -52,6 +53,7 @@ test('a page standing in for the runner runs an installed source through the wal
     else if (site === 'example.org/moved') res.writeHead(302, { location: 'https://elsewhere.example.net/x' }).end();
     // (Not text: a text answer's head waits for enough of its body to tell what it is.)
     else if (site === 'example.org/slow') { res.writeHead(200, { 'content-type': 'application/octet-stream' }); res.write('x'.repeat(100)); }
+    else if (site === 'example.org/never' || site === 'example.org/never-gated') { /* no answer at all */ }
     else res.end('ok');
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -107,6 +109,11 @@ test('a page standing in for the runner runs an installed source through the wal
     assert.equal(at('elsewhere.example.net/x').length, 0, 'a redirect is never followed');
     assert.match(r.stopped.failed, /stopped/);
     assert.ok(at('example.org/slow')[0]!.closed, 'the transfer stopped');
+    // Stopped before the head came: from the main process's number, and from the gate's sender.
+    assert.match(r.stoppedEarly.refused, /stopped/);
+    assert.match(r.gatedStopped.refused, /stopped/);
+    assert.ok(at('example.org/never')[0]?.closed && at('example.org/never-gated')[0]?.closed, 'both requests let go');
+    assert.match(r.numbered.refused, /a number of its own/);
 
     assert.match(r.elsewhere.refused, /not a host the source declares/);
     assert.match(r.private.refused, /resolves to a private address/);

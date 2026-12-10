@@ -9,7 +9,8 @@
 //   'sources:open' (id)               → a frame's number. The port comes first, as the message 'sources:port'
 //                                       (the frame's number, the port), which the preload posts on the window
 //   'sources:close' (frame)
-//   'sources:send' (id, Asked)        → { ask, status, url, headers }: the answer's head (the gate's Incoming)
+//   'sources:send' (id, Asked, ask)   → { status, url, headers }: the answer's head (the gate's Incoming). `ask` is the
+//                                       page's own number for the request, so it can be stopped as soon as it is sent
 //   'sources:read' (ask, most)        → { bytes } | { over: true } | { failed }; 'sources:progress' (ask, received) meanwhile
 //   'sources:stop' (ask)
 import type { IpcMain, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron';
@@ -24,7 +25,8 @@ import type { Opened, Wall } from './wall.ts';
 /** An answer whose body no one reads is let go after this long: the gate gives no request longer. */
 const UNREAD = 60_000;
 
-interface Asker { frames: Map<number, Opened>; asks: Map<number, { incoming: Incoming; stop: AbortController; unread: ReturnType<typeof setTimeout> }> }
+interface Asked { incoming: Incoming | null; stop: AbortController; unread?: ReturnType<typeof setTimeout> }
+interface Asker { frames: Map<number, Opened>; asks: Map<number, Asked> }
 
 export function sourceLibrary(o: {
   ipc: Pick<IpcMain, 'handle'>;
@@ -90,16 +92,23 @@ export function sourceLibrary(o: {
     asker.frames.delete(frame as number);
   });
 
-  handle('sources:send', async (asker, _contents, id, asked) => {
-    const stop = new AbortController();
-    const incoming = await send().send(String(id), asked, stop.signal);
-    const ask = ++seq;
-    asker.asks.set(ask, { incoming, stop, unread: setTimeout(() => { asker.asks.delete(ask); stop.abort(); }, UNREAD) });
-    return { ask, status: incoming.status, url: incoming.url, headers: incoming.headers };
+  handle('sources:send', async (asker, _contents, id, asked, ask) => {
+    if (!Number.isSafeInteger(ask) || (ask as number) < 1 || asker.asks.has(ask as number)) throw new Error('a request needs a number of its own');
+    const mine: Asked = { incoming: null, stop: new AbortController() };
+    asker.asks.set(ask as number, mine);
+    try {
+      mine.incoming = await send().send(String(id), asked, mine.stop.signal);
+      mine.stop.signal.throwIfAborted();
+    } catch (e) {
+      if (asker.asks.get(ask as number) === mine) asker.asks.delete(ask as number);
+      throw e;
+    }
+    mine.unread = setTimeout(() => { asker.asks.delete(ask as number); mine.stop.abort(); }, UNREAD);
+    return { status: mine.incoming.status, url: mine.incoming.url, headers: mine.incoming.headers };
   });
   handle('sources:read', async (asker, contents, ask, most) => {
     const asked = asker.asks.get(ask as number);
-    if (!asked || typeof most !== 'number') return { failed: 'there is no such answer to read' };
+    if (!asked?.incoming || typeof most !== 'number') return { failed: 'there is no such answer to read' };
     clearTimeout(asked.unread);
     try {
       return { bytes: await asked.incoming.read(most, (received) => { if (!contents.isDestroyed()) contents.send('sources:progress', ask, received); }) };

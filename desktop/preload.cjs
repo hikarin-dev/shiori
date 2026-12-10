@@ -23,7 +23,7 @@ if (config) {
       list: () => ipcRenderer.invoke('sources:list'),
       open: (id) => ipcRenderer.invoke('sources:open', id),
       close: (frame) => ipcRenderer.invoke('sources:close', frame),
-      send: (id, request) => ipcRenderer.invoke('sources:send', id, request),
+      send: (id, request, ask) => ipcRenderer.invoke('sources:send', id, request, ask),
       read: async (ask, most, progress) => {
         const heard = (_event, of, received) => { if (of === ask) progress?.(received); };
         ipcRenderer.on('sources:progress', heard);
