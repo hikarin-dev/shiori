@@ -356,6 +356,9 @@ test('a gallery\'s pages are not added while a translation of it runs; a page th
   const { session } = await live.translatePages(gid, [url(gid, 1), url(gid, 2)]);
   assert.equal(server.opened.at(-1).capture, '0', 'snapshots off: no pipeline data');
   await api.pages.put(gid, 2, new Blob([PNG(42)], { type: 'image/png' }), { key: url(gid, 2), mediaId: gid });   // replaced meanwhile
+  const sent = server.adds.length;
+  assert.deepEqual((await live.translatePages(gid, [url(gid, 2)])).added, [url(gid, 2)], 'asked for again while it waits');
+  assert.equal(server.adds.length, sent, 'not sent again: what waits is the picture read first');
   finish(url(gid, 1));
   finish(url(gid, 2));
   const polled = await live.poll(session);

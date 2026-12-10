@@ -185,8 +185,8 @@ async function _uploadCopy(s, blob) {
   return copy.size <= PAGE_BYTE_CAP && uploadableMagic(head) ? copy : null;
 }
 
-// Adds pictures ({ key, blob }) to the session, opening the server's session first when there is
-// none. A key already waiting there is not sent again. Resolves { added: [key], failed: [{ key,
+// Adds pictures ({ key, blob, source? }) to the session, opening the server's session first when
+// there is none. A key already waiting there is not sent again: it keeps the source it was sent with. Resolves { added: [key], failed: [{ key,
 // reason }] }; throws when none could be added for a reason that is the session's, not a picture's.
 async function _add(s, items) {
   if (!s.server) await _open(s);
@@ -197,7 +197,7 @@ async function _add(s, items) {
     if (!item.blob) { failed.push({ key: item.key, reason: 'unreadable' }); continue; }
     const copy = await _uploadCopy(s, item.blob);
     if (!copy) failed.push({ key: item.key, reason: 'unsupported' });
-    else send.push({ key: item.key, blob: copy });
+    else send.push({ key: item.key, blob: copy, source: item.source });
   }
   const limit = s.server.limits.pages;
   if (limit != null && send.length && s.server.count + send.length > limit) throw new LiveError('session_full', 'this session has taken all the pictures it may');
@@ -213,8 +213,9 @@ async function _add(s, items) {
       for (const { key } of send.slice(i)) failed.push({ key, reason: e.code || 'server_error' });
       break;
     }
-    part.forEach(({ key }, j) => {
+    part.forEach(({ key, source }, j) => {
       const index = answer.indexes[j];
+      if (source !== undefined) s.sources.set(key, source);
       s.server.keys.set(index, key);
       s.server.indexOf.set(key, index);
       s.server.pending.add(index);
@@ -295,9 +296,8 @@ export async function translatePages(galleryId, urls) {
   s.touched = Date.now();
   try {
     const { added, failed } = await _serial(s, async () => {
-      for (const rec of wanted) s.sources.set(rec.url, sources?.[rec.pageNum] ?? '');
       const items = [];
-      for (const rec of wanted) items.push({ key: rec.url, blob: await imageToBlob(rec.blob ?? rec.dataUrl) });
+      for (const rec of wanted) items.push({ key: rec.url, blob: await imageToBlob(rec.blob ?? rec.dataUrl), source: sources?.[rec.pageNum] ?? '' });
       return _add(s, items);
     });
     return { session: s.id, added, skipped, failed: failed.map(({ key, reason }) => ({ url: key, reason })) };
