@@ -5,7 +5,8 @@
 // server, and stores the translated variants. The caller passes the settings object and a progress
 // callback — the app wires its own, the extension wires its job reporter.
 //
-// The gallery is uploaded once (in byte-capped parts when needed), then short token-scoped polls
+// The gallery is uploaded once (in byte-capped parts when needed; a server that starts the job on
+// the first part has its results collected while the rest goes up), then short token-scoped polls
 // collect completed pages and study metadata. The server pipelines detection/OCR, translation and
 // rendering, so progress reads Reading → Translating → Rendering even while stages overlap.
 //
@@ -256,6 +257,7 @@ function _galleryLabelKey(m) {
   if (!m) return { key: 'prog.starting' };
   if ((m.queue || 0) > 0) return { key: 'prog.queue_ahead', args: { n: m.queue } };
   const total = m.total || 0;
+  if (total && _arrived(m) < total) return { key: 'prog.uploading', args: { done: _arrived(m), total } };
   if (!m.dispatched && (m.pre || 0) === 0 && (m.done || 0) === 0) return { key: 'prog.starting' };
   if (total && (m.pre || 0) < total) return { key: 'prog.reading_text', args: { done: m.pre || 0, total } };
   const batches = m.batches || 0;
@@ -267,17 +269,9 @@ function _galleryLabelKey(m) {
   return { key: 'prog.finishing' };
 }
 
-// A weighted overall fraction (0–100) across the three stages, so the bar creeps forward from the
-// first second instead of sitting at 0 until pages start rendering.
-function _galleryPct(m) {
-  const total = (m && m.total) || 0;
-  if (!total) return 0;
-  const read = Math.min(1, (m.pre || 0) / total);
-  const batches = m.batches || 0;
-  const tl = batches ? Math.min(1, (m.tlDone || 0) / batches) : 0;
-  const render = Math.min(1, (m.done || 0) / total);
-  return Math.round((0.25 * read + 0.35 * tl + 0.40 * render) * 100);
-}
+// The job's pages that have reached the server. A server that says nothing of it has them all:
+// it starts a job only once every page is in.
+const _arrived = m => (typeof m.arrived === 'number' ? m.arrived : m.total || 0);
 
 // Start a server-owned gallery job: upload the pages that need work and record the token + page
 // order so any page can poll it (and resume after a navigation / SW kill) without re-uploading.
@@ -318,6 +312,14 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
     forceFrom = (resume && resume.forceFrom) || forceFrom || null;
     pages = (resume && resume.pages) || pages || null;
     after = (resume && resume.after) || after || [];
+    if (resume && resume.live) {
+      // Interrupted after its job began on the server, which has been running the pages it was
+      // sent and may be gone by now. That job is ended and what is left starts as a new one, planned
+      // again: the pages it finished are stored, and a new job's results are read from its start.
+      cancelTranslate({ galleryId: gid, token: resume.token, serverUrl: resume.serverUrl, settings: ts });
+      if (!await translateResume.remove(gid, resume.token)) return;
+      resume = null;
+    }
     // What the server offers (models, options, languages). A server that can't say degrades to
     // sending the stored choices as they are.
     const { doc: capsDoc } = await getCapabilities(serverUrl, ts);
@@ -438,13 +440,31 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
 
     // Upload the pages and create the job — the server runs the worker detached and buffers
     // frames. A remote proxy may cap request bodies, so a big gallery is uploaded as several
-    // deterministic page groups sharing the job token; the server assembles them in order and
-    // starts when the last one lands. Eight pages stay below the request cap even when every
-    // converted page reaches its 8 MB ceiling, and only one group is retained in memory at once.
-    const REMOTE_PAGES_PER_PART = 8;
+    // deterministic page groups sharing the job token. Each says where its pages sit among the
+    // job's, so the server can start the job on the first group and run the pages it has while
+    // the rest go up (`live`: the job exists, and the poller collects from it during the upload);
+    // a server that doesn't assembles the groups in order and starts when the last one lands.
+    // A group is eight pages, or a whole translation batch of nine or ten, which the server can
+    // run the moment it lands; ten stay below the request cap even when every converted page
+    // reaches its 8 MB ceiling, and only one group is retained in memory at once.
+    const REMOTE_PAGES_PER_PART = Math.min(10, Math.max(8, cap));
     const split = !isLocalServer(serverUrl);
     const partCount = split ? Math.ceil(pending.length / REMOTE_PAGES_PER_PART) : 1;
     if (partCount > 200) { await failStart('gallery has too many pages for remote upload'); return; }
+
+    // Recorded before any page names this translation, so a page stored mid-job always points at
+    // a known config (the entry is pruned once no page refers to it).
+    const recordEntry = async () => {
+      const meta = await api.meta.get(gid);
+      if (meta) await api.galleries.mutate(gid, { translations: { ...(meta.translations || {}), [job]: _entry(resolved) } }, { silent: true, onlyIfExists: true });
+    };
+    let live = false;
+    // Until the job runs the upload is all there is to show; from then on the server says how
+    // many pages are in, along with the rest.
+    const before = total - pending.length;       // pages translated before this job: through every stage already
+    const sendUploaded = sent => send({ status: 'progress', done: before, total, uploaded: before + sent, read: before,
+      labelKey: 'prog.uploading', labelArgs: { done: sent, total: pending.length } });
+    if (split) sendUploaded(0);
 
     const headers = _authHeaders(ts);
     for (let i = 0; i < partCount; i++) {
@@ -476,6 +496,8 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       form.append('job_token', jobToken);
       form.append('part', String(i));
       form.append('parts', String(partCount));
+      form.append('first', String(first));
+      form.append('total', String(pending.length));
       if (sourceUrl) form.append('source_url', sourceUrl);
       let resp = null;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -497,12 +519,17 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       try { ack = await resp.json(); } catch {}
       if (!ack || ack.token !== jobToken) { await failStart('translation server returned an invalid job token'); return; }
       if (!await stillOwned()) { cancelRemote(); return; }
+      if (ack.started && !live && i < partCount - 1) {
+        // The job runs already: its pages are collected from here on, while the rest go up.
+        await recordEntry();
+        if (!await translateResume.patch(gid, jobToken, { live: true })) { cancelRemote(); return; }
+        live = true;
+      }
+      // From the part that starts the job on, the server says how many pages are in, with the rest.
+      if (i < partCount - 1 && (!live || ack.started && !ack.existing)) sendUploaded(last);
     }
 
-    // Record this translation before any page names it, so a page stored mid-job always points at
-    // a known config (the entry is pruned once no page refers to it).
-    const meta = await api.meta.get(gid);
-    if (meta) await api.galleries.mutate(gid, { translations: { ...(meta.translations || {}), [job]: _entry(resolved) } }, { silent: true, onlyIfExists: true });
+    if (!live) await recordEntry();
 
     // Atomically hand the durable claim from the upload phase to the poller. If cancellation won
     // this race, stop the just-created remote job and publish nothing over the cancelled state.
@@ -515,7 +542,7 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       }
       return;
     }
-    send({ status: 'started', done: total - pending.length, total, labelKey: 'prog.starting', pct: 0 });
+    if (!live) send({ status: 'started', done: total - pending.length, total, labelKey: 'prog.starting', pct: 0 });
   } catch (error) {
     // An unexpected conversion/FormData/IDB failure must not strand an `uploading` record that
     // the poller can never advance. Clean up only the token this invocation owns, then let the
@@ -545,7 +572,8 @@ const _entry = (resolved) => ({ at: Date.now(), config: resolved.config, builds:
 export async function pollTranslation(galleryId, send = () => {}) {
   const gid = String(galleryId);
   const rec = await translateResume.get(gid);
-  if (!rec || rec.phase === 'uploading') return;
+  // An upload still going is polled only once its job runs on the server (`live`).
+  if (!rec || (rec.phase === 'uploading' && !rec.live)) return;
   const active = _polling.get(gid);
   if (active?.token === rec.token) return;
   const poll = { token: rec.token };
@@ -668,6 +696,9 @@ export async function pollTranslation(galleryId, send = () => {}) {
     if (stale.size > before) await translateResume.patch(gid, token, { stale: [...stale] });
     if (!meta) return;                       // malformed response — try again next tick
     if (meta.status === 'notfound') {
+      // Lost while its pages were still going up: the upload is told so by the server and ends the
+      // job itself, or, if it was interrupted, is replayed from its first part by the runner.
+      if (rec.phase === 'uploading') return;
       // Server lost the job (reaped after a long absence, or restarted) → start fresh for the rest.
       if (await translateResume.remove(gid, token)) {
         const entry = _controllers.get(gid);
@@ -693,7 +724,9 @@ export async function pollTranslation(galleryId, send = () => {}) {
     if (!terminal) {
       if (await ownsToken()) {
         const lbl = _galleryLabelKey(meta);
-        send({ status: 'progress', done, total, labelKey: lbl.key, labelArgs: lbl.args, pct: _galleryPct(meta) });
+        // The bar shows the pages finished, and behind them those read and those uploaded.
+        send({ status: 'progress', done, total, labelKey: lbl.key, labelArgs: lbl.args,
+          uploaded: Math.min(total, startDone + _arrived(meta)), read: Math.min(total, startDone + (meta.pre || 0)) });
       }
       return;
     }

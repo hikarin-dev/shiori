@@ -541,6 +541,7 @@ export default {
   'prog.reading': '正在讀取…',
   'prog.importing': '正在匯入',
   'prog.preparing': '正在準備上傳…',
+  'prog.uploading': '正在上傳 {done}/{total}',
   'prog.restarting': '正在重新開始…',
   'prog.contacting_helper': '正在連線下載小幫手…',
   'prog.queue_ahead': '等待伺服器 · 前面還有 {n} 個',

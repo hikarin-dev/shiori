@@ -541,6 +541,7 @@ export default {
   'prog.reading': 'Đang đọc…',
   'prog.importing': 'Đang nhập',
   'prog.preparing': 'Đang chuẩn bị tải lên…',
+  'prog.uploading': 'Đang tải lên {done}/{total}',
   'prog.restarting': 'Đang khởi động lại…',
   'prog.contacting_helper': 'Đang kết nối trình hỗ trợ tải xuống…',
   'prog.queue_ahead': 'Đang chờ máy chủ · còn {n} phía trước',

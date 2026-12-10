@@ -541,6 +541,7 @@ export default {
   'prog.reading': 'Wird gelesen…',
   'prog.importing': 'Wird importiert',
   'prog.preparing': 'Upload wird vorbereitet…',
+  'prog.uploading': 'Wird hochgeladen {done}/{total}',
   'prog.restarting': 'Wird neu gestartet…',
   'prog.contacting_helper': 'Download-Helfer wird kontaktiert…',
   'prog.queue_ahead': 'Warten auf Server · {n} davor',

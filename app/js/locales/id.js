@@ -541,6 +541,7 @@ export default {
   'prog.reading': 'Membaca…',
   'prog.importing': 'Mengimpor',
   'prog.preparing': 'Menyiapkan unggahan…',
+  'prog.uploading': 'Mengunggah {done}/{total}',
   'prog.restarting': 'Memulai ulang…',
   'prog.contacting_helper': 'Menghubungi asisten unduhan…',
   'prog.queue_ahead': 'Menunggu server · {n} di depan',

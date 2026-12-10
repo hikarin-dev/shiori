@@ -541,6 +541,7 @@ export default {
   'prog.reading': '읽는 중…',
   'prog.importing': '가져오는 중',
   'prog.preparing': '업로드 준비 중…',
+  'prog.uploading': '업로드 중 {done}/{total}',
   'prog.restarting': '다시 시작 중…',
   'prog.contacting_helper': '다운로드 도우미에 연결 중…',
   'prog.queue_ahead': '서버 대기 중 · 앞에 {n}건',

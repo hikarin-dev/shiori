@@ -541,6 +541,7 @@ export default {
   'prog.reading': '読み込み中…',
   'prog.importing': 'インポート中',
   'prog.preparing': 'アップロード準備中…',
+  'prog.uploading': 'アップロード中 {done}/{total}',
   'prog.restarting': '再開始中…',
   'prog.contacting_helper': 'ダウンロードヘルパーに接続中…',
   'prog.queue_ahead': 'サーバー待機中 · 前に{n}件',

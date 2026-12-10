@@ -541,6 +541,7 @@ export default {
   'prog.reading': 'Чтение…',
   'prog.importing': 'Импорт',
   'prog.preparing': 'Подготовка загрузки…',
+  'prog.uploading': 'Загрузка {done}/{total}',
   'prog.restarting': 'Перезапуск…',
   'prog.contacting_helper': 'Подключение к помощнику загрузок…',
   'prog.queue_ahead': 'Ожидание сервера · впереди {n}',
