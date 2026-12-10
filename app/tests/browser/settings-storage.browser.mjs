@@ -168,12 +168,15 @@ async function open(t, path, { library = true, storage = {}, before: early, view
   await page.evaluateOnNewDocument(helpers);
   if (library) await seed(page);
   if (seedMore) {
-    // A gallery with its source's details and no rating or category yet (what the upgrade fills in).
+    // A gallery with its source's details and no rating or category yet (what the upgrade fills in), and
+    // one an installed source read (it carries the versions that read it), which the upgrade leaves out.
     await page.goto(`${origin}/CHANGELOG.md`, { waitUntil: 'load' });
     await page.evaluate(async () => {
       const api = await import('/app/js/api.js');
       await api.meta.put({ galleryId: '1790000000004', title: { english: 'Delta', japanese: '', pretty: '' }, tags: [], numPages: 0,
         source: 'source-1', sourceMetadata: { kind: 'stand-in' } });
+      await api.meta.put({ galleryId: '1790000000005', title: { english: 'Echo', japanese: '', pretty: '' }, tags: [], numPages: 0,
+        source: 'source-2', sourceMetadata: { kind: 'stand-in' }, sourceVersions: { source: '1.0.0', spec: '1.0' } });
     });
   }
   await page.evaluateOnNewDocument((storage) => {

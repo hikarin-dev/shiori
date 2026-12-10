@@ -68,11 +68,13 @@ export async function offerStorageUpgrade() {
 
 const CLASS_TYPES = new Set(['category', 'rating']);
 
-// Galleries that hold source details but no rating yet.
+// Galleries that hold source details but no rating yet. One that carries the versions that read it
+// (`sourceVersions`) was read by an installed source: its details are that source's to read again, not
+// the bridge's.
 export async function classifyPending() {
   const metas = await api.meta.all();
   return metas
-    .filter(m => m.source && m.sourceMetadata && !m.isStub && !(m.tags || []).some(tg => tg?.type === 'rating'))
+    .filter(m => m.source && m.sourceMetadata && !m.sourceVersions && !m.isStub && !(m.tags || []).some(tg => tg?.type === 'rating'))
     .map(m => ({ id: String(m.galleryId), source: m.source }));
 }
 
