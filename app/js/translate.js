@@ -235,6 +235,66 @@ async function _finishGallery(gid, { job = null, entry = null, lang = null } = {
 // Page data frames (status 9) wait here until their page (status 5) arrives, possibly one poll later.
 const _staged = new Map();   // job token → Map(page index → { record, masks })
 
+// A poll's body, frame by frame: { status, data }. A frame cut short ends it.
+export function* pollFrames(buf) {
+  let off = 0;
+  while (buf.length - off >= 5) {
+    const size = ((buf[off + 1] << 24) | (buf[off + 2] << 16) | (buf[off + 3] << 8) | buf[off + 4]) >>> 0;
+    if (buf.length - off < 5 + size) return;
+    yield { status: buf[off], data: buf.subarray(off + 5, off + 5 + size) };
+    off += 5 + size;
+  }
+}
+
+// A page frame's index and payload (tokenLen(1)+token+idx(4 BE)+payload), or null when it is
+// another job's (the mix-up guard).
+const _dec = new TextDecoder();
+export function pageFrame(data, token) {
+  const tlen = data[0];
+  if (_dec.decode(data.subarray(1, 1 + tlen)) !== token) return null;
+  const b = 1 + tlen;
+  const index = ((data[b] << 24) | (data[b + 1] << 16) | (data[b + 2] << 8) | data[b + 3]) >>> 0;
+  return { index, payload: data.subarray(b + 4) };
+}
+
+// A finished page (a status-5 frame's image, empty when the page is its study data) stored as a
+// gallery translation stores it: as a Blob (data URLs cost ~33% more), together with the data that
+// produced it (`staged`, its status-9 frame) — or, when none came back (snapshots are off, or a
+// worker with other builds), only which translation made it. `own` and `source` as for
+// derived.putTranslation. Resolves its { stale }.
+export function storeTranslatedPage(gid, n, image, staged, { job, own, source }) {
+  return api.derived.putTranslation(gid, n, { image: image.length ? new Blob([image], { type: _imgMime(image) }) : null,
+    pipeline: staged ? { job, ...staged.record, masks: staged.masks } : { job }, own, source });
+}
+
+// A status-6 frame's study layers as the library keeps them ({ bg, bubbles, page }), or null when
+// it has none to keep. text_and_image frames carry bg + per-bubble text layers; text_only frames
+// carry metadata only (no bg, no text) and render as DOM text in the reader.
+export async function studyLayers(payload) {
+  let study = null; try { study = JSON.parse(_dec.decode(payload)); } catch {}
+  if (!study || !Array.isArray(study.bubbles) || !study.bubbles.length) return null;
+  const bg = study.bg ? await imageToBlob(study.bg) : null;
+  if (study.bg && !bg) return null;
+  const bubbles = [];
+  for (const bb of study.bubbles) {
+    if (!bb.box) continue;
+    const bubble = { box: bb.box, region: bb.region || bb.box, tr: bb.tr || '', src: bb.src || '' };
+    if (bb.id != null) bubble.id = bb.id;
+    if (bb.line_ids) bubble.lineIds = bb.line_ids;
+    if (bb.raw_tr != null) bubble.rawTr = bb.raw_tr;
+    if (bb.rbox)  bubble.rbox  = bb.rbox;
+    if (bb.style) bubble.style = bb.style;
+    // Optional DOM-text extras: the renderer's drawn rect and source-line furigana.
+    if (Array.isArray(bb.furi)     && bb.furi.length)     bubble.furi     = bb.furi;
+    if (bb.tbox) bubble.tbox = bb.tbox;
+    // The area the renderer laid the text into (page-fraction polygon).
+    if (Array.isArray(bb.shape) && bb.shape.length >= 3) bubble.shape = bb.shape;
+    if (bb.text) { const text = await imageToBlob(bb.text); if (!text) continue; bubble.text = text; }
+    bubbles.push(bubble);
+  }
+  return bubbles.length ? { bg, bubbles, page: study.page || null } : null;
+}
+
 // ── Polling model ───────────────────────────────────────────────────────────────────────────
 // A whole-gallery translation is a SERVER-OWNED job. We POST it once (/translate/gallery/start),
 // then collect results with short /translate/gallery/poll requests instead of one long stream. A
@@ -614,26 +674,20 @@ export async function pollTranslation(galleryId, send = () => {}) {
     const buf = new Uint8Array(await resp.arrayBuffer());
     const dec = new TextDecoder();
 
-    let meta = null, summary = null, errMsg = null, off = 0, refused = null;
+    let meta = null, summary = null, errMsg = null, refused = null;
     // A page's result the library refuses to store — its gallery can't be changed now: its folder is
     // hidden, in use by another app (one app changes a folder's galleries at a time) or still being scanned
     // after it came back (backend-error.js refusedForNow) — ends the job, failed, saying why, rather than
     // asking for the same pages at every tick.
     const store = (write) => write().catch((e) => { if (refusedForNow(e) || e?.reason === 'hidden') { refused = e; return null; } throw e; });
-    while (!refused && buf.length - off >= 5) {
-      const st = buf[off];
-      const size = ((buf[off + 1] << 24) | (buf[off + 2] << 16) | (buf[off + 3] << 8) | buf[off + 4]) >>> 0;
-      if (buf.length - off < 5 + size) break;
-      const data = buf.subarray(off + 5, off + 5 + size);
-      off += 5 + size;
+    for (const { status: st, data } of pollFrames(buf)) {
+      if (refused) break;
       if (st === 7) { try { meta = JSON.parse(dec.decode(data)); } catch {} }   // {cursor,status,state,done,total}
       else if (st === 9 || st === 5 || st === 6) {
-        const tlen = data[0];
-        if (dec.decode(data.subarray(1, 1 + tlen)) !== token) continue;   // mix-up guard
-        const b = 1 + tlen;
-        const idx = ((data[b] << 24) | (data[b + 1] << 16) | (data[b + 2] << 8) | data[b + 3]) >>> 0;
+        const frame = pageFrame(data, token);
+        if (!frame) continue;
+        const { index: idx, payload } = frame;
         const url = pendingUrls[idx];
-        const payload = data.subarray(b + 4);
         if (!url) continue;
         if (st === 9) {
           const page = decodePageData(payload);
@@ -642,42 +696,18 @@ export async function pollTranslation(galleryId, send = () => {}) {
           if (!await ownsToken()) continue;
           const page = staged.get(idx);
           staged.delete(idx);
-          // Stored as a Blob (data URLs cost ~33% more), together with the data that produced it —
-          // or, when none came back (snapshots are off, or a worker with other builds), only
-          // which translation made it; a page that keeps its own settings keeps this translation's.
-          // No image: the page is its study data, in the frame that follows. Kept only while the page
-          // still shows the picture it was made from (`source`; a record from before tokens has none).
+          // A page that keeps its own settings keeps this translation's. No image: the page is its
+          // study data, in the frame that follows. Kept only while the page still shows the picture
+          // it was made from (`source`; a record from before tokens has none).
           const n = await at(url);
-          const put = n == null ? null : await store(() => api.derived.putTranslation(gid, n, { image: payload.length ? new Blob([payload], { type: _imgMime(payload) }) : null,
-            pipeline: page ? { job, ...page.record, masks: page.masks } : { job }, own: rec.pin ? job : undefined, source: pendingSources?.[idx] }));
+          const put = n == null ? null : await store(() => storeTranslatedPage(gid, n, payload, page,
+            { job, own: rec.pin ? job : undefined, source: pendingSources?.[idx] }));
           if (put?.stale) stale.add(idx);
         } else {
-          let study = null; try { study = JSON.parse(dec.decode(payload)); } catch {}
-          if (study && Array.isArray(study.bubbles) && study.bubbles.length) {
-            // text_and_image frames carry bg + per-bubble text layers; text_only frames carry
-            // metadata only (no bg, no text) and render as DOM text in the reader.
-            const bg = study.bg ? await imageToBlob(study.bg) : null;
-            if (!study.bg || bg) {
-              const bubbles = [];
-              for (const bb of study.bubbles) {
-                if (!bb.box) continue;
-                const bubble = { box: bb.box, region: bb.region || bb.box, tr: bb.tr || '', src: bb.src || '' };
-                if (bb.id != null) bubble.id = bb.id;
-                if (bb.line_ids) bubble.lineIds = bb.line_ids;
-                if (bb.raw_tr != null) bubble.rawTr = bb.raw_tr;
-                if (bb.rbox)  bubble.rbox  = bb.rbox;
-                if (bb.style) bubble.style = bb.style;
-                // Optional DOM-text extras: the renderer's drawn rect and source-line furigana.
-                if (Array.isArray(bb.furi)     && bb.furi.length)     bubble.furi     = bb.furi;
-                if (bb.tbox) bubble.tbox = bb.tbox;
-                // The area the renderer laid the text into (page-fraction polygon).
-                if (Array.isArray(bb.shape) && bb.shape.length >= 3) bubble.shape = bb.shape;
-                if (bb.text) { const text = await imageToBlob(bb.text); if (!text) continue; bubble.text = text; }
-                bubbles.push(bubble);
-              }
-              const n = await at(url);
-              if (bubbles.length && n != null && await ownsToken()) await store(() => api.derived.putStudy(gid, n, { bg, bubbles, page: study.page || null }, job));
-            }
+          const study = await studyLayers(payload);
+          if (study) {
+            const n = await at(url);
+            if (n != null && await ownsToken()) await store(() => api.derived.putStudy(gid, n, study, job));
           }
         }
       } else if (st === 0) { try { summary = JSON.parse(dec.decode(data)); } catch {} }
