@@ -177,6 +177,33 @@ test('L5.2 read-ahead stores what\'s missing around the page on screen, nearest 
   k.close();
 });
 
+test('L5.2 a newer place takes over, a page already arriving isn\'t asked twice, and the reader leaving starts nothing more', async () => {
+  // (The clock held once page 5 is asked for, so pages 5 and 6 are still arriving when the reader moves on.)
+  const hold = { release: null as (() => void) | null };
+  const k = await queueOver(site({ c1: 20 }, (request) => { if (!hold.release && request.url.endsWith('/5.png')) hold.release = k.clock.hold(); return undefined; }),
+    { pace: { interval: 0, images: 1, basis: { from: 'measured', date: '2026-12-10' } } });
+  const first = k.queue.readAhead('example', chapter('c1'), 5);
+  while (!hold.release) await new Promise((resolve) => setTimeout(resolve, 1));
+  const second = k.queue.readAhead('example', chapter('c1'), 6);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  hold.release();
+  await Promise.all([first, second]);
+  assert.deepEqual(k.fetched(), ['c1/5.png', 'c1/6.png', 'c1/7.png', 'c1/8.png', 'c1/4.png'], 'the two arriving stored, then the rest around 6, nothing twice');
+  assert.deepEqual([...k.shelves.get('c1')!.keys()].sort((a, b) => a - b), [4, 5, 6, 7, 8]);
+  const third = k.queue.readAhead('example', chapter('c1'), 15);
+  k.queue.stopReading();
+  await third;
+  assert.equal(k.fetched().length, 5, 'left before it started: nothing asked');
+  k.close();
+});
+
+test('L5.5 a locked chapter is never asked for by read-ahead', async () => {
+  const k = await queueOver(site({ c1: 5 }));
+  await k.queue.readAhead('example', chapter('c1', { locked: true }), 1);
+  assert.deepEqual([k.listed(), k.fetched()], [[], []]);
+  k.close();
+});
+
 test('L5.3 a series\' roster is written whole first, then the page counts the list lacks, nearest the chapter being read', async () => {
   const chapters: Chapter[] = [{ ref: 'c1' }, { ref: 'c2', pages: 9 }, { ref: 'c3', lock: { kind: 'paid' } }, { ref: 'c4' }, { ref: 'c5' }];
   const k = await queueOver(site({ c1: 3, c5: 7 }, (request) => (request.url.includes('/series/') ? { body: JSON.stringify({ ref: 's1', title: 'S', chapters }) } : undefined)));

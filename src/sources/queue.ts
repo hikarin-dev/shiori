@@ -108,6 +108,8 @@ export class Queue {
   private readonly lanes = new Map<string, Lane>();
   private readonly jobs = new Map<string, Doing>();
   private reading = 0;
+  /** The pages read-ahead is fetching now, by gallery and number. */
+  private readonly ahead = new Set<string>();
 
   constructor(host: QueueHost) { this.host = host; }
 
@@ -293,10 +295,14 @@ export class Queue {
 
   /**
    * Read-ahead (L5.2): stores what's missing around the page on screen, nearest first: that page, then
-   * outwards, the page after before the page before. A newer place takes over from an older one.
+   * outwards, the page after before the page before. A newer place takes over from an older one, and a page
+   * already arriving for an older one isn't asked for again. A locked chapter is never asked for (L5.5).
    */
   async readAhead(sourceId: string, unit: Unit, n: number): Promise<void> {
     const mine = ++this.reading;
+    // What an older place is fetching still arrives and is stored, so it isn't asked for again.
+    const arriving = new Set(this.ahead);
+    if (unit.locked) return;
     const source = await this.host.source(sourceId);
     const ask = { priority: PRIORITY.reader };
     const pages = await source.pages(unit.ref, unit.kept, ask);
@@ -304,14 +310,18 @@ export class Queue {
     const order = [n];
     for (let step = 1; step <= ratesOf(source.manifest.rates).ahead; step++) order.push(n + step, n - step);
     const rule = source.manifest.refs[unit.of] ?? source.manifest.refs.item;
-    await pool(order.filter((p) => p >= 1 && p <= pages.length && !have.has(p)), 2, async (p) => {
+    const key = (p: number) => `${unit.gallery}\n${p}`;
+    await pool(order.filter((p) => p >= 1 && p <= pages.length && !have.has(p) && !arriving.has(key(p))), 2, async (p) => {
       if (mine !== this.reading) return;
+      this.ahead.add(key(p));
       try {
         const picture = await source.pagePicture(pages[p - 1]!, ask);
         await this.host.store.store(unit.gallery, p, pageKey(source.manifest, rule, unit.ref, p, EXT[picture.type as PictureType]), picture);
-      } catch { /* the reader asks for the page itself when it gets there, and is told why then */ }
+      } catch { /* the reader asks for the page itself when it gets there, and is told why then */ } finally { this.ahead.delete(key(p)); }
     });
   }
+  /** The reader left: read-ahead starts nothing more. A page already arriving is still stored. */
+  stopReading(): void { this.reading++; }
 
   /**
    * A series' roster (L5.3): every chapter written in one go from the chapter list, then the page counts the
