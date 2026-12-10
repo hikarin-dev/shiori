@@ -9,7 +9,7 @@ import { initFor } from '../../sources/running.ts';
 import { VirtualClock } from '../../sources/testing/clock.ts';
 import { png } from '../../sources/tests/kit.ts';
 import type { Handles, Manifest, Open } from '../../sources/types.ts';
-import type { Asked, Listed, Surface } from '../desktop.ts';
+import type { Asked, Listed, PageAnswer, Surface } from '../desktop.ts';
 import type { News } from '../downloads.ts';
 import { Installed } from '../host.ts';
 import { Reading, type Library } from '../reading.ts';
@@ -65,7 +65,8 @@ export function libraryOf() {
  * meanwhile. A picture's answer says its length, and its body comes in two halves, each heard.
  */
 export function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>; listed?: Partial<Listed>[]; body?: (url: string) => unknown;
-  status?: (url: string) => number | undefined; hold?: (url: string) => Promise<void> | undefined }) {
+  status?: (url: string) => number | undefined; hold?: (url: string) => Promise<void> | undefined;
+  page?: (id: string, name: string, route: string, value: unknown) => Promise<PageAnswer> }) {
   const clock = new VirtualClock(1_000_000);
   const sent: Request[] = [], stopped: number[] = [], opened: string[] = [], closed: number[] = [];
   const frames = new Map<number, Port>();
@@ -100,6 +101,7 @@ export function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>;
       return { bytes };
     },
     async stop(ask) { stopped.push(ask); },
+    page: async (id, name, route, value) => o.page ? o.page(id, name, route, value) : { ok: true, value: null },
   };
   const installed = new Installed({ surface, port: async (frame) => frames.get(frame)!, clock });
   const lib = libraryOf();

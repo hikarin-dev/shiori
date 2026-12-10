@@ -12,6 +12,7 @@ import { prepareSession } from '../../source-sign-in.js';
 import { askingInstalled } from '../../source-library/asking.ts';
 import { readInstalled } from '../../source-library/packages.ts';
 import { onSession } from '../../source-library/sender.ts';
+import { sitePages } from '../../source-library/site-pages.ts';
 import { sourceLibrary } from '../../source-library/surface.ts';
 import { WALL, wall } from '../../source-library/wall.ts';
 
@@ -29,6 +30,7 @@ app.whenReady().then(async () => {
   const installed = () => readInstalled({ index: env('SHIORI_TEST_PACKAGES'), working: env('SHIORI_TEST_WORKING') });
   sourceLibrary({
     ipc: ipcMain, isRunner: (contents) => contents === runner?.webContents, client: 'Shiori/test', installed,
+    pages: () => sitePages({ session: sources, BrowserWindow }),
     boot: () => readFile(join(env('SHIORI_TEST_FRAME'), 'boot.js'), 'utf8'),
     wall: () => wall({ session: session.fromPartition('test-wall'), BrowserWindow, dir: env('SHIORI_TEST_FRAME'), preload: join(desktop, 'source-relay-preload.cjs') }),
     network: () => {

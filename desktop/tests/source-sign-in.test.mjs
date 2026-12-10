@@ -60,6 +60,7 @@ function standSession(cookies = []) {
   s.getUserAgent = () => s.agent;
   s.setUserAgent = (a) => { s.agent = a; };
   s.setPermissionRequestHandler = (h) => { s.permission = h; };
+  s.setPermissionCheckHandler = (h) => { s.check = h; };
   s.jar = cookies.map((c) => ({ path: '/', secure: true, ...c }));
   s.removed = [];
   s.cookies = {
@@ -168,6 +169,7 @@ test('the sources\' session: one browser\'s user agent, no downloads, no permiss
   let granted = null;
   session.permission(null, 'notifications', (answer) => { granted = answer; });
   assert.equal(granted, false);
+  assert.equal(session.check(null, 'clipboard-sanitized-write'), false, 'none said to be granted');
 });
 
 test('signing out removes that source\'s cookies only, and closes its sign-in window', async () => {

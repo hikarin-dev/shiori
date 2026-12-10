@@ -45,6 +45,23 @@ test('a picture put back together, which this host doesn\'t give yet, fails as u
   assert.deepEqual(!cover.ok && [cover.code, cover.message], ['unavailable', 'this host doesn\'t put pictures back together yet']);
 });
 
+test('a site page asked over the main process\'s: its answer handed back, its failure with its code, a refusal unavailable', async () => {
+  const reader = { name: 'reader', url: 'https://example.org/read', run: 'read', routes: ['item'] };
+  const asked: unknown[] = [];
+  const k = standIn({ manifests: [manifest({ pages: [reader] })], opens: { example: (h) => ({ ...(EXAMPLE(h, {}) as object),
+    item: async (ref: string) => ({ ref, title: String(await h.page('reader', 'item', ref)) }) }) as never },
+  page: async (id, name, route, value) => {
+    asked.push([id, name, route, value]);
+    if (value === 'gone') throw new Error('is no source open here');
+    return value === 'locked' ? { ok: false, code: 'sign-in', message: 'signed out', status: 401 } : { ok: true, value: `Page ${value}` };
+  } });
+  const one = await k.ask('example', 'item', 'one');
+  assert.equal(one.ok && (one.value as { title: string }).title, 'Page one');
+  const locked = await k.ask('example', 'item', 'locked'), gone = await k.ask('example', 'item', 'gone');
+  assert.deepEqual([!locked.ok && locked.code, !gone.ok && gone.code], ['sign-in', 'unavailable']);
+  assert.deepEqual(asked, [['example', 'reader', 'item', 'one'], ['example', 'reader', 'item', 'locked'], ['example', 'reader', 'item', 'gone']]);
+});
+
 test('details apart: the part asked again told they show, its cards\' details from detailsOf behind everything else, the list kept', async () => {
   const k = standIn({ manifests: [manifest({ details: 'apart' })], opens: { example: EXAMPLE } });
   const plain = await k.ask('example', 'list', 'popular', null);

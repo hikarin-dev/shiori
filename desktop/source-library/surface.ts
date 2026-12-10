@@ -1,8 +1,9 @@
 // surface.ts — what the runner page asks of the main process for the installed sources, and only the runner page:
 // the sources and what each can't do here (packages.ts); a port to a source's frame, opened in the wall (wall.ts)
 // with the frame's boot script and the source's own script already in it, and closing it; and a request sent by
-// the sender (sender.ts), its answer's body read as it comes. What a page opened or sent goes with it when it
-// navigates, crashes or closes.
+// the sender (sender.ts), its answer's body read as it comes; and an exchange with one of a source's site pages
+// (site-pages.ts), for a source whose frame is open. What a page opened or sent goes with it when it navigates,
+// crashes or closes, and a source's site pages close once no frame of it is open.
 //
 // The calls (preload.cjs `shioriDesktop.sources`), each refused to any page but the runner's:
 //   'sources:list' ()                 → Installed[] without their scripts (source.js, page.js)
@@ -13,6 +14,8 @@
 //                                       page's own number for the request, so it can be stopped as soon as it is sent
 //   'sources:read' (ask, most)        → { bytes } | { over: true } | { failed }; 'sources:progress' (ask, received) meanwhile
 //   'sources:stop' (ask)
+//   'sources:page' (id, name, route, value) → { ok: true, value } | { ok: false, code, message, status? } (site-pages.ts
+//                                       PageAnswer). Its turn at the source's pace is the runner page's to take first.
 import type { IpcMain, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron';
 import type { Incoming } from '../../src/sources/gate.ts';
 import { declaredHosts } from '../../src/sources/hosts.ts';
@@ -20,13 +23,15 @@ import { realClock } from '../../src/sources/clock.ts';
 import { initFor } from '../../src/sources/running.ts';
 import type { Installed } from './packages.ts';
 import { sender, type SenderNet, type SourceSender } from './sender.ts';
+import type { SitePages } from './site-pages.ts';
 import type { Opened, Wall } from './wall.ts';
 
 /** An answer whose body no one reads is let go after this long: the gate gives no request longer. */
 const UNREAD = 60_000;
 
 interface Asked { incoming: Incoming | null; stop: AbortController; unread?: ReturnType<typeof setTimeout> }
-interface Asker { frames: Map<number, Opened>; asks: Map<number, Asked> }
+interface Frame { opened: Opened; id: string }
+interface Asker { frames: Map<number, Frame>; asks: Map<number, Asked> }
 
 export function sourceLibrary(o: {
   ipc: Pick<IpcMain, 'handle'>;
@@ -39,6 +44,8 @@ export function sourceLibrary(o: {
   /** The wall, made when a frame is first opened. */
   wall(): Wall;
   network(): SenderNet;
+  /** The sources' site pages, made when one is first asked. */
+  pages(): SitePages;
   /** The app's own name and version, for a request sent as the app's. */
   client: string;
 }): void {
@@ -49,13 +56,18 @@ export function sourceLibrary(o: {
     hostsOf: async (id) => { const p = await runnable(id); return p ? declaredHosts(p.manifest!.hosts) : null; } }));
 
   let walled: Wall | null = null;
+  let paging: SitePages | null = null;
 
   let seq = 0;
   const askers = new Map<WebContents, Asker>();
+  const opens = (asker: Asker, id: unknown) => [...asker.frames.values()].some((frame) => frame.id === id);
+  // A source's pages are closed with the last of its frames.
+  const closed = (id: string) => { if (paging && ![...askers.values()].some((asker) => opens(asker, id))) paging.close(id); };
   const end = (contents: WebContents) => {
     const asker = askers.get(contents);
     askers.delete(contents);
-    for (const frame of asker?.frames.values() ?? []) frame.close();
+    for (const frame of asker?.frames.values() ?? []) frame.opened.close();
+    for (const id of new Set([...asker?.frames.values() ?? []].map((frame) => frame.id))) closed(id);
     for (const ask of asker?.asks.values() ?? []) { clearTimeout(ask.unread); ask.stop.abort(); }
   };
   const askerOf = (contents: WebContents): Asker => {
@@ -83,13 +95,23 @@ export function sourceLibrary(o: {
     const opened = await (walled ??= o.wall()).open({ boot: await o.boot(), source: p.script!, init: initFor(p.manifest!, { clock: realClock }) });
     if (askers.get(contents) !== asker) { opened.close(); throw new Error('the page that asked is gone'); }
     const frame = ++seq;
-    asker.frames.set(frame, opened);
+    asker.frames.set(frame, { opened, id: p.id });
     contents.postMessage('sources:port', frame, [opened.port as MessagePortMain]);
     return frame;
   });
   handle('sources:close', (asker, _contents, frame) => {
-    asker.frames.get(frame as number)?.close();
+    const was = asker.frames.get(frame as number);
     asker.frames.delete(frame as number);
+    if (!was) return;
+    was.opened.close();
+    closed(was.id);
+  });
+
+  // The page, its function and its routes are the installed package's, by the source's id and the page's name.
+  handle('sources:page', async (asker, _contents, id, name, route, value) => {
+    const p = await runnable(id);
+    if (!p || !opens(asker, id)) throw new Error(`"${String(id)}" is no source open here`);
+    return (paging ??= o.pages()).ask({ id: p.id, manifest: p.manifest!, page: p.page }, String(name), route, value);
   });
 
   handle('sources:send', async (asker, _contents, id, asked, ask) => {

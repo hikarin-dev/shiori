@@ -1,8 +1,9 @@
 // desktop.ts — what the runner page has of Shiori Desktop's main process for the installed sources
 // (desktop/source-library/surface.ts, given to the runner page alone as `shioriDesktop.sources`): the sources, a port
-// to a source's frame, and the gate's sender over the main process's.
+// to a source's frame, the gate's sender over the main process's, and an exchange with a source's site page.
+import { SourceError } from '../sources/errors.ts';
 import type { Incoming, Outgoing, Sender } from '../sources/gate.ts';
-import type { Manifest } from '../sources/types.ts';
+import type { Code, Json, Manifest } from '../sources/types.ts';
 import type { Port } from '../sources/frame/wire.ts';
 
 export interface Reason { why: string; says: string }
@@ -27,7 +28,21 @@ export interface Surface {
   send(id: string, request: Asked, ask: number): Promise<{ status: number; url: string; headers: Record<string, string> }>;
   read(ask: number, most: number, progress?: (received: number) => void): Promise<Read>;
   stop(ask: number): Promise<void>;
+  /** One exchange with site page `name` of source `id`, whose frame this page has open. */
+  page(id: string, name: string, route: string, value: Json | undefined): Promise<PageAnswer>;
 }
+export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number };
+
+/** The gate's way to a source's site page, over the main process's: the page's answer, or its failure with its code. */
+export const pageFor = (surface: Surface) => async (id: string, name: string, route: string, value: Json | undefined): Promise<Json> => {
+  let answer: PageAnswer;
+  try { answer = await surface.page(id, name, route, value); } catch (e) {
+    // (Refused: the source's frame was closed meanwhile.)
+    throw new SourceError('unavailable', (e as Error).message);
+  }
+  if (answer.ok) return answer.value;
+  throw new SourceError(answer.code, answer.message, answer.status !== undefined ? { status: answer.status } : {});
+};
 
 /** A frame's port, as the preload posts it on `target`: { shioriSourcePort: frame } with the port, before or after `open` answers. */
 export function portsOn(target: Window): (frame: number) => Promise<Port> {

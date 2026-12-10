@@ -38,6 +38,7 @@ const { NO_HINTS, WALL, wall } = await import('./source-library/wall.ts');
 const { readInstalled } = await import('./source-library/packages.ts');
 const { onSession } = await import('./source-library/sender.ts');
 const { sourceLibrary } = await import('./source-library/surface.ts');
+const { sitePages } = await import('./source-library/site-pages.ts');
 const { askingInstalled } = await import('./source-library/asking.ts');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
@@ -360,7 +361,8 @@ ipcMain.handle('shiori:source-sign-out', signIns.signOut);
 
 // Installed sources (source-library/), for the runner page alone: the packages of the index in the folder
 // SHIORI_SOURCE_PACKAGES names, and one working folder SHIORI_SOURCE_WORKING names (with neither, there are none).
-// Each runs in a walled window of its own, on a session of its own; its requests go out on the sources' session.
+// Each runs in a walled window of its own, on a session of its own; its requests go out on the sources' session,
+// and its site pages open in hidden windows on that same session, so the two share the site's cookies.
 const installedNow = () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING });
 sourceLibrary({
   ipc: ipcMain, isRunner: (contents) => contents === runnerContents(), client: `Shiori/${app.getVersion()}`,
@@ -369,6 +371,7 @@ sourceLibrary({
   wall: () => wall({ session: session.fromPartition('source-wall'), BrowserWindow,
     dir: path.join(UI_ROOT, 'source-frame'), preload: path.join(here, 'source-relay-preload.cjs') }),
   network: () => onSession(net, sourcesSessionOf()),
+  pages: () => sitePages({ session: sourcesSessionOf(), BrowserWindow }),
 });
 // They run in the runner page, one instance for every page of the app: its windows ask here, any other page of the
 // library over its connection (server.js).

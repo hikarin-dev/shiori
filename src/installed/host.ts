@@ -3,9 +3,10 @@
 // (Budgets); each source opened on its first call over a port to a frame of its own (the main process's, ./desktop.ts),
 // closed once no call has used it for IDLE or once its frame is taken for hung, and opened again by the next call.
 //
-// What this host gives a source: requests, through the main process's sender; the real clock. No setting has been
-// chosen (each is its manifest's default) and no secret kept, and a site's pages and pictures put back together are
-// not given yet: a call that asks for either fails as unavailable.
+// What this host gives a source: requests, through the main process's sender; its site pages, in the main process's
+// hidden windows (a page that asks for it, or earns it a token; not one that earns a pass by a check, which no source
+// that needs it is run for); the real clock. No setting has been chosen (each is its manifest's default) and no secret
+// kept, and pictures put back together are not given yet: a call that asks for one fails as unavailable.
 import { Budgets, PictureCap, type Budget } from '../sources/budget.ts';
 import { realClock, type Clock } from '../sources/clock.ts';
 import { SourceError } from '../sources/errors.ts';
@@ -13,7 +14,7 @@ import { paceOf } from '../sources/manifest.ts';
 import { KEEP, Source, type SourceHost } from '../sources/source.ts';
 import type { Manifest } from '../sources/types.ts';
 import type { Port } from '../sources/frame/wire.ts';
-import { senderFor, type Listed, type Surface } from './desktop.ts';
+import { pageFor, senderFor, type Listed, type Surface } from './desktop.ts';
 
 /** A source no call has used for this long is closed: as long as its lists are kept. */
 export const IDLE = KEEP;
@@ -105,7 +106,7 @@ export class Installed {
       sender: senderFor(this.surface, id), clock: this.clock,
       secret: async () => undefined, setting: async () => undefined,
       arrange: () => Promise.reject(new SourceError('unavailable', 'this host doesn\'t put pictures back together yet')),
-      page: () => Promise.reject(new SourceError('unavailable', 'this host doesn\'t open a site\'s pages yet')),
+      page: pageFor(this.surface),
     };
   }
 }

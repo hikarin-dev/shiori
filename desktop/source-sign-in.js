@@ -44,11 +44,13 @@ export function browserAgent(agent) {
     .filter((token) => token.startsWith('(') || /^(?:Mozilla|AppleWebKit|Chrome|Safari)\//.test(token)).join(' ');
 }
 
-// The sources' session made ready for its sign-in windows: one browser's user agent, no downloads, no permission.
+// The sources' session made ready for its sign-in windows and the installed sources' site pages
+// (source-library/site-pages.ts): one browser's user agent, no downloads, no permission granted or said to be.
 export function prepareSession(session) {
   session.setUserAgent(browserAgent(session.getUserAgent()));
   session.on('will-download', (event) => event.preventDefault());
   session.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
+  session.setPermissionCheckHandler(() => false);
 }
 
 // The sign-in windows over `session`, made with `BrowserWindow`, for `sources` (the registry's SOURCES).

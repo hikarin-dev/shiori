@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SourceError } from '../errors.ts';
+import { CAP } from '../gate.ts';
 import type { Calls, Handles, Item, Json, Open, SitePage } from '../types.ts';
 import { gateOver, sourceOver, type Reply } from './kit.ts';
 
@@ -56,6 +57,8 @@ test('L2.11 L2.6 L7.1 an exchange that fails keeps its code; a throttle holds th
   assert.deepEqual(k.log.map((e) => e.sign), ['slow', 'throttled']);
   const thrown = gateOver(() => ok(), { pages: [READER] }, { page: async () => { throw new Error('the page\'s own words'); } });
   assert.equal(await code(thrown.gate.page('reader', 'pages')), 'changed', 'an error with no code');
+  const large = gateOver(() => ok(), { pages: [READER] }, { page: async () => 'x'.repeat(CAP.text) });
+  assert.equal(await code(large.gate.page('reader', 'pages')), 'changed', 'an answer over a text answer\'s size');
 });
 
 test('L1.8 a token is earned once, before the request that needs it, and sent as the manifest says on its hosts alone', async () => {

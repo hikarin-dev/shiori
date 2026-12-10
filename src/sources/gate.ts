@@ -129,6 +129,8 @@ export class Gate {
     const started = clock.now();
     try {
       const answer = await this.host.page(this.manifest.id, page.name, route, value);
+      // (Held to a text answer's size.)
+      if (JSON.stringify(answer).length > CAP.text) throw new SourceError('changed', `the page's answer is over ${CAP.text / 2 ** 20} MB`);
       this.budget.answered(url, 'ok', { took: clock.now() - started });
       return answer;
     } catch (thrown) {
