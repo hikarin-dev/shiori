@@ -1,7 +1,7 @@
 // browse-installed.test.mjs — the sources installed in Shiori Desktop on the Browse page (browse-installed.js), through
 // the engine (browse.js) over a stand-in for the desktop app's answers: listed after the app's own and before a helper's,
-// a helper's source of the same id left out (the installed one stands), an unreleased one saying so in its name, none
-// signing in, each run installed (its galleries' pages the desktop app's); still awaited only until the app's first word, an app that refuses the
+// a helper's source of the same id left out (the installed one stands), an unreleased one saying so in its name, one
+// signing in only where the desktop app's window signs in to it (and asked who is, there), each run installed (its galleries' pages the desktop app's); still awaited only until the app's first word, an app that refuses the
 // question having none, one that goes keeping what it said until it is back; every page call forwarded as a helper's
 // is, its answers as they come (a cover's bytes as they are), its codes, its short ids, and a page count, a gallery read
 // at a page and left asked of the desktop app; a pasted address read by the
@@ -106,7 +106,23 @@ test('every call forwarded as a helper\'s is, through the desktop app alone: ans
     'a gallery\'s id and its page as the desktop app takes them');
 });
 
-test('a pasted address: the app\'s own sources first, then the installed ones, then the helper\'s; one turned off reads none', async () => {
+test('one that signs in in the desktop app\'s window is listed so, and asked who is signed in there; any other answers no one without asking', async () => {
+  const d = desktop({ listed: [{ id: 'inst', name: 'Installed', lists: ['popular'], search: false, signIn: true }, { id: 'plain', name: 'Plain', lists: ['popular'], search: false }],
+    answers: { account: (source) => ({ ok: true, value: source === 'inst' ? { name: 'reader' } : null }) } });
+  const h = helperOf([{ id: 'side', name: 'Side', lists: ['latest'], search: false, signIn: true }]);
+  const browse = createBrowse({ registry: [own], transport, installed: d.installed, helper: h.helper, off: null, order: null });
+  assert.deepEqual(await browse.account('inst'), { name: 'reader' }, 'its first word awaited');
+  assert.deepEqual(browse.all().map((s) => [s.id, s.signIn]), [['own', false], ['inst', true], ['plain', false], ['side', false]], 'a helper\'s never');
+  assert.deepEqual([await browse.account('plain'), await browse.account('side').catch((e) => e.code)], [null, 'not-found']);
+  assert.deepEqual(d.asked, [['inst', 'account', []]]);
+  assert.deepEqual(h.asked.filter((m) => m.type !== 'EXT_BROWSE_SOURCES'), [], 'nothing asked of the helper');
+  const failing = desktop({ listed: [{ id: 'inst', name: 'Installed', lists: ['popular'], search: false, signIn: true }],
+    answers: { account: () => ({ ok: false, code: 'sign-in', message: 'signed out' }) } });
+  const b = createBrowse({ registry: [], transport: null, installed: failing.installed, helper: null, off: null, order: null });
+  await assert.rejects(b.account('inst'), codeOf('sign-in'));
+});
+
+test('a pasted address: the app\'s own sources first,then the installed ones, then the helper\'s; one turned off reads none', async () => {
   const d = desktop({ answers: { reads: (_s, [address]) => ({ ok: true, value: address.includes('inst') ? { source: 'inst', ref: 'i1' } : null }) } });
   const h = helperOf([{ id: 'side', name: 'Side', lists: ['latest'], search: false }]);
   let offIds = [];

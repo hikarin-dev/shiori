@@ -20,7 +20,8 @@
 // helper's is asked through the desktop app or the helper alone, with the same calls, answers, codes and five-minute
 // memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in sources'
 // alone). An installed source's items are read, its pages fetched by the desktop app (read(), leave()), and downloaded
-// there too (submit-job.js); an unreleased one (a working folder's) says so in its name.
+// there too (submit-job.js); an unreleased one (a working folder's) says so in its name; one whose site the desktop
+// app's window signs in to is offered its sign-in as a built-in source is (`signIn`, account()).
 // A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
 // the page says it shows them. A source may declare filters, of its search or of its lists, and its search's orders
 // (filtersOf, sortsOf); the page asks a search or a list with those it chose, and each set is kept as its own answer.
@@ -307,10 +308,11 @@ export function createBrowse({
     return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
   };
   // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below; an
-  // installed source's where it says so.)
+  // installed source's where it says so. `signIn`: an installed source's where the desktop app's window signs in to it.)
   const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: true, ...asking(s) });
   const all = () => ordered([...reached(),
-    ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s), detailsApart: !!s.detailsApart })),
+    ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s),
+      detailsApart: !!s.detailsApart, signIn: s.signIn === true })),
     ...helped().map(provided)]);
   // Source `id`'s entry or the desktop app's or the helper's word for it, once their first words are in where it is
   // none of them (yet).
@@ -398,8 +400,16 @@ export function createBrowse({
     },
     // Who is signed in to the source's site, as its module asks the site: { name } (name '' where the site doesn't
     // say), or null when no one is. Null without asking for a source with no sign-in (its registry entry's), or whose
-    // module can't tell.
+    // module can't tell. An installed source's is asked of the desktop app where it signs in there.
     async account(id) {
+      if (!registry.some((e) => e.id === id)) {
+        const source = await described(id);
+        if (providerOf(source.id) === installed) {
+          if (!source.signIn) return null;
+          const who = await ask(id, 'account');
+          return who ? { name: String(who.name ?? '') } : null;
+        }
+      }
       const entry = entryOf(id);
       if (!entry.signIn || typeof (await open(entry)).account !== 'function') return null;
       const who = await call(id, 'account');

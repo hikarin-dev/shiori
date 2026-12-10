@@ -4,7 +4,8 @@
 // model removes this file.
 //
 // A call arrives as the page asks a helper's source, `call(source, call, args)` (`source` null: of all of them):
-//   sources()                              → [{ id, name, names?, unreleased?, lists, search, filters?, sorts?, tags?, detailsApart }]
+//   sources()                              → [{ id, name, names?, unreleased?, lists, search, filters?, sorts?, tags?, detailsApart,
+//                                            signIn? }]: `signIn` where its site is signed in to in Shiori Desktop's window
 //   list(kind, next, details?, how?)       → { items: [{ ref, title, cover?, details?, short? }], next }
 //   search(query, next, details?, how?)    → the same
 //   item(ref)                              → a work { ref, title, cover?, details?, direction?, length?, thumbs?, short?, extra?,
@@ -13,6 +14,8 @@
 //   thumbs(ref, next)                      → { items: [{ page, picture }], next }
 //   cover(value)                           → { bytes, type }
 //   link(ref)                              → an address, or null
+//   account()                              → { name }: who is signed in to its site, or null for no one (and for a
+//                                            source with no such sign-in, which isn't asked)
 //   length(ref)                            → how many pages a work or a chapter has: its page list's
 //   read(gallery, page)                    → null: the library's gallery of the source read at that page (./reading.ts)
 //   leave(gallery)                         → null: the reader left it
@@ -38,7 +41,7 @@ import type { Reading } from './reading.ts';
 type Named = string | { id: string; name: string };
 export interface TodaySource {
   id: string; name: string; names?: Record<string, string>; unreleased?: true;
-  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean;
+  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean; signIn?: true;
 }
 export interface TodayFilter { id: string; name?: string; kind: Filter['kind']; on?: string[]; options?: Named[]; default?: Json }
 export interface Tagged { type: string; name: string }
@@ -64,8 +67,12 @@ export function sourceOf(p: Listed): TodaySource | null {
     ...(m.search?.sorts ? { sorts: m.search.sorts.map(named) } : {}),
     ...(m.search?.tags ? { tags: m.search.tags.filter((kind) => SEARCHED.includes(kind)) } : {}),
     detailsApart: m.details === 'apart',
+    ...(signsIn(p) ? { signIn: true } : {}),
   };
 }
+/** Whether its site is signed in to in Shiori Desktop's window: its manifest's sign-in is of that kind, and the main
+ * process, which read the package, doesn't say it runs signed out. */
+const signsIn = (p: Listed) => p.manifest?.auth?.kind === 'window' && !p.without.some((r) => r.why === 'sign-in');
 const filterOf = (f: Filter): TodayFilter => ({
   id: f.id, ...(f.name ? { name: f.name } : {}), kind: f.kind, ...(f.on ? { on: f.on } : {}),
   ...(f.options ? { options: f.options.map(named) } : {}), ...(f.default !== undefined ? { default: f.default } : {}),
@@ -173,7 +180,8 @@ async function answer(reading: Reading, source: string | null, call: string, arg
     if (call === 'reads') return readsOf(installed, String(args[0]));
     throw new SourceError('not-found', `no call ${call}`);
   }
-  const { manifest: m, version } = await installed.find(source);
+  const found = await installed.find(source);
+  const { manifest: m, version } = found;
   const text = (i: number) => String(args[i] ?? '');
   const next = (args[1] ?? null) as Json;
   const short = (s: Source, ref: string) => s.shortId(ref).catch(() => undefined);
@@ -206,6 +214,7 @@ async function answer(reading: Reading, source: string | null, call: string, arg
       return s.link(text(0), kept, chapter ? 'chapter' : 'item');
     });
     case 'length': return installed.use(source, async (s) => (await s.pages(text(0), (await known()).kept)).length);
+    case 'account': return signsIn(found) ? installed.use(source, async (s) => (s.has.has('account') ? s.account() : null)) : null;
     case 'read': return reading.read(source, text(0), Number(args[1]));
     case 'leave': return reading.leave(source, text(0));
     default: throw new SourceError('not-found', `no call ${call}`);

@@ -4,7 +4,9 @@
 // spec, or a later minor than this host reads, isn't run (H8). One whose `needs` this host can't give is listed as
 // unavailable, with the reason, and never run in part (H6). And one working folder, a package in no index, for
 // development: its `manifest.json` as its author wrote it and its `source.js` as the tools build it, listed as
-// unreleased. A package whose site pages run a function has its `page.js` too, read and checked the same way.
+// unreleased. A package whose site pages run a function has its `page.js` too, read and checked the same way. Of a
+// sign-in (`auth`), the site's own page in Shiori Desktop's window is given (windowSignIn); a source with another
+// kind runs signed out, and says so in `without`.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
@@ -128,8 +130,36 @@ function ruled({ manifest, script, page }: Found, indexNeeds: unknown): Installe
   const declared = [(manifest as Partial<Published>).needs, indexNeeds].flatMap((needs) => (Array.isArray(needs) ? needs.map(String) : []));
   const needs = [...new Set([...needsOf(manifest), ...declared])].filter((need) => !GIVES.includes(need));
   const unavailable = needs.map((need) => ({ why: need in NEEDS ? need : 'needs', says: NEEDS[need] ?? `it needs "${need}", which this Shiori Desktop doesn't know: it needs an update` }));
-  const without = manifest.auth ? [{ why: 'sign-in', says: 'signing in to its site isn\'t in Shiori Desktop yet: it runs signed out' }] : [];
+  const without = manifest.auth && !windowSignIn(manifest) ? [{ why: 'sign-in', says: SIGNED_OUT[manifest.auth.kind] }] : [];
   return { id: manifest.id, version: null, name: manifest.name, manifest, ...(unavailable.length ? {} : { script, ...(page !== undefined ? { page } : {}) }), unavailable, without };
+}
+
+// Why a source with a sign-in runs signed out here, by the kind of its sign-in.
+const SIGNED_OUT: Record<NonNullable<Manifest['auth']>['kind'], string> = {
+  window: 'its sign-in names cookies of a site it doesn\'t ask, which signing out would clear: it runs signed out',
+  cookies: 'signing in by pasting its site\'s cookies isn\'t in Shiori Desktop: it runs signed out',
+  key: 'signing in with a key its site gave isn\'t in Shiori Desktop: it runs signed out',
+};
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
+
+/**
+ * The sign-in a source offers here (requests.md, Accounts): its site's own sign-in page, opened in Shiori Desktop's
+ * window (source-sign-in.js), and the domains whose cookies signing out clears. Only a sign-in of the kind `window`,
+ * and only where each of those domains is a name one of its declared hosts lies in or under: signing out never
+ * clears another site's cookies. Null where there is none.
+ */
+export function windowSignIn(m: Manifest): { page: string; cookies: string[] } | null {
+  const auth = m.auth;
+  if (auth?.kind !== 'window' || typeof auth.page !== 'string' || !Array.isArray(auth.cookies) || !auth.cookies.length) return null;
+  const hosts = m.hosts.map((h) => {
+    const host = (typeof h === 'string' ? h : h.host).replace(/:.*$/, '');
+    const labels = host.replace(/^\*\./, '').split('.');
+    const starred = labels.findLastIndex((label) => label.includes('*'));
+    return { fixed: labels.slice(starred + 1).join('.'), wild: host.startsWith('*.') || starred >= 0 };
+  });
+  const ofSource = (d: string) => hosts.some(({ fixed, wild }) => fixed === d || fixed.endsWith(`.${d}`) || (wild && d.endsWith(`.${fixed}`)));
+  if (!auth.cookies.every((d) => typeof d === 'string' && DOMAIN.test(d) && ofSource(d))) return null;
+  return { page: auth.page, cookies: [...auth.cookies] };
 }
 
 function specReason(spec: unknown): Reason | null {

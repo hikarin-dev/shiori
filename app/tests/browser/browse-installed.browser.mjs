@@ -5,7 +5,9 @@
 // the runner page's `sources`, whose requests a made-up site in the page answers (nothing leaves the page). Browse lists
 // an installed source after the app's own and before a helper's, an unreleased one saying so in its name, a helper's
 // of the same id left out; its rows' cards with their covers, a search, a grid with its cards' details and ids, and an
-// item with its chapters, each offering Download; Settings lists it by its name. And reading it: a chapter of a
+// item with its chapters, each offering Download; Settings lists it by its name. Signing in to one the desktop app's
+// window signs in to: Browse's sign-in line and button, handing the desktop app its id alone, and Settings' signed-in
+// line and Sign out; none for a sign-in of another kind. And reading it: a chapter of a
 // series and a single work read from Browse (its Read, a chapter's row, a page's tile), each gallery made once and
 // found again; the pages around the page on screen fetched by the runner, nearest first, and stored under the source's
 // template's keys, a newer place taking over; a gallery made beforehand as today's sources make one (the same source
@@ -43,6 +45,7 @@ const SCRIPT = `globalThis.source = (h) => ({
   async item(ref) { return (await h.fetch('https://api.example.org/item/' + encodeURIComponent(ref), { as: 'json' })).json; },
   async pages(ref, kept) { return (await h.fetch('https://api.example.org/pages/' + encodeURIComponent(ref) + (kept ? '/' + kept.at : ''), { as: 'json' })).json.map((picture) => ({ picture })); },
   async thumbs(ref) { return { items: (await h.fetch('https://api.example.org/thumbs/' + encodeURIComponent(ref), { as: 'json' })).json, next: null }; },
+  async account() { const a = await h.fetch('https://api.example.org/me', { as: 'json' }); return a.json && a.json.name ? { name: a.json.name } : null; },
   derive(kept) { return { ref: String(kept.ref), title: String(kept.ref) }; },
 });`;
 const card = (ref, title) => ({ ref, title: { en: title }, cover: `https://img.cdn.example.net/${ref}.png`, counts: { pages: 12 },
@@ -63,7 +66,7 @@ function install(spec) {
   if (window !== window.top) return;   // (the page alone: the sources' frames are in it)
   const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
   // (`slow`: ms each page's picture takes; `holdFrom`: the pictures of pages from that number on wait for release().)
-  const state = { sent: [], opened: [], answer: null, slow: 0, holdFrom: Infinity, held: [] };
+  const state = { sent: [], opened: [], answer: null, slow: 0, holdFrom: Infinity, held: [], signIns: [], signOuts: [] };
   state.release = () => { state.holdFrom = Infinity; state.held.splice(0).forEach((go) => go()); };
   const bodies = new Map();
   let frames = 0;
@@ -90,13 +93,17 @@ function install(spec) {
       const n = /\/(\d+)\.png$/.exec(request.url)?.[1];
       if (n != null && state.slow) await new Promise((r) => setTimeout(r, state.slow));
       if (n != null && Number(n) >= state.holdFrom) await new Promise((r) => state.held.push(r));
+      // (A body 'png': the smallest picture; { png }: a picture's bytes in base64; 'sign-in': the site wants the person
+      // signed in; else JSON.)
       const body = spec.site[request.url];
       bodies.set(ask, body);
-      return { status: body === undefined ? 404 : 200, url: request.url, headers: { 'content-type': body === 'png' ? 'image/png' : 'application/json' } };
+      return { status: body === undefined ? 404 : body === 'sign-in' ? 401 : 200, url: request.url,
+        headers: { 'content-type': body === 'png' || body?.png ? 'image/png' : 'application/json' } };
     },
     async read(ask) {
       const body = bodies.get(ask);
-      return { bytes: body === 'png' ? PNG.slice().buffer : new TextEncoder().encode(JSON.stringify(body ?? null)).buffer };
+      return { bytes: body === 'png' ? PNG.slice().buffer : body?.png ? Uint8Array.from(atob(body.png), (c) => c.charCodeAt(0)).buffer
+        : new TextEncoder().encode(JSON.stringify(body ?? null)).buffer };
     },
     stop: async () => {},
     serve(answer) { state.answer = answer; },
@@ -105,16 +112,18 @@ function install(spec) {
   const ready = import('/assets/installed-sources.js').then(async (m) => (await import('/app/js/submit-job.js')).runInstalled(m.serve(surface)));
   const ask = (source, call, args) => ready.then(() => state.answer(source, call, args));
   globalThis.shioriDesktop = { installed: { sources: () => ask(null, 'sources', []), call: ask } };
+  // (`signIn`: the desktop app's window signs in here, each press heard with what it was handed.)
+  if (spec.signIn) Object.assign(globalThis.shioriDesktop, { sourceSignIn: async (...args) => { state.signIns.push(args); }, sourceSignOut: async (...args) => { state.signOuts.push(args); } });
   globalThis.__installed = state;
 }
 
-async function open(t, path, { sources = SOURCES, site = SITE, helped = [{ id: 'side', name: 'Helper Side', lists: ['latest'], search: true }] } = {}) {
+async function open(t, path, { sources = SOURCES, site = SITE, helped = [{ id: 'side', name: 'Helper Side', lists: ['latest'], search: true }], signIn = false, script = SCRIPT } = {}) {
   const ctx = await browser.createBrowserContext();
   t.after(() => ctx.close().catch(() => {}));
   const page = await openPage(ctx, origin);
   t.after(async () => { await page.close().catch(() => {}); assert.deepEqual(page.problems, []); });
   await helperSays(page, { sources: [...helped, { id: 'other', name: 'Helper Other', lists: ['latest'], search: false }] });
-  await page.evaluateOnNewDocument(install, { sources, site, script: SCRIPT, boot: readFileSync(join(builtSite(), 'source-frame', 'boot.js'), 'utf8') });
+  await page.evaluateOnNewDocument(install, { sources, site, signIn, script, boot: readFileSync(join(builtSite(), 'source-frame', 'boot.js'), 'utf8') });
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
   return page;
 }
@@ -168,6 +177,49 @@ test('installed sources on Browse: listed before a helper\'s, one of the same id
   await until(page, () => document.querySelectorAll('#browseSources [data-source]').length === 4, null, { what: 'its sources' });
   assert.deepEqual(await page.$$eval('#browseSources [data-source]', (rows) => rows.map((r) => [r.dataset.source, r.textContent])),
     [['inst', 'Installed'], ['side', 'Installed Side'], ['work', 'Working (unreleased)'], ['other', 'Helper Other']]);
+});
+
+// Signing in: one source whose site is signed in to in the desktop app's window, and one whose sign-in is of another
+// kind; an item of each the site answers only to someone signed in.
+const SIGN_SOURCES = [
+  { manifest: manifest('inst', 'Installed', { auth: { kind: 'window', unlocks: ['adult'], page: 'https://api.example.org/login', cookies: ['example.org'] } }) },
+  { manifest: manifest('pasted', 'Pasted', { auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['session'] } }) }];
+const SIGN_SITE = { 'https://api.example.org/item/locked': 'sign-in', 'https://api.example.org/me': { name: 'reader' } };
+const panelBrowse = async (page) => {
+  await page.goto(`${origin}/settings`, { waitUntil: 'load' });
+  await until(page, () => !!document.getElementById('navBrowse'), null, { what: 'the Browse panel\'s entry' });
+  await until(page, () => { const p = document.getElementById('panelBrowse'); if (!p.classList.contains('active')) document.getElementById('navBrowse').click(); return p.classList.contains('active'); }, null, { what: 'Browse shown' });
+};
+const rowOf = (page, id) => page.$eval(`#browseSources [data-source="${id}"]`, (r) => ({
+  account: r.querySelector('[data-slot="account"]')?.textContent ?? null, action: r.querySelector('[data-slot="sign-in"] button')?.dataset.action ?? null }));
+
+test('installed sources signed in to: Browse\'s sign-in line and button for one the desktop app\'s window signs in to, pressing it handing over its id alone; Settings\' signed-in line and sign-out; none for another kind', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=inst&item=locked', { sources: SIGN_SOURCES, site: SIGN_SITE, signIn: true, helped: [] });
+  await until(page, () => !!document.querySelector('.browse-item .browse-sign-in'), null, { what: 'the sign-in line' });
+  assert.match(await page.$eval('.browse-item .browse-info', (e) => e.textContent), /Sign-in required\.\s*Sign in/);
+  await page.click('.browse-item .browse-sign-in');
+  await until(page, () => globalThis.__installed.signIns.length === 1, null, { what: 'the desktop app asked' });
+  await until(page, () => !document.querySelector('.browse-item .browse-sign-in')?.disabled, null, { what: 'its sign-in done' });
+  assert.deepEqual(await page.evaluate(() => globalThis.__installed.signIns), [['inst']], 'its id, and nothing else');
+  assert.ok((await page.evaluate(() => globalThis.__installed.sent.map(([id, url]) => `${id} ${url}`))).includes('inst https://api.example.org/me'),
+    'who is signed in asked of the source once the window closed');
+
+  // Another kind of sign-in: the line, and no button.
+  await page.goto(`${origin}/browse?source=pasted&item=locked`, { waitUntil: 'load' });
+  await until(page, () => /Sign-in required/.test(document.querySelector('.browse-item .browse-info')?.textContent ?? ''), null, { what: 'the other\'s line' });
+  await until(page, () => globalThis.__installed.opened.includes('pasted'), null, { what: 'asked of the other' });
+  assert.equal(await page.$('.browse-item .browse-sign-in'), null);
+
+  // Settings: who the site said is signed in, and Sign out; none for the other kind.
+  await panelBrowse(page);
+  await until(page, () => !!document.querySelector('#browseSources [data-source="inst"] [data-slot="account"]'), null, { what: 'its signed-in line' });
+  assert.deepEqual(await rowOf(page, 'inst'), { account: 'Signed in as reader', action: 'sign-out' });
+  assert.deepEqual(await rowOf(page, 'pasted'), { account: null, action: null });
+  await page.click('#browseSources [data-source="inst"] [data-action="sign-out"]');
+  await until(page, () => !document.querySelector('#browseSources [data-source="inst"] [data-slot="account"]'), null, { what: 'signed out' });
+  assert.deepEqual(await rowOf(page, 'inst'), { account: null, action: 'sign-in' });
+  assert.deepEqual(await page.evaluate(() => globalThis.__installed.signOuts), [['inst']], 'its id, and nothing else');
 });
 
 // Read: a series whose chapter lists no page count, a work with its pages' thumbnails, and a work a gallery was made of

@@ -1,15 +1,19 @@
-// browse-accounts.js — who is signed in to the built-in sources whose sites have accounts, where this window can sign
-// in to them (platform.js sourceSignIn: a window of the desktop app; nowhere else). What a site last said is kept in
+// browse-accounts.js — who is signed in to the sources whose sites have accounts (the built-in ones, and those installed
+// in the desktop app that sign in in its window), where this window can sign in to them (platform.js sourceSignIn: a
+// window of the desktop app; nowhere else). What a site last said is kept in
 // the app's own storage (kv 'sourceAccounts': { <source id>: { name } }, a source no one is signed in to absent), so
 // Settings shows it without asking every site: a site is asked who is signed in (the engine's account(id)) when a
 // sign-in window closes, and, when Settings shows the lines, again for the sources kept as signed in only (one that
 // now answers no one is signed out). Signing out removes the site's cookies and what is kept.
 import { kv as platformKv, sourceSignIn } from './platform.js';
-import { account as engineAccount, sources as engineSources } from './browse.js';
+import { account as engineAccount, all as engineAll } from './browse.js';
+import { installed as sideInstalled } from './browse-installed.js';
 
 const KEY = 'sourceAccounts';
 
-export function createAccounts({ kv, account, sources, sign }) {
+// `ready()`: settles once the installed sources' first word is in (none: at once), so a source of theirs kept as
+// signed in isn't taken for one no longer offered before they are listed.
+export function createAccounts({ kv, account, sources, sign, ready = async () => {} }) {
   const heard = new Set();
   const kept = async () => (await kv.get(KEY))[KEY] || {};
   const tell = () => { for (const cb of [...heard]) { try { cb(); } catch {} } };
@@ -38,6 +42,7 @@ export function createAccounts({ kv, account, sources, sign }) {
     // Asks again the sources kept as signed in (and only those); a site that can't be reached keeps what it said.
     async refresh() {
       if (!sign) return;
+      await ready();
       const all = await kept(), offered = new Set(sources().filter((s) => s.signIn).map((s) => s.id));
       const answers = {};
       await Promise.all(Object.keys(all).map(async (id) => {
@@ -69,4 +74,5 @@ export function createAccounts({ kv, account, sources, sign }) {
   };
 }
 
-export const accounts = createAccounts({ kv: platformKv, account: engineAccount, sources: engineSources, sign: sourceSignIn });
+export const accounts = createAccounts({ kv: platformKv, account: engineAccount, sources: engineAll, sign: sourceSignIn,
+  ready: async () => { await sideInstalled?.heard(); } });

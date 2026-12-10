@@ -352,9 +352,11 @@ ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
   return fetchForSource(sourceId, request);
 });
 // A source's sign-in: its site's own page in a window on that session; signing out removes the site's cookies
-// from it (source-sign-in.js). For the app's windows only: a page at its address in a browser, or a site's tab, has neither.
+// from it (source-sign-in.js). A built-in source's, and an installed one's (below), whose sources are told of it.
+// For the app's windows only: a page at its address in a browser, or a site's tab, has neither.
 let signingIn = null;
 const signIns = signInHandlers({ fromApp, windows: () => (signingIn ??= signInWindows({ sources: sourceRegistry.SOURCES,
+  installed: installedNow, changed: (id) => installedLibrary.signed(id),
   session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png') })) });
 ipcMain.handle('shiori:source-sign-in', signIns.signIn);
 ipcMain.handle('shiori:source-sign-out', signIns.signOut);
@@ -364,7 +366,7 @@ ipcMain.handle('shiori:source-sign-out', signIns.signOut);
 // Each runs in a walled window of its own, on a session of its own; its requests go out on the sources' session,
 // and its site pages open in hidden windows on that same session, so the two share the site's cookies.
 const installedNow = () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING });
-sourceLibrary({
+const installedLibrary = sourceLibrary({
   ipc: ipcMain, isRunner: (contents) => contents === runnerContents(), client: `Shiori/${app.getVersion()}`,
   installed: installedNow,
   boot: () => fs.promises.readFile(path.join(UI_ROOT, 'source-frame', 'boot.js'), 'utf8'),

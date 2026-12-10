@@ -16,6 +16,8 @@
 //   'sources:stop' (ask)
 //   'sources:page' (id, name, route, value) → { ok: true, value } | { ok: false, code, message, status? } (site-pages.ts
 //                                       PageAnswer). Its turn at the source's pace is the runner page's to take first.
+// And one message to it, 'sources:signed' (id): source `id` was signed in to or out of (source-sign-in.js), so the
+// runner page lets go of what it had through the session before; its site pages are closed here first.
 import type { IpcMain, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron';
 import type { Incoming } from '../../src/sources/gate.ts';
 import { declaredHosts } from '../../src/sources/hosts.ts';
@@ -48,7 +50,7 @@ export function sourceLibrary(o: {
   pages(): SitePages;
   /** The app's own name and version, for a request sent as the app's. */
   client: string;
-}): void {
+}): { signed(id: string): void } {
   let known: Promise<Installed[]> | null = null;
   const runnable = async (id: unknown) => (await (known ??= o.installed())).find((p) => p.id === id && p.script !== undefined && p.manifest);
   let sending: SourceSender | null = null;
@@ -143,4 +145,13 @@ export function sourceLibrary(o: {
     asker.asks.delete(ask as number);
     if (asked) { clearTimeout(asked.unread); asked.stop.abort(); }
   });
+
+  return {
+    // Source `id`'s session changed: its site pages, opened on the session before, are closed, and each runner page
+    // with a frame of it is told.
+    signed(id) {
+      paging?.close(id);
+      for (const [contents, asker] of askers) if (opens(asker, id) && !contents.isDestroyed()) contents.send('sources:signed', id);
+    },
+  };
 }

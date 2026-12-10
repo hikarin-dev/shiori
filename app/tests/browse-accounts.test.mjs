@@ -66,6 +66,23 @@ test('refresh asks only the sources kept as signed in; one that answers no one i
   assert.deepEqual(store.sourceAccounts, { one: { name: 'a2' }, three: { name: 'c' } }, 'a source no longer offered is dropped');
 });
 
+test('refresh waits for the installed sources\' first word: one of theirs kept as signed in isn\'t dropped before they are listed', async () => {
+  const store = { sourceAccounts: { inst: { name: 'a' } } };
+  const listed = [];
+  let heard;
+  const made = createAccounts({
+    kv: { get: async (k) => ({ [k]: structuredClone(store[k]) }), set: (o) => Object.assign(store, structuredClone(o)) },
+    sources: () => listed, account: async () => ({ name: 'a2' }), sign: { signIn: async () => {}, signOut: async () => {} },
+    ready: () => new Promise((resolve) => { heard = resolve; }),
+  });
+  const refreshing = made.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  listed.push({ id: 'inst', name: 'Installed', signIn: true });
+  heard();
+  await refreshing;
+  assert.deepEqual(store.sourceAccounts, { inst: { name: 'a2' } });
+});
+
 test('signing out removes the site\'s cookies (the desktop app\'s) and what is kept', async () => {
   const { made, store, signed, asked } = stand({ kept: { one: { name: 'a' }, two: { name: 'b' } } });
   await made.signOut('one');

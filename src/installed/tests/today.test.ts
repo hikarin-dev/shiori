@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { manifest } from '../../sources/tests/kit.ts';
-import type { Item } from '../../sources/types.ts';
+import type { Auth, Item } from '../../sources/types.ts';
 import { cardOf, chapterOf, failureOf, howOf, itemOf, pictureValue, sourceOf, tagsOf, thumbOf, titleOf } from '../today.ts';
 import { SourceError } from '../../sources/errors.ts';
 
@@ -24,7 +24,15 @@ test('a source as Browse lists it: its lists, search, filters, orders and the ki
   assert.equal(sourceOf({ id: 'broken', version: 1, name: 'broken', unavailable: [{ why: 'manifest', says: 'no manifest' }], without: [] }), null);
 });
 
-test('one title to show: the plain one, else English, else Japanese in Latin letters, else the first', () => {
+test('a source signs in where its sign-in is in Shiori Desktop\'s window and the main process gives it; else it says none', () => {
+  const auth: Auth = { kind: 'window', unlocks: ['adult'], page: 'https://www.example.org/login', cookies: ['example.org'] };
+  assert.equal(sourceOf(listed({ auth }))!.signIn, true);
+  assert.equal(sourceOf({ ...listed({ auth }), without: [{ why: 'sign-in', says: 'it runs signed out' }] })!.signIn, undefined);
+  assert.equal(sourceOf(listed({ auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['s'] } }))!.signIn, undefined);
+  assert.equal(sourceOf(listed())!.signIn, undefined);
+});
+
+test('one title to show:the plain one, else English, else Japanese in Latin letters, else the first', () => {
   assert.equal(titleOf('Plain'), 'Plain');
   assert.equal(titleOf({ ja: '日本語', 'ja-Latn': 'Nihongo', en: 'English' }), 'English');
   assert.equal(titleOf({ ja: '日本語', 'ja-Latn': 'Nihongo' }), 'Nihongo');

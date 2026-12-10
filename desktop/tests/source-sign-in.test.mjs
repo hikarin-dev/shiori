@@ -1,7 +1,9 @@
 // source-sign-in.test.mjs — a built-in source's sign-in (source-sign-in.js): the page and cookies are the registry's,
 // asked for by a source's id only; the window goes only to https addresses, opens what would be a new window in itself,
 // shows the page's host, is one a source and answers its call as it closes; signing out removes that source's cookies
-// and no other's; only an app window may ask. Stand-in sources, a stand-in window and session (no Electron).
+// and no other's; only an app window may ask. An installed source's: its manifest's page and cookies as the main
+// process read the package, its sources told once its window closes or it is signed out. Stand-in sources, a stand-in
+// window and session (no Electron).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -202,4 +204,55 @@ test('only an app window may ask, and only for a source with a sign-in', async (
   await assert.rejects(handlers.signIn({ app: true }, 'none'), /refused/);
   await assert.rejects(handlers.signIn({ app: true }, 'https://login.one.test/'), /refused/);
   assert.deepEqual(asked, [['in', 'one'], ['out', 'two']]);
+});
+
+// Installed sources as the main process reads them (source-library/packages.ts Installed): one that signs in in the
+// window, one whose sign-in is another kind, one that can't run here, and one named as a built-in source is.
+const auth = (more = {}) => ({ kind: 'window', unlocks: ['adult'], page: 'https://www.example.org/login', cookies: ['example.org'], ...more });
+const installedOf = (id, more = {}) => ({ id, version: 1, name: id, unavailable: [], without: [], manifest: {
+  id, home: 'https://example.org', hosts: ['example.org', 'www.example.org', '*.cdn.example.net'], auth: auth(), ...more } });
+const INSTALLED = [installedOf('inst'), installedOf('keyed', { auth: { kind: 'key', unlocks: ['limits'], key: { setting: 'k', header: 'x-key', on: ['example.org'] } } }),
+  { ...installedOf('stopped'), unavailable: [{ why: 'check', says: 'no' }] }, installedOf('one', { auth: auth({ page: 'https://www.example.org/elsewhere' }) })];
+
+test('an installed source\'s sign-in is its manifest\'s, as this process read the package, by its id; a built-in source of the same id stands', () => {
+  assert.deepEqual(signInOf(SOURCES, 'inst', INSTALLED), { page: 'https://www.example.org/login', cookies: ['example.org'], installed: true });
+  assert.deepEqual(signInOf(SOURCES, 'one', INSTALLED), SOURCES[0].signIn, 'the registry\'s');
+  for (const id of ['keyed', 'stopped', 'none', 'three', 'https://www.example.org/login', null]) assert.throws(() => signInOf(SOURCES, id, INSTALLED), /refused: no sign-in/, String(id));
+});
+
+test('an installed source\'s window opens its manifest\'s page once the packages are read; closing it, or signing out after its cookies are gone, tells its sources', async () => {
+  const session = standSession([{ name: 'SES', domain: '.example.org' }, { name: 'id', domain: 'www.example.org' }, { name: 'SES', domain: '.one.test' }, { name: 'x', domain: 'example.com' }]);
+  const { made, Win } = standWindows();
+  const told = [];
+  let reads = 0;
+  const windows = signInWindows({ sources: SOURCES, session, BrowserWindow: Win, installed: async () => { reads++; return INSTALLED; },
+    changed: (id) => told.push([id, session.jar.length]) });
+  const call = windows.signIn('inst');
+  assert.equal(made.length, 0, 'not before the packages are read');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(made.length, 1);
+  assert.deepEqual(made[0].webContents.loaded, ['https://www.example.org/login']);
+  assert.equal(made[0].title, 'www.example.org');
+  assert.equal(made[0].options.webPreferences.session, session);
+  made[0].close();
+  await call;
+  assert.deepEqual(told, [['inst', 4]], 'told once its window has closed');
+
+  // A built-in source's goes as it went: at once, the packages not read, its sources not told.
+  windows.signIn('one');
+  assert.equal(made.length, 2);
+  assert.deepEqual(made[1].webContents.loaded, [SOURCES[0].signIn.page]);
+  made[1].close();
+
+  // Signing out: its domains' cookies alone, then its sources told.
+  assert.equal(await windows.signOut('inst'), 2);
+  assert.deepEqual(session.jar.map((c) => `${c.name}@${c.domain}`), ['SES@.one.test', 'x@example.com']);
+  assert.deepEqual(told, [['inst', 4], ['inst', 2]]);
+  for (const id of ['keyed', 'stopped', 'three']) {
+    await assert.rejects(windows.signIn(id), /refused/, id);
+    await assert.rejects(windows.signOut(id), /refused/, id);
+  }
+  assert.equal(made.length, 2);
+  assert.equal(session.jar.length, 2);
+  assert.ok(reads >= 1);
 });
