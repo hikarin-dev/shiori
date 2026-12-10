@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { manifestFaults, needsOf, paceOf, ratesOf, withFamily } from '../manifest.ts';
+import { manifestFaults, needsOf, paceOf, publishedFaults, ratesOf, withFamily } from '../manifest.ts';
 import type { Manifest } from '../types.ts';
 import { manifest } from './kit.ts';
 
@@ -86,4 +86,14 @@ test('what a manifest asks of a host, and the library\'s numbers where it gives 
   assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session' }] }), ['page', 'check']);
   assert.deepEqual(paceOf({ basis: { from: 'default' } }), { interval: 1000, jitter: 0, images: 3, concurrency: 1 });
   assert.deepEqual(ratesOf({ pages: 5 }), { ahead: 2, pages: 5, jobs: 2 });
+});
+
+test('a published manifest is its author\'s with what the release job added, each part checked', () => {
+  const added = { version: 3, calls: ['list', 'item'], needs: [], sourceHash: 'ab'.repeat(32) };
+  assert.deepEqual(publishedFaults({ ...manifest(), ...added }), []);
+  assert.deepEqual(manifestFaults({ ...manifest(), ...added }).map((f) => f.at).sort(), ['calls', 'needs', 'sourceHash', 'version'], 'an author writes none of them');
+  assert.deepEqual(publishedFaults(manifest()).map((f) => f.at).sort(), ['calls', 'needs', 'sourceHash', 'version'], 'a published one has them all');
+  assert.deepEqual(publishedFaults({ ...manifest(), ...added, version: 0, calls: ['steal'], sourceHash: 'abc' }).map((f) => f.at).sort(), ['calls[0]', 'sourceHash', 'version']);
+  assert.deepEqual(publishedFaults({ ...manifest({ id: 'Not An Id' }), ...added }).map((f) => f.at), ['id'], 'and its author\'s part is held to the schema');
+  assert.equal(publishedFaults(null).length, 1);
 });

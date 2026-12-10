@@ -3,11 +3,12 @@
 // file is checked against the index's SHA-256 before it's used (H7). A package written for another major of the
 // spec, or a later minor than this host reads, isn't run (H8). One whose `needs` this host can't give is listed as
 // unavailable, with the reason, and never run in part (H6). And one working folder, a package in no index, for
-// development: its `manifest.json` and `source.js` as the tools pack them, listed as unreleased.
+// development: its `manifest.json` as its author wrote it and its `source.js` as the tools build it, listed as
+// unreleased.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { ID, manifestFaults, needsOf } from '../../src/sources/manifest.ts';
+import { ID, manifestFaults, needsOf, publishedFaults } from '../../src/sources/manifest.ts';
 import { SPEC, type Manifest, type Published } from '../../src/sources/types.ts';
 
 /** Why a source can't run here, or what of it this host can't give: a word to tell it by, and a sentence. */
@@ -15,7 +16,7 @@ export interface Reason { why: string; says: string }
 
 export interface Installed {
   id: string;
-  /** Its published version. Null for a working folder's package that says none. */
+  /** Its published version. Null for a working folder's package, which has none. */
   version: number | null;
   name: string;
   /** Its manifest, where it was read and fits. */
@@ -36,7 +37,6 @@ const NEEDS: Record<string, string> = {
   page: 'it opens pages of its site, which Shiori Desktop can\'t do yet',
   check: 'it passes its site\'s check in a page of the site, which Shiori Desktop can\'t do yet',
 };
-const PUBLISHED = ['version', 'calls', 'needs', 'sourceHash'] as const;
 const FILE = /^[a-z0-9][a-z0-9_-]*\.[a-z]+$/i;
 const [MAJOR, MINOR] = SPEC.split('.').map(Number);
 
@@ -80,10 +80,10 @@ async function fromEntry(dir: string, entry: Record<string, unknown>): Promise<I
     try { read[name] = await readFile(join(dir, entry.path, name)); } catch { return listed([{ why: 'files', says: `${name} is missing` }]); }
     if (createHash('sha256').update(read[name]!).digest('hex') !== hash.toLowerCase()) return listed([{ why: 'files', says: `${name} isn't the file the index names` }]);
   }
-  const found = fromFiles(read['manifest.json']!, read['source.js']!);
+  const found = fromFiles(read['manifest.json']!, read['source.js']!, publishedFaults);
   if ('fault' in found) return listed([found.fault]);
-  const m = found.manifest as Partial<Published>;
-  const hosts = m.hosts!.map((h) => (typeof h === 'string' ? h : h.host));
+  const m = found.manifest as Published;
+  const hosts = m.hosts.map((h) => (typeof h === 'string' ? h : h.host));
   if (m.id !== id || m.version !== version || m.spec !== entry.spec || JSON.stringify(hosts) !== JSON.stringify(entry.hosts)) {
     return listed([{ why: 'index', says: 'its manifest says another id, version, spec or hosts than its entry in the index' }]);
   }
@@ -98,20 +98,18 @@ async function fromWorking(dir: string): Promise<Installed> {
   try { [manifest, script] = await Promise.all([readFile(join(dir, 'manifest.json')), readFile(join(dir, 'source.js'))]); } catch {
     return listed({ why: 'files', says: 'the working folder holds no manifest.json and source.js' });
   }
-  const found = fromFiles(manifest, script);
+  const found = fromFiles(manifest, script, manifestFaults);
   if ('fault' in found) return listed(found.fault);
-  const version = (found.manifest as Partial<Published>).version;
-  return { ...ruled(found.manifest, found.script, undefined), version: typeof version === 'number' ? version : null, unreleased: true };
+  return { ...ruled(found.manifest, found.script, undefined), unreleased: true };
 }
 
-// A manifest and its script, read: the manifest as the schema has it, without what the release job adds.
-function fromFiles(manifest: Buffer, script: Buffer): { manifest: Manifest; script: string } | { fault: Reason } {
+// A manifest and its script, read: the manifest held to `faultsOf` (a published one's check, or its author's).
+function fromFiles(manifest: Buffer, script: Buffer, faultsOf: typeof manifestFaults): { manifest: Manifest; script: string } | { fault: Reason } {
   let value: Record<string, unknown>;
   try { value = JSON.parse(manifest.toString('utf8')); } catch { return { fault: { why: 'manifest', says: 'its manifest isn\'t JSON' } }; }
   const spec = specReason(value?.spec);
   if (spec) return { fault: spec };
-  const authored = Object.fromEntries(Object.entries(value).filter(([name]) => !(PUBLISHED as readonly string[]).includes(name)));
-  const faults = manifestFaults(authored);
+  const faults = faultsOf(value);
   if (faults.length) return { fault: { why: 'manifest', says: `its manifest doesn't fit: ${faults.slice(0, 3).map((f) => `${f.at} ${f.says}`).join('; ')}` } };
   return { manifest: value as unknown as Manifest, script: script.toString('utf8') };
 }

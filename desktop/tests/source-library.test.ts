@@ -7,7 +7,7 @@
 // alone; and only the runner page is answered. The site's log is the truth of what was sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -56,16 +56,16 @@ test('a page standing in for the runner runs an installed source through the wal
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
-
-  const packages = join(temp, 'packages');
-  writeIndex(packages, [{ manifest: manifest() }, { manifest: manifest({ id: 'hangs' }), script: HANGS },
-    { manifest: manifest({ id: 'pages', pages: [{ name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] }] }) }]);
-  const resultPath = join(temp, 'result.json');
-  const env: Record<string, string | undefined> = { ...process.env, SHIORI_TEST_PROFILE: join(temp, 'profile'), SHIORI_TEST_RESULT: resultPath,
-    SHIORI_TEST_PACKAGES: packages, SHIORI_TEST_FRAME: join(builtSite(), 'source-frame'), SHIORI_TEST_SITE: `http://127.0.0.1:${port}` };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(electron, [fileURLToPath(new URL('./fixtures/source-library-main.ts', import.meta.url))], { env, windowsHide: true, stdio: 'ignore' });
+  let child: ChildProcess | undefined;
   try {
+    const packages = join(temp, 'packages');
+    writeIndex(packages, [{ manifest: manifest() }, { manifest: manifest({ id: 'hangs' }), script: HANGS },
+      { manifest: manifest({ id: 'pages', pages: [{ name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] }] }) }]);
+    const resultPath = join(temp, 'result.json');
+    const env: Record<string, string | undefined> = { ...process.env, SHIORI_TEST_PROFILE: join(temp, 'profile'), SHIORI_TEST_RESULT: resultPath,
+      SHIORI_TEST_PACKAGES: packages, SHIORI_TEST_FRAME: join(builtSite(), 'source-frame'), SHIORI_TEST_SITE: `http://127.0.0.1:${port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    child = spawn(electron, [fileURLToPath(new URL('./fixtures/source-library-main.ts', import.meta.url))], { env, windowsHide: true, stdio: 'ignore' });
     const deadline = Date.now() + 100_000;
     while (!existsSync(resultPath) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.ok(existsSync(resultPath), 'the fixture writes its result');
@@ -117,7 +117,7 @@ test('a page standing in for the runner runs an installed source through the wal
     assert.equal(r.windows, 2, 'every frame\'s window closed with its frame: the runner\'s and the other page\'s are left');
     assert.equal(r.shown, 0, 'nothing shown');
   } finally {
-    child.kill();
+    child?.kill();
     server.closeAllConnections();
     server.close();
     const temporaryPath = relative(tmpdir(), temp);

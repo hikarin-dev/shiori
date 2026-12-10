@@ -5,7 +5,7 @@ import { either, exactly, faults, flag, json, list, number, object, record, text
 import { declaredHosts, httpsAddress, patternFault } from './hosts.ts';
 import { holes, templateFault } from './templates.ts';
 import {
-  CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
+  CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
   type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Words,
 } from './types.ts';
 
@@ -113,6 +113,22 @@ const POINT: [RegExp, string][] = [
   [/^auth/, 'S7.1'], [/^settings/, 'S7.5'], [/^pace/, 'S8.1'], [/^buckets/, 'S8.3'],
 ];
 const pointOf = (at: string) => POINT.find(([re]) => re.test(at))?.[1] ?? 'S1.1';
+
+/** What the release job adds to a manifest it publishes (package.md). */
+const added = object({
+  version: number({ whole: true, min: 1 }), calls: list(word(CALLS)), needs: list(text({ max: 40 })),
+  sourceHash: text({ fits: /^[0-9a-f]{64}$/, says: 'is a SHA-256, in hex' }),
+});
+
+/**
+ * Everything wrong with a published manifest: what the release job added to it, and the faults of the manifest its
+ * author wrote. Every host reads a package's manifest with this.
+ */
+export function publishedFaults(value: unknown): ManifestFault[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return manifestFaults(value);
+  const { version, calls, needs, sourceHash, ...authored } = value as Record<string, unknown>;
+  return [...faults(added, { version, calls, needs, sourceHash }).map((f) => ({ ...f, point: pointOf(f.at) })), ...manifestFaults(authored)];
+}
 
 /** Everything wrong with a manifest, each fault with the point it breaks. None: it fits the schema. */
 export function manifestFaults(value: unknown): ManifestFault[] {

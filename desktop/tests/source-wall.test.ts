@@ -60,8 +60,9 @@ test('nothing leaves a source\'s frame by any way out, and the control shows the
     delete env.ELECTRON_RUN_AS_NODE;
     return { result: env.SHIORI_TEST_RESULT!, child: spawn(electron, [fileURLToPath(new URL('./fixtures/wall-ways-main.ts', import.meta.url))], { env, windowsHide: true, stdio: 'ignore' }) };
   };
-  const runs = [run('control'), run('shut,wall')];
+  const runs: ReturnType<typeof run>[] = [];
   try {
+    runs.push(run('control'), run('shut,wall'));
     const deadline = Date.now() + 240_000;
     while (!runs.every((r) => existsSync(r.result)) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200));
     let netLogs = '';
