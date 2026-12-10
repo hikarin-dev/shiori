@@ -23,8 +23,8 @@ const TYPES: Record<string, string> = { '.js': 'text/javascript', '.mjs': 'text/
 test('two app windows ask one runner page, which runs an installed source at one pace for both', {
   skip: process.platform !== 'win32' || !existsSync(electron), timeout: 120_000,
 }, async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'shiori-source-installed-test-'));
   const built = builtSite();
+  const temp = await mkdtemp(join(tmpdir(), 'shiori-source-installed-test-'));
   const pages: Record<string, string> = {
     '/app/runner.html': `<!doctype html><meta charset="utf-8"><script type="module">
       const m = await import('/assets/installed-sources.js'); m.serve(); window.served = true;</script>`,

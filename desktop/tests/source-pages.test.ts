@@ -65,8 +65,8 @@ interface Seen { host: string; path: string; cookie: string | null; token: strin
 test('a source\'s site pages: its function put in unseen, the session shared, the page kept to its hosts, and tokens it earns', {
   skip: process.platform !== 'win32' || !existsSync(electron), timeout: 200_000,
 }, async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'shiori-source-pages-test-'));
   const built = builtSite();
+  const temp = await mkdtemp(join(tmpdir(), 'shiori-source-pages-test-'));
   const seen: Seen[] = [];
   let child: ChildProcess | undefined;
   let site: Awaited<ReturnType<typeof mockSite>> | undefined;
