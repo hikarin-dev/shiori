@@ -32,7 +32,7 @@ const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery'
   'listGalleryStudyRecords', 'putPageData', 'coverGet', 'coverThumbnailGet', 'coverPreviewGet', 'coverThumbnailPut', 'coverPut',
   'sourceIconGet', 'sourceIconsAll', 'sourceIconPut', 'transferIds', 'transferRead', 'transferWrite',
   'changeRevision', 'changesSince', 'integritySnapshot', 'clearAll', 'archiveGallery', 'diskWrites', 'resetDiskWrites',
-  'runJob', 'stopJob', 'sourceFetch', 'fetchesSources', 'foldersList', 'folderAdd', 'folderRemove', 'folderSetDefault', 'folderHide', 'folderShow', 'folderClaim', 'folderScan', 'folderDismiss', 'moveGallery', 'pdfsWaiting', 'pdfSource', 'addRendered', 'pdfFailed'];
+  'runJob', 'stopJob', 'sourceFetch', 'fetchesSources', 'installedSources', 'installedCall', 'foldersList', 'folderAdd', 'folderRemove', 'folderSetDefault', 'folderHide', 'folderShow', 'folderClaim', 'folderScan', 'folderDismiss', 'moveGallery', 'pdfsWaiting', 'pdfSource', 'addRendered', 'pdfFailed'];
 
 // A unique id. (A page at an address that isn't a secure one — another device reaching the desktop
 // app over its network — has no randomUUID.)
@@ -356,6 +356,17 @@ export function sourceFetchOffered() {
   return fetching;
 }
 export function watchSourceFetch(cb) { fetchingHeard.add(cb); return () => fetchingHeard.delete(cb); }
+// The sources installed in the desktop app, asked by any page whose library it keeps (server.js installedSources,
+// installedCall; the app's window asks the app itself: platform.js installed): sources() and call(source, call, args),
+// each { ok, value } or { ok: false, code, message }, a picture's bytes as an ArrayBuffer. An app from before them
+// refuses the question.
+export const installed = own ? {
+  sources: () => own.installedSources(),
+  async call(source, call, args) {
+    const reply = await own.installedCall(source, call, args);
+    return reply.ok && reply.value?.bytes instanceof Blob ? { ...reply, value: { ...reply.value, bytes: await reply.value.bytes.arrayBuffer() } } : reply;
+  },
+} : null;
 export function publishFeed(galleryId) { own?.publishFeed(galleryId); }
 export function reading(galleryId) { own?.reading(galleryId); }
 export function onReconnect(cb) { return own ? own.onReconnect(cb) : () => {}; }

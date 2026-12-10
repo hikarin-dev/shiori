@@ -38,6 +38,7 @@ const { NO_HINTS, WALL, wall } = await import('./source-library/wall.ts');
 const { readInstalled } = await import('./source-library/packages.ts');
 const { onSession } = await import('./source-library/sender.ts');
 const { sourceLibrary } = await import('./source-library/surface.ts');
+const { askingInstalled } = await import('./source-library/asking.ts');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
 function hide(dir) {
@@ -360,13 +361,20 @@ ipcMain.handle('shiori:source-sign-out', signIns.signOut);
 // Installed sources (source-library/), for the runner page alone: the packages of the index in the folder
 // SHIORI_SOURCE_PACKAGES names, and one working folder SHIORI_SOURCE_WORKING names (with neither, there are none).
 // Each runs in a walled window of its own, on a session of its own; its requests go out on the sources' session.
+const installedNow = () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING });
 sourceLibrary({
   ipc: ipcMain, isRunner: (contents) => contents === runnerContents(), client: `Shiori/${app.getVersion()}`,
-  installed: () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING }),
+  installed: installedNow,
   boot: () => fs.promises.readFile(path.join(UI_ROOT, 'source-frame', 'boot.js'), 'utf8'),
   wall: () => wall({ session: session.fromPartition('source-wall'), BrowserWindow,
     dir: path.join(UI_ROOT, 'source-frame'), preload: path.join(here, 'source-relay-preload.cjs') }),
   network: () => onSession(net, sourcesSessionOf()),
+});
+// They run in the runner page, one instance for every page of the app: its windows ask here, any other page of the
+// library over its connection (server.js).
+const installedSources = askingInstalled({
+  ipc: ipcMain, fromApp, runner: async () => ((await openRunner()) ? runnerContents() : null),
+  any: async () => (await installedNow()).some((p) => p.manifest && !p.unavailable.length),
 });
 
 // ── Settings → System (and the library folders' card in Settings → Storage) ──
@@ -703,7 +711,7 @@ async function start() {
   }
   token = crypto.randomBytes(24).toString('base64url');
   const ports = settings.port ? [settings.port, ...PORTS.filter(p => p !== settings.port), 0] : [...PORTS, 0];
-  server = await startServer({ library, token, ports, webRoot: UI_ROOT, version: app.getVersion(), origins: [APP_ORIGIN], clients, lan: !!settings.lan, jobs, sourceFetch: fetchForSource });
+  server = await startServer({ library, token, ports, webRoot: UI_ROOT, version: app.getVersion(), origins: [APP_ORIGIN], clients, lan: !!settings.lan, jobs, sourceFetch: fetchForSource, installed: installedSources });
   // The address used until 1.0.14, served by the local server (prepareAddress reads it once).
   protocol.handle(APP_SCHEME, async (request) => {
     const url = new URL(request.url);

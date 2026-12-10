@@ -49,6 +49,10 @@ export const runner = (() => {
 // desktop app (any other page whose library the app keeps, one it serves or a site's, asks over its library connection
 // instead: api.js sourceFetch).
 export const sourceFetch = typeof globalThis.shioriDesktop?.sourceFetch === 'function' ? globalThis.shioriDesktop.sourceFetch : null;
+// The sources installed in the desktop app, asked by its windows through its main process: sources() and
+// call(source, call, args), each { ok, value } or { ok: false, code, message }. Null anywhere but a window of the
+// desktop app (any other page whose library it keeps asks over that connection: api.js installed).
+export const installed = typeof globalThis.shioriDesktop?.installed?.call === 'function' ? globalThis.shioriDesktop.installed : null;
 // A built-in source's sign-in, where this context can offer one: a window of the desktop app, which opens the
 // source's own sign-in page in a window of its own on the session its requests use. `signIn(sourceId)` resolves once
 // that window is closed (signed in or not); `signOut(sourceId)` removes the site's cookies. Null anywhere else (a page

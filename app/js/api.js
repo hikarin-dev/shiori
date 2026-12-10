@@ -294,6 +294,10 @@ export const sourceFetching = {
   offered: () => backend.sourceFetchOffered?.() ?? false,
   watch: (cb) => backend.watchSourceFetch?.(cb) ?? (() => {}),
 };
+// The sources installed in the desktop app, where it keeps this page's library (desktop-backend.js installed:
+// sources(), call(source, call, args)); null elsewhere. `onReconnect(cb)`: told whenever that connection comes back.
+export const installed = backend.installed ?? null;
+export const onReconnect = (cb) => backend.onReconnect?.(cb) ?? (() => {});
 
 // ── A gallery's metadata record ──
 export const meta = _typed({

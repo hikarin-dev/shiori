@@ -12,7 +12,8 @@
 // a reader says which gallery it shows ('reading'). Any page of the library — the app's own, a site's —
 // may also have the requests of the app's built-in sources made for it ('sourceFetch'), as the app's
 // window has; a site's page, which may be newer than this app, asks first whether it makes them
-// ('fetchesSources').
+// ('fetchesSources'). And any may ask the sources installed in the app ('installedSources', 'installedCall'),
+// as its windows do; an app from before them refuses the question, and has none.
 //
 // Opened to the person's network (`lan`), it listens on every address of this computer, and its
 // addresses and name there count as its own: any device on that network that reaches it is let in
@@ -114,8 +115,10 @@ export function networkAddresses() {
 // the library: { tokenFor(origin) → its token or null, siteOf(token) → the site it was given to or
 // null, approve(origin) → a new token once the person allows it, or null }. `lan`: open to the
 // person's network as well. `sourceFetch(sourceId, request)`, when given, makes a built-in source's
-// request (desktop/source-fetch.js) for the library's pages.
-export async function startServer({ library, token, ports = [0], webRoot = path.dirname(UI_DIR), origins = [], version = '', clients = null, lan = false, jobs = null, sourceFetch = null }) {
+// request (desktop/source-fetch.js) for the library's pages. `installed`, when given, asks the installed sources
+// (desktop/source-library/asking.ts: sources(), call(source, call, args), each answering { ok, value } or
+// { ok: false, code, message }).
+export async function startServer({ library, token, ports = [0], webRoot = path.dirname(UI_DIR), origins = [], version = '', clients = null, lan = false, jobs = null, sourceFetch = null, installed = null }) {
   const root = path.resolve(webRoot);
   let port = 0;
   const names = () => (lan ? ['127.0.0.1', 'localhost', ...networkAddresses(), os.hostname().toLowerCase(), `${os.hostname().toLowerCase()}.local`]
@@ -256,6 +259,16 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
           if (!sourceFetch) throw new BackendError('invalid', 'no operation sourceFetch');
           const answer = await sourceFetch(sourceId, request);
           await send(ws, { id, ok: true, result: { ...answer, body: new Uint8Array(answer.body) } });
+          return;
+        }
+        if (op === 'installedSources' || op === 'installedCall') {
+          // The installed sources, for any page of the library, as the app's windows ask them: the answer as it
+          // came, a picture's bytes as they came.
+          if (!installed) throw new BackendError('invalid', `no operation ${op}`);
+          const [source, call, callArgs] = Array.isArray(args) ? args : [];
+          const reply = op === 'installedSources' ? await installed.sources() : await installed.call(source, call, callArgs);
+          const bytes = reply.ok && reply.value?.bytes instanceof ArrayBuffer;
+          await send(ws, { id, ok: true, result: bytes ? { ...reply, value: { ...reply.value, bytes: new Uint8Array(reply.value.bytes) } } : reply });
           return;
         }
         if (op === 'fetchesSources') {

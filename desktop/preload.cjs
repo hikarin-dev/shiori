@@ -7,7 +7,9 @@
 // sign-ins (`sourceSignIn(sourceId)`, answered once its window is closed; `sourceSignOut(sourceId)`: source-sign-in.js).
 // And, for the runner page alone (the main process refuses any other), the installed sources (`sources`:
 // source-library/surface.ts): a frame's port arrives as a message on the window, { shioriSourcePort: frame }
-// with the port, since a port can't cross into the page any other way.
+// with the port, since a port can't cross into the page any other way; and `serve(answer)`, by which the runner page
+// answers every page's calls of them. Those calls, for the app's own pages (`installed`: source-library/asking.ts):
+// the installed sources as Browse lists them, and one call of one.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const config = ipcRenderer.sendSync('shiori:config');
@@ -30,6 +32,13 @@ if (config) {
         try { return await ipcRenderer.invoke('sources:read', ask, most); } finally { ipcRenderer.off('sources:progress', heard); }
       },
       stop: (ask) => ipcRenderer.invoke('sources:stop', ask),
+      serve: (answer) => {
+        ipcRenderer.on('installed:ask', async (_event, n, source, call, args) => ipcRenderer.send('installed:answered', n, await answer(source, call, args)));
+      },
+    },
+    installed: {
+      sources: () => ipcRenderer.invoke('installed:sources'),
+      call: (source, call, args) => ipcRenderer.invoke('installed:call', source, call, args),
     },
   });
   ipcRenderer.on('sources:port', (event, frame) => window.postMessage({ shioriSourcePort: frame }, '*', event.ports));
