@@ -42,7 +42,7 @@ app.whenReady().then(async () => {
     return win.loadURL(`${site}/${path}`).then(() => win);
   };
   let opened = 0;
-  askingInstalled({
+  const asking = askingInstalled({
     ipc: ipcMain, fromApp: (event: IpcMainInvokeEvent) => !!event.senderFrame?.url.startsWith(`${site}/app/`),
     runner: async () => {
       if (!runner) { opened++; runner = await page('app/runner.html'); }
@@ -65,6 +65,9 @@ app.whenReady().then(async () => {
     [result.one, result.two] = await Promise.all([ask(one, items(['a', 'b'])), ask(two, items(['c', 'd']))]);
     result.cover = await ask(two, `shioriDesktop.installed.call('example', 'cover', ['"https://img.cdn.example.net/a.png"'])
       .then((r) => !r.ok ? r : ({ ok: r.ok, type: r.value.type, buffer: r.value.bytes instanceof ArrayBuffer, bytes: [...new Uint8Array(r.value.bytes)] }))`);
+    // As the main process holds it, for the library's connection (server.js).
+    result.held = await asking.call('example', 'cover', ['"https://img.cdn.example.net/a.png"'])
+      .then((r) => (r.ok ? Object.prototype.toString.call((r.value as { bytes: unknown }).bytes) : r));
     result.missing = await ask(one, `shioriDesktop.installed.call('nope', 'item', ['x'])`);
     result.other = await ask(other, 'shioriDesktop.installed.sources().then(() => "answered", (e) => "refused: " + e.message)');
     result.opened = opened;

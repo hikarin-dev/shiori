@@ -81,6 +81,7 @@ test('two app windows ask one runner page, which runs an installed source at one
 
     // A cover is bytes, whole, as an ArrayBuffer in the window.
     assert.deepEqual(r.cover, { ok: true, type: 'image/png', buffer: true, bytes: [...PNG] });
+    assert.equal(r.held, '[object ArrayBuffer]', 'and as the main process hands it to the library\'s connection');
     assert.deepEqual([r.missing.ok, r.missing.code], [false, 'not-found']);
     assert.match(r.other, /^refused: /);
 
