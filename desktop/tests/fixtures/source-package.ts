@@ -1,5 +1,6 @@
 // source-package.ts — installed sources made by a test: a manifest that fits, a tiny source written against what a
-// source's frame offers (one plain script that leaves its `open` at `source`), and a folder laid out as the release
+// source's frame offers (one plain script that leaves its `open` at `source`), a page script for its site's pages,
+// and a folder laid out as the release
 // job writes one (index.json, then packages/<id>/<version>/ with each file's SHA-256 in the index). Every name in
 // them is one set aside for examples.
 import { createHash } from 'node:crypto';
@@ -40,17 +41,37 @@ export const SCRIPT = `globalThis.source = (h) => ({
 /** A source whose \`item\` never answers, nor lets anything else in its frame run. */
 export const HANGS = SCRIPT.replace(/async item\(ref\) \{/, 'async item(ref) { for (;;) {}');
 
+/**
+ * A page script as the tools pack one (its module's exports left at `__page`), its functions asking the site's own
+ * client: `read` serves `pages` and says whether it was put in before the page's own scripts ran; `gate` serves
+ * `token`.
+ */
+export const PAGE = `var __page = (() => {
+  const before = typeof window.siteClient === 'undefined';
+  async function read(route, value) {
+    if (route === 'pages') return { pages: await window.siteClient.pages(value), before };
+    throw new Error('no route ' + route);
+  }
+  async function gate(route) {
+    if (route === 'token') return window.siteClient.token();
+    throw new Error('no route ' + route);
+  }
+  return { read, gate };
+})();
+`;
+
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-export interface Made { manifest: Manifest; script?: string; version?: number; entry?: Partial<IndexEntry> }
+export interface Made { manifest: Manifest; script?: string; page?: string; version?: number; entry?: Partial<IndexEntry> }
 
 /** Writes an index of these packages into `dir`, as the release job would. */
 export function writeIndex(dir: string, made: Made[]): void {
-  const packages = made.map(({ manifest: m, script = SCRIPT, version = 1, entry = {} }): IndexEntry => {
+  const packages = made.map(({ manifest: m, script = SCRIPT, page, version = 1, entry = {} }): IndexEntry => {
     const path = `packages/${m.id}/${version}/`;
     const files: Record<string, string> = {
       'manifest.json': JSON.stringify({ ...m, version, calls: ['list', 'item', 'pages', 'derive'], needs: [], sourceHash: sha(script) }, null, 2),
       'source.js': script,
+      ...(page !== undefined ? { 'page.js': page } : {}),
       'report.json': '{}\n',
     };
     mkdirSync(join(dir, path), { recursive: true });
@@ -66,9 +87,10 @@ export function writeIndex(dir: string, made: Made[]): void {
   writeFileSync(join(dir, 'index.json'), JSON.stringify(index, null, 2));
 }
 
-/** Writes a working folder into `dir`: the manifest as its author wrote it, and the source as one script. */
-export function writeWorking(dir: string, m: Manifest, script = SCRIPT): void {
+/** Writes a working folder into `dir`: the manifest as its author wrote it, the source as one script, and its page script. */
+export function writeWorking(dir: string, m: Manifest, script = SCRIPT, page?: string): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(m, null, 2));
   writeFileSync(join(dir, 'source.js'), script);
+  if (page !== undefined) writeFileSync(join(dir, 'page.js'), page);
 }

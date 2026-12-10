@@ -1,14 +1,15 @@
 // source-packages.test.ts — the installed sources as the main process reads them (source-library/packages.ts),
 // from folders a test lays out as the release job writes them: each file checked against the index's SHA-256
 // before it's used, a package of another spec not run, one whose needs this host can't give listed as unavailable
-// with the reason and no script to run, and one working folder listed as unreleased.
+// with the reason and no script to run, a package's page script read and checked as its source is, and one working
+// folder listed as unreleased.
 import test, { after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readInstalled } from '../source-library/packages.ts';
-import { HANGS, SCRIPT, manifest, writeIndex, writeWorking } from './fixtures/source-package.ts';
+import { HANGS, PAGE, SCRIPT, manifest, writeIndex, writeWorking } from './fixtures/source-package.ts';
 
 const scratch = mkdtempSync(join(tmpdir(), 'shiori-source-packages-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -57,16 +58,36 @@ test('one whose needs this host can\'t give is listed as unavailable, with the r
   const dir = folder();
   const page = { name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] };
   writeIndex(dir, [
-    { manifest: manifest({ id: 'pages', pages: [page] }) },
-    { manifest: manifest({ id: 'checked', pages: [{ ...page, earns: 'session' }] }) },
+    { manifest: manifest({ id: 'checked', pages: [{ ...page, earns: 'session' }] }), page: PAGE },
     { manifest: manifest({ id: 'newer' }), entry: { needs: ['camera' as 'page'] } },
   ]);
   const listed = await readInstalled({ index: dir });
-  assert.deepEqual(listed.map((p) => [p.id, why(p), p.script]), [
-    ['pages', ['page'], undefined], ['checked', ['page', 'check'], undefined], ['newer', ['needs'], undefined]]);
-  assert.match(listed[0]!.unavailable[0]!.says, /opens pages of its site, which Shiori Desktop can't do yet/);
-  assert.match(listed[2]!.unavailable[0]!.says, /"camera"/);
+  assert.deepEqual(listed.map((p) => [p.id, why(p), p.script, p.page]), [['checked', ['check'], undefined, undefined], ['newer', ['needs'], undefined, undefined]]);
+  assert.match(listed[0]!.unavailable[0]!.says, /check in the site's own page is passed, and Shiori Desktop's windows don't pass such checks/);
+  assert.match(listed[1]!.unavailable[0]!.says, /"camera"/);
   assert.ok(listed[0]!.manifest, 'its manifest is still read, to show it');
+});
+
+test('a package whose site pages run a function runs with its page.js, checked against the index as source.js is', async () => {
+  const dir = folder();
+  const reader = { name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] };
+  const token = { name: 'gate', url: 'https://www.example.org/', run: 'gate', routes: ['token'],
+    earns: { from: 'token', header: 'x-token', on: ['api.example.org'], refused: [403] } };
+  writeIndex(dir, [
+    { manifest: manifest({ id: 'pages', pages: [reader, token] }), page: PAGE },
+    { manifest: manifest({ id: 'changed', pages: [reader] }), page: PAGE },
+    { manifest: manifest({ id: 'none', pages: [reader] }) },
+    { manifest: manifest({ id: 'earns', pages: [{ name: 'plain', url: 'https://www.example.org/', earns: 'session' }, reader] }), page: PAGE },
+  ]);
+  writeFileSync(join(dir, 'packages/changed/1/page.js'), `${PAGE}// and one line more\n`);
+  const listed = await readInstalled({ index: dir });
+  assert.deepEqual(listed.map((p) => [p.id, why(p), p.script === SCRIPT, p.page]), [
+    ['pages', [], true, PAGE], ['changed', ['files'], false, undefined], ['none', ['files'], false, undefined], ['earns', ['check'], false, undefined]]);
+  assert.match(listed[1]!.unavailable[0]!.says, /page\.js isn't the file the index names/);
+  assert.match(listed[2]!.unavailable[0]!.says, /page\.js is missing/);
+  // A package with no page that runs a function has no page script to run.
+  writeIndex(dir, [{ manifest: manifest() }]);
+  assert.equal((await readInstalled({ index: dir }))[0]!.page, undefined);
 });
 
 test('an index entry that isn\'t the release job\'s, or doesn\'t match its manifest, and a manifest that doesn\'t fit, are refused', async () => {
@@ -91,6 +112,13 @@ test('the working folder is listed as unreleased, before a package of the same i
   assert.deepEqual(listed.map((p) => [p.id, p.name, p.version, p.unreleased ?? false, p.script === HANGS]),
     [['other', 'Example', 1, false, false], ['example', 'Example, as it is being written', null, true, true]]);
   assert.deepEqual((await readInstalled({ working: folder() })).map((p) => [p.unreleased, why(p)]), [[true, ['files']]], 'an empty working folder runs nothing');
+  // Its page script beside them, where its pages run one.
+  const pages = manifest({ pages: [{ name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] }] });
+  const withPage = folder(), withoutPage = folder();
+  writeWorking(withPage, pages, SCRIPT, PAGE);
+  writeWorking(withoutPage, pages);
+  assert.deepEqual([...await readInstalled({ working: withPage }), ...await readInstalled({ working: withoutPage })].map((p) => [why(p), p.page]),
+    [[[], PAGE], [['files'], undefined]]);
 });
 
 test('with no folder given there are no sources, and an index that can\'t be read lists none', async () => {

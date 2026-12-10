@@ -5,7 +5,7 @@
 // navigates, crashes or closes.
 //
 // The calls (preload.cjs `shioriDesktop.sources`), each refused to any page but the runner's:
-//   'sources:list' ()                 → Installed[] without their scripts
+//   'sources:list' ()                 → Installed[] without their scripts (source.js, page.js)
 //   'sources:open' (id)               → a frame's number. The port comes first, as the message 'sources:port'
 //                                       (the frame's number, the port), which the preload posts on the window
 //   'sources:close' (frame)
@@ -75,7 +75,7 @@ export function sourceLibrary(o: {
     });
   };
 
-  handle('sources:list', async () => (await (known = o.installed())).map(({ script: _script, ...listed }) => listed));
+  handle('sources:list', async () => (await (known = o.installed())).map(({ script: _script, page: _page, ...listed }) => listed));
 
   handle('sources:open', async (asker, contents, id) => {
     const p = await runnable(id);

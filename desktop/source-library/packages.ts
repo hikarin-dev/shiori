@@ -4,7 +4,7 @@
 // spec, or a later minor than this host reads, isn't run (H8). One whose `needs` this host can't give is listed as
 // unavailable, with the reason, and never run in part (H6). And one working folder, a package in no index, for
 // development: its `manifest.json` as its author wrote it and its `source.js` as the tools build it, listed as
-// unreleased.
+// unreleased. A package whose site pages run a function has its `page.js` too, read and checked the same way.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
@@ -23,6 +23,8 @@ export interface Installed {
   manifest?: Manifest;
   /** Its `source.js` as checked, where it can run. */
   script?: string;
+  /** Its `page.js` as checked, where it can run and a site page of it runs a function (site-pages.ts). */
+  page?: string;
   /** In no index: a working folder's. */
   unreleased?: true;
   /** Why it can't run here. Empty: it can. */
@@ -31,11 +33,11 @@ export interface Installed {
   without: Reason[];
 }
 
-/** What this host gives beyond requests (`needs`). None yet: site pages come later. */
-const GIVES: readonly string[] = [];
+/** What this host gives beyond requests (`needs`): site pages that ask for a source or earn it a token. */
+const GIVES: readonly string[] = ['page'];
+// A pass a site gives only to a page that passes its check is not one Shiori Desktop's windows earn.
 const NEEDS: Record<string, string> = {
-  page: 'it opens pages of its site, which Shiori Desktop can\'t do yet',
-  check: 'it passes its site\'s check in a page of the site, which Shiori Desktop can\'t do yet',
+  check: 'its site lets it in only once a check in the site\'s own page is passed, and Shiori Desktop\'s windows don\'t pass such checks',
 };
 const FILE = /^[a-z0-9][a-z0-9_-]*\.[a-z]+$/i;
 const [MAJOR, MINOR] = SPEC.split('.').map(Number);
@@ -80,14 +82,14 @@ async function fromEntry(dir: string, entry: Record<string, unknown>): Promise<I
     try { read[name] = await readFile(join(dir, entry.path, name)); } catch { return listed([{ why: 'files', says: `${name} is missing` }]); }
     if (createHash('sha256').update(read[name]!).digest('hex') !== hash.toLowerCase()) return listed([{ why: 'files', says: `${name} isn't the file the index names` }]);
   }
-  const found = fromFiles(read['manifest.json']!, read['source.js']!, publishedFaults);
+  const found = fromFiles(read['manifest.json']!, read['source.js']!, read['page.js'], publishedFaults);
   if ('fault' in found) return listed([found.fault]);
   const m = found.manifest as Published;
   const hosts = m.hosts.map((h) => (typeof h === 'string' ? h : h.host));
   if (m.id !== id || m.version !== version || m.spec !== entry.spec || JSON.stringify(hosts) !== JSON.stringify(entry.hosts)) {
     return listed([{ why: 'index', says: 'its manifest says another id, version, spec or hosts than its entry in the index' }]);
   }
-  return { ...ruled(found.manifest, found.script, entry.needs), version };
+  return { ...ruled(found, entry.needs), version };
 }
 
 async function fromWorking(dir: string): Promise<Installed> {
@@ -98,29 +100,36 @@ async function fromWorking(dir: string): Promise<Installed> {
   try { [manifest, script] = await Promise.all([readFile(join(dir, 'manifest.json')), readFile(join(dir, 'source.js'))]); } catch {
     return listed({ why: 'files', says: 'the working folder holds no manifest.json and source.js' });
   }
-  const found = fromFiles(manifest, script, manifestFaults);
+  const page = await readFile(join(dir, 'page.js')).catch(() => undefined);
+  const found = fromFiles(manifest, script, page, manifestFaults);
   if ('fault' in found) return listed(found.fault);
-  return { ...ruled(found.manifest, found.script, undefined), unreleased: true };
+  return { ...ruled(found, undefined), unreleased: true };
 }
 
-// A manifest and its script, read: the manifest held to `faultsOf` (a published one's check, or its author's).
-function fromFiles(manifest: Buffer, script: Buffer, faultsOf: typeof manifestFaults): { manifest: Manifest; script: string } | { fault: Reason } {
+interface Found { manifest: Manifest; script: string; page?: string }
+
+// A manifest and its scripts, read: the manifest held to `faultsOf` (a published one's check, or its author's), and
+// the page script there where a site page runs a function.
+function fromFiles(manifest: Buffer, script: Buffer, page: Buffer | undefined, faultsOf: typeof manifestFaults): Found | { fault: Reason } {
   let value: Record<string, unknown>;
   try { value = JSON.parse(manifest.toString('utf8')); } catch { return { fault: { why: 'manifest', says: 'its manifest isn\'t JSON' } }; }
   const spec = specReason(value?.spec);
   if (spec) return { fault: spec };
   const faults = faultsOf(value);
   if (faults.length) return { fault: { why: 'manifest', says: `its manifest doesn't fit: ${faults.slice(0, 3).map((f) => `${f.at} ${f.says}`).join('; ')}` } };
-  return { manifest: value as unknown as Manifest, script: script.toString('utf8') };
+  const m = value as unknown as Manifest;
+  const runs = !!m.pages?.some((p) => p.run);
+  if (runs && !page) return { fault: { why: 'files', says: 'page.js is missing, and its site pages run it' } };
+  return { manifest: m, script: script.toString('utf8'), ...(runs ? { page: page!.toString('utf8') } : {}) };
 }
 
 // What it can't do here (H6), and what it runs without.
-function ruled(manifest: Manifest, script: string, indexNeeds: unknown): Installed {
+function ruled({ manifest, script, page }: Found, indexNeeds: unknown): Installed {
   const declared = [(manifest as Partial<Published>).needs, indexNeeds].flatMap((needs) => (Array.isArray(needs) ? needs.map(String) : []));
   const needs = [...new Set([...needsOf(manifest), ...declared])].filter((need) => !GIVES.includes(need));
   const unavailable = needs.map((need) => ({ why: need in NEEDS ? need : 'needs', says: NEEDS[need] ?? `it needs "${need}", which this Shiori Desktop doesn't know: it needs an update` }));
   const without = manifest.auth ? [{ why: 'sign-in', says: 'signing in to its site isn\'t in Shiori Desktop yet: it runs signed out' }] : [];
-  return { id: manifest.id, version: null, name: manifest.name, manifest, ...(unavailable.length ? {} : { script }), unavailable, without };
+  return { id: manifest.id, version: null, name: manifest.name, manifest, ...(unavailable.length ? {} : { script, ...(page !== undefined ? { page } : {}) }), unavailable, without };
 }
 
 function specReason(spec: unknown): Reason | null {

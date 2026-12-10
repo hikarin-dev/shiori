@@ -73,7 +73,7 @@ test('a page standing in for the runner runs an installed source through the wal
     assert.ok(existsSync(resultPath), 'the fixture writes its result');
     const r = JSON.parse(await readFile(resultPath, 'utf8'));
     assert.equal(r.error, undefined);
-    assert.deepEqual(r.listed, [['example', [], []], ['hangs', [], []], ['pages', ['page'], []]]);
+    assert.deepEqual(r.listed, [['example', [], []], ['hangs', [], []], ['pages', ['files'], []]], 'a package whose pages run a page script it lacks can\'t run');
 
     // The library's Source over the port, its requests sent by the main process.
     assert.deepEqual(r.calls, ['derive', 'item', 'list', 'pages']);
