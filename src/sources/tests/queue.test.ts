@@ -96,6 +96,22 @@ test('L2.4 jobs on one source take turns by unit, so a short job finishes soon b
   k.close();
 });
 
+test('L5.1 a job stopped while pages arrive says so once, after them, and stores nothing later', async () => {
+  let stop = () => {};
+  const k = await queueOver(site({ c1: 9 }, (request) => { if (request.url.endsWith('/c1/3.png')) stop(); return undefined; }));
+  stop = () => k.queue.stop('j');
+  await k.queue.download(job('j', [chapter('c1')]));
+  while (!k.reports.some((r) => r.state === 'stopped')) await new Promise((resolve) => setTimeout(resolve, 1));
+  const stopped = k.reports.filter((r) => r.state === 'stopped');
+  assert.equal(stopped.length, 1, 'said once');
+  assert.equal(k.reports.at(-1), stopped[0], 'and last');
+  const kept = k.shelves.get('c1')!.size;
+  assert.deepEqual([stopped[0]!.pages.done, kept > 0 && kept < 9], [kept, true], 'the pages that were arriving are stored and counted');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([k.shelves.get('c1')!.size, k.reports.at(-1)], [kept, stopped[0]], 'nothing after its last word');
+  k.close();
+});
+
 test('L5.5 a locked chapter is never asked for, and isn\'t counted', async () => {
   const k = await queueOver(site({ c1: 2, c2: 2, c3: 2 }));
   await k.queue.download(job('j', [chapter('c1'), chapter('c2', { locked: true }), chapter('c3')]));

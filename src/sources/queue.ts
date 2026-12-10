@@ -106,6 +106,8 @@ interface Doing {
   fraction: number;
   told: number;
   holds: number;
+  /** A unit of it is in hand: pages of it may still be arriving. */
+  busy: boolean;
 }
 interface Lane { jobs: Doing[]; last: Doing | null; running: boolean }
 
@@ -123,7 +125,7 @@ export class Queue {
   async download(job: Job): Promise<void> {
     const d: Doing = {
       job, state: 'waiting', left: job.units.map((_, i) => i), again: new Set(), finished: new Set(), counts: job.units.map(() => undefined),
-      stored: job.units.map(() => 0), arriving: new Map(), failedPages: 0, fraction: 0, told: -1, holds: 0,
+      stored: job.units.map(() => 0), arriving: new Map(), failedPages: 0, fraction: 0, told: -1, holds: 0, busy: false,
     };
     this.jobs.set(job.id, d);
     if (!job.overwrite) {
@@ -142,7 +144,7 @@ export class Queue {
   private placed(d: Doing, lane: Lane): 'waiting' | 'running' {
     return lane.jobs.some((other) => other !== d && (other.state === 'waiting' || other.state === 'running')) ? 'waiting' : 'running';
   }
-  /** Stops a job. A page already arriving is still stored. */
+  /** Stops a job. A page already arriving is still stored, and the job says it stopped once none is. */
   stop(id: string): void {
     const d = this.jobs.get(id);
     if (!d || d.state === 'done') return;
@@ -204,6 +206,7 @@ export class Queue {
       if (d.left.length) this.tell(d); else this.over(d, d.again.size ? 'failed' : 'done');
     };
     if (unit.locked) { leave('locked'); return; }
+    d.busy = true;
     try {
       const ask = { priority: PRIORITY.download };
       let pages = await source.pages(unit.ref, unit.kept, ask);
@@ -270,6 +273,9 @@ export class Queue {
       } else {
         this.over(d, 'failed', error.code);
       }
+    } finally {
+      d.busy = false;
+      if ((d.state as Progress['state']) === 'stopped') this.tell(d);   // stopped meanwhile, by stop()
     }
   }
 
@@ -280,7 +286,9 @@ export class Queue {
   }
 
   // Told at every change. A change in bytes alone is told once the bar has moved by half a hundredth.
+  // A stopped job is told once: when nothing of it is still arriving, so no page is stored after its last word.
   private tell(d: Doing, bytesOnly = false) {
+    if (d.state === 'stopped' && d.busy) return;
     const progress = this.measured(d);
     if (bytesOnly && progress.fraction - d.told < 0.005) return;
     d.told = progress.fraction;

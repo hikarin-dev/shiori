@@ -72,14 +72,15 @@ test('stopped part-way it ends cancelled, what was arriving stored; started agai
   const first = k.downloads.run({ galleryId: 'g1' });
   await soon(() => k.pictures().includes('y/3.png') && k.shelves.get('g1')?.size === 2);
   k.downloads.stop('g1');
-  await first;
-  assert.deepEqual(ended(k.of('g1')), [{ gid: 'g1', kind: 'download', status: 'cancelled' }]);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(ended(k.of('g1')), [], 'not ended while pages of it arrive');
   const arriving = k.pictures().length;
   assert.ok(arriving < 8, 'stopped part-way');
   holding = false;
   release();
-  await soon(() => k.shelves.get('g1')?.size === arriving);
-  assert.equal(k.shelves.get('g1')!.size, arriving, 'the pages arriving as it stopped are stored');
+  await first;
+  assert.deepEqual(ended(k.of('g1')), [{ gid: 'g1', kind: 'download', status: 'cancelled' }]);
+  assert.equal(k.shelves.get('g1')!.size, arriving, 'the pages arriving as it stopped are stored by then');
   assert.equal(k.pictures().length, arriving, 'nothing more asked');
 
   const before = k.said.length;
