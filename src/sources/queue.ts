@@ -3,7 +3,7 @@
 // a failure means for the job, and how far along it is are all decided here, once, for every source.
 import { PRIORITY } from './budget.ts';
 import type { Clock } from './clock.ts';
-import { asSourceError } from './errors.ts';
+import { SourceError, asSourceError } from './errors.ts';
 import { ratesOf } from './manifest.ts';
 import { EXT, type PictureType } from './pictures.ts';
 import type { Source } from './source.ts';
@@ -81,6 +81,12 @@ const STALE = [401, 403, 404, 410];  // what an address that went stale answers
 /** Codes that are the whole source's matter, and codes that wait for the person. */
 const SOURCE_STOPS: Code[] = ['banned', 'quota'];
 const PERSON_STOPS: Code[] = ['sign-in', 'check'];
+
+/** A page's picture as it may be stored. JXL never is (S6.3): a source that picks it needs a fix, so the page fails as `changed`. */
+function storable(picture: PictureAnswer): PictureAnswer {
+  if (picture.type === 'image/jxl') throw new SourceError('changed', 'a page was answered in JXL');
+  return picture;
+}
 
 interface Doing {
   job: Job;
@@ -210,7 +216,7 @@ export class Queue {
           if (d.state !== 'running') { failed.push(n); return; }
           const arriving = `${i}:${n}`;
           try {
-            const picture = await source.pagePicture(list[n - 1]!, { ...ask, progress: (part) => { d.arriving.set(arriving, part); this.tell(d, true); } });
+            const picture = storable(await source.pagePicture(list[n - 1]!, { ...ask, progress: (part) => { d.arriving.set(arriving, part); this.tell(d, true); } }));
             await this.host.store.store(unit.gallery, n, pageKey(source.manifest, rule, unit.ref, n, EXT[picture.type as PictureType]), picture);
             d.arriving.delete(arriving);
             d.stored[i]!++;
@@ -315,7 +321,7 @@ export class Queue {
       if (mine !== this.reading) return;
       this.ahead.add(key(p));
       try {
-        const picture = await source.pagePicture(pages[p - 1]!, ask);
+        const picture = storable(await source.pagePicture(pages[p - 1]!, ask));
         await this.host.store.store(unit.gallery, p, pageKey(source.manifest, rule, unit.ref, p, EXT[picture.type as PictureType]), picture);
       } catch { /* the reader asks for the page itself when it gets there, and is told why then */ } finally { this.ahead.delete(key(p)); }
     });

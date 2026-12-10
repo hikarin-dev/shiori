@@ -169,6 +169,23 @@ test('a chapter that is gone is skipped, a page that fails can be tried again, a
   k.close();
 });
 
+test('S6.3 L6.3 a page answered in JXL is never stored: it fails, in a download and in read-ahead', async () => {
+  const k = await queueOver(site({ c1: 3, c2: 2 }));
+  // Whatever answers it (a source's own picture, an arranged one), the queue is where it stops.
+  const real = k.source.pagePicture.bind(k.source);
+  k.source.pagePicture = async (page, ask) => {
+    const picture = await real(page, ask);
+    return String(page.picture).endsWith('/2.png') ? { ...picture, type: 'image/jxl' } : picture;
+  };
+  await k.queue.download(job('j', [chapter('c1')]));
+  const last = await k.ended('j');
+  assert.deepEqual([last.state, last.failed, last.pages], ['failed', { pages: 1, units: 1 }, { done: 2, of: 3, sure: true }]);
+  assert.deepEqual([...k.shelves.get('c1')!.keys()].sort(), [1, 3]);
+  await k.queue.readAhead('example', chapter('c2'), 1);
+  assert.deepEqual([...k.shelves.get('c2')!.keys()], [1]);
+  k.close();
+});
+
 test('L5.2 read-ahead stores what\'s missing around the page on screen, nearest first', async () => {
   const k = await queueOver(site({ c1: 10 }), { pace: { interval: 0, images: 1, basis: { from: 'measured', date: '2026-12-10' } } });
   k.shelves.set('c1', new Map([[6, 'have']]));
