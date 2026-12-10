@@ -7,24 +7,33 @@
 //   sources()                              → [{ id, name, names?, unreleased?, lists, search, filters?, sorts?, tags?, detailsApart }]
 //   list(kind, next, details?, how?)       → { items: [{ ref, title, cover?, details?, short? }], next }
 //   search(query, next, details?, how?)    → the same
-//   item(ref)                              → a work { ref, title, cover?, details?, direction?, length?, thumbs?, short? },
-//                                            or a series, the same with `chapters: [{ ref, title, locked }]` for length and thumbs
+//   item(ref)                              → a work { ref, title, cover?, details?, direction?, length?, thumbs?, short?, extra?,
+//                                            versions }, or a series, the same with `chapters: [{ ref, title, locked, length?,
+//                                            extra? }]` for length and thumbs
 //   thumbs(ref, next)                      → { items: [{ page, picture }], next }
 //   cover(value)                           → { bytes, type }
 //   link(ref)                              → an address, or null
+//   length(ref)                            → how many pages a work or a chapter has: its page list's
+//   read(gallery, page)                    → null: the library's gallery of the source read at that page (./reading.ts)
+//   leave(gallery)                         → null: the reader left it
 //   reads(address), of all of them        → { source, ref }, or null
 // A picture (a cover, a thumbnail) is handed out as a value of its own, the model's picture as JSON, and taken back
 // by cover(). `short` is the short id shown for a card or an item. Card details: a source whose list answers carry
 // them (`details: 'inline'`) gives them with its cards; one whose cards cost a request each (`'apart'`) is listed
 // `detailsApart`, so the page asks the part again told its details show, and they come from `detailsOf` over the same
 // cards (the list's answer is kept), behind everything else on the source.
+// A call on a ref is handed what the source kept of it (./reading.ts known). What a gallery made from an item stores of
+// the source's own: its `extra` (a chapter's, and its series' item's), as the source gave it, and `versions`, the
+// source's version (null: a working folder's, which has none) and the spec's that read it (L6.2).
 import { LANG_NAME_TO_CODE } from '../../app/js/gallery-model.js';
 import { asSourceError, SourceError } from '../sources/errors.ts';
 import type { Source } from '../sources/source.ts';
 import { readAddress } from '../sources/templates.ts';
-import type { Card, Chapter, Filter, How, Item, Json, List, Manifest, Part, Picture, Published, TagKind, Text, Thumb } from '../sources/types.ts';
+import { SPEC, type Card, type Chapter, type Filter, type How, type Item, type Json, type List, type Manifest, type Part, type Picture, type Published,
+  type TagKind, type Text, type Thumb } from '../sources/types.ts';
 import type { Listed } from './desktop.ts';
 import type { Installed } from './host.ts';
+import type { Reading } from './reading.ts';
 
 type Named = string | { id: string; name: string };
 export interface TodaySource {
@@ -36,8 +45,8 @@ export interface Tagged { type: string; name: string }
 export interface Details { numPages?: number; numChapters?: number; tags?: Tagged[]; japanese?: string; posted?: number }
 export interface Entry { ref: string; title: string; cover?: string; details?: Details; short?: string }
 export interface TodayItem extends Entry {
-  direction?: string; length?: number; thumbs?: boolean;
-  chapters?: { ref: string; title: string; locked: boolean }[];
+  direction?: string; length?: number; thumbs?: boolean; extra?: Json;
+  chapters?: { ref: string; title: string; locked: boolean; length?: number; extra?: Json }[];
 }
 export interface TodayThumb { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } }
 export type Reply = { ok: true; value: unknown } | { ok: false; code: string; message: string };
@@ -122,14 +131,15 @@ export function cardOf(card: Card, m: Manifest, short?: string): Entry {
   return { ref: card.ref, title: titleOf(card.title), ...(card.cover !== undefined ? { cover: pictureValue(card.cover) } : {}),
     ...(details ? { details } : {}), ...(short !== undefined ? { short } : {}) };
 }
-/** A chapter's row: its number and its title, else its ref. */
-export const chapterOf = (c: Chapter) => ({ ref: c.ref, title: [c.number !== undefined ? `#${c.number}` : '', c.title ?? ''].filter(Boolean).join(' ') || c.ref, locked: !!c.lock });
+/** A chapter's row: its number and its title, else its ref; its page count where the list says it, and its `extra`. */
+export const chapterOf = (c: Chapter) => ({ ref: c.ref, title: [c.number !== undefined ? `#${c.number}` : '', c.title ?? ''].filter(Boolean).join(' ') || c.ref, locked: !!c.lock,
+  ...(c.pages !== undefined ? { length: c.pages } : {}), ...(c.extra !== undefined ? { extra: c.extra } : {}) });
 /** An item: a series with its chapters (`chapters` its roster), else a single work (`chapters` null). */
 export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, short?: string): TodayItem {
   const direction = item.direction ?? m.defaults?.direction, details = detailsOf(item, m, true);
   const { details: _card, ...card } = cardOf(item, m, short);
   return {
-    ...card, ...(details ? { details } : {}), ...(direction ? { direction } : {}),
+    ...card, ...(details ? { details } : {}), ...(direction ? { direction } : {}), ...(item.extra !== undefined ? { extra: item.extra } : {}),
     ...(chapters ? { chapters: chapters.map(chapterOf) }
       : { ...(item.counts?.pages !== undefined ? { length: item.counts.pages } : {}), ...(item.thumbs ? { thumbs: true } : {}) }),
   };
@@ -152,42 +162,52 @@ export function failureOf(thrown: unknown): { code: string; message: string } {
 }
 
 /** One call of the page's, answered. */
-export async function reply(installed: Installed, source: string | null, call: string, args: unknown[]): Promise<Reply> {
-  try { return { ok: true, value: await answer(installed, source, call, args) }; } catch (e) { return { ok: false, ...failureOf(e) }; }
+export async function reply(reading: Reading, source: string | null, call: string, args: unknown[]): Promise<Reply> {
+  try { return { ok: true, value: await answer(reading, source, call, args) }; } catch (e) { return { ok: false, ...failureOf(e) }; }
 }
 
-async function answer(installed: Installed, source: string | null, call: string, args: unknown[]): Promise<unknown> {
+async function answer(reading: Reading, source: string | null, call: string, args: unknown[]): Promise<unknown> {
+  const { installed } = reading;
   if (source === null) {
     if (call === 'sources') return (await installed.listed()).map(sourceOf).filter(Boolean);
     if (call === 'reads') return readsOf(installed, String(args[0]));
     throw new SourceError('not-found', `no call ${call}`);
   }
-  const { manifest: m } = await installed.find(source);
+  const { manifest: m, version } = await installed.find(source);
   const text = (i: number) => String(args[i] ?? '');
   const next = (args[1] ?? null) as Json;
   const short = (s: Source, ref: string) => s.shortId(ref).catch(() => undefined);
   const part = async (s: Source, asked: Promise<Part<Card>>) => {
     const { items, next: after } = await asked;
     const cards = args[2] === true && m.details === 'apart' && items.length ? await s.detailsOf(items) : items;
+    reading.cards(source, cards);
     return { items: await Promise.all(cards.map(async (card) => cardOf(card, m, await short(s, card.ref)))), next: after };
   };
+  const known = () => reading.known(source, text(0));
   switch (call) {
     case 'list': return installed.use(source, (s) => part(s, s.list(text(0), next, howOf(args[3]))));
     case 'search': return installed.use(source, (s) => part(s, s.search(text(0), next, howOf(args[3]))));
     case 'item': return installed.use(source, async (s) => {
-      const item = await s.item(text(0));
+      const item = await s.item(text(0), (await known()).kept);
       const roster = m.kind === 'works' ? [] : await s.roster(item);
-      return itemOf(item, m.kind === 'series' || roster.length ? roster : null, m, await short(s, item.ref));
+      reading.item(source, item, roster);
+      return { ...itemOf(item, m.kind === 'series' || roster.length ? roster : null, m, await short(s, item.ref)), versions: { source: version, spec: SPEC } };
     });
     case 'thumbs': return installed.use(source, async (s) => {
-      const { items, next: after } = await s.thumbs(text(0), next);
+      const { items, next: after } = await s.thumbs(text(0), next, (await known()).kept);
       return { items: items.map(thumbOf), next: after };
     });
     case 'cover': return installed.use(source, async (s) => {
       const { bytes, type } = await s.coverPicture(pictureOf(args[0]));
       return { bytes, type };
     });
-    case 'link': return installed.use(source, (s) => s.link(text(0)));
+    case 'link': return installed.use(source, async (s) => {
+      const { kept, chapter } = await known();
+      return s.link(text(0), kept, chapter ? 'chapter' : 'item');
+    });
+    case 'length': return installed.use(source, async (s) => (await s.pages(text(0), (await known()).kept)).length);
+    case 'read': return reading.read(source, text(0), Number(args[1]));
+    case 'leave': return reading.leave(source, text(0));
     default: throw new SourceError('not-found', `no call ${call}`);
   }
 }

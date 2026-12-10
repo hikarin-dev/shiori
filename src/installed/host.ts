@@ -25,7 +25,7 @@ interface Opened { ready: Promise<Source>; source: Source | null; frame: number 
 export class Installed {
   private readonly surface: Surface;
   private readonly port: (frame: number) => Promise<Port>;
-  private readonly clock: Clock;
+  readonly clock: Clock;
   private readonly budgets: Budgets;
   private readonly budget = new Map<string, Budget>();
   private readonly opened = new Map<string, Opened>();
