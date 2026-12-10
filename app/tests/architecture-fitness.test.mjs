@@ -611,7 +611,11 @@ test('no third-party acquisition URLs are constructed in the app', () => {
     .filter((u) => !/^https:\/\/github\.com\/hikarin-dev\/shiori\//.test(u))
     // Nor is this project's own account service, where a device is linked to a translation account
     // (translate-account.js; the owner's decision, 2026-12-05): an address to sign in at.
-    .filter((u) => !/^https:\/\/translate\.shiori\.cc(?:\/|$)/.test(u));
+    .filter((u) => !/^https:\/\/translate\.shiori\.cc(?:\/|$)/.test(u))
+    // Nor are the names set aside for examples and tests, which no site can have (RFC 2606, RFC 6761:
+    // example.com, .net and .org, and anything under .example, .test, .invalid or .localhost). The source
+    // library's own tests ask those in a site's place.
+    .filter((u) => !/^https?:\/\/(?:[^/?#]*@)?(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|example|test|invalid|localhost)(?::\d+)?(?:[/?#]|$)/i.test(u));
   for (const f of modules) {
     if (builtInSource(f)) continue;
     const hits = outside(code(read(f)));
