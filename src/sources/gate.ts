@@ -1,9 +1,10 @@
 // gate.ts — every request of a source passes here (host.md, L1; traffic.md, L2.8, L2.9, L7).
 //
 // The gate holds its rules whatever the code asks: declared hosts over https, never a private address, only
-// the headers a source may set. It attaches what a source never sees (the session, a key), sends what the
-// manifest declares for the host (referer, origin, whose name), takes the request's turn at the budget, reads
-// a code from the answer, and is the one place a failure is tried again.
+// the headers a source may set. It attaches what a source never sees (the session, a key, a token a site page
+// earned), sends what the manifest declares for the host (referer, origin, whose name), takes the request's turn
+// at the budget, reads a code from the answer, and is the one place a failure is tried again. An exchange with a
+// site page takes its turn here too.
 import { PRIORITY, type Budget, type Priority } from './budget.ts';
 import type { Clock } from './clock.ts';
 import { SourceError, asSourceError } from './errors.ts';
@@ -11,7 +12,7 @@ import { declaredHosts, fitsAny, httpsAddress, type DeclaredHosts } from './host
 import { mayset } from './manifest.ts';
 import { readPicture } from './pictures.ts';
 import { meaning, readsText, type Meaning } from './signs.ts';
-import type { Answer, FetchOptions, HostRule, Json, Manifest, PictureAnswer } from './types.ts';
+import type { Answer, FetchOptions, HostRule, Json, Manifest, PictureAnswer, SitePage, Token } from './types.ts';
 
 /** What the gate hands a host's sender (H1). The sender sends this and nothing else, and follows no redirect. */
 export interface Outgoing {
@@ -47,6 +48,8 @@ export interface GateHost {
   clock: Clock;
   /** What the person entered for a secret setting of this source (an API key). */
   secret(source: string, setting: string): Promise<string | undefined>;
+  /** One exchange with a site page the manifest declares (H3): plain values in and out. Its turn is taken here. */
+  page(source: string, name: string, route: string, value: Json | undefined): Promise<Json>;
 }
 
 export const CAP = { text: 16 * 2 ** 20, picture: 64 * 2 ** 20 } as const;
@@ -59,7 +62,12 @@ const MAY_READ = ['content-type', 'content-length', 'content-range', 'last-modif
 type Kind = 'text' | 'picture';
 /** Hears the part of a picture that has arrived, from 0 to 1. */
 export type Progress = (part: number) => void;
-interface Raw { incoming: Incoming; url: URL; rule: HostRule; bytes: ArrayBuffer | null; text?: string; means: Meaning; took: number }
+type Earner = SitePage & { earns: Token };
+interface Raw {
+  incoming: Incoming; url: URL; rule: HostRule; bytes: ArrayBuffer | null; text?: string; means: Meaning; took: number;
+  /** The site refused the token a page earned for this host (or the lack of one): which page, and the token sent. */
+  refused?: { page: Earner; token: string | undefined };
+}
 const FAILED = Symbol('failed');   // the network failed, or the answer didn't come in time
 
 export class Gate {
@@ -68,6 +76,8 @@ export class Gate {
   private readonly budget: Budget;
   private readonly host: GateHost;
   private readonly flying = new Map<string, Promise<Answer | PictureAnswer>>();
+  /** The token each page that earns one has earned, by the page's name, while it holds (L1.8). */
+  private readonly tokens = new Map<string, { earning: Promise<string>; token?: string }>();
 
   constructor(manifest: Manifest, budget: Budget, host: GateHost) {
     this.manifest = manifest;
@@ -81,7 +91,8 @@ export class Gate {
     return this.shared('text', address, o, priority, (raw) => {
       const { incoming, bytes, rule } = raw;
       const range = /\/(\d+)\s*$/.exec(incoming.headers['content-range'] ?? '');
-      const answer: Answer = { url: incoming.url, status: incoming.status, headers: this.mayRead(incoming.headers, rule), ...(range ? { total: Number(range[1]) } : {}) };
+      // (The address as the source may know it: without a key or a token the gate put in it.)
+      const answer: Answer = { url: raw.url.href, status: incoming.status, headers: this.mayRead(incoming.headers, rule), ...(range ? { total: Number(range[1]) } : {}) };
       if (o.as === 'bytes') answer.bytes = bytes!;
       else {
         const text = raw.text ?? decode(bytes!, incoming.headers);
@@ -99,6 +110,62 @@ export class Gate {
       if (raw.incoming.status < 200 || raw.incoming.status >= 300) throw new SourceError('unavailable', `the picture's address answered ${raw.incoming.status}`, { status: raw.incoming.status });
       return readPicture(raw.bytes!, this.mayRead(raw.incoming.headers, raw.rule), raw.took);
     }, o.progress) as Promise<PictureAnswer>;
+  }
+
+  /**
+   * `h.page`: one exchange with a site page the manifest declares, by one of the routes it lists. It takes its turn
+   * like any request before the page sends anything (L2.12). The route a page earns a token by is the gate's alone.
+   */
+  page(name: string, route: string, value?: Json, priority: Priority = PRIORITY.asked): Promise<Json> {
+    const page = this.manifest.pages?.find((p) => p.name === name);
+    if (!page?.routes?.includes(route)) return Promise.reject(new SourceError('changed', `the manifest declares no route "${route}" of a page "${name}"`));
+    if (typeof page.earns === 'object' && page.earns.from === route) return Promise.reject(new SourceError('changed', `"${route}" earns the gate a token, and no source asks it`));
+    return this.exchange(page, route, value, priority);
+  }
+  private async exchange(page: SitePage, route: string, value: Json | undefined, priority: Priority): Promise<Json> {
+    const url = new URL(page.url);
+    const { clock } = this.host;
+    const release = await this.budget.turn(url, { priority, picture: false });
+    const started = clock.now();
+    try {
+      const answer = await this.host.page(this.manifest.id, page.name, route, value);
+      this.budget.answered(url, 'ok', { took: clock.now() - started });
+      return answer;
+    } catch (thrown) {
+      const error = asSourceError(thrown);
+      this.budget.answered(url, error.code, {
+        took: clock.now() - started, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.until !== undefined ? { until: error.until } : {}),
+      });
+      throw error;
+    } finally { release(); }
+  }
+
+  // ── Tokens a site page earns (L1.8) ──
+
+  /** The page that earns a token for requests to `url`, if one does. */
+  private earner(url: URL): Earner | undefined {
+    return this.manifest.pages?.find((p): p is Earner => typeof p.earns === 'object' && fitsAny(p.earns.on, url));
+  }
+  /** The token `page` earned: asked of it once, and kept while it holds. Requests waiting for one share the asking. */
+  private earned(page: Earner, priority: Priority): Promise<string> {
+    const held = this.tokens.get(page.name);
+    if (held) return held.earning;
+    const entry: { earning: Promise<string>; token?: string } = {
+      earning: this.exchange(page, page.earns.from, undefined, priority).then((token) => {
+        if (typeof token !== 'string' || !token) throw new SourceError('changed', `the page "${page.name}" earned no token`);
+        entry.token = token;
+        return token;
+      }),
+    };
+    this.tokens.set(page.name, entry);
+    // One that wasn't earned is asked for again by the next request.
+    entry.earning.catch(() => { if (this.tokens.get(page.name) === entry) this.tokens.delete(page.name); });
+    return entry.earning;
+  }
+  /** A token the site refused is dropped, unless another request has earned a fresh one since. */
+  private drop(page: Earner, token: string | undefined) {
+    const held = this.tokens.get(page.name);
+    if (held?.token !== undefined && held.token === token) this.tokens.delete(page.name);
   }
 
   /** `h.tell`: posted and not waited for, outside the pace, its failure ignored, at most one for each picture fetched. */
@@ -158,12 +225,22 @@ export class Gate {
     if (o.form !== undefined) headers['content-type'] = 'application/x-www-form-urlencoded';
 
     const { clock } = this.host;
-    let failures = 0, again = 0;
+    let failures = 0, again = 0, refusals = 0;
     for (;;) {
+      // A token the request needs is earned before its own turn: earning takes a turn of its own.
+      const earner = this.earner(first.url);
+      if (earner) await this.earned(earner, priority);
       const release = await this.budget.turn(first.url, { priority, picture: kind === 'picture' });
       let raw: Raw | typeof FAILED;
       try { raw = await this.once(kind, first, method, headers, body, o.see, progress); } finally { release(); }
 
+      // A refused token is dropped and earned once more, for one more try. Refused again, the site wants a check.
+      if (raw !== FAILED && raw.refused) {
+        this.budget.answered(first.url, 'check', { status: raw.incoming.status, took: raw.took });
+        this.drop(raw.refused.page, raw.refused.token);
+        if (++refusals > 1) throw new SourceError('check', `the site refused the token its page "${raw.refused.page.name}" earned, earned once more`, { status: raw.incoming.status });
+        continue;
+      }
       if (raw !== FAILED) {
         const { means, incoming } = raw;
         this.budget.answered(first.url, means.is === 'redirect' ? 'unavailable' : means.is, { status: incoming.status, headers: incoming.headers, until: means.until ?? null, took: raw.took });
@@ -201,9 +278,13 @@ export class Gate {
       let { url, rule } = first;
       let how = method, sent = body, sentHeaders = headers;
       for (let hop = 0; ; hop++) {
-        const target = await this.keyed(url);
+        const target = await this.attached(url);
         let incoming: Incoming;
         try { incoming = await sender.send(this.outgoing(target.url, rule, how, { ...sentHeaders, ...target.headers }, sent, kind === 'picture', abort.signal)); } catch { return FAILED; }
+        const earner = this.earner(url);
+        if (earner?.earns.refused.includes(incoming.status)) {
+          return { incoming, url, rule, bytes: null, means: { is: 'check' }, took: clock.now() - started, refused: { page: earner, token: target.token } };
+        }
         const to = incoming.headers.location ? absolute(incoming.headers.location, url) : undefined;
         const seen = { url, status: incoming.status, headers: incoming.headers, ...(to ? { location: to } : {}) };
         const o = { home: this.manifest.home, now: clock.now(), ...(see ? { see } : {}) };
@@ -242,16 +323,23 @@ export class Gate {
     } finally { limit.cancel(); }
   }
 
-  // A key the person entered, attached where the manifest says. The source never sees it (L1.4).
-  private async keyed(url: URL): Promise<{ url: URL; headers: Record<string, string> }> {
+  // A key the person entered and a token a site page earned (the one held when the request goes: a step of a
+  // redirect is sent with none until one is earned), each attached where the manifest says. The source never sees
+  // either (L1.4, L1.8).
+  private async attached(url: URL): Promise<{ url: URL; headers: Record<string, string>; token?: string }> {
+    const out = new URL(url.href);
+    const headers: Record<string, string> = {};
+    const put = (where: { header?: string; param?: string }, value: string) => {
+      if (where.header) headers[where.header] = value;
+      else out.searchParams.set(where.param!, value);
+    };
     const key = this.manifest.auth?.key;
     const secret = key && fitsAny(key.on, url) ? await this.host.secret(this.manifest.id, key.setting) : undefined;
-    if (!key || !secret) return { url, headers: {} };
-    const value = (key.format ?? '{key}').replace('{key}', secret);
-    if (key.header) return { url, headers: { [key.header]: value } };
-    const withKey = new URL(url.href);
-    withKey.searchParams.set(key.param!, value);
-    return { url: withKey, headers: {} };
+    if (key && secret) put(key, (key.format ?? '{key}').replace('{key}', secret));
+    const earner = this.earner(url);
+    const token = earner && this.tokens.get(earner.name)?.token;
+    if (earner && token) put(earner.earns, token);
+    return { url: out.href === url.href ? url : out, headers, ...(token ? { token } : {}) };
   }
 }
 

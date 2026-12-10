@@ -2,7 +2,7 @@
 // script on the test's clock, and the smallest whole pictures.
 import { afterEach } from 'node:test';
 import { Budgets, PictureCap, type TrafficEntry } from '../budget.ts';
-import { Gate, type Incoming, type Outgoing, type Sender } from '../gate.ts';
+import { Gate, type GateHost, type Incoming, type Outgoing, type Sender } from '../gate.ts';
 import { paceOf } from '../manifest.ts';
 import { VirtualClock } from '../testing/clock.ts';
 import { serve } from '../frame/serve.ts';
@@ -50,16 +50,28 @@ export function scripted(clock: VirtualClock, script: (request: Outgoing, n: num
   };
 }
 
-/** A gate over a scripted sender, with its clock, its traffic log and what was sent. */
-export function gateOver(script: (request: Outgoing, n: number) => Reply, more: Partial<Manifest> = {}, o: { secret?: string; pictures?: number } = {}) {
+/** An exchange with a site page, as the host was asked it. */
+export interface Exchange { source: string; name: string; route: string; value: Json | undefined; at: number }
+
+/**
+ * A gate over a scripted sender, with its clock, its traffic log and what was sent. `page` answers an exchange with a
+ * site page (null where left out), and every one is kept in `exchanges`.
+ */
+export function gateOver(script: (request: Outgoing, n: number) => Reply, more: Partial<Manifest> = {},
+  o: { secret?: string; pictures?: number; page?: (name: string, route: string, value: Json | undefined) => Promise<Json> } = {}) {
   const clock = new VirtualClock(1_000_000);
   const log: TrafficEntry[] = [];
   const m = manifest(more);
   const budgets = new Budgets({ clock, cap: new PictureCap(o.pictures ?? 6), log: (entry) => log.push(entry) });
   const budget = budgets.for(m, paceOf(m.pace), m.buckets ?? []);
   const sender = scripted(clock, script);
-  const gate = new Gate(m, budget, { sender, clock, secret: async () => o.secret });
-  return { gate, budget, budgets, clock, log, sent: sender.sent, manifest: m, sender };
+  const exchanges: Exchange[] = [];
+  const host: GateHost = {
+    sender, clock, secret: async () => o.secret,
+    page: async (source, name, route, value) => { exchanges.push({ source, name, route, value, at: clock.now() }); return o.page ? o.page(name, route, value) : null; },
+  };
+  const gate = new Gate(m, budget, host);
+  return { gate, budget, budgets, clock, log, sent: sender.sent, manifest: m, sender, host, exchanges };
 }
 
 // An open port keeps a test's process alive, so each is closed when its test ends, pass or fail.
@@ -67,13 +79,14 @@ const opened: (() => void)[] = [];
 afterEach(() => { for (const close of opened.splice(0)) close(); });
 
 /** A source opened over a real port, its frame's side served in this same process, as the tester's browser does it. */
-export async function sourceOver(open: Open, script: (request: Outgoing, n: number) => Reply, more: Partial<Manifest> = {}, o: { settings?: Record<string, Json> } = {}) {
-  const k = gateOver(script, more);
+export async function sourceOver(open: Open, script: (request: Outgoing, n: number) => Reply, more: Partial<Manifest> = {},
+  o: { settings?: Record<string, Json>; page?: (name: string, route: string, value: Json | undefined) => Promise<Json> } = {}) {
+  const k = gateOver(script, more, o.page ? { page: o.page } : {});
   const { port1, port2 } = new MessageChannel();
   const findings: (Finding & { call: CallName })[] = [];
   const host = {
-    sender: k.sender, clock: k.clock, secret: async () => undefined,
-    arrange: async (picture: never) => picture, page: async () => null, setting: async (_source: string, id: string) => o.settings?.[id],
+    ...k.host,
+    arrange: async (picture: never) => picture, setting: async (_source: string, id: string) => o.settings?.[id],
     hold: () => k.clock.hold(), finding: (_source: string, call: CallName, finding: Finding) => { findings.push({ ...finding, call }); },
   };
   const turns: (() => void)[] = [];

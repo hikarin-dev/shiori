@@ -1,6 +1,6 @@
 // running.ts — a source's frame, driven from the library's side of its one port. It asks the frame a call, and
-// serves the handles the call asks for: requests through the source's gate at the call's place in line, the
-// short-lived cache, the person's settings, a picture put back together, a site page.
+// serves the handles the call asks for: requests and a site page's exchanges through the source's gate at the
+// call's place in line, the short-lived cache, the person's settings, a picture put back together.
 import { PRIORITY, type Priority } from './budget.ts';
 import { realClock, type Clock } from './clock.ts';
 import { SourceError } from './errors.ts';
@@ -13,8 +13,6 @@ export interface RunningHost {
   clock: Clock;
   /** `h.arrange`: the picture as served, each move drawn over it, encoded without loss, off the main thread (L4.4). */
   arrange(picture: PictureAnswer, moves: Move[]): Promise<PictureAnswer>;
-  /** `h.page`: one exchange with a site page the manifest declares (H3). */
-  page(source: string, name: string, route: string, value: Json | undefined, priority: Priority): Promise<Json>;
   /** What the person chose for a setting, or undefined where they chose nothing. */
   setting(source: string, id: string): Promise<Json | undefined>;
   /** For a host on a clock of its own: something real is under way (a frame at work), so its clock holds still. */
@@ -141,12 +139,7 @@ export class Running {
       case 'fetch': return this.gate.fetch(text(args[0], 'an address'), (args[1] ?? {}) as FetchOptions, priority);
       case 'picture': return this.gate.picture(text(args[0], 'an address'), { ...(args[1] as { see?: number[] } | undefined), ...(progress ? { progress } : {}) }, priority);
       case 'arrange': return this.host.arrange(args[0] as PictureAnswer, args[1] as Move[]);
-      case 'page': {
-        const name = text(args[0], 'a page\'s name'), route = text(args[1], 'a route');
-        const page = this.manifest.pages?.find((p) => p.name === name);
-        if (!page?.routes?.includes(route)) throw new SourceError('changed', `the manifest declares no route "${route}" of a page "${name}"`);
-        return this.host.page(id, name, route, args[2] as Json | undefined, priority);
-      }
+      case 'page': return this.gate.page(text(args[0], 'a page\'s name'), text(args[1], 'a route'), args[2] as Json | undefined, priority);
       case 'cache.get': return this.cache.get(text(args[0], 'a key'));
       case 'cache.set': {
         const key = text(args[0], 'a key'), seconds = Number(args[2]);
