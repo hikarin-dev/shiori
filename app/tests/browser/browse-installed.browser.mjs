@@ -5,12 +5,15 @@
 // the runner page's `sources`, whose requests a made-up site in the page answers (nothing leaves the page). Browse lists
 // an installed source after the app's own and before a helper's, an unreleased one saying so in its name, a helper's
 // of the same id left out; its rows' cards with their covers, a search, a grid with its cards' details and ids, and an
-// item with its chapters; downloading it not offered; Settings lists it by its name. And reading it: a chapter of a
+// item with its chapters, each offering Download; Settings lists it by its name. And reading it: a chapter of a
 // series and a single work read from Browse (its Read, a chapter's row, a page's tile), each gallery made once and
 // found again; the pages around the page on screen fetched by the runner, nearest first, and stored under the source's
 // template's keys, a newer place taking over; a gallery made beforehand as today's sources make one (the same source
 // and ref, a page stored under today's key) found, and its page not fetched again; the reader's position kept off the
-// bridge for the installed source's galleries, and put there for a helper's.
+// bridge for the installed source's galleries, and put there for a helper's. And downloading it, this page standing in
+// for the runner page too: a work from its view, its bar's numbers moving up to whole, then in the library whole; a
+// series' chapters chosen downloaded in its order, each row drawing its own job; a download stopped part-way and
+// started again, its first word where it stood, ending whole; nothing of it put on the bridge.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -59,7 +62,9 @@ const SOURCES = [{ manifest: manifest('inst', 'Installed') }, { manifest: manife
 function install(spec) {
   if (window !== window.top) return;   // (the page alone: the sources' frames are in it)
   const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
-  const state = { sent: [], opened: [], answer: null };
+  // (`slow`: ms each page's picture takes; `holdFrom`: the pictures of pages from that number on wait for release().)
+  const state = { sent: [], opened: [], answer: null, slow: 0, holdFrom: Infinity, held: [] };
+  state.release = () => { state.holdFrom = Infinity; state.held.splice(0).forEach((go) => go()); };
   const bodies = new Map();
   let frames = 0;
   const surface = {
@@ -82,6 +87,9 @@ function install(spec) {
     close: async () => {},
     async send(id, request, ask) {
       state.sent.push([id, request.url]);
+      const n = /\/(\d+)\.png$/.exec(request.url)?.[1];
+      if (n != null && state.slow) await new Promise((r) => setTimeout(r, state.slow));
+      if (n != null && Number(n) >= state.holdFrom) await new Promise((r) => state.held.push(r));
       const body = spec.site[request.url];
       bodies.set(ask, body);
       return { status: body === undefined ? 404 : 200, url: request.url, headers: { 'content-type': body === 'png' ? 'image/png' : 'application/json' } };
@@ -93,7 +101,8 @@ function install(spec) {
     stop: async () => {},
     serve(answer) { state.answer = answer; },
   };
-  const ready = import('/assets/installed-sources.js').then((m) => m.serve(surface));
+  // (This page is the runner page too: it runs the installed sources' downloads, as app/js/runner.js has it run them.)
+  const ready = import('/assets/installed-sources.js').then(async (m) => (await import('/app/js/submit-job.js')).runInstalled(m.serve(surface)));
   const ask = (source, call, args) => ready.then(() => state.answer(source, call, args));
   globalThis.shioriDesktop = { installed: { sources: () => ask(null, 'sources', []), call: ask } };
   globalThis.__installed = state;
@@ -117,7 +126,7 @@ async function submit(page, text) {
   await page.keyboard.press('Enter');
 }
 
-test('installed sources on Browse: listed before a helper\'s, one of the same id standing, an unreleased one saying so; cards with covers, a search, a grid, an item; nothing downloaded', async (t) => {
+test('installed sources on Browse: listed before a helper\'s, one of the same id standing, an unreleased one saying so; cards with covers, a search, a grid, an item, each offering Download', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse');
   await until(page, () => document.querySelectorAll('.browse-row').length === 4 && document.querySelectorAll('.browse-row a.browse-card').length === 15
@@ -133,23 +142,23 @@ test('installed sources on Browse: listed before a helper\'s, one of the same id
   await until(page, () => document.querySelectorAll('[data-searched] .browse-row').length > 0 && !document.querySelector('[data-searched] [data-slot="spinner"]'), null, { what: 'the search' });
   assert.ok((await page.$$eval('[data-searched] .browse-row a.browse-card', (cs) => cs.map((c) => c.textContent))).includes('Found cats'));
 
-  // A grid: its cards' details and ids, no Download.
+  // A grid: its cards' details and ids, and their Download.
   await page.goto(`${origin}/browse?source=inst&list=popular`, { waitUntil: 'load' });
   await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === 3, null, { what: 'the grid' });
   const first = await page.$eval('.browse-grid .browse-card[data-ref="one"]', (c) => ({ id: c.querySelector('.card-id')?.textContent, text: c.textContent, download: !!c.querySelector('.card-btn-dl') }));
   assert.equal(first.id, 'one');
   assert.match(first.text, /12/, 'its page count');
   assert.match(first.text, /Ann/, 'its artist');
-  assert.equal(first.download, false, 'no Download where its items aren\'t downloaded');
+  assert.equal(first.download, true, 'its Download');
 
-  // An item: its title, its Japanese one, its chapters, the paid one locked; Read, no Download.
+  // An item: its title, its Japanese one, its chapters, the paid one locked; Read and Download.
   await page.goto(`${origin}/browse?source=inst&item=one`, { waitUntil: 'load' });
   await until(page, () => document.querySelectorAll('.browse-item li[data-ref]').length === 2, null, { what: 'the item' });
   assert.deepEqual(await page.evaluate(() => ({
     title: document.querySelector('.browse-item h1').textContent, japanese: document.querySelector('.ov-subtitle')?.textContent,
     read: !!document.getElementById('browseRead'), download: !!document.getElementById('browseDownload'),
     rows: [...document.querySelectorAll('.browse-item li[data-ref]')].map((li) => [li.textContent, li.hasAttribute('data-locked'), li.querySelector('button.browse-chapter')?.disabled ?? null]),
-  })), { title: 'One', japanese: 'ワン', read: true, download: false, rows: [['#1 Start', false, false], ['#2', true, null]] });
+  })), { title: 'One', japanese: 'ワン', read: true, download: true, rows: [['#1 Start', false, false], ['#2', true, null]] });
   assert.deepEqual(await page.evaluate(() => globalThis.__installed.opened), ['inst'], 'one frame for each source asked, opened once in this page');
 
   // Settings lists it by its name, as it lists every source.
@@ -197,7 +206,7 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
   await page.setViewport({ width: 1280, height: 900 });
   await until(page, () => document.querySelectorAll('.browse-item li[data-ref]').length === 2, null, { what: 'the item' });
   assert.deepEqual(await page.evaluate(() => [!!document.getElementById('browseRead'), !!document.getElementById('browseDownload'),
-    document.querySelector('li[data-ref="one-1"] .browse-chapter-download').disabled]), [true, false, true], 'Read, and no Download');
+    document.querySelector('li[data-ref="one-1"] .browse-chapter-download').disabled]), [true, true, false], 'Read, and Download');
 
   // A chapter's row: its gallery made, its page count its page list's; pages 1 to 3 stored, nearest first, under the
   // template's keys, and drawn.
@@ -231,7 +240,7 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
   // A work's page tile: read from that page.
   await go(page, '/browse?source=wk&item=w1');
   await until(page, () => document.querySelectorAll('.browse-thumb canvas').length === 10, null, { what: 'its pages\' tiles' });
-  assert.equal(await page.$('#browseDownload'), null, 'no Download');
+  assert.ok(await page.$('#browseDownload'), 'its Download');
   await page.click('.browse-thumb[data-page="5"]');
   const work = await inReader(page, 10);
   await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 5, work, { what: 'pages 3 to 7 stored' });
@@ -271,4 +280,139 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
   const helped = await inReader(page, 5);
   await until(page, (gid) => globalThis.__helper.asked.some((m) => m.type === 'EXT_READER_POSITION' && m.galleryId === gid), helped, { what: 'the helper told' });
   assert.deepEqual((await positions(page)).filter((gid) => [chapter, work, made].includes(gid)), [], 'the installed source\'s galleries kept off the bridge');
+});
+
+// Download: a series of two chapters to download and a locked one, and two works of 12 pages; one picture asked at a
+// time, so a download's bar moves a page at a time.
+const ONE_AT_A_TIME = { pace: { interval: 20, images: 1, basis: { from: 'default' } } };
+const DOWNLOAD_SOURCES = [{ manifest: manifest('inst', 'Installed', ONE_AT_A_TIME) },
+  { manifest: manifest('wk', 'Works', { kind: 'works', ...ONE_AT_A_TIME }) }];
+const DOWNLOAD_SITE = {
+  'https://api.example.org/item/s1': { ref: 's1', title: { en: 'Series one' }, cover: 'https://img.cdn.example.net/s1.png', extra: { at: 's1' },
+    chapters: [{ ref: 's1-1', number: 1, extra: { at: 'c1' } }, { ref: 's1-2', number: 2, lock: { kind: 'paid' }, extra: { at: 'c2' } }, { ref: 's1-3', number: 3, extra: { at: 'c3' } }] },
+  'https://api.example.org/pages/s1-1/c1': pictures('s1-1', 5),
+  'https://api.example.org/pages/s1-3/c3': pictures('s1-3', 5),
+  ...Object.fromEntries(['d1', 'd2'].flatMap((ref) => [[`https://api.example.org/item/${ref}`, { ref, title: { en: `Work ${ref}` }, counts: { pages: 12 }, extra: { at: ref } }],
+    [`https://api.example.org/pages/${ref}/${ref}`, pictures(ref, 12)]])),
+  ...Object.fromEntries([pictures('s1-1', 5), pictures('s1-3', 5), pictures('d1', 12), pictures('d2', 12), ['https://img.cdn.example.net/s1.png']]
+    .flat().map((url) => [url, 'png'])),
+};
+// Every word on the jobs channel about a download, from now on (in the page: globalThis.__news).
+const hear = (page) => page.evaluate(async () => {
+  globalThis.__news = [];
+  (await import('/app/js/platform.js')).jobs.subscribe((e) => { if (e?.kind === 'download' && e.status) globalThis.__news.push({ ...e }); });
+});
+// What `selectors` show, each time it changes, from now on (in the page: globalThis.__shown).
+const watch = (page, selectors) => page.evaluate((selectors) => {
+  globalThis.__shown = [];
+  clearInterval(globalThis.__watching);
+  globalThis.__watching = setInterval(() => {
+    const now = selectors.map((s) => { const el = document.querySelector(s); return el ? [el.textContent, el.closest('.browse-job-bar')?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow') ?? null] : null; });
+    if (JSON.stringify(now) !== JSON.stringify(globalThis.__shown.at(-1))) globalThis.__shown.push(now);
+  }, 10);
+}, selectors);
+// A question's button named `label` pressed, once it shows; the question's words.
+const press = (page, label) => until(page, (label) => {
+  const box = document.querySelector('[role="dialog"], [role="alertdialog"]');
+  const b = box && [...box.querySelectorAll('button')].find((x) => x.textContent.trim() === label);
+  return !!b && (b.click(), box.textContent);
+}, label, { what: `the question's ${label}` });
+
+test('installed sources downloaded: a work from its view, its bar moving up to whole; a series\' chapters in order, each row its own job; stopped and started again, carrying on; nothing on the bridge', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=wk&item=d1', { sources: DOWNLOAD_SOURCES, site: DOWNLOAD_SITE, helped: [{ id: 'inst', name: 'Helper Installed', lists: ['latest'], search: false }] });
+  await page.setViewport({ width: 1280, height: 900 });
+  await hear(page);
+
+  // A work from its view: the bar's numbers moving a page at a time, its fill with them and never back, whole only at
+  // the end; then the work in the library, whole, under the source's keys, its page count written.
+  await until(page, () => !!document.getElementById('browseDownload') && !document.getElementById('browseDownload').disabled, null, { what: 'Download' });
+  await page.evaluate(() => { globalThis.__installed.slow = 60; });
+  await watch(page, ['.browse-item-job .browse-job']);
+  await page.click('#browseDownload');
+  await until(page, () => !!document.querySelector('.browse-held'), null, { what: 'In library' });
+  const d1 = await until(page, async () => (await (await import('/app/js/api.js')).galleries.findSource(['d1'], 'wk'))[0]?.gid, null, { what: 'd1 made' });
+  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 12, d1, { what: 'd1 whole' });
+  const shown = (await page.evaluate(() => globalThis.__shown)).flatMap(([s]) => (s ? [s] : []))
+    .map(([words, now]) => [Number(words.match(/^(\d+) \/ 12/)?.[1] ?? NaN), Number(now)]).filter(([n]) => !Number.isNaN(n));
+  const counts = [...new Set(shown.map(([n]) => n))];
+  assert.ok(counts.filter((n) => n > 0 && n < 12).length >= 6, `the numbers move a page at a time (${counts})`);
+  assert.deepEqual(counts, counts.toSorted((a, b) => a - b), 'never back');
+  const fills = shown.map(([, now]) => now);
+  assert.deepEqual(fills, fills.toSorted((a, b) => a - b), `its fill never back (${fills})`);
+  assert.ok(shown.every(([n, now]) => n === 12 || now < 100), 'whole only at the end');
+  assert.deepEqual(await storedOf(page, d1), Array.from({ length: 12 }, (_, i) => [i + 1, `wk://d1/${i + 1}.png`]));
+  assert.deepEqual(await page.evaluate(async (gid) => { const api = await import('/app/js/api.js'); return [!!(await api.galleries.get(gid)).temp, (await api.meta.get(gid)).numPages]; }, d1), [false, 12], 'the library\'s');
+  assert.deepEqual(await picturesAsked(page, 'd1'), Array.from({ length: 12 }, (_, i) => i + 1), 'in order, each once');
+  const d1News = await page.evaluate((gid) => globalThis.__news.filter((e) => e.gid === gid).map((e) => [e.status, e.done, e.total, e.skipped]), d1);
+  assert.deepEqual(d1News.at(-1), ['done', 12, 12, 0]);
+  assert.ok(d1News.slice(0, -1).every(([status]) => status === 'progress'), 'under way until done');
+
+  // A work stopped part-way (its pictures from page 5 on held): it keeps what it stored; started again, its first word
+  // is where it stood, it asks for no page it holds, and ends whole.
+  await go(page, '/browse?source=wk&item=d2');
+  await until(page, () => document.querySelector('.browse-item h1')?.textContent === 'Work d2' && !document.getElementById('browseDownload').disabled, null, { what: 'd2\'s Download' });
+  await page.evaluate(() => { globalThis.__installed.slow = 0; globalThis.__installed.holdFrom = 5; });
+  await page.click('#browseDownload');
+  const d2 = await until(page, async () => {
+    const api = await import('/app/js/api.js');
+    const [found] = await api.galleries.findSource(['d2'], 'wk');
+    return found && (await api.pages.list(found.gid)).length === 4 && /^4 \/ 12/.test(document.querySelector('.browse-item-job .browse-job')?.textContent ?? '') && found.gid;
+  }, null, { what: 'four pages stored, said' });
+  await until(page, () => document.getElementById('browseDownload').classList.contains('cancelling'), null, { what: 'its Stop' });
+  await page.click('#browseDownload');
+  await page.evaluate(() => globalThis.__installed.release());
+  const kept = await until(page, async (gid) => {
+    const rows = await (await import('/app/js/platform.js')).jobs.current();
+    return rows.find((r) => String(r.gid) === gid && r.kind === 'download')?.status === 'cancelled' && (await (await import('/app/js/api.js')).pages.list(gid)).length;
+  }, d2, { what: 'cancelled' });
+  await sleep(500);
+  assert.equal((await storedOf(page, d2)).length, kept, 'nothing stored after it ended');
+  assert.ok(kept >= 4 && kept < 12, `stopped part-way (${kept})`);
+  await until(page, () => !document.getElementById('browseDownload').classList.contains('cancelling') && !document.getElementById('browseDownload').disabled, null, { what: 'Download again' });
+  const before = await page.evaluate((gid) => globalThis.__news.filter((e) => e.gid === gid).length, d2);
+  await page.click('#browseDownload');
+  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 12, d2, { what: 'd2 whole' });
+  const again = await until(page, ([gid, before]) => { const news = globalThis.__news.filter((e) => e.gid === gid).slice(before); return news.at(-1)?.status === 'done' && news.map((e) => [e.status, e.done, e.skipped]); }, [d2, before], { what: 'd2 done' });
+  assert.deepEqual(again[0], ['progress', kept, kept], `its first word where it stood (${JSON.stringify(again)})`);
+  assert.ok(again.every(([, done]) => done >= kept), 'never back to zero');
+  assert.deepEqual(again.at(-1), ['done', 12, kept]);
+  assert.deepEqual((await picturesAsked(page, 'd2')).filter((n) => n <= 4), [1, 2, 3, 4], 'no page it held asked again');
+
+  // A series' chapters chosen: each made the library's, one series, downloaded in the series' order, the locked one
+  // never asked; each row drawing its own job: the first under way while the next waits for it.
+  await go(page, '/browse?source=inst&item=s1');
+  await until(page, () => document.querySelectorAll('.browse-item li[data-ref]').length === 3 && !!document.getElementById('browseDownload'), null, { what: 'the chapters' });
+  await page.evaluate(() => { globalThis.__installed.slow = 100; });
+  await watch(page, ['li[data-ref="s1-1"] .browse-job', 'li[data-ref="s1-3"] .browse-job']);
+  await page.click('#browseDownload');
+  await until(page, () => {
+    const card = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].find((c) => c.textContent.includes('All chapters'));
+    return !!card && (card.click(), true);
+  }, null, { what: 'All chapters picked' });
+  assert.match(await press(page, 'Download'), /To download: 2/, 'the two not locked');
+  assert.match(await press(page, 'Download'), /Download all chapters\?/);
+  const made = (ref) => until(page, async (ref) => (await (await import('/app/js/api.js')).galleries.findSource([ref], 'inst'))[0]?.gid, ref, { what: `${ref} made` });
+  const [c1, c3] = [await made('s1-1'), await made('s1-3')];
+  await until(page, async (ids) => {
+    const api = await import('/app/js/api.js');
+    return (await Promise.all(ids.map((id) => api.pages.list(id)))).every((p) => p.length === 5);
+  }, [c1, c3], { what: 'both chapters whole' });
+  const rows = await page.evaluate(() => globalThis.__shown);
+  assert.ok(rows.some(([one, three]) => /^\d \/ 5/.test(one?.[0] ?? '') && three?.[0] === 'Waiting for the download before it…'),
+    `the first under way while the next waits (${JSON.stringify(rows)})`);
+  assert.ok(rows.some(([, three]) => /^\d \/ 5/.test(three?.[0] ?? '')), 'the next under way in its own row');
+  const sent = await page.evaluate(() => globalThis.__installed.sent.map(([, url]) => url));
+  const at = (ref) => sent.flatMap((url, i) => (url.startsWith(`https://img.cdn.example.net/${ref}/`) ? [i] : []));
+  assert.ok(Math.max(...at('s1-1')) < Math.min(...at('s1-3')), 'the first chapter\'s pictures before the next\'s');
+  assert.deepEqual([await picturesAsked(page, 's1-1'), await picturesAsked(page, 's1-3'), await picturesAsked(page, 's1-2')], [[1, 2, 3, 4, 5], [1, 2, 3, 4, 5], []]);
+  assert.deepEqual(await page.evaluate(async (ids) => {
+    const api = await import('/app/js/api.js');
+    const s = await api.series.resolve(ids[0]);
+    return [s.chapters.map((c) => String(c.id)).filter((id) => ids.includes(id)), ...await Promise.all(ids.map(async (id) => [!!(await api.galleries.get(id)).temp, (await api.meta.get(id)).numPages]))];
+  }, [c1, c3]), [[c1, c3], [false, 5], [false, 5]], 'one series, in order, each the library\'s with its page count');
+
+  // Nothing of it on the bridge: no download asked of the helper, and no word naming one of its galleries.
+  const gids = [d1, d2, c1, c3].map(String);
+  assert.deepEqual(await page.evaluate((gids) => globalThis.__helper.asked.filter((m) => m.type === 'EXT_DOWNLOAD' || gids.some((gid) => JSON.stringify(m).includes(gid))), gids), []);
 });
