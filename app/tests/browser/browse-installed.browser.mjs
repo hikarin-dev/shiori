@@ -7,7 +7,8 @@
 // of the same id left out; its rows' cards with their covers, a search, a grid with its cards' details and ids, and an
 // item with its chapters, each offering Download; Settings lists it by its name. Signing in to one the desktop app's
 // window signs in to: Browse's sign-in line and button, handing the desktop app its id alone, and Settings' signed-in
-// line and Sign out; none for a sign-in of another kind. And reading it: a chapter of a
+// line and Sign out; none for a sign-in of another kind. A page served in shuffled tiles, put back by its source with
+// h.arrange in the runner, stored as the original, pixel for pixel. And reading it: a chapter of a
 // series and a single work read from Browse (its Read, a chapter's row, a page's tile), each gallery made once and
 // found again; the pages around the page on screen fetched by the runner, nearest first, and stored under the source's
 // template's keys, a newer place taking over; a gallery made beforehand as today's sources make one (the same source
@@ -20,6 +21,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { builtSite } from '../../../build/built.mjs';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
 import { helperSays } from './stand-in-browse-helper.mjs';
@@ -332,6 +334,82 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
   const helped = await inReader(page, 5);
   await until(page, (gid) => globalThis.__helper.asked.some((m) => m.type === 'EXT_READER_POSITION' && m.galleryId === gid), helped, { what: 'the helper told' });
   assert.deepEqual((await positions(page)).filter((gid) => [chapter, work, made].includes(gid)), [], 'the installed source\'s galleries kept off the bridge');
+});
+
+// A picture served scrambled: a made-up one of TILE_W × TILE_H, every pixel its own colour, its top cut in tiles of
+// TILE and served shuffled (the tile shown at place i is the original's SHUFFLE[i]), its bottom rows left as they are;
+// the source puts it back with h.arrange, a move for each tile.
+const [TILE_W, TILE_H, TILE] = [48, 36, 16];
+const SHUFFLE = [4, 0, 5, 2, 1, 3];
+const tileAt = (i) => [(i % 3) * TILE, Math.floor(i / 3) * TILE];
+const colourAt = (x, y) => [(x * 5) & 255, (y * 7) & 255, (x * 13 + y * 29) & 255];
+const scrambledAt = (x, y) => {
+  if (y >= 2 * TILE) return colourAt(x, y);
+  const [sx, sy] = tileAt(Math.floor(y / TILE) * 3 + Math.floor(x / TILE)), [ox, oy] = tileAt(SHUFFLE[Math.floor(y / TILE) * 3 + Math.floor(x / TILE)]);
+  return colourAt(ox + x - sx, oy + y - sy);
+};
+const TILE_MOVES = SHUFFLE.map((j, i) => [...tileAt(i), TILE, TILE, ...tileAt(j)]);
+// A PNG of RGB pixels, made here.
+const chunk = (type, data) => {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 'latin1');
+  data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+};
+function pngOf(w, h, rgb) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(rgb(x, y), y * (w * 3 + 1) + 1 + x * 3);
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head.set([8, 2], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const TILE_SCRIPT = `globalThis.source = (h) => ({
+  async item(ref) { return (await h.fetch('https://api.example.org/item/' + ref, { as: 'json' })).json; },
+  async pages(ref) { return (await h.fetch('https://api.example.org/pages/' + ref, { as: 'json' })).json.map((picture) => ({ picture })); },
+  async page(picture) { return h.arrange(await h.picture(picture), ${JSON.stringify(TILE_MOVES)}); },
+  derive(kept) { return { ref: String(kept.ref), title: String(kept.ref) }; },
+});`;
+
+test('installed sources put pictures back: a page served in shuffled tiles, downloaded, is stored as the original, pixel for pixel at its own size, without loss', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const site = {
+    'https://api.example.org/item/t1': { ref: 't1', title: { en: 'Tiles' }, counts: { pages: 1 } },
+    'https://api.example.org/pages/t1': ['https://img.cdn.example.net/t1/1.png'],
+    'https://img.cdn.example.net/t1/1.png': { png: pngOf(TILE_W, TILE_H, scrambledAt).toString('base64') },
+  };
+  const page = await open(t, '/browse?source=wk&item=t1', { sources: [{ manifest: manifest('wk', 'Tiles', { kind: 'works', gives: [] }) }], site, script: TILE_SCRIPT, helped: [] });
+  await until(page, () => !!document.getElementById('browseDownload') && !document.getElementById('browseDownload').disabled, null, { what: 'Download' });
+  await page.click('#browseDownload');
+  const gid = await until(page, async () => {
+    const api = await import('/app/js/api.js');
+    const [found] = await api.galleries.findSource(['t1'], 'wk');
+    return found && (await api.pages.list(found.gid)).length === 1 && found.gid;
+  }, null, { what: 'its page stored' });
+  const stored = await page.evaluate(async (gid) => {
+    const api = await import('/app/js/api.js');
+    const blob = await api.pages.blob(gid, 1), bytes = new Uint8Array(await blob.arrayBuffer()), view = new DataView(bytes.buffer), chunks = [];
+    for (let at = 12; at + 8 <= bytes.length; at += 8 + view.getUint32(at + 4, true) + (view.getUint32(at + 4, true) & 1)) chunks.push(String.fromCharCode(...bytes.subarray(at, at + 4)));
+    const bitmap = await createImageBitmap(blob);
+    const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    g.drawImage(bitmap, 0, 0);
+    return { key: (await api.pages.list(gid))[0].url, riff: String.fromCharCode(...bytes.subarray(0, 4), ...bytes.subarray(8, 12)), chunks,
+      size: [bitmap.width, bitmap.height], pixels: [...g.getImageData(0, 0, bitmap.width, bitmap.height).data] };
+  }, gid);
+  assert.equal(stored.key, 'wk://t1/1.webp', 'under the template\'s key, as what it is');
+  assert.equal(stored.riff, 'RIFFWEBP');
+  assert.ok(stored.chunks.includes('VP8L') && !stored.chunks.includes('VP8 '), `a lossless WebP (its chunks: ${stored.chunks})`);
+  assert.deepEqual(stored.size, [TILE_W, TILE_H], 'at its own size');
+  const wrong = [];
+  for (let y = 0; y < TILE_H; y++) for (let x = 0; x < TILE_W; x++) {
+    const at = (y * TILE_W + x) * 4;
+    if (JSON.stringify(stored.pixels.slice(at, at + 4)) !== JSON.stringify([...colourAt(x, y), 255])) wrong.push([x, y]);
+  }
+  assert.deepEqual(wrong.slice(0, 5), [], `every pixel the original's (${wrong.length} not)`);
+  assert.deepEqual(await page.evaluate(() => globalThis.__installed.sent.map(([, url]) => url).filter((url) => url.endsWith('.png'))), ['https://img.cdn.example.net/t1/1.png'], 'its picture asked once');
 });
 
 // Download: a series of two chapters to download and a locked one, and two works of 12 pages; one picture asked at a

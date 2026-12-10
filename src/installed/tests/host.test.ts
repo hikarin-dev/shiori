@@ -5,8 +5,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { KEEP } from '../../sources/source.ts';
-import { manifest, png } from '../../sources/tests/kit.ts';
-import type { Auth, Json, Manifest, Open } from '../../sources/types.ts';
+import { jpeg, manifest, png } from '../../sources/tests/kit.ts';
+import type { Auth, Json, Manifest, Move, Open } from '../../sources/types.ts';
+import { MOVES, type Draw } from '../arrange.ts';
 import { senderFor, type Asked, type Surface } from '../desktop.ts';
 import { busy, json, paths, soon, standIn } from './kit.ts';
 
@@ -38,11 +39,50 @@ test('one source opened once for every asker, its requests at one pace; cards as
   assert.equal(paths(k.sent).at(-1), 'a.png');
 });
 
-test('a picture put back together, which this host doesn\'t give yet, fails as unavailable', async () => {
-  const k = standIn({ manifests: [manifest()], opens: { example: (h) => ({ ...(EXAMPLE(h, {}) as object),
-    cover: async (picture: string) => h.arrange(await h.picture(picture), []) }) as never } });
-  const cover = await k.ask('example', 'cover', '"https://img.cdn.example.net/a.png"');
-  assert.deepEqual(!cover.ok && [cover.code, cover.message], ['unavailable', 'this host doesn\'t put pictures back together yet']);
+const buffer = (d: Uint8Array) => d.slice().buffer as ArrayBuffer;
+
+test('a picture put back together: drawn where the host draws, with moves that lie within it; what it makes read from its bytes; anything else changed', async () => {
+  const entered: unknown[] = [];
+  let made: () => Promise<ArrayBuffer> = async () => buffer(jpeg(2, 3));
+  // (The stand-in draws nothing: it hands the moves it is given for the served picture's size, 2 by 3, and makes a JPEG.)
+  const draw: Draw = async (served, arrange) => {
+    entered.push(served.type);
+    entered.push(arrange(2, 3));
+    return { bytes: await made(), type: 'image/webp' };
+  };
+  const ARRANGES: Open = (h) => ({ ...(EXAMPLE(h, {}) as object),
+    cover: async (o: { moves: Move[]; made?: string }) => {
+      const served = await h.picture('https://img.cdn.example.net/a.png');
+      const bytes = o.made === 'text' ? buffer(new TextEncoder().encode('<!DOCTYPE html>a page, not a picture'))
+        : o.made === 'jxl' ? buffer(new Uint8Array([0xff, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])) : o.made === 'short' ? served.bytes.slice(0, 30) : served.bytes;
+      return h.arrange({ ...served, bytes }, o.moves);
+    } }) as never;
+  const k = standIn({ manifests: [manifest()], opens: { example: ARRANGES }, draw });
+  const free = busy(k);
+  const cover = (value: Json) => k.installed.use('example', (s) => s.coverPicture(value));
+  const code = (value: Json) => cover(value).then(() => 'none', (e: { code?: string }) => e.code);
+
+  const moves: Move[] = [[0, 0, 1, 1, 1, 2], [1, 2, 1, 1, 0, 0]];
+  const put = await cover({ moves });
+  assert.deepEqual([put.type, put.width, put.height], ['image/jpeg', 2, 3], 'typed and measured by its own bytes');
+  assert.deepEqual(entered.splice(0), ['image/png', moves], 'the served picture, typed by its bytes, and its moves');
+  assert.equal(await code({ moves: [] }), 'none', 'no move: the picture as it was, encoded again');
+  entered.length = 0;
+
+  for (const wrong of [[[1, 0, 2, 1, 0, 0]], [[0, 0, 1, 1, 1, 2.5]], [[0, 0, 0, 1, 0, 0]], [[0, 0, 1, 1, 0]], [[0, -1, 1, 1, 0, 0]], [['0', 0, 1, 1, 0, 0]], [null]]) {
+    assert.equal(await code({ moves: wrong as never }), 'changed', JSON.stringify(wrong));
+  }
+  assert.equal(entered.filter((e) => e === 'image/png').length, 7, 'refused as the picture\'s size is known');
+  entered.length = 0;
+  for (const wrong of [{ moves: 'all' }, { moves: Array.from({ length: MOVES + 1 }, () => [0, 0, 1, 1, 0, 0]) }, { moves, made: 'text' }, { moves, made: 'jxl' }, { moves, made: 'short' }]) {
+    assert.equal(await code(wrong as never), 'changed', String(wrong.made ?? wrong.moves.length));
+  }
+  assert.deepEqual(entered, [], 'nothing drawn');
+  made = async () => { throw new Error('the worker went'); };
+  await assert.rejects(cover({ moves }), (e: { code?: string; message?: string }) => e.code === 'changed' && /the worker went/.test(String(e.message)));
+  made = async () => buffer(new TextEncoder().encode('not a picture at all'));
+  assert.equal(await code({ moves }), 'changed', 'what it makes is no picture');
+  free();
 });
 
 test('a site page asked over the main process\'s: its answer handed back, its failure with its code, a refusal unavailable', async () => {

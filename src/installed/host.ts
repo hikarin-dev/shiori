@@ -5,8 +5,8 @@
 //
 // What this host gives a source: requests, through the main process's sender; its site pages, in the main process's
 // hidden windows (a page that asks for it, or earns it a token; not one that earns a pass by a check, which no source
-// that needs it is run for); the real clock. No setting has been chosen (each is its manifest's default) and no secret
-// kept, and pictures put back together are not given yet: a call that asks for one fails as unavailable.
+// that needs it is run for); pictures put back together, drawn in a worker and encoded without loss (./arrange.ts);
+// the real clock. No setting has been chosen (each is its manifest's default) and no secret kept.
 import { Budgets, PictureCap, type Budget } from '../sources/budget.ts';
 import { realClock, type Clock } from '../sources/clock.ts';
 import { SourceError } from '../sources/errors.ts';
@@ -14,6 +14,7 @@ import { paceOf } from '../sources/manifest.ts';
 import { KEEP, Source, type SourceHost } from '../sources/source.ts';
 import type { Manifest } from '../sources/types.ts';
 import type { Port } from '../sources/frame/wire.ts';
+import { arranger, type Draw } from './arrange.ts';
 import { pageFor, senderFor, type Listed, type Surface } from './desktop.ts';
 
 /** A source no call has used for this long is closed: as long as its lists are kept. */
@@ -30,12 +31,15 @@ export class Installed {
   private readonly budgets: Budgets;
   private readonly budget = new Map<string, Budget>();
   private readonly opened = new Map<string, Opened>();
+  private readonly arrange: SourceHost['arrange'];
   private known: Listed[] = [];
 
-  constructor(o: { surface: Surface; port(frame: number): Promise<Port>; clock?: Clock }) {
+  /** `draw`: where a picture is drawn again (the app's worker; a test's stand-in). */
+  constructor(o: { surface: Surface; port(frame: number): Promise<Port>; clock?: Clock; draw?: Draw }) {
     this.surface = o.surface;
     this.port = o.port;
     this.clock = o.clock ?? realClock;
+    this.arrange = arranger(o.draw);
     this.budgets = new Budgets({ clock: this.clock, cap: new PictureCap(PICTURES) });
   }
 
@@ -108,7 +112,7 @@ export class Installed {
     return {
       sender: senderFor(this.surface, id), clock: this.clock,
       secret: async () => undefined, setting: async () => undefined,
-      arrange: () => Promise.reject(new SourceError('unavailable', 'this host doesn\'t put pictures back together yet')),
+      arrange: this.arrange,
       page: pageFor(this.surface),
     };
   }
