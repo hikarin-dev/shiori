@@ -4,7 +4,8 @@
 // today (./today.ts), and reads and downloads their galleries into the app's library (./reading.ts, ./downloads.ts);
 // the main process hands them over (desktop/source-library/asking.ts). serve() gives the runner page the downloads,
 // which it runs for a gallery of a source installed here (app/js/submit-job.js); each is stopped as any download is
-// (STOP_DOWNLOAD on the jobs channel).
+// (STOP_DOWNLOAD on the jobs channel). The host itself (Installed) and the way a frame's port reaches a page
+// (portsOn) are exported beside serve(), for a page that runs sources through this host without the app's library.
 import * as api from '../../app/js/api.js';
 import * as platform from '../../app/js/platform.js';
 import { portsOn, type Surface } from './desktop.ts';
@@ -12,6 +13,8 @@ import type { Downloads } from './downloads.ts';
 import { Installed } from './host.ts';
 import { Reading } from './reading.ts';
 import { reply, type Reply } from './today.ts';
+
+export { Installed, portsOn };
 
 export interface RunnerSurface extends Surface {
   /** Answers the calls the main process hands this page. */
