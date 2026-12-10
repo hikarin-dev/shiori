@@ -134,8 +134,13 @@ export class Queue {
     const lane = this.lanes.get(job.source) ?? { jobs: [], last: null, running: false };
     this.lanes.set(job.source, lane);
     lane.jobs.push(d);
+    d.state = this.placed(d, lane);
     this.tell(d);
     void this.run(job.source, lane);
+  }
+  // A job waits only behind another of its source: alone, it has begun.
+  private placed(d: Doing, lane: Lane): 'waiting' | 'running' {
+    return lane.jobs.some((other) => other !== d && (other.state === 'waiting' || other.state === 'running')) ? 'waiting' : 'running';
   }
   /** Stops a job. A page already arriving is still stored. */
   stop(id: string): void {
@@ -154,7 +159,7 @@ export class Queue {
     d.again.clear();
     d.failedPages = 0;
     d.holds = 0;
-    d.state = 'waiting';
+    d.state = this.placed(d, this.lanes.get(d.job.source)!);
     delete d.code;
     this.tell(d);
     void this.run(d.job.source, this.lanes.get(d.job.source)!);

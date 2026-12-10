@@ -36,7 +36,7 @@ test('the pages stored already count from the first word with numbers; the bar m
   await k.downloads.run({ galleryId: 'g1' });
   const all = k.of('g1');
   assert.deepEqual(k.kept, ['g1'], 'its gallery kept first');
-  assert.deepEqual(all[0], { gid: 'g1', kind: 'download', status: 'started', labelKey: 'prog.waiting_download' }, 'no numbers while its page count is a guess');
+  assert.deepEqual(all[0], { gid: 'g1', kind: 'download', status: 'started', labelKey: 'prog.starting' }, 'no numbers while its page count is a guess, and alone it waits for none');
   const news = all.filter((n) => n.status !== 'started');
   assert.deepEqual([news[0]!.done, news[0]!.skipped, news[0]!.total], [2, 2, 4], 'the first word with numbers counts what was there');
   assert.deepEqual(news.map((n) => n.skipped), news.map(() => 2), 'and every word after says so');

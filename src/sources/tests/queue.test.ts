@@ -91,6 +91,8 @@ test('L2.4 jobs on one source take turns by unit, so a short job finishes soon b
   await k.queue.download(job('third', [chapter('c1')]));
   await Promise.all([k.ended('long'), k.ended('short'), k.ended('third')]);
   assert.deepEqual(k.listed(), ['a1', 'b1', 'a2', 'c1', 'a3'], 'two jobs take turns at once, and the third waits for one to end');
+  const first = (id: string) => k.reports.find((r) => r.job === id)!.state;
+  assert.deepEqual([first('long'), first('short')], ['running', 'waiting'], 'a job says it waits only behind another of its source');
   k.close();
 });
 
