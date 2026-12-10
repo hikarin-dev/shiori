@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { KEEP } from '../../sources/source.ts';
 import { manifest, png } from '../../sources/tests/kit.ts';
-import type { Json, Manifest, Open } from '../../sources/types.ts';
+import type { Auth, Json, Manifest, Open } from '../../sources/types.ts';
 import { senderFor, type Asked, type Surface } from '../desktop.ts';
 import { busy, json, paths, soon, standIn } from './kit.ts';
 
@@ -60,6 +60,56 @@ test('a site page asked over the main process\'s: its answer handed back, its fa
   const locked = await k.ask('example', 'item', 'locked'), gone = await k.ask('example', 'item', 'gone');
   assert.deepEqual([!locked.ok && locked.code, !gone.ok && gone.code], ['sign-in', 'unavailable']);
   assert.deepEqual(asked, [['example', 'reader', 'item', 'one'], ['example', 'reader', 'item', 'locked'], ['example', 'reader', 'item', 'gone']]);
+});
+
+test('who is signed in: asked of a source that signs in in Shiori Desktop\'s window, by its account(); null without asking one that doesn\'t', async () => {
+  const auth: Auth = { kind: 'window', unlocks: ['adult'], page: 'https://example.org/login', cookies: ['example.org'] };
+  const WHO: Open = (h) => ({ ...(EXAMPLE(h, {}) as object), account: async () => {
+    const who = await json(h, 'me') as { name?: string };
+    return who.name ? { name: who.name } : null;
+  } }) as never;
+  let name: string | undefined = 'reader';
+  const body = (url: string) => (url.endsWith('/me') ? (name ? { name } : {}) : {});
+  const k = standIn({ manifests: [manifest({ auth }), manifest({ id: 'plain' }), manifest({ id: 'pasted', auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['s'] } }),
+    manifest({ id: 'mute', auth })], opens: { example: WHO, plain: WHO, pasted: WHO, mute: EXAMPLE }, body });
+  assert.deepEqual(await k.ask('example', 'account'), { ok: true, value: { name: 'reader' } });
+  name = undefined;
+  assert.deepEqual(await k.ask('example', 'account'), { ok: true, value: null }, 'no one');
+  assert.deepEqual([await k.ask('plain', 'account'), await k.ask('pasted', 'account')], [{ ok: true, value: null }, { ok: true, value: null }]);
+  assert.deepEqual(k.opened, ['example'], 'neither of those opened');
+  assert.deepEqual(await k.ask('mute', 'account'), { ok: true, value: null }, 'a source with no account() can\'t tell');
+  assert.deepEqual(paths(k.sent), ['me', 'me']);
+});
+
+test('signed in or out: an open source lets go of the tokens its pages earned, its cache, and the lists and page lists it keeps', async () => {
+  const gate = { name: 'gate', url: 'https://example.org/gate', run: 'gate', routes: ['token'], earns: { from: 'token', header: 'x-token', on: ['api.example.org'], refused: [403] } };
+  let tokens = 0;
+  const KEEPS: Open = (h) => ({ ...(EXAMPLE(h, {}) as object),
+    item: async (ref: string) => {
+      const had = await h.cache.get('who');
+      const who = had ?? (await json(h, `who/${ref}`), `read ${ref}`);
+      await h.cache.set('who', who, 600);
+      return { ref, title: String(who) };
+    },
+    pages: async (ref: string) => { await json(h, `pages/${ref}`); return [{ picture: `https://img.cdn.example.net/${ref}/1.png` }]; },
+  }) as never;
+  const k = standIn({ manifests: [manifest({ pages: [gate] })], opens: { example: KEEPS }, page: async () => ({ ok: true, value: `t${++tokens}` }) });
+  const free = busy(k);
+  const round = async () => {
+    await k.ask('example', 'list', 'popular', null);
+    await k.ask('example', 'item', 'a');
+    await k.ask('example', 'length', 'a');
+  };
+  await round();
+  await round();
+  assert.deepEqual(paths(k.sent), ['list/popular', 'who/a', 'pages/a'], 'kept: asked once');
+  k.installed.signed('example');
+  await round();
+  assert.deepEqual(paths(k.sent), ['list/popular', 'who/a', 'pages/a', 'list/popular', 'who/a', 'pages/a'], 'asked again');
+  assert.deepEqual(k.sent.map((r) => r.headers['x-token']), ['t1', 't1', 't1', 't2', 't2', 't2'], 'a token earned again');
+  assert.deepEqual(k.opened, ['example'], 'the same frame: nothing under way is broken');
+  k.installed.signed('nope');
+  free();
 });
 
 test('details apart: the part asked again told they show, its cards\' details from detailsOf behind everything else, the list kept', async () => {

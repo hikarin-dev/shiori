@@ -169,6 +169,12 @@ export class Gate {
     const held = this.tokens.get(page.name);
     if (held?.token !== undefined && held.token === token) this.tokens.delete(page.name);
   }
+  /** The site's session changed (signed in or out): every token earned is dropped, and no request asked from now on
+   * shares an answer one asked before is still waiting for. */
+  forget(): void {
+    this.tokens.clear();
+    this.flying.clear();
+  }
 
   /** `h.tell`: posted and not waited for, outside the pace, its failure ignored, at most one for each picture fetched. */
   tell(address: string, json: Json): void {
@@ -189,7 +195,7 @@ export class Gate {
     const asked = this.ask(kind, address, o, priority, finish, progress);
     if (key) {
       this.flying.set(key, asked);
-      void asked.catch(() => {}).finally(() => this.flying.delete(key));
+      void asked.catch(() => {}).finally(() => { if (this.flying.get(key) === asked) this.flying.delete(key); });
     }
     return asked;
   }

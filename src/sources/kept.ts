@@ -21,4 +21,5 @@ export class Kept<T> {
     for (const first of this.values.keys()) { if (this.values.size <= this.most) break; this.values.delete(first); }
   }
   drop(key: string): void { this.values.delete(key); }
+  clear(): void { this.values.clear(); }
 }

@@ -16,12 +16,15 @@ import { reply, type Reply } from './today.ts';
 export interface RunnerSurface extends Surface {
   /** Answers the calls the main process hands this page. */
   serve(answer: (source: string | null, call: string, args: unknown[]) => Promise<Reply>): void;
+  /** Hears each source signed in to or out of in the main process's sign-in window (absent where there is none). */
+  signed?(heard: (id: string) => void): void;
 }
 
 export function serve(surface = (globalThis as unknown as { shioriDesktop: { sources: RunnerSurface } }).shioriDesktop.sources): Downloads {
   const installed = new Installed({ surface, port: portsOn(window) });
   const reading = new Reading({ installed, library: api, signal: (event) => platform.jobs.signal(event), publish: (news) => platform.jobs.publish(news) });
   surface.serve((source, call, args) => reply(reading, source, call, Array.isArray(args) ? args : []));
+  surface.signed?.((id) => installed.signed(String(id)));
   platform.jobs.subscribe((event: { type?: string; galleryId?: unknown } | null) => {
     if (event?.type === 'STOP_DOWNLOAD') reading.downloads.stop(String(event.galleryId));
   });

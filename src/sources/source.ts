@@ -67,6 +67,17 @@ export class Source {
   get closed(): boolean { return this.running.closed; }
   /** The person started something again after a ban or a used-up allowance stopped the source (L2.7). */
   resume(): void { this.budget.resume(); }
+  /**
+   * The person signed in to the source's site or out of it: what was had through the session before is let go, so
+   * nothing read signed in answers once signed out, or the other way round. The tokens its site pages earned, its
+   * `h.cache`, and the lists and page lists it keeps.
+   */
+  forget(): void {
+    this.gate.forget();
+    this.running.forget();
+    this.lists.clear();
+    this.pageLists.clear();
+  }
 
   // ── Lists ──
 

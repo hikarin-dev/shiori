@@ -49,6 +49,9 @@ export class Installed {
     return found;
   }
 
+  /** Source `id` was signed in to or out of: its open instance lets go of what it had through the session before. */
+  signed(id: string): void { this.opened.get(id)?.source?.forget(); }
+
   /** `run` with source `id`, open. */
   async use<T>(id: string, run: (source: Source) => Promise<T>): Promise<T> {
     const open = this.openOf(id);

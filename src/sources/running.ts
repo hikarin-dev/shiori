@@ -84,6 +84,8 @@ export class Running {
 
   /** Whether the frame's use has ended: closed, failed to open, or taken for hung. */
   get closed(): boolean { return this.broken !== null; }
+  /** Empties `h.cache`: what it held came from the site's session before it changed. */
+  forget(): void { this.cache.clear(); }
   /** Ends the frame's use: every call still open fails. The host closes the frame itself. */
   close(why = new SourceError('unavailable', 'the source was closed')): void {
     this.broken ??= why;
