@@ -1171,6 +1171,7 @@ export default {
   'browse.err.changed': 'Impossible de lire cette source pour le moment.',
   'browse.recent': 'Lu récemment',
   'browse.in_library': 'Dans la bibliothèque',
+  'browse.unreleased': '{source} (non publiée)',
   'browse.remove': 'Retirer',
   'browse.expires_min': 'Expire dans {n} min',
   'browse.expires_h': 'Expire dans {n} h',

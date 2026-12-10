@@ -23,7 +23,7 @@ import { useT, type Translate } from '@/lib/i18n';
 import type { Scrambler } from '@/lib/safe-mode';
 import { cn } from '@/lib/utils';
 import { useCover, type Shown } from './covers';
-import { addressOf, failureLine, idOf, retries, useLink, type Entry } from './data';
+import { addressOf, failureLine, idOf, readable, retries, useLink, type Entry } from './data';
 import { downloadFromCard } from './download';
 import { running, startedKey, startedNow, startedOf, useChapterJobs, useJobOf } from './jobs';
 import type { ChapterJobs } from '../overview/jobs';
@@ -232,7 +232,8 @@ function CardDownload({ form, onPress }: { form: ReturnType<typeof useCardDownlo
 // view. `detailed`: a grid's card with its details' lines (Details). A grid's card is the library's (gallery-card.css),
 // pressed as the library's is: its cover opens the item's view; its id line has its source (the source's icon, then
 // the item's id at its source: data.ts idOf), the two one link to the item's page at its source (a new tab; asked once
-// the card nears the window, and none where the source gives none), and the Download quick action (CardDownload); its
+// the card nears the window, and none where the source gives none), and the Download quick action (CardDownload: none
+// where the source's items aren't downloaded here, data.ts readable); its
 // title and the rest of its body are no link. Its download shows as the library card's job does (useCardDownload): its
 // bar and line in place of its details' lines (a card without them: of its title), the card no taller or shorter (their
 // room held, browse.css .browse-card-stack); under the pointer the bar stays and its tags (or its title) come back.
@@ -270,7 +271,7 @@ function SourceCard({ source, entry, wanted, tile = false, detailed = false, ref
         <div className="card-id-row">
           {away ? <a className="browse-card-source" href={away} target="_blank" rel="noopener noreferrer"><SourceIcon source={source} /><span className="card-id">{idText}</span></a>
             : <span className="browse-card-source"><SourceIcon source={source} hidden={!!safe && !sfw} /><span className="card-id">{safe?.idText ?? idText}</span></span>}
-          <CardDownload form={download.form} onPress={download.press} />
+          {readable(source) && <CardDownload form={download.form} onPress={download.press} />}
         </div>
         {title}
         {download.shown && (

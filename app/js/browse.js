@@ -14,17 +14,21 @@
 // it does (api.js sourceFetching: a site's page asks it); elsewhere there is none. A source is named
 // in the app's language where its registry entry has a name for it (`names`), else by its `name`.
 //
-// The page lists these and, after them, the sources a helper adds at run time (browse-helper.js: listed()), anywhere a
-// helper answers. A helper's source is asked through the helper alone, with the same calls, answers, codes and
-// five-minute memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in
-// sources' alone). A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
+// The page lists these, then the sources installed in Shiori Desktop (browse-installed.js), anywhere the desktop app
+// answers, then the sources a helper adds at run time (browse-helper.js: listed()), anywhere a helper answers; a
+// helper's source named as an installed one is not listed (the installed one stands). An installed source or a
+// helper's is asked through the desktop app or the helper alone, with the same calls, answers, codes and five-minute
+// memory of lists and searches; its pages are never fetched here (pages() and page() are the built-in sources'
+// alone). An installed source is not read or downloaded yet: it is listed `readable: false`, and an unreleased one
+// (a working folder's) says so in its name. A list's or a search's items may carry `details` (sources/README.md); a helper gives them where
 // the page says it shows them. A source may declare filters, of its search or of its lists, and its search's orders
 // (filtersOf, sortsOf); the page asks a search or a list with those it chose, and each set is kept as its own answer.
 // A source may declare the kinds of tag its search takes (tagsOf); a search's tag terms (termsOf: the library's search
 // box's `artist:"ann"`) go to those that take every kind among them, and are no search of one that doesn't.
 //
 // Every source is listed in the order Settings keeps (source-settings.js: those placed first, in that order, then the
-// rest in the engine's own: the built-in ones, then the helper's), the same everywhere the page and Settings list them.
+// rest in the engine's own: the built-in ones, the installed ones, then the helper's), the same everywhere the page and
+// Settings list them.
 // A source turned off in Settings (source-settings.js) is not listed, nor are its lists or searches asked for, nor is a
 // pasted address read as its item; whatever else is asked of it (the library's own galleries of it: reading, Download)
 // is answered as before.
@@ -41,8 +45,9 @@ import { sourceFetch as windowFetch } from './platform.js';
 import { sourceFetch as servedFetch, sourceFetching } from './api.js';
 import { SOURCES } from './sources/registry.js';
 import { helper as sideHelper } from './browse-helper.js';
+import { installed as sideInstalled } from './browse-installed.js';
 import { sourcesOff, sourcesOrder } from './source-settings.js';
-import { getLang } from './i18n.js';
+import { getLang, t } from './i18n.js';
 
 const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'changed']);
 const KEPT = 5 * 60_000;          // a list's or a search's answer
@@ -209,7 +214,7 @@ function pictureOf(answer) {
 }
 
 // The engine over `registry` (SOURCES' shape), reaching the network through `transport` (null: nowhere), and over
-// `helper`'s sources (browse-helper.js; null: none). `fetching`, where whether `transport` carries requests for this
+// `installed`'s sources (browse-installed.js; null: none) and `helper`'s (browse-helper.js; null: none). `fetching`, where whether `transport` carries requests for this
 // page is learnt later: { offered() → true, false, or null while still asked, watch(cb) → its stop } (api.js
 // sourceFetching); null: it does. `lang()`: the app's language now (i18n.js; never <html lang>, which a page translator
 // rewrites). `off`: the sources turned off, `order`: their order (source-settings.js's: ids() and watch(cb); null:
@@ -217,7 +222,7 @@ function pictureOf(answer) {
 export function createBrowse({
   registry, transport, fetching = null, html = (text) => new DOMParser().parseFromString(text, 'text/html'), picture = rearrange,
   now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random,
-  lang = getLang, helper = sideHelper, off = sourcesOff, order = sourcesOrder,
+  lang = getLang, installed = sideInstalled, helper = sideHelper, off = sourcesOff, order = sourcesOrder,
 }) {
   const opened = new Map();   // source id → its module's calls (a promise)
   const kept = new Map();     // list or search key → { at, answer }
@@ -242,7 +247,7 @@ export function createBrowse({
     }
     return opened.get(entry.id);
   };
-  // A call of the source's module (`id` null: of the helper itself); whatever it throws leaves as a BackendError.
+  // A call of the source's module; whatever it throws leaves as a BackendError.
   async function call(id, name, ...args) {
     try {
       return await (await open(entryOf(id)))[name](...args);
@@ -252,11 +257,12 @@ export function createBrowse({
   }
   const failure = (id, name, e) => (e instanceof BackendError ? e
     : new BackendError(CODES.has(e?.code) ? e.code : 'changed', `${id} ${name}: ${e?.message || e}`));
-  // A call for source `id`: of its module, or of the helper for one of its sources.
+  // A call for source `id`: of its module, or of the desktop app or the helper for one of their sources.
   async function ask(id, name, ...args) {
-    if (!theirs((await described(id)).id)) return call(id, name, ...args);
+    const provider = providerOf((await described(id)).id);
+    if (!provider) return call(id, name, ...args);
     try {
-      return await helper.call(id, name, args);
+      return await provider.call(id, name, args);
     } catch (e) {
       throw failure(id, name, e);
     }
@@ -276,8 +282,8 @@ export function createBrowse({
     return { ...(Object.keys(values).length ? { filters: values } : {}), ...(sort ? { sort } : {}) };
   };
   // A list's or a search's answer (`name` 'list' or 'search', `first` its kind or its query): a built-in module's
-  // (first, next, asked?), a helper's (first, next, details?, asked?: details told where the page shows them), each
-  // set of them kept as an answer of its own.
+  // (first, next, asked?), an installed one's or a helper's (first, next, details?, asked?: details told where the page
+  // shows them), each set of them kept as an answer of its own.
   const answered = (source, name, first, next, details, asked) => {
     const told = details && theirs(source.id) ? [true] : [];
     const args = !Object.keys(asked).length ? told : theirs(source.id) ? [!!told.length, asked] : [asked];
@@ -285,9 +291,13 @@ export function createBrowse({
       () => ask(source.id, name, first, next, ...args));
   };
   const reached = () => (here() ? registry.map((entry) => ({ id: entry.id, name: nameOf(entry), lists: listsOf(entry), search: !!entry.search, signIn: !!entry.signIn, ...asking(entry) })) : []);
-  // The helper's sources the page lists (none named as a built-in one is), and whether `id` is one of them.
-  const helped = () => (helper ? helper.sources().filter((s) => !registry.some((e) => e.id === s.id)) : []);
-  const theirs = (id) => helped().some((s) => s.id === id);
+  // The installed sources and the helper's the page lists (none named as a built-in one is, nor a helper's as an
+  // installed one is); which of the two `id` is one of (null: neither), and whether it is one of either.
+  const own = (s) => !registry.some((e) => e.id === s.id);
+  const installedListed = () => (installed ? installed.sources().filter(own) : []);
+  const helped = () => (helper ? helper.sources().filter((s) => own(s) && !installedListed().some((i) => i.id === s.id)) : []);
+  const providerOf = (id) => (installedListed().some((s) => s.id === id) ? installed : helped().some((s) => s.id === id) ? helper : null);
+  const theirs = (id) => !!providerOf(id);
   const isOff = (id) => !!off?.ids().includes(id);
   // (In Settings' order: a source not placed there after the ones that are, in this order.)
   const ordered = (list) => {
@@ -295,12 +305,17 @@ export function createBrowse({
     const at = (s) => { const i = placed.indexOf(s.id); return i < 0 ? placed.length : i; };
     return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
   };
-  // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below.)
-  const all = () => ordered([...reached(), ...helped().map((s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: s.search, signIn: false, detailsApart: true, ...asking(s) }))]);
-  // Source `id`'s entry or the helper's word for it, once the helper's first word is in where it is neither (yet).
+  // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below; an
+  // installed source's where it says so. `readable: false`: its items are not read or downloaded here yet.)
+  const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: true, ...asking(s) });
+  const all = () => ordered([...reached(),
+    ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s), detailsApart: !!s.detailsApart, readable: false })),
+    ...helped().map(provided)]);
+  // Source `id`'s entry or the desktop app's or the helper's word for it, once their first words are in where it is
+  // none of them (yet).
   async function described(id) {
-    if (helper && !registry.some((e) => e.id === id) && !theirs(id)) await helper.heard();
-    return helped().find((s) => s.id === id) ?? entryOf(id);
+    if (!registry.some((e) => e.id === id) && !theirs(id)) await Promise.all([installed?.heard(), helper?.heard()]);
+    return [...installedListed(), ...helped()].find((s) => s.id === id) ?? entryOf(id);
   }
   // A list's or a search's answer, kept KEPT.
   async function remembered(key, ask) {
@@ -322,24 +337,25 @@ export function createBrowse({
     },
     // What stands for a built-in source's item or chapter `ref` wherever the app shows an id (a card's `#…`, a
     // chapter's row, a job's line): the source's own short one (its registry entry's `shortId`), never a whole
-    // address; the ref itself where the source reads none from it, or is not built in (a helper's refs are its
-    // site's short ids already). Asks nothing, and needs no module loaded.
+    // address; an installed source's, as its answer gave it; the ref itself where the source reads none from it, or is
+    // a helper's (a helper's refs are its site's short ids already). Asks nothing, and needs no module loaded.
     shortId(source, ref) {
-      const text = String(ref ?? '');
-      try { return String(registry.find((s) => s.id === String(source ?? ''))?.shortId?.(text) || text); } catch { return text; }
+      const text = String(ref ?? ''), id = String(source ?? '');
+      try { return String(registry.find((s) => s.id === id)?.shortId?.(text) || installed?.shortId(id, text) || text); } catch { return text; }
     },
     // The built-in sources this window reaches (what the app's own reading and downloading work on).
     sources: reached,
-    // Every source the page could list, turned off or not: those, then the helper's, in Settings' order (what Settings
-    // lists).
+    // Every source the page could list, turned off or not: those, then the installed ones, then the helper's, in
+    // Settings' order (what Settings lists).
     all,
     // Every source the page lists: those not turned off.
     listed: () => all().filter((s) => !isOff(s.id)),
-    // Whether the helper's first word is still awaited (none kept from before), or whether the built-in sources are
-    // reached from here; `cb()` on every change of all(), listed() or pending(), until the returned stop.
-    pending: () => !!helper?.pending() || (!!transport && !!fetching && fetching.offered() === null),
+    // Whether the desktop app's first word on its installed sources or the helper's is still awaited (the helper's:
+    // none kept from before), or whether the built-in sources are reached from here; `cb()` on every change of all(),
+    // listed() or pending(), until the returned stop.
+    pending: () => !!installed?.pending() || !!helper?.pending() || (!!transport && !!fetching && fetching.offered() === null),
     watch: (cb) => {
-      const offs = [helper?.watch(cb), fetching?.watch(cb), off?.watch(cb), order?.watch(cb)];
+      const offs = [installed?.watch(cb), helper?.watch(cb), fetching?.watch(cb), off?.watch(cb), order?.watch(cb)];
       return () => { for (const stop of offs) stop?.(); };
     },
     // `details`: the page shows its items' details (a list's or a search's grid). A helper is told so, and may spend
@@ -392,7 +408,7 @@ export function createBrowse({
     page: (id, value) => call(id, 'page', value),
     async cover(id, value) {
       const answer = await ask(id, 'cover', value);
-      return theirs(id) ? pictureOf(answer) : answer;
+      return helper && providerOf(id) === helper ? pictureOf(answer) : answer;
     },
     // A built-in source's own icon, { bytes, type } as served, through its gate; not-found where its module offers
     // none. A picture past ICON_MAX is refused.
@@ -410,8 +426,9 @@ export function createBrowse({
       return typeof (await open(entryOf(id))).link === 'function' ? (await call(id, 'link', ref)) || null : null;
     },
     // Whose item `address` (a page of it at its source's site) is: { source, ref }, from the first module that reads it
-    // as one of its own, else the helper's word for one of its sources; null when none does, the one that does is
-    // turned off, or `address` is no absolute address. Asks no source anything.
+    // as one of its own, else the desktop app's word for one of its installed sources, else the helper's for one of
+    // its; null when none does, the one that does is turned off, or `address` is no absolute address. Asks no source
+    // anything.
     async reads(address) {
       const text = String(address ?? '').trim();
       if (!URL.canParse(text)) return null;
@@ -422,9 +439,12 @@ export function createBrowse({
           if (ref) return { source: entry.id, ref: String(ref) };
         } catch { /* a module that can't read it: not its own */ }
       }
-      if (!helped().some((s) => !isOff(s.id))) return null;
-      const read = await helper.call(null, 'reads', [text]).catch(() => null);
-      return read?.ref != null && theirs(String(read.source)) && !isOff(String(read.source)) ? { source: String(read.source), ref: String(read.ref) } : null;
+      for (const [provider, listed] of [[installed, installedListed], [helper, helped]]) {
+        if (!listed().some((s) => !isOff(s.id))) continue;
+        const read = await provider.call(null, 'reads', [text]).catch(() => null);
+        if (read?.ref != null && providerOf(String(read.source)) === provider && !isOff(String(read.source))) return { source: String(read.source), ref: String(read.ref) };
+      }
+      return null;
     },
   };
 }

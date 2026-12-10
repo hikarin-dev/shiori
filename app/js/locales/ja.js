@@ -1171,6 +1171,7 @@ export default {
   'browse.err.changed': 'このソースを今は読み込めません。',
   'browse.recent': '最近読んだもの',
   'browse.in_library': 'ライブラリにあり',
+  'browse.unreleased': '{source}（未リリース）',
   'browse.remove': '削除',
   'browse.expires_min': 'あと {n} 分で期限切れ',
   'browse.expires_h': 'あと {n} 時間で期限切れ',

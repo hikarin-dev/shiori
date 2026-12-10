@@ -1171,6 +1171,7 @@ export default {
   'browse.err.changed': '暂时无法读取此来源。',
   'browse.recent': '最近阅读',
   'browse.in_library': '已在书库中',
+  'browse.unreleased': '{source}（未发布）',
   'browse.remove': '移除',
   'browse.expires_min': '{n} 分钟后过期',
   'browse.expires_h': '{n} 小时后过期',

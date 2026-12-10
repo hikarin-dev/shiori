@@ -16,6 +16,8 @@
 export const helperSays = (page, spec) => page.evaluateOnNewDocument(install, spec);
 
 function install(spec) {
+  // (In the page alone, never a frame in it: a helper's relay runs in the top page.)
+  if (window !== window.top) return;
   const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const state = { asked: [], lost: [], injected: false };
   const sources = spec.sources;

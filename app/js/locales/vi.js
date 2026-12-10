@@ -1171,6 +1171,7 @@ export default {
   'browse.err.changed': 'Hiện không thể đọc nguồn này.',
   'browse.recent': 'Đã đọc gần đây',
   'browse.in_library': 'Trong thư viện',
+  'browse.unreleased': '{source} (chưa phát hành)',
   'browse.remove': 'Xóa',
   'browse.expires_min': 'Hết hạn sau {n} phút',
   'browse.expires_h': 'Hết hạn sau {n} giờ',

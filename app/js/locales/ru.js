@@ -1171,6 +1171,7 @@ export default {
   'browse.err.changed': 'Не удаётся прочитать источник.',
   'browse.recent': 'Недавно прочитанное',
   'browse.in_library': 'В библиотеке',
+  'browse.unreleased': '{source} (не выпущен)',
   'browse.remove': 'Удалить',
   'browse.expires_min': 'Истекает через {n} мин',
   'browse.expires_h': 'Истекает через {n} ч',

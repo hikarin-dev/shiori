@@ -1171,6 +1171,7 @@ export default {
   'browse.err.changed': '지금은 이 소스를 읽을 수 없습니다.',
   'browse.recent': '최근 읽음',
   'browse.in_library': '라이브러리에 있음',
+  'browse.unreleased': '{source} (미출시)',
   'browse.remove': '삭제',
   'browse.expires_min': '{n}분 후 만료',
   'browse.expires_h': '{n}시간 후 만료',

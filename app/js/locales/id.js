@@ -1171,6 +1171,7 @@ export default {
   'browse.err.changed': 'Sumber ini tidak dapat dibaca saat ini.',
   'browse.recent': 'Baru dibaca',
   'browse.in_library': 'Di pustaka',
+  'browse.unreleased': '{source} (belum dirilis)',
   'browse.remove': 'Hapus',
   'browse.expires_min': 'Kedaluwarsa dalam {n} mnt',
   'browse.expires_h': 'Kedaluwarsa dalam {n} j',
