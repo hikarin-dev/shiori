@@ -815,3 +815,10 @@ export async function pollTranslation(galleryId, send = () => {}) {
     if (_polling.get(gid) === poll) _polling.delete(gid);
   }
 }
+
+// What translating pictures as they come (translate-live.js) shares with gallery translation.
+export {
+  _authHeaders as authHeaders, _errorDetail as errorDetail, _fitForUpload as fitForUpload, _uploadableMagic as uploadableMagic,
+  PAGE_BYTE_CAP, _resolve as resolvePipeline, _entry as translationEntry, _jobId as newJobId, _finishGallery as finishGallery,
+  _imgMime as imageMime,
+};
