@@ -6,7 +6,9 @@
 //   pipeline = { job, lines, read, regions, bubbles?, end?, masks: { raw?: Blob, text?: Blob } }
 //
 // `job` names the gallery's translation entry (metadata.translations[job] = { at, config, builds })
-// that produced the page. The rest is the server's record, stored as received — or absent, when the
+// that produced the page. The rest is the server's record, stored as received (a server may send
+// another kind, for a detector that finds whole texts in place of lines: { found, styles?, regions,
+// end? }, with no masks) — or absent, when the
 // page kept no data (snapshots are off in Settings → Translation, or the worker returned none):
 // such a page is current while its translation's settings are, and otherwise runs every step. A page
 // translated on its own also carries `record.own`: the entry whose settings it keeps (see
@@ -21,6 +23,9 @@ const BLOBS = ['raw', 'text'];
 // "Re-run from…" choices → the first stage each runs (inpainting redoes its mask too).
 export const RERUN_POINTS = { detect: 'detect', ocr: 'ocr', translate: 'translate', inpaint: 'mask', render: 'render' };
 
+// Whether a page's data holds its steps, in either of the server's records.
+export const hasSteps = (pipeline) => Array.isArray(pipeline?.lines) || Array.isArray(pipeline?.found);
+
 const _earlier = (a, b) => (a == null ? b : b == null ? a : ORDER[a] <= ORDER[b] ? a : b);
 
 // ── Container: [u32 BE JSON length][JSON][raw mask][text mask] ─────────────────────────────────
@@ -33,7 +38,7 @@ export function decodePageData(u8) {
     const size = new DataView(u8.buffer, u8.byteOffset, 4).getUint32(0);
     if (4 + size > u8.length) return null;
     const record = JSON.parse(new TextDecoder().decode(u8.subarray(4, 4 + size)));
-    if (!record || typeof record !== 'object' || !Array.isArray(record.lines)) return null;
+    if (!record || typeof record !== 'object' || !hasSteps(record)) return null;
     const sizes = record.blobs || {};
     delete record.blobs;
     const masks = {};
@@ -84,8 +89,12 @@ export function firstChange(entry, resolved) {
 // The latest stage a run can start from with only this data: every earlier stage must be
 // restorable. Inpainting and rendering always run; a text-less page restores entirely.
 export function latestStart(pipeline) {
-  if (!pipeline || !Array.isArray(pipeline.lines)) return 'prepare';
+  if (!hasSteps(pipeline)) return 'prepare';
   if (pipeline.end) return 'render';
+  if (Array.isArray(pipeline.found)) {
+    if (!Array.isArray(pipeline.regions)) return 'ocr';
+    return pipeline.regions.every(region => typeof region.tr === 'string') ? 'render' : 'translate';
+  }
   const masks = pipeline.masks || {};
   if (pipeline.lines.length && !(masks.raw instanceof Blob)) return 'detect';
   if (!Array.isArray(pipeline.read)) return 'ocr';

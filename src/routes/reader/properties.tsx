@@ -240,6 +240,13 @@ function Body({ ask, t }: { ask: PropertiesAsk; t: ReturnType<typeof useT> }) {
 // The steps a translation saved, as 1.3's table listed them: [stage, what it holds, its size].
 function stepRows(s: NonNullable<Info['steps']>, t: ReturnType<typeof useT>): [string, string, number | undefined][] {
   const mask = (m: { w?: number | null; h?: number | null; format?: string | null } | null) => joined(dims(m), m?.format);
+  if (s.found != null) {
+    // A record of whole texts: no grouping, masks or balloons of its own.
+    const rows: [string, string, number | undefined][] = [['detect', t('page.found', { n: formatCount(s.found) }), undefined]];
+    if (s.regions != null) rows.push(['ocr', joined(t('page.texts', { n: formatCount(s.regions) }), s.filtered && t('page.filtered', { n: formatCount(s.filtered) })), undefined]);
+    if (s.regions) rows.push(['translate', t('page.translations', { n: formatCount(s.translations) }), undefined]);
+    return rows;
+  }
   const rows: [string, string, number | undefined][] = [['detect', joined(t('page.lines', { n: formatCount(s.lines) }), s.raw && `${t('page.raw_mask')} ${mask(s.raw)}`), s.raw?.bytes]];
   if (s.read != null) rows.push(['ocr', t('page.read', { n: formatCount(s.read) }), undefined]);
   if (s.regions != null) rows.push(['merge', joined(t('page.regions', { n: formatCount(s.regions) }), s.filtered && t('page.filtered', { n: formatCount(s.filtered) })), undefined]);

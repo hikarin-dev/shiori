@@ -13,7 +13,7 @@ export type Described = {
   status: 'translated' | 'reverted' | 'none'; own: boolean; job: string | null;
   entry: { at?: number; config?: Record<string, unknown>; builds?: Record<string, string> } | null;
   steps: null | {
-    recordBytes: number; fields: Record<string, number>; lines: number; read: number | null; regions: number | null;
+    recordBytes: number; fields: Record<string, number>; found: number | null; lines: number; read: number | null; regions: number | null;
     filtered: number; translations: number; bubbles: number | null; bubblesBytes: number; raw: Picture; mask: Picture;
     end: string | null; restart: string; bytes: number;
   };

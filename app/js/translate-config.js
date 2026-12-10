@@ -153,21 +153,46 @@ function setPath(target, path, value) {
   node[parts[parts.length - 1]] = value;
 }
 
-// The effective parameter values: the user's choices over the server's recommended defaults.
+// The effective parameter values: the user's choices over the server's recommended defaults, with
+// a model that can't run with the others chosen replaced by one that can.
 function effectiveParams(settings, caps) {
   const values = {};
   for (const [key, spec] of paramSpecs(caps)) if (spec.default !== undefined) values[key] = spec.default;
-  return { ...values, ...(migrateTranslateSettings(settings).params || {}) };
+  return fitted({ ...values, ...(migrateTranslateSettings(settings).params || {}) }, caps);
 }
 
-// Whether a parameter's `requires` hold: each named param must have the given value, or one of
+// Whether a set of `requires` holds: each named param must have the given value, or one of
 // them when a list is given.
 function requiresMet(requires, values) {
   return Object.entries(requires || {}).every(([k, v]) => (Array.isArray(v) ? v.includes(values[k]) : values[k] === v));
 }
 
-// The config one translation job sends. Parameters whose `requires` aren't met, or that are
-// empty where the server says empty means "unset", are left out.
+// A model may name, in its own `requires`, the choices it runs with. One chosen that doesn't fit
+// the rest gives way to its stage's default, or the first the server lists, among those that do.
+// The stored choice is left alone, so it comes back when the rest fits it again.
+function fitted(values, caps) {
+  for (const stage of caps?.stages || []) {
+    const chosen = stage.implementations.find((i) => i.id === values[stage.implementation_param]);
+    if (!chosen?.requires || requiresMet(chosen.requires, values)) continue;
+    const fits = stage.implementations.filter((i) => i.available !== false && requiresMet(i.requires, values));
+    const next = fits.find((i) => i.default) || fits[0];
+    if (next) values[stage.implementation_param] = next.id;
+  }
+  return values;
+}
+
+// The stages the chosen models settle between them (a model's `provides`): stage id → what the
+// stage shows in place of a choice of its own.
+function providedStages(values, caps) {
+  const provided = {};
+  for (const stage of caps?.stages || []) {
+    Object.assign(provided, stage.implementations.find((i) => i.id === values[stage.implementation_param])?.provides);
+  }
+  return provided;
+}
+
+// The config one translation job sends. Parameters whose `requires` or `applies` aren't met, or
+// that are empty where the server says empty means "unset", are left out.
 export function buildConfig(ts, caps = null) {
   const settings = migrateTranslateSettings(ts);
   const values = effectiveParams(settings, caps);
@@ -178,6 +203,7 @@ export function buildConfig(ts, caps = null) {
     if (spec?.omit_empty && (value === '' || value == null)) continue;
     if (spec && 'omit_when' in spec && value === spec.omit_when) continue;
     if (spec?.requires && !requiresMet(spec.requires, values)) continue;
+    if (spec?.applies && !requiresMet(spec.applies, values)) continue;
     setPath(config, key, value);
   }
   setPath(config, 'translator.enable_post_translation_check', false);   // app policy
@@ -189,8 +215,10 @@ export function buildConfig(ts, caps = null) {
 export function unavailableChoices(settings, caps) {
   if (!caps) return [];
   const values = effectiveParams(settings, caps);
+  const provided = providedStages(values, caps);
   const problems = [];
   for (const stage of caps.stages || []) {
+    if (stage.id in provided) continue;   // settled by another stage's model: its own choice isn't read
     const chosen = values[stage.implementation_param];
     const impl = stage.implementations.find((i) => i.id === chosen);
     if (chosen != null && (!impl || !impl.available)) problems.push({ stage: stage.id, value: chosen, reason: impl?.unavailable_reason || 'not offered' });
@@ -218,6 +246,7 @@ const PARAM_LABEL_KEYS = {
   'render.direction': 'tm.direction', 'render.alignment': 'tm.alignment', 'render.font_size_offset': 'tm.font_offset',
   'render.font_color': 'tm.font_color', 'render.uppercase': 'tm.uppercase', 'render.no_hyphenation': 'tm.no_hyphen',
   'ocr.bubble_ocr': 'tm.bubble_ocr',
+  'detector.sound_effects': 'tm.sound_effects', 'detector.font_styles': 'tm.font_styles',
 };
 export const GROUP_HEADING_KEYS = { screening: 'tm.screening' };
 
@@ -233,17 +262,23 @@ export function settingsModel(caps, ts) {
   const settings = migrateTranslateSettings(ts);
   if (!caps) return { offline: true, stages: [], presets: [], batching: [], problems: [], values: settings.params };
   const values = effectiveParams(settings, caps);
+  const provided = providedStages(values, caps);
   const stages = (caps.stages || []).map((stage) => {
     const chosen = values[stage.implementation_param];
-    const choices = stage.implementations.map((i) => ({
-      value: i.id, label: i.label, short: i.short || null, version: i.version || '',
-      available: i.available !== false, reason: i.unavailable_reason || null,
-    }));
+    // A stage another stage's model settles shows that alone; otherwise the models that run with
+    // the rest of what is chosen.
+    const choices = stage.id in provided
+      ? [{ value: chosen, label: provided[stage.id], short: null, version: '', available: true, reason: null }]
+      : stage.implementations.filter((i) => requiresMet(i.requires, values)).map((i) => ({
+        value: i.id, label: i.label, short: i.short || null, version: i.version || '',
+        available: i.available !== false, reason: i.unavailable_reason || null,
+      }));
     const known = choices.some((c) => c.value === chosen);
     if (chosen != null && !known) {
       choices.push({ value: chosen, label: String(chosen), short: null, version: '', available: false, reason: 'not offered', missing: true });
     }
-    const params = (stage.params || []).map((p) => {
+    // (A parameter whose `applies` don't hold isn't read with these models, and isn't shown.)
+    const params = (stage.params || []).filter((p) => requiresMet(p.applies, values)).map((p) => {
       const choicesFor = p.type === 'language'
         ? (caps.languages || []).map((l) => ({ value: l.id, label: l.label }))
         : (p.choices || []);
@@ -268,7 +303,7 @@ export function settingsModel(caps, ts) {
   }));
   return {
     offline: false, stages, values, batching,
-    presets: (caps.presets || []).map((p) => ({ ...p })),
+    presets: (caps.presets || []).filter((p) => !(p.stage in provided)).map((p) => ({ ...p })),
     preset: matchPreset(caps, values),
     problems: unavailableChoices(settings, caps),
   };
