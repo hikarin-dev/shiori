@@ -63,6 +63,8 @@ export class Source {
     this.pageLists = new Kept(host.clock, 20);
   }
   close(): void { this.running.close(); }
+  /** Whether it was closed, by the host or for a frame taken for hung: every call fails from then on. */
+  get closed(): boolean { return this.running.closed; }
   /** The person started something again after a ban or a used-up allowance stopped the source (L2.7). */
   resume(): void { this.budget.resume(); }
 

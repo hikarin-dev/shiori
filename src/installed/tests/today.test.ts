@@ -1,0 +1,96 @@
+// today.test.ts — the model's answers in the shapes Browse speaks today (../today.ts): data in, data out.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { manifest } from '../../sources/tests/kit.ts';
+import type { Item } from '../../sources/types.ts';
+import { cardOf, chapterOf, failureOf, howOf, itemOf, pictureValue, sourceOf, tagsOf, thumbOf, titleOf } from '../today.ts';
+import { SourceError } from '../../sources/errors.ts';
+
+const listed = (more = {}) => ({ id: 'example', version: 1, name: 'Example', manifest: manifest(more), unavailable: [], without: [] });
+
+test('a source as Browse lists it: its lists, search, filters, orders and the kinds of tag its search takes; one that can\'t run here, not at all', () => {
+  assert.deepEqual(sourceOf(listed({
+    names: { ja: 'エグザンプル' }, lists: ['popular', { id: 'weekly', name: 'Weekly' }],
+    search: { tags: ['tag', 'tag:female', 'genre', 'parody'], sorts: ['latest', { id: 'views', name: 'Views' }] },
+    filters: [{ id: 'genre', kind: 'one', on: ['popular'], options: ['all', { id: 'drama', name: 'Drama' }], default: 'all' }],
+    details: 'apart',
+  })), {
+    id: 'example', name: 'Example', names: { ja: 'エグザンプル' }, lists: ['popular', { id: 'weekly', name: 'Weekly' }], search: true,
+    filters: [{ id: 'genre', kind: 'one', on: ['popular'], options: ['all', { id: 'drama', name: 'Drama' }], default: 'all' }],
+    sorts: ['latest', { id: 'views', name: 'Views' }], tags: ['tag', 'tag:female', 'parody'], detailsApart: true,
+  });
+  assert.deepEqual(sourceOf({ ...listed(), unreleased: true }), { id: 'example', name: 'Example', unreleased: true, lists: ['popular', 'latest'], search: false, detailsApart: false });
+  assert.equal(sourceOf({ ...listed(), unavailable: [{ why: 'page', says: 'it opens pages of its site' }] }), null);
+  assert.equal(sourceOf({ id: 'broken', version: 1, name: 'broken', unavailable: [{ why: 'manifest', says: 'no manifest' }], without: [] }), null);
+});
+
+test('one title to show: the plain one, else English, else Japanese in Latin letters, else the first', () => {
+  assert.equal(titleOf('Plain'), 'Plain');
+  assert.equal(titleOf({ ja: '日本語', 'ja-Latn': 'Nihongo', en: 'English' }), 'English');
+  assert.equal(titleOf({ ja: '日本語', 'ja-Latn': 'Nihongo' }), 'Nihongo');
+  assert.equal(titleOf({ ko: '한국어', ja: '日本語' }), '한국어');
+});
+
+test('tags in the library\'s types: category, rating and language (the manifest\'s where the card says none), artists, then tags of a kind the library has', () => {
+  const m = manifest({ defaults: { category: 'manga', language: 'ja' } });
+  const card: Item = {
+    ref: 'a', title: 'A', rating: 'safe',
+    people: [{ name: 'Writer', roles: ['story'] }, { name: 'Drawer', roles: ['art'] }, { name: 'Plain' }, { name: 'Translator', roles: ['translator'] }],
+    tags: [{ kind: 'tag', name: 'school' }, { kind: 'tag:female', name: 'glasses' }, { kind: 'genre', name: 'drama' }, { kind: 'parody', name: 'original' },
+      { kind: 'character', name: 'someone' }, { kind: 'group', name: 'circle' }, { kind: 'cosplayer', name: 'model' }, { kind: 'magazine', name: 'weekly' },
+      { kind: 'tag', name: 'school' }],
+  };
+  assert.deepEqual(tagsOf(card, m), [
+    { type: 'category', name: 'manga' }, { type: 'rating', name: 'safe' }, { type: 'language', name: 'japanese' },
+    { type: 'artist', name: 'Writer' }, { type: 'artist', name: 'Drawer' }, { type: 'artist', name: 'Plain' },
+    { type: 'tag', name: 'school' }, { type: 'tag:female', name: 'glasses' }, { type: 'tag', name: 'drama' }, { type: 'parody', name: 'original' },
+    { type: 'character', name: 'someone' }, { type: 'group', name: 'circle' }, { type: 'artist', name: 'model' },
+  ]);
+  // A language by its code, else by its primary part; one the library has no name for, none.
+  const lang = (language: string) => tagsOf({ ref: 'a', title: 'A', language }, manifest()).map((t) => t.name);
+  assert.deepEqual([lang('pt-BR'), lang('en-GB'), lang('zh-TW'), lang('xx')], [['portuguese (brazil)'], ['english'], ['chinese (traditional)'], []]);
+});
+
+test('a card: its title, its cover as a value cover() takes back, its details where it has any, its short id', () => {
+  const m = manifest();
+  assert.deepEqual(cardOf({ ref: 'a', title: { en: 'A' }, cover: 'https://img.cdn.example.net/a.png', counts: { pages: 20, chapters: 3 }, posted: 5 }, m, 'A1'), {
+    ref: 'a', title: 'A', cover: '"https://img.cdn.example.net/a.png"', details: { numPages: 20, numChapters: 3 }, short: 'A1',
+  });
+  assert.deepEqual(cardOf({ ref: 'b', title: 'B', cover: { id: 7 } }, m), { ref: 'b', title: 'B', cover: '{"id":7}' });
+  assert.equal(pictureValue({ id: 7 }), '{"id":7}');
+});
+
+test('an item: a series with its chapters, or a single work with its length and thumbnails; its Japanese title and when it was posted', () => {
+  const m = manifest({ defaults: { direction: 'rtl' } });
+  const item: Item = { ref: 'w', title: { en: 'Work', ja: '作品' }, cover: 'https://img.cdn.example.net/w.png', counts: { pages: 12 }, posted: 100, thumbs: true };
+  assert.deepEqual(itemOf(item, null, m, 'W'), {
+    ref: 'w', title: 'Work', cover: '"https://img.cdn.example.net/w.png"', short: 'W',
+    details: { numPages: 12, japanese: '作品', posted: 100 }, direction: 'rtl', length: 12, thumbs: true,
+  });
+  const series = itemOf({ ref: 's', title: 'Series', direction: 'vertical', altTitles: [{ lang: 'ja', text: 'シリーズ' }] }, [
+    { ref: 'c1', number: 1, title: 'Start' }, { ref: 'c2', number: 2 }, { ref: 'c3', title: 'Extra', lock: { kind: 'paid' } }, { ref: 'c4' },
+  ], m);
+  assert.deepEqual(series, {
+    ref: 's', title: 'Series', details: { japanese: 'シリーズ' }, direction: 'vertical',
+    chapters: [{ ref: 'c1', title: '#1 Start', locked: false }, { ref: 'c2', title: '#2', locked: false }, { ref: 'c3', title: 'Extra', locked: true }, { ref: 'c4', title: 'c4', locked: false }],
+  });
+  assert.deepEqual(chapterOf({ ref: 'v', kind: 'volume', number: 3 }), { ref: 'v', title: '#3', locked: false });
+  // A Japanese title the same as the one shown says nothing more.
+  assert.equal(itemOf({ ref: 'j', title: 'タイトル' }, null, manifest({ defaults: { title: 'ja' } })).details, undefined);
+});
+
+test('thumbnails: a picture as a value, or the part of a sheet with the sheet as one', () => {
+  assert.deepEqual(thumbOf({ page: 1, picture: 'https://img.cdn.example.net/t1.png' }), { page: 1, picture: '"https://img.cdn.example.net/t1.png"' });
+  assert.deepEqual(thumbOf({ page: 2, picture: { picture: 'https://img.cdn.example.net/sheet.png', x: 10, y: 0, w: 10, h: 14 } }),
+    { page: 2, picture: { picture: '"https://img.cdn.example.net/sheet.png"', x: 10, y: 0, w: 10, h: 14 } });
+});
+
+test('what the page chose, in the model\'s terms; a failure in the page\'s codes', () => {
+  assert.equal(howOf(undefined), undefined);
+  assert.equal(howOf({}), undefined);
+  assert.deepEqual(howOf({ filters: { genre: 'drama' }, sort: 'views', tags: [{ type: 'tag:female', name: 'glasses' }] }),
+    { filters: { genre: 'drama' }, sort: 'views', tags: [{ kind: 'tag:female', name: 'glasses' }] });
+  assert.deepEqual(failureOf(new SourceError('banned', 'banned for a day')), { code: 'unavailable', message: 'banned for a day' });
+  assert.deepEqual(failureOf(new SourceError('sign-in')), { code: 'sign-in', message: 'sign-in' });
+  assert.deepEqual(failureOf(new Error('odd')), { code: 'changed', message: 'odd' });
+});

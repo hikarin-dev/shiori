@@ -630,6 +630,8 @@ test('no third-party acquisition URLs are constructed in the app', () => {
   // named here, so an address that is neither one of these nor allowed above fails.
   const libraryDocs = /^https:\/\/(?:react\.dev|reactrouter\.com|base-ui\.com|tailwindcss\.com)(?:\/|$)/;
   for (const [f, text] of uiBundle()) {
+    // (The installed sources' host, built for the desktop app's runner page, holds src/ alone, checked above.)
+    if (f.endsWith('/assets/installed-sources.js')) continue;
     const hits = [...new Set(outside(text).filter((u) => !libraryDocs.test(u)))];
     if (hits.length) offenders.push(`${f}: ${hits.join(', ')}`);
   }

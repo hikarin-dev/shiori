@@ -1,0 +1,207 @@
+// today.ts — the installed sources answered in the shapes the Browse page speaks today (app/js/sources/README.md,
+// and app/js/browse-helper.js's notes), from the model the library's host half speaks (src/sources/types.ts). The one
+// place the two meet: what today's shapes can show is mapped, the rest is dropped, and changing Browse over to the
+// model removes this file.
+//
+// A call arrives as the page asks a helper's source, `call(source, call, args)` (`source` null: of all of them):
+//   sources()                              → [{ id, name, names?, unreleased?, lists, search, filters?, sorts?, tags?, detailsApart }]
+//   list(kind, next, details?, how?)       → { items: [{ ref, title, cover?, details?, short? }], next }
+//   search(query, next, details?, how?)    → the same
+//   item(ref)                              → a work { ref, title, cover?, details?, direction?, length?, thumbs?, short? },
+//                                            or a series, the same with `chapters: [{ ref, title, locked }]` for length and thumbs
+//   thumbs(ref, next)                      → { items: [{ page, picture }], next }
+//   cover(value)                           → { bytes, type }
+//   link(ref)                              → an address, or null
+//   reads(address), of all of them        → { source, ref }, or null
+// A picture (a cover, a thumbnail) is handed out as a value of its own, the model's picture as JSON, and taken back
+// by cover(). `short` is the short id shown for a card or an item. Card details: a source whose list answers carry
+// them (`details: 'inline'`) gives them with its cards; one whose cards cost a request each (`'apart'`) is listed
+// `detailsApart`, so the page asks the part again told its details show, and they come from `detailsOf` over the same
+// cards (the list's answer is kept), behind everything else on the source.
+import { LANG_NAME_TO_CODE } from '../../app/js/gallery-model.js';
+import { asSourceError, SourceError } from '../sources/errors.ts';
+import type { Source } from '../sources/source.ts';
+import { readAddress } from '../sources/templates.ts';
+import type { Card, Chapter, Filter, How, Item, Json, List, Manifest, Part, Picture, Published, TagKind, Text, Thumb } from '../sources/types.ts';
+import type { Listed } from './desktop.ts';
+import type { Installed } from './host.ts';
+
+type Named = string | { id: string; name: string };
+export interface TodaySource {
+  id: string; name: string; names?: Record<string, string>; unreleased?: true;
+  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean;
+}
+export interface TodayFilter { id: string; name?: string; kind: Filter['kind']; on?: string[]; options?: Named[]; default?: Json }
+export interface Tagged { type: string; name: string }
+export interface Details { numPages?: number; numChapters?: number; tags?: Tagged[]; japanese?: string; posted?: number }
+export interface Entry { ref: string; title: string; cover?: string; details?: Details; short?: string }
+export interface TodayItem extends Entry {
+  direction?: string; length?: number; thumbs?: boolean;
+  chapters?: { ref: string; title: string; locked: boolean }[];
+}
+export interface TodayThumb { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } }
+export type Reply = { ok: true; value: unknown } | { ok: false; code: string; message: string };
+
+const named = (list: List): Named => (typeof list === 'string' ? list : { id: list.id, name: list.name });
+
+/** An installed source as Browse lists it; null for one that can't run here (its reasons stay in the list). */
+export function sourceOf(p: Listed): TodaySource | null {
+  const m = p.manifest;
+  if (!m || p.unavailable.length) return null;
+  return {
+    id: p.id, name: m.name, ...(m.names ? { names: m.names } : {}), ...(p.unreleased ? { unreleased: true } : {}),
+    lists: m.lists.map(named), search: !!m.search,
+    ...(m.filters ? { filters: m.filters.map(filterOf) } : {}),
+    ...(m.search?.sorts ? { sorts: m.search.sorts.map(named) } : {}),
+    ...(m.search?.tags ? { tags: m.search.tags.filter((kind) => SEARCHED.includes(kind)) } : {}),
+    detailsApart: m.details === 'apart',
+  };
+}
+const filterOf = (f: Filter): TodayFilter => ({
+  id: f.id, ...(f.name ? { name: f.name } : {}), kind: f.kind, ...(f.on ? { on: f.on } : {}),
+  ...(f.options ? { options: f.options.map(named) } : {}), ...(f.default !== undefined ? { default: f.default } : {}),
+});
+
+// The library's types of tag for the model's kinds; a kind not here isn't shown. The search takes those whose name
+// is the same in both.
+const TYPES: Partial<Record<TagKind, string>> = {
+  tag: 'tag', 'tag:female': 'tag:female', 'tag:male': 'tag:male', 'tag:mixed': 'tag', genre: 'tag', theme: 'tag',
+  demographic: 'tag', format: 'tag', other: 'tag', parody: 'parody', character: 'character', group: 'group', cosplayer: 'artist',
+};
+const SEARCHED: TagKind[] = ['tag', 'tag:female', 'tag:male', 'parody', 'character', 'group'];
+// The roles the library calls an artist.
+const ARTIST = ['story', 'art', 'author'];
+// A language's name as the library's language tags have it, by its code (the first name for a code), else by its
+// primary part.
+const LANGUAGES = new Map<string, string>();
+for (const [name, code] of Object.entries(LANG_NAME_TO_CODE as Record<string, string>)) if (!LANGUAGES.has(code.toLowerCase())) LANGUAGES.set(code.toLowerCase(), name);
+const languageName = (code: string) => LANGUAGES.get(code.toLowerCase()) ?? LANGUAGES.get(code.split('-')[0]!.toLowerCase());
+
+/** One title to show: the plain one, else the English, else the Japanese in Latin letters, else the first. */
+export const titleOf = (text: Text): string => (typeof text === 'string' ? text : text.en ?? text['ja-Latn'] ?? Object.values(text)[0] ?? '');
+const japaneseOf = (item: Item, m: Manifest): string | undefined => {
+  const ja = typeof item.title === 'string' ? (m.defaults?.title === 'ja' ? item.title : undefined) : item.title.ja;
+  const found = ja ?? item.altTitles?.find((t) => t.lang === 'ja')?.text;
+  return found && found !== titleOf(item.title) ? found : undefined;
+};
+
+/** A card's or an item's tags in the library's types: its category, rating and language (the manifest's where it says
+ * none), its artists, then its tags. */
+export function tagsOf(x: Card, m: Manifest): Tagged[] {
+  const out: Tagged[] = [];
+  const add = (type: string, name: string | undefined) => { if (name && !out.some((t) => t.type === type && t.name === name)) out.push({ type, name }); };
+  add('category', x.category ?? m.defaults?.category);
+  add('rating', x.rating ?? m.defaults?.rating);
+  const language = x.language ?? m.defaults?.language;
+  add('language', language && languageName(language));
+  for (const person of x.people ?? []) if (!person.roles?.length || person.roles.some((r) => ARTIST.includes(r))) add('artist', person.name);
+  for (const tag of x.tags ?? []) { const type = TYPES[tag.kind]; if (type) add(type, tag.name); }
+  return out;
+}
+/** Its details in today's terms: an item's (`whole`) with its Japanese title and when it was posted. */
+export function detailsOf(x: Item, m: Manifest, whole = false): Details | undefined {
+  const tags = tagsOf(x, m), japanese = whole ? japaneseOf(x, m) : undefined;
+  const details: Details = {
+    ...(x.counts?.pages !== undefined ? { numPages: x.counts.pages } : {}),
+    ...(x.counts?.chapters !== undefined ? { numChapters: x.counts.chapters } : {}),
+    ...(tags.length ? { tags } : {}),
+    ...(japanese ? { japanese } : {}),
+    ...(whole && x.posted !== undefined ? { posted: x.posted } : {}),
+  };
+  return Object.keys(details).length ? details : undefined;
+}
+
+/** A picture as a value Browse hands back to cover(). */
+export const pictureValue = (picture: Picture) => JSON.stringify(picture);
+function pictureOf(value: unknown): Json {
+  try { return JSON.parse(String(value)) as Json; } catch { throw new SourceError('not-found', 'no such picture'); }
+}
+
+export function cardOf(card: Card, m: Manifest, short?: string): Entry {
+  const details = detailsOf(card, m);
+  return { ref: card.ref, title: titleOf(card.title), ...(card.cover !== undefined ? { cover: pictureValue(card.cover) } : {}),
+    ...(details ? { details } : {}), ...(short !== undefined ? { short } : {}) };
+}
+/** A chapter's row: its number and its title, else its ref. */
+export const chapterOf = (c: Chapter) => ({ ref: c.ref, title: [c.number !== undefined ? `#${c.number}` : '', c.title ?? ''].filter(Boolean).join(' ') || c.ref, locked: !!c.lock });
+/** An item: a series with its chapters (`chapters` its roster), else a single work (`chapters` null). */
+export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, short?: string): TodayItem {
+  const direction = item.direction ?? m.defaults?.direction, details = detailsOf(item, m, true);
+  const { details: _card, ...card } = cardOf(item, m, short);
+  return {
+    ...card, ...(details ? { details } : {}), ...(direction ? { direction } : {}),
+    ...(chapters ? { chapters: chapters.map(chapterOf) }
+      : { ...(item.counts?.pages !== undefined ? { length: item.counts.pages } : {}), ...(item.thumbs ? { thumbs: true } : {}) }),
+  };
+}
+export const thumbOf = (t: Thumb): TodayThumb => ({ page: t.page, picture: typeof t.picture === 'object' && t.picture !== null && !Array.isArray(t.picture) && 'x' in t.picture
+  ? { ...(t.picture as { x: number; y: number; w: number; h: number }), picture: pictureValue((t.picture as { picture: Picture }).picture) } : pictureValue(t.picture) });
+
+/** Today's `how` ({ filters?, sort?, tags?: [{ type, name }] }) as the model's; undefined where it says nothing. */
+export function howOf(how: unknown): How | undefined {
+  const h = (how ?? {}) as { filters?: Record<string, Json>; sort?: string; tags?: { type: string; name: string }[] };
+  const out: How = { ...(h.filters ? { filters: h.filters } : {}), ...(h.sort ? { sort: h.sort } : {}),
+    ...(h.tags?.length ? { tags: h.tags.map((t) => ({ kind: t.type as TagKind, name: t.name })) } : {}) };
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A failure as Browse words it: the model's codes, those today's page has no line for as `unavailable`. */
+export function failureOf(thrown: unknown): { code: string; message: string } {
+  const e = asSourceError(thrown);
+  return { code: ['check', 'banned', 'quota'].includes(e.code) ? 'unavailable' : e.code, message: e.message };
+}
+
+/** One call of the page's, answered. */
+export async function reply(installed: Installed, source: string | null, call: string, args: unknown[]): Promise<Reply> {
+  try { return { ok: true, value: await answer(installed, source, call, args) }; } catch (e) { return { ok: false, ...failureOf(e) }; }
+}
+
+async function answer(installed: Installed, source: string | null, call: string, args: unknown[]): Promise<unknown> {
+  if (source === null) {
+    if (call === 'sources') return (await installed.listed()).map(sourceOf).filter(Boolean);
+    if (call === 'reads') return readsOf(installed, String(args[0]));
+    throw new SourceError('not-found', `no call ${call}`);
+  }
+  const { manifest: m } = await installed.find(source);
+  const text = (i: number) => String(args[i] ?? '');
+  const next = (args[1] ?? null) as Json;
+  const short = (s: Source, ref: string) => s.shortId(ref).catch(() => undefined);
+  const part = async (s: Source, asked: Promise<Part<Card>>) => {
+    const { items, next: after } = await asked;
+    const cards = args[2] === true && m.details === 'apart' && items.length ? await s.detailsOf(items) : items;
+    return { items: await Promise.all(cards.map(async (card) => cardOf(card, m, await short(s, card.ref)))), next: after };
+  };
+  switch (call) {
+    case 'list': return installed.use(source, (s) => part(s, s.list(text(0), next, howOf(args[3]))));
+    case 'search': return installed.use(source, (s) => part(s, s.search(text(0), next, howOf(args[3]))));
+    case 'item': return installed.use(source, async (s) => {
+      const item = await s.item(text(0));
+      const roster = m.kind === 'works' ? [] : await s.roster(item);
+      return itemOf(item, m.kind === 'series' || roster.length ? roster : null, m, await short(s, item.ref));
+    });
+    case 'thumbs': return installed.use(source, async (s) => {
+      const { items, next: after } = await s.thumbs(text(0), next);
+      return { items: items.map(thumbOf), next: after };
+    });
+    case 'cover': return installed.use(source, async (s) => {
+      const { bytes, type } = await s.coverPicture(pictureOf(args[0]));
+      return { bytes, type };
+    });
+    case 'link': return installed.use(source, (s) => s.link(text(0)));
+    default: throw new SourceError('not-found', `no call ${call}`);
+  }
+}
+
+// Whose item a pasted address is: each source's templates first, which open nothing; a source's own `reads` only
+// where its templates can't say and it has one (or doesn't say which calls it has: a working folder's).
+async function readsOf(installed: Installed, address: string): Promise<{ source: string; ref: string } | null> {
+  for (const p of await installed.listed()) {
+    const m = p.manifest;
+    if (!m || p.unavailable.length) continue;
+    const calls = (m as Partial<Published>).calls;
+    const read = readAddress(m, address)
+      ?? (!calls || calls.includes('reads') ? await installed.use(p.id, (s) => s.reads(address)).catch(() => null) : null);
+    if (read) return { source: p.id, ref: read.ref };
+  }
+  return null;
+}

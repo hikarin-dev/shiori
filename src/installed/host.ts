@@ -1,0 +1,111 @@
+// host.ts — the installed sources, run once for every window of the app: one instance in the app's hidden runner page
+// (./runner.ts), so two windows asking one source share its frame and its pace. One budget for all of them
+// (Budgets); each source opened on its first call over a port to a frame of its own (the main process's, ./desktop.ts),
+// closed once no call has used it for IDLE or once its frame is taken for hung, and opened again by the next call.
+//
+// What this host gives a source: requests, through the main process's sender; the real clock. No setting has been
+// chosen (each is its manifest's default) and no secret kept, and a site's pages and pictures put back together are
+// not given yet: a call that asks for either fails as unavailable.
+import { Budgets, PictureCap, type Budget } from '../sources/budget.ts';
+import { realClock, type Clock } from '../sources/clock.ts';
+import { SourceError } from '../sources/errors.ts';
+import { paceOf } from '../sources/manifest.ts';
+import { KEEP, Source, type SourceHost } from '../sources/source.ts';
+import type { Manifest } from '../sources/types.ts';
+import type { Port } from '../sources/frame/wire.ts';
+import { senderFor, type Listed, type Surface } from './desktop.ts';
+
+/** A source no call has used for this long is closed: as long as its lists are kept. */
+export const IDLE = KEEP;
+/** Pictures transferring at once over every source. */
+const PICTURES = 6;
+
+interface Opened { ready: Promise<Source>; source: Source | null; frame: number | null; busy: number; idle: { cancel(): void } | null }
+
+export class Installed {
+  private readonly surface: Surface;
+  private readonly port: (frame: number) => Promise<Port>;
+  private readonly clock: Clock;
+  private readonly budgets: Budgets;
+  private readonly budget = new Map<string, Budget>();
+  private readonly opened = new Map<string, Opened>();
+  private known: Listed[] = [];
+
+  constructor(o: { surface: Surface; port(frame: number): Promise<Port>; clock?: Clock }) {
+    this.surface = o.surface;
+    this.port = o.port;
+    this.clock = o.clock ?? realClock;
+    this.budgets = new Budgets({ clock: this.clock, cap: new PictureCap(PICTURES) });
+  }
+
+  /** The installed sources, read afresh. */
+  async listed(): Promise<Listed[]> { return (this.known = await this.surface.list()); }
+  /** Installed source `id`, where it runs here. */
+  async find(id: string): Promise<Listed & { manifest: Manifest }> {
+    const runs = () => this.known.find((p) => p.id === id && p.manifest && !p.unavailable.length) as (Listed & { manifest: Manifest }) | undefined;
+    const found = runs() ?? (await this.listed(), runs());
+    if (!found) throw new SourceError('not-found', `no installed source "${id}" runs here`);
+    return found;
+  }
+
+  /** `run` with source `id`, open. */
+  async use<T>(id: string, run: (source: Source) => Promise<T>): Promise<T> {
+    const open = this.openOf(id);
+    open.busy++;
+    open.idle?.cancel();
+    open.idle = null;
+    try { return await run(await open.ready); } finally {
+      open.busy--;
+      this.settle(id, open);
+    }
+  }
+
+  private openOf(id: string): Opened {
+    const had = this.opened.get(id);
+    if (had && !had.source?.closed) return had;
+    if (had) this.drop(id, had);
+    const open: Opened = { ready: null!, source: null, frame: null, busy: 0, idle: null };
+    open.ready = (async () => {
+      const { manifest } = await this.find(id);
+      open.frame = await this.surface.open(id);
+      open.source = await Source.open(manifest, await this.port(open.frame), this.budgetOf(manifest), this.hostOf(id));
+      return open.source;
+    })();
+    this.opened.set(id, open);
+    return open;
+  }
+  // After a call: a source that didn't open, or whose frame was taken for hung, is let go (the next call opens it
+  // again); one no call is using is closed after IDLE.
+  private settle(id: string, open: Opened) {
+    if (this.opened.get(id) !== open) return;
+    open.ready.then((source) => {
+      if (source.closed) this.drop(id, open);
+      else if (!open.busy && !open.idle) {
+        const wait = this.clock.wait(IDLE);
+        open.idle = wait;
+        void wait.done.then(() => this.drop(id, open));
+      }
+    }, () => this.drop(id, open));
+  }
+  private drop(id: string, open: Opened) {
+    if (this.opened.get(id) === open) this.opened.delete(id);
+    open.idle?.cancel();
+    open.source?.close();
+    if (open.frame !== null) void this.surface.close(open.frame);
+  }
+
+  // One budget per source for as long as the page runs, kept across its frame's openings.
+  private budgetOf(m: Manifest): Budget {
+    let budget = this.budget.get(m.id);
+    if (!budget) this.budget.set(m.id, budget = this.budgets.for(m, paceOf(m.pace), m.buckets ?? []));
+    return budget;
+  }
+  private hostOf(id: string): SourceHost {
+    return {
+      sender: senderFor(this.surface, id), clock: this.clock,
+      secret: async () => undefined, setting: async () => undefined,
+      arrange: () => Promise.reject(new SourceError('unavailable', 'this host doesn\'t put pictures back together yet')),
+      page: () => Promise.reject(new SourceError('unavailable', 'this host doesn\'t open a site\'s pages yet')),
+    };
+  }
+}

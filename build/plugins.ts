@@ -8,7 +8,7 @@
 // them by address and never carries its own.
 import fs from 'node:fs';
 import path from 'node:path';
-import { rolldown } from 'rolldown';
+import { rolldown, type Plugin as RolldownPlugin } from 'rolldown';
 import type { Plugin } from 'vite';
 import { APP_PAGE, movedTo, pageFile } from '../app/js/pages.js';
 import { ROUTES } from '../src/routes.ts';
@@ -153,11 +153,11 @@ export function siteFiles(): Plugin {
 export const SOURCE_FRAME = 'source-frame';
 const RELAY_PAGE = '<!doctype html>\n<meta charset="utf-8">\n<title></title>\n<body>\n<script src="relay.js"></script>\n';
 
-async function plainScript(entry: string): Promise<string> {
-  const bundle = await rolldown({ input: entry, platform: 'browser',
+async function plainScript(entry: string, o: { format?: 'iife' | 'es'; plugins?: RolldownPlugin[] } = {}): Promise<string> {
+  const bundle = await rolldown({ input: entry, platform: 'browser', plugins: o.plugins ?? [],
     onLog: (level, log) => { if (level === 'warn') throw new Error(`${path.relative(ROOT, entry)}: ${log.message}`); } });
   try {
-    const { output } = await bundle.generate({ format: 'iife' });
+    const { output } = await bundle.generate({ format: o.format ?? 'iife' });
     if (output.length !== 1 || output[0].type !== 'chunk') throw new Error(`${path.relative(ROOT, entry)} built as ${output.length} files, not one`);
     return output[0].code;
   } finally { await bundle.close(); }
@@ -173,6 +173,30 @@ export function sourceFrame(): Plugin {
         this.emitFile({ type: 'asset', fileName: `${SOURCE_FRAME}/${name}.js`, source });
       }
       this.emitFile({ type: 'asset', fileName: `${SOURCE_FRAME}/relay.html`, source: RELAY_PAGE });
+    },
+  };
+}
+
+// The installed sources' host for Shiori Desktop's runner page (src/installed/runner.ts): one module at an address of
+// its own, which app/js/runner.js imports from there. Built apart from the app's bundle, as one file; the app's served
+// modules it uses are imported by their addresses, as the bundle's are (servedModules), never carried.
+export const INSTALLED_SOURCES = 'assets/installed-sources.js';
+const byAddress: RolldownPlugin = {
+  name: 'shiori:served-by-address',
+  resolveId(source, importer) {
+    if (!importer || !source.startsWith('.')) return null;
+    const file = path.resolve(path.dirname(importer), source);
+    return SERVED.some((dir) => file.startsWith(dir)) ? { id: '../' + path.relative(ROOT, file).split(path.sep).join('/'), external: true } : null;
+  },
+};
+
+export function installedSources(): Plugin {
+  return {
+    name: 'shiori:installed-sources',
+    apply: 'build',
+    async generateBundle() {
+      const source = await plainScript(path.join(ROOT, 'src', 'installed', 'runner.ts'), { format: 'es', plugins: [byAddress] });
+      this.emitFile({ type: 'asset', fileName: INSTALLED_SOURCES, source });
     },
   };
 }
