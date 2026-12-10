@@ -90,6 +90,13 @@ test('a library card: progress and done, by kind', () => {
   assert.deepEqual(card({ kind: 'download', status: 'progress', done: 1, total: 4, unpacking: true }), v(89, '#1 / #4'));
   assert.deepEqual(card({ kind: 'download', status: 'progress', done: 1, total: 4, labelKey: 'k', skipped: 1 }), v(25, 'k · #1/#4 (prog.already_cached{n:#1})'));
   assert.deepEqual(card({ kind: 'download', status: 'done', done: 4, total: 4 }), v(100, 'prog.done — #4/#4', true));
+  // A download that says its own fill: a page still arriving counts by its part, and it is whole only at its end.
+  for (const view of [task, card]) {
+    assert.deepEqual(view({ kind: 'download', status: 'progress', done: 1, total: 4, fraction: 0.375 }), v(37, '#1 / #4'));
+    assert.deepEqual(view({ kind: 'download', status: 'progress', done: 4, total: 4, fraction: 0.999 }).pct, 99);
+    assert.deepEqual(view({ kind: 'download', status: 'progress', done: 2, total: 4, fraction: 0.5, labelKey: 'prog.waiting_download', skipped: 2 }).pct, 50);
+    assert.deepEqual(view({ kind: 'download', status: 'done', done: 4, total: 4, fraction: 1 }), v(100, 'prog.done — #4/#4', true));
+  }
   assert.deepEqual(card({ kind: 'upload', status: 'progress', done: 1, total: 3 }), v(33, '#1 / #3'));
   assert.deepEqual(card({ kind: 'upload', status: 'progress' }), v(0, '#0 / #0'));
   assert.deepEqual(card({ kind: 'sync', status: 'progress', done: 1, total: 2 }), v(50, 'prog.syncing · #1/#2'));

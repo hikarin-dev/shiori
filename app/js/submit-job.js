@@ -6,18 +6,34 @@
 //
 // A download of a built-in source's gallery (browse-download.js) runs only where the engine can fetch for
 // it: the desktop's runner, else the page itself — never the service worker, which can't (nor, built as
-// one file, load the sources' modules), and a waiting one is left for a context that can.
+// one file, load the sources' modules), and a waiting one is left for a context that can. A gallery of a
+// source the desktop app runs installed (browse.js runsInstalled) is downloaded by the installed sources
+// themselves, in the desktop's runner, where they run (runner.js hands their downloads over: runInstalled).
 import { RUNNERS as WORKER_RUNNERS, cancelJobRun, runPoll } from './jobs-runner.js';
 import * as platform from './platform.js';
-import { capabilities, galleries, keeperJobs } from './api.js';
-import { sources } from './browse.js';
+import { capabilities, galleries, keeperJobs, meta } from './api.js';
+import { builtIn, runsInstalled, sources } from './browse.js';
 
 // (The download's module loaded only once one runs: it brings the reader's fetching and the bridge with it. One load
 // for all, so downloads started one after another reach it in that order.)
 let _downloads = null;
-const RUNNERS = { ...WORKER_RUNNERS, download: (payload) => (_downloads ??= import('./browse-download.js')).then((m) => m.run(payload)) };
-// Whether this context can run a job of `kind` (a download: where the engine reaches a built-in source).
-const _runs = (kind) => kind !== 'download' || sources().length > 0;
+// The installed sources' downloads, where this page runs them: { runs(source), run(payload) }.
+let _installed = null;
+export const runInstalled = (downloads) => { _installed = downloads; };
+// A download runs by its gallery's source: a built-in one's here (browse-download.js), one installed here by the
+// installed sources' downloads, any other by browse-download.js, which ends it failed where nothing here fetches for it.
+// (The source it was started with, where it says one, so that downloads started one after another reach their runner
+// in that order with nothing read between; else its gallery's.)
+async function _download(payload) {
+  const source = payload?.source ?? (await meta.get(String(payload?.galleryId)).catch(() => null))?.source;
+  if (_installed && source != null && !builtIn(source) && await _installed.runs(String(source))) return _installed.run(payload);
+  return (_downloads ??= import('./browse-download.js')).then((m) => m.run(payload));
+}
+const RUNNERS = { ...WORKER_RUNNERS, download: _download };
+// Whether this context can run a job of `kind` (a download: where the engine reaches a built-in source, or where the
+// desktop app runs installed the source it was started with).
+const _runs = async (kind, payload) => kind !== 'download' || sources().length > 0
+  || (payload?.source != null && await runsInstalled(payload.source));
 
 // The desktop app's runner itself routes nothing back to the app.
 const _inDesktopRunner = platform.runner.kind === 'desktop-background';
@@ -85,7 +101,7 @@ async function _onePlace(kind, key, fn) {
 // that gallery already (a few pages asked for meanwhile), or null for a kind nothing runs. A translation
 // is lasting work: a temporary gallery it is for is kept first (storage/temporary.js), before it goes anywhere.
 export async function submitJob(kind, payload) {
-  if (!RUNNERS[kind] || !_runs(kind)) return null;
+  if (!RUNNERS[kind] || !await _runs(kind, payload)) return null;
   if (kind === 'translate') await galleries.keep(payload?.galleryId).catch(() => {});
   if ((kind === 'translate' || kind === 'download') && !_inDesktopRunner) {
     const answer = await keeperJobs.run(kind, payload);
@@ -177,17 +193,18 @@ export function cancelJob(kind, payload) {
 let _pendingRecovery = null;
 function _recoverPendingInTab(entries) {
   if (_pendingRecovery) return _pendingRecovery;
-  _pendingRecovery = Promise.all((entries || []).filter((entry) => _runs(entry.kind)).map((entry) =>
-    _runInTab(entry.kind, entry.payload, entry.key)
-  )).finally(() => { _pendingRecovery = null; });
+  _pendingRecovery = Promise.all((entries || []).map(async (entry) => {
+    if (await _runs(entry.kind, entry.payload)) await _runInTab(entry.kind, entry.payload, entry.key);
+  })).finally(() => { _pendingRecovery = null; });
   return _pendingRecovery;
 }
 
 // The desktop app's runner, as it opens: the downloads waiting to be resumed (the app quit, or a runner
 // went, while they ran) carried on.
 export async function resumeDownloads() {
-  const waiting = (await platform.jobsPending.all()).filter((entry) => entry.kind === 'download' && _runs(entry.kind));
-  for (const entry of waiting) _runInTab(entry.kind, entry.payload, entry.key);
+  for (const entry of (await platform.jobsPending.all()).filter((e) => e.kind === 'download')) {
+    if (await _runs(entry.kind, entry.payload)) _runInTab(entry.kind, entry.payload, entry.key);
+  }
 }
 
 // Poll tick: collect the latest chunks for every in-flight translation and broadcast them. Prefer

@@ -5,9 +5,9 @@
 // shows, is import-queue.js's. A translation a page of the library hands the app (server.js runJob,
 // from the desktop app's own window or a site's tab) runs here too, and is polled from here; so does a
 // download of a built-in source's gallery (browse-download.js), one left waiting resumed as this opens. And the
-// installed sources run here, one instance for every page of the app (below).
+// installed sources run here, one instance for every page of the app (below), and download their galleries.
 import * as platform from './platform.js';
-import { RUNNER_CHANNEL, submitJob, resumeDownloads } from './submit-job.js';
+import { RUNNER_CHANNEL, submitJob, resumeDownloads, runInstalled } from './submit-job.js';
 import { runPoll } from './jobs-runner.js';
 import { enqueue, activeJobs, cancelJobs } from './import-queue.js';
 import { onKept } from './api.js';
@@ -65,9 +65,10 @@ export { activeJobs, cancelJobs };
 onKept((gid) => { import('./browse-series.js').then((m) => m.join(gid)).catch(() => {}); });
 
 // The installed sources, run here for every page of the app where Shiori Desktop gives this page their surface
-// (src/installed/runner.ts, built into the site's assets/), answering before the app is told this page is ready.
+// (src/installed/runner.ts, built into the site's assets/), answering before the app is told this page is ready; a
+// download of a gallery of one of them runs in their own downloads (submit-job.js), one left waiting resumed below.
 if (typeof globalThis.shioriDesktop?.sources?.serve === 'function') {
-  await import('../../assets/installed-sources.js').then((m) => m.serve(), (e) => console.warn('[shiori] the installed sources can\'t run:', e));
+  await import('../../assets/installed-sources.js').then((m) => runInstalled(m.serve()), (e) => console.warn('[shiori] the installed sources can\'t run:', e));
 }
 
 resumeDownloads().catch(() => {});

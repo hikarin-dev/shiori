@@ -35,7 +35,7 @@
 // download(source, item, chapters?) — chapters of `item` (every one not locked, unless given) made the library's
 // (browse-read.js holdAll: those not read yet made as library galleries in one write, temporary ones kept), its series settled, and
 // the app's own download job started for each that lacks pages, in the source's order (they run one at a time per
-// source, browse-download.js). Resolves how many were started. A helper's chapters are each made as Read makes them and
+// source, browse-download.js; an installed source's take their turns on its queue). Resolves how many were started. A helper's chapters are each made as Read makes them and
 // their download's intent forwarded (CACHE_ALL_PAGES), nothing settled or run here.
 import * as api from './api.js';
 import * as browse from './browse.js';
@@ -160,8 +160,9 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
   async function download(source, item, chapters = (item.chapters || []).filter((c) => !c.locked)) {
     source = _id(source);
     // A helper's source: each chapter's gallery made as Read makes it, and the download's intent forwarded, as any
-    // download of a gallery not of the app's own sources is (services.js CACHE_ALL_PAGES).
-    if (!engine.sources().some((s) => s.id === source)) {
+    // download of a gallery not of the app's own sources is (services.js CACHE_ALL_PAGES). One the desktop app runs
+    // installed is the app's own.
+    if (!engine.sources().some((s) => s.id === source) && !await engine.runsInstalled(source)) {
       let forwarded = 0;
       for (const chapter of chapters) if ((await forward(await reading.open(source, item, chapter), source))?.ok) forwarded++;
       return forwarded;

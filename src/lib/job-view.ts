@@ -25,6 +25,8 @@ export type JobNews = {
   // A download's pages come out of a file fetched first (its 'downloading' and 'extracting' words): they are the
   // bar's last 15%. Without it the pages are the whole download, and the whole bar.
   unpacking?: boolean;
+  // A download that says its bar's fill itself, from 0 to 1.
+  fraction?: number;
   skipped?: number; stale?: number; failed?: number; costNote?: string;
   // A library folder's check (folder-scan.js).
   found?: number; foundKey?: string; doneKey?: string; updated?: number; problems?: number; left?: number;
@@ -56,8 +58,11 @@ const folderCounts = (job: JobNews, { t, count }: JobFormat) => ([['lf.task_upda
 
 const errorLabel = (job: JobNews, { t }: JobFormat) => `${t('prog.error')}: ${(job.errorKey ? t(job.errorKey, job.errorArgs) : job.error) || 'unknown'}`;
 
-// How far a download's pages are, on the bar: from nothing, or from the 85% a file fetched first took (`unpacking`).
+// How far a download's pages are, on the bar: the fill its news says itself (`fraction`, 0–1: a page still arriving
+// counts by the part that came; whole only at its end), else from nothing, or from the 85% a file fetched first took
+// (`unpacking`).
 function pagesPct(job: JobNews, done: number, total: number) {
+  if (typeof job.fraction === 'number') return Math.floor(job.fraction * 100);
   const from = job.unpacking ? 85 : 0;
   return total > 0 ? Math.round(from + (done / total) * (100 - from)) : from;
 }

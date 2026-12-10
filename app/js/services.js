@@ -3,9 +3,9 @@
 // PWA service worker so they survive the tab closing; anything needing cross-domain access
 // (downloads, source-site metadata) is delegated to the extension over the bridge — the
 // extension's agent runs it against this same database and progress comes back live via
-// platform.jobs / the change feed. A gallery of one of the app's own sources (browse.js builtIn)
-// is the app's alone: its download is the app's own job (browse-download.js), and nothing about it
-// goes over the bridge.
+// platform.jobs / the change feed. A gallery of one of the app's own sources (browse.js builtIn), or
+// of a source the desktop app runs installed (browse.js runsInstalled), is the app's alone: its
+// download is the app's own job (submit-job.js), and nothing about it goes over the bridge.
 
 import * as platform from './platform.js';
 import * as api from './api.js';
@@ -14,8 +14,14 @@ import { resolveSeries } from './series.js';
 import { pingServer, revertGallery, followGallerySettings, serverUrlFromSettings, hasConfiguredServer } from './translate.js';
 import { request as extRequest } from './ext-bridge.js';
 import { helperAvailable } from './sites.js';
-import { builtIn } from './browse.js';
+import { builtIn, runsInstalled } from './browse.js';
 import { submitJob, cancelJob } from './submit-job.js';
+
+// The source of a gallery the app downloads itself: a built-in one ({ id, reachable }: whether this window can
+// fetch for it), or one the desktop app runs installed (reachable wherever it answers); null for any other.
+async function ownSource(source) {
+  return builtIn(source) ?? (source != null && await runsInstalled(source) ? { id: String(source), reachable: true } : null);
+}
 
 const _coverWork = new Map();
 const _coverResizeWaiters = [];
@@ -250,10 +256,10 @@ export const services = {
           platform.jobs.publish({ gid, kind, status: 'cancelled' });
           return { ok: true };
         }
-        // A download of a built-in source's gallery stops where it runs, after the page it is storing,
+        // A download the app runs itself (ownSource) stops where it runs, after the page it is storing,
         // and says so; one whose runner is gone is ended here. It isn't resumed. A series' (`series`: its
         // card's Stop) stops every chapter's: the one running and those waiting.
-        if (kind === 'download' && builtIn((await api.meta.get(gid).catch(() => null))?.source)) {
+        if (kind === 'download' && await ownSource((await api.meta.get(gid).catch(() => null))?.source)) {
           const asked = Date.now();
           const ids = msg.series ? ((await resolveSeries(gid))?.chapters.map((c) => String(c.id)) ?? [gid]) : [gid];
           const running = new Set((await platform.jobs.current()).filter((j) => j.kind === 'download' && !['done', 'error', 'cancelled'].includes(j.status)).map((j) => String(j.gid)));
@@ -279,10 +285,11 @@ export const services = {
 
       case 'CACHE_ALL_PAGES': {                                          // download → external helper
         const gid = String(msg.galleryId);
-        // A built-in source's gallery: the app's own job, where this window can fetch for it (it keeps the
-        // gallery first). A series (`series`): a job for each chapter of it lacking pages (every one, with
-        // `overwrite`), in the series' order, but a locked one — chapters the library doesn't hold are not looked for.
-        const own = builtIn(msg.source ?? (await api.meta.get(gid).catch(() => null))?.source);
+        // A gallery the app downloads itself (ownSource): its own job, where this window can fetch for it, or
+        // the desktop app runs its source (it keeps the gallery first). A series (`series`): a job for each
+        // chapter of it lacking pages (every one, with `overwrite`), in the series' order, but a locked one —
+        // chapters the library doesn't hold are not looked for.
+        const own = await ownSource(msg.source ?? (await api.meta.get(gid).catch(() => null))?.source);
         if (own) {
           if (!own.reachable) return { ok: false, started: false };
           const ids = msg.series ? ((await resolveSeries(gid))?.chapters.filter((c) => !c.locked).map((c) => String(c.id)) ?? [gid]) : [gid];
@@ -290,7 +297,7 @@ export const services = {
           let routed = null;
           for (const [i, id] of ids.entries()) {
             const g = shown[i];
-            if (msg.series && (builtIn(g?.source)?.id !== own.id || (!msg.overwrite && g.numPages > 0 && g.count >= g.numPages))) continue;
+            if (msg.series && (String(g?.source ?? '') !== own.id || (!msg.overwrite && g.numPages > 0 && g.count >= g.numPages))) continue;
             routed = (await submitJob('download', { galleryId: id, overwrite: !!msg.overwrite, source: own.id })) ?? routed;
           }
           return { ok: routed != null, started: routed != null };
