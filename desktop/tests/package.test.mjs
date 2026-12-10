@@ -38,6 +38,13 @@ test('every module the desktop app loads is in the installer', () => {
   assert.deepEqual(missing, []);
 });
 
+// Signed-in sessions are kept on disk encrypted by the operating system: Electron does that only where its
+// cookie-encryption fuse is set in the built program, and the build sets that fuse and no other.
+// (source-session-at-rest.test.ts reads what such a program leaves on disk.)
+test('the build sets the cookie-encryption fuse, and no other', () => {
+  assert.deepEqual(build.electronFuses, { enableCookieEncryption: true });
+});
+
 // The app runs on the built site (main.js in development, resources/ui once packaged), so each way of
 // running or packaging it builds the site first, once, rather than refusing a build that is missing or
 // older than its sources: `start` before Electron, the others through the staging script.

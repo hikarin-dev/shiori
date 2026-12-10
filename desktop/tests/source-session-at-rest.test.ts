@@ -2,6 +2,10 @@
 // keeps secrets). A cookie with a value made for this run is set on a persistent session in a profile of its own and
 // written out (fixtures/session-at-rest-main.ts); then every file of the profile is searched for that value as it was
 // set. The cookie's name is found, so the search reads what the session wrote.
+//
+// Cookies are kept encrypted by the operating system only in the built program, whose cookie-encryption fuse the build
+// sets (package.json, build.electronFuses; package.test.mjs keeps it there); the development program keeps them as
+// set. So the test runs on the program SHIORI_TEST_ELECTRON names: a copy of the development one with that fuse on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -12,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const electron = fileURLToPath(new URL('../node_modules/electron/dist/electron.exe', import.meta.url));
+const electron = process.env.SHIORI_TEST_ELECTRON;
 
 // Every file under `dir` that holds `text`, as UTF-8 or as UTF-16.
 async function holding(dir: string, text: string): Promise<string[]> {
@@ -28,8 +32,9 @@ async function holding(dir: string, text: string): Promise<string[]> {
 }
 
 test('a cookie of the sources\' session at rest: its value is not in the profile\'s files as it was set', {
-  skip: process.platform !== 'win32' || !existsSync(electron), timeout: 60_000,
-  todo: 'Electron keeps cookies as they were set unless its cookie encryption is switched on where the app is built',
+  skip: process.platform !== 'win32' ? 'Windows only'
+    : !electron || !existsSync(electron) ? 'SHIORI_TEST_ELECTRON names no Electron program with its cookie-encryption fuse on' : false,
+  timeout: 60_000,
 }, async (t) => {
   const temp = await mkdtemp(join(tmpdir(), 'shiori-session-at-rest-test-'));
   const name = `at-rest-${randomBytes(6).toString('hex')}`, value = randomBytes(24).toString('hex');
@@ -39,7 +44,7 @@ test('a cookie of the sources\' session at rest: its value is not in the profile
     const env: Record<string, string | undefined> = { ...process.env, SHIORI_TEST_PROFILE: profile, SHIORI_TEST_RESULT: resultPath,
       SHIORI_TEST_NAME: name, SHIORI_TEST_VALUE: value };
     delete env.ELECTRON_RUN_AS_NODE;
-    child = spawn(electron, [fileURLToPath(new URL('./fixtures/session-at-rest-main.ts', import.meta.url))], { env, windowsHide: true, stdio: 'ignore' });
+    child = spawn(electron!, [fileURLToPath(new URL('./fixtures/session-at-rest-main.ts', import.meta.url))], { env, windowsHide: true, stdio: 'ignore' });
     const exited = new Promise((resolve) => child!.once('exit', resolve));
     const deadline = Date.now() + 45_000;
     while (!existsSync(resultPath) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));

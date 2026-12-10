@@ -60,6 +60,9 @@
         ]
       }
     ],
+    "electronFuses": {
+      "enableCookieEncryption": true
+    },
     "protocols": [
       {
         "name": "Shiori",
