@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.4.4 — 2026-12-11
+
+### Added
+
+- A translation's progress bar shows three things at once: the pages uploaded, the pages whose text has been read, and the pages finished. While pages are going up it says **Uploading 8/20**.
+- **Settings → Translation** offers a server's newer text detectors where it has them, with **Translate sound effects** and **Match font styles** for the ones that support them.
+
+### Changed
+
+- Translating starts sooner: a gallery sent in parts begins as soon as its first pages arrive, instead of waiting for the whole upload.
+- In light mode, progress bars are yellow on a dark track, so they are easy to see.
+- The reader no longer downloads two font files it never used.
+
+### Fixed
+
+- Progress bars no longer show a thin line of another colour around their edges.
+- Page buttons, an overview's buttons and the library's sort box are the same height as the controls beside them again.
+
 ## v1.4.3 — 2026-12-07
 
 ### Added
