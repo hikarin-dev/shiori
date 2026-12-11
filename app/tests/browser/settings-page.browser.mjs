@@ -259,11 +259,13 @@ test('About: opens with its close focused, the version and the changelog drawn; 
     log.scrollTop = 0;
     return [parseFloat(getComputedStyle(box).borderBottomRightRadius), b.bottom - log.getBoundingClientRect().bottom, under];
   });
-  // (The last line stands where the scroll leaves it: a scroll offset is a whole pixel, the lines' heights are not.)
+  // (The last line stands where the scroll leaves it: a scroll offset is a whole pixel and so is the height counted
+  // as scrolling, the lines' heights are not. A changelog ending a quarter pixel past a whole one leaves its last
+  // line that much lower at the furthest scroll, so up to the rounding's half pixel less room is no fault.)
   const endsAt = async ([radius, room], what) => {
     const [r, end, under] = await ends();
     assert.deepEqual([r, end], [radius, radius], `${what}: rounded ${radius}px, what scrolls ending there`);
-    assert.ok(under >= room - 0.01 && under < room + 1, `${what}: ${under}px under the last line, for ${room}`);
+    assert.ok(under >= room - 0.51 && under < room + 1, `${what}: ${under}px under the last line, for ${room}`);
   };
   const radius = await page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement('i'));
