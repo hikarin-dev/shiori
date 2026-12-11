@@ -14,7 +14,9 @@ export interface ManifestFault extends Fault { point: string }
 
 export const ID = /^[a-z0-9][a-z0-9.-]{1,62}$/;
 const LANG = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
-const NAME = /^[a-z][a-z0-9-]{0,39}$/;   // an id of the source's own: a list, a filter, a setting, a page, a route
+// An id of the source's own (a list, a filter, an option, a setting, a page, a route) is one word: a site's own
+// value written with an underscore ('on_hiatus') is one, as it is.
+const NAME = /^[a-z][a-z0-9_-]{0,39}$/;
 const HEADER = /^[a-z][a-z0-9-]*$/;
 const WORD = /^[a-z][a-z0-9]*(?: [a-z0-9]+){0,3}$/;   // a word of one of the model's lists: 'manga', 'artist cg'
 

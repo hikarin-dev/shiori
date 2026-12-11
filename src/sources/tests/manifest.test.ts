@@ -42,6 +42,14 @@ test('S1.1 a missing field, a wrong shape and a field the schema doesn\'t know a
   assert.deepEqual(faultsOf({ lists: ['popular', 'popular'] }).map((f) => f.at), ['lists']);
 });
 
+test('an id of the source\'s own is one word: lower case letters, digits, - and _, starting with a letter', () => {
+  const status = (options: unknown[]) => faultsOf({ filters: [{ id: 'status', name: 'Status', kind: 'many', options }], search: {} }).map((f) => f.at);
+  assert.deepEqual(status(['on_hiatus', 'not-yet', { id: 'done2', name: 'Done' }]), [], 'a site\'s own value with an underscore is one word');
+  assert.deepEqual(status(['On_hiatus']), ['filters[0].options[0]']);
+  assert.deepEqual(status(['on hiatus']), ['filters[0].options[0]']);
+  assert.deepEqual(status(['_hiatus']), ['filters[0].options[0]']);
+});
+
 test('each kind of fault names its point', () => {
   assert.deepEqual(points({ id: 'Example' }), ['S1.6']);
   assert.deepEqual(points({ defaults: { category: 'webtoon' } }), ['S1.7']);
