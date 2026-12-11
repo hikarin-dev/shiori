@@ -51,7 +51,7 @@ const sign = object({ is: word(SIGN_KINDS) }, {
   on: list(hostPattern, { min: 1 }),
   status: either(status, list(status, { min: 1 })),
   header, value: text(), text: text(), empty: exactly(true), redirect: template,
-  wait: either(number({ min: 0 }), object({ header })),
+  wait: either(number({ min: 0 }), object({ header })), page: address,
 });
 const token = object({ from: id, on: list(hostPattern, { min: 1 }), refused: list(status, { min: 1 }) }, { param: text(), header });
 const sitePage = object({ name: id, url: address }, {
@@ -146,6 +146,12 @@ export function manifestFaults(value: unknown): ManifestFault[] {
   const onHost = (at: string, value?: string) => { if (value && !hosts.fits(new URL(value))) out(at, 'is on a host the manifest declares'); };
   onHost('home', m.home); onHost('icon', m.icon); onHost('auth.page', m.auth?.page);
   m.pages?.forEach((page, i) => onHost(`pages[${i}].url`, page.url));
+  const passes = m.pages?.some((page) => page.earns === 'session');
+  m.signs?.forEach((sign, i) => {
+    onHost(`signs[${i}].page`, sign.page);
+    if (sign.page && sign.is !== 'check') out(`signs[${i}].page`, 'is for a sign of the kind "check"');
+    if (sign.is === 'check' && !sign.page && !passes) out(`signs[${i}].page`, 'is needed: the page a person passes the check on, where no site page earns the pass');
+  });
 
   const p = m.pace;
   const numbers = p.interval !== undefined || p.jitter !== undefined || p.images !== undefined || p.concurrency !== undefined;

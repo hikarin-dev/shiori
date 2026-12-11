@@ -239,6 +239,8 @@ export interface Sign {
   empty?: true;
   redirect?: string;
   wait?: number | { header: string };
+  /** For `check`: the site's page a person opens to pass it, where no site page earns the pass. */
+  page?: Address;
 }
 export interface SitePage {
   name: string;

@@ -82,6 +82,15 @@ test('what belongs together is checked together', () => {
   assert.ok(faultsOf({ continuity: { pageKey: 'ex://{ref}/{n}' } }).some((f) => f.at === 'continuity.pageKey'));
 });
 
+test('S4.7 a check a person passes names the page they pass it on, where no site page earns the pass', () => {
+  const check = { is: 'check', status: 403, text: 'captcha' };
+  assert.deepEqual(faultsOf({ signs: [check] }).map((f) => [f.at, f.point]), [['signs[0].page', 'S4.7']]);
+  assert.deepEqual(faultsOf({ signs: [{ ...check, page: 'https://example.org/' }] }), []);
+  assert.deepEqual(faultsOf({ signs: [check], pages: [{ name: 'pass', url: 'https://example.org/', earns: 'session' }] }), [], 'a page that earns the pass is the page');
+  assert.deepEqual(faultsOf({ signs: [{ ...check, page: 'https://elsewhere.example/' }] }).map((f) => f.at), ['signs[0].page'], 'on a declared host');
+  assert.deepEqual(faultsOf({ signs: [{ is: 'banned', status: 403, page: 'https://example.org/' }] }).map((f) => f.at), ['signs[0].page'], 'only a check has one');
+});
+
 test('S10.1 a site of a family takes its family\'s fields, and joins `site` key by key', () => {
   const family = { spec: '1.0', kind: 'series', lists: ['latest'], site: { listPath: '/manga', dateFormat: 'MMM d' }, hosts: ['family.example'] };
   const site = { id: 'one', name: 'One', home: 'https://one.example.org', hosts: ['one.example.org'], family: 'fam', site: { listPath: '/series' } };
