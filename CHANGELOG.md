@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.4.6 — 2026-12-11
+
+### Added
+
+- In Study mode, a translation the reader shows as text uses the same lettering font as the translated page, with its bold and italic. Each font is downloaded once and kept. This works for pages translated from now on with a newer text detector.
+
+### Fixed
+
+- The original text shown over a page is now the same size as the lettering on the scan, instead of noticeably smaller. Pages translated before keep their old size until they are translated again.
+
 ## v1.4.5 — 2026-12-11
 
 ### Fixed
