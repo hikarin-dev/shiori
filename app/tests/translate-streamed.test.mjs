@@ -74,22 +74,22 @@ async function seed(gid) {
 }
 
 test('each part says where its pages sit among the job\'s', async () => {
-  await seed('where');
+  await seed('1700000000201');
   useServer({ streams: false });
-  await startTranslation('where', SETTINGS, () => {});
+  await startTranslation('1700000000201', SETTINGS, () => {});
   assert.deepEqual(server.parts.map(p => [p.part, p.parts, p.first, p.total, p.images]), [[0, 3, 0, 20, 8], [1, 3, 8, 20, 8], [2, 3, 16, 20, 4]]);
 });
 
 test('a part holds a whole translation batch of ten', async () => {
-  await seed('batch');
+  await seed('1700000000202');
   useServer({ streams: false });
   const ten = { ...SETTINGS, params: { ...SETTINGS.params, 'translator.translator': 'deepseek' }, batchCaps: { deepseek: 10 } };
-  await startTranslation('batch', ten, () => {});
+  await startTranslation('1700000000202', ten, () => {});
   assert.deepEqual(server.parts.map(p => [p.part, p.parts, p.first, p.images]), [[0, 2, 0, 10], [1, 2, 10, 10]]);
 });
 
 test('a server that starts on the first part has its pages collected while the rest goes up', async () => {
-  await seed('live');
+  await seed('1700000000203');
   const sent = [];
   const send = (m) => sent.push([m.labelKey || m.status, m.done, m.uploaded, m.read]);
   // The poll comes from the app's timer, not from inside the upload: it waits here, outside it, for the second part.
@@ -98,14 +98,14 @@ test('a server that starts on the first part has its pages collected while the r
   const polled = (async () => {
     const token = await reached;
     // The second part is on its way: the job is known to run, its translation is on the gallery, and a poll stores a page.
-    const rec = await translateResume.get('live');
+    const rec = await translateResume.get('1700000000203');
     server.routes['/translate/gallery/poll'] = () => pagePoll(token, 0, 16);
-    await pollTranslation('live', send);
-    return { phase: rec.phase, live: rec.live, entry: Object.keys((await api.meta.get('live')).translations || {}),
-      page: (await api.pages.get('live', 1)).pipeline, cursor: (await translateResume.get('live')).cursor };
+    await pollTranslation('1700000000203', send);
+    return { phase: rec.phase, live: rec.live, entry: Object.keys((await api.meta.get('1700000000203')).translations || {}),
+      page: (await api.pages.get('1700000000203', 1)).pipeline, cursor: (await translateResume.get('1700000000203')).cursor };
   })();
   useServer({ streams: true, onPart: async (part, token) => { if (part === 1) { secondPart(token); await polled; } } });
-  await startTranslation('live', SETTINGS, send);
+  await startTranslation('1700000000203', SETTINGS, send);
   const during = await polled;
   assert.equal(during.phase, 'uploading');
   assert.equal(during.live, true);
@@ -113,69 +113,69 @@ test('a server that starts on the first part has its pages collected while the r
   assert.equal(during.page.job, during.entry[0]);
   assert.equal(during.cursor, 1);
   assert.equal(server.parts.length, 3);
-  assert.equal((await translateResume.get('live')).phase, 'polling');
+  assert.equal((await translateResume.get('1700000000203')).phase, 'polling');
   // The upload's own count until the part that starts the job is in; from then on the server says how
   // far the upload and the work are. With every page in, the label moves on. Each says the pages
   // finished, uploaded and read: the bar's fill and the two layers behind it.
   server.routes['/translate/gallery/poll'] = () => new Response(frame(7, text({ cursor: 1, status: 'running', done: 1, total: PAGES, arrived: PAGES, pre: 8, dispatched: true })));
-  await pollTranslation('live', send);
+  await pollTranslation('1700000000203', send);
   assert.deepEqual(sent, [['prog.preparing', 0, undefined, undefined], ['prog.uploading', 0, 0, 0], ['prog.uploading', 0, 8, 0],
     ['prog.uploading', 1, 16, 8], ['prog.reading_text', 1, 20, 8]]);
 });
 
 test('a server that waits for the last part is not asked before it', async () => {
-  await seed('whole');
+  await seed('1700000000204');
   const sent = [];
   let during = null;
   useServer({ streams: false, onPart: async (part) => {
     if (part !== 1) return;
-    await pollTranslation('whole', () => {});
-    during = { live: (await translateResume.get('whole')).live, entry: (await api.meta.get('whole')).translations };
+    await pollTranslation('1700000000204', () => {});
+    during = { live: (await translateResume.get('1700000000204')).live, entry: (await api.meta.get('1700000000204')).translations };
   } });
-  await startTranslation('whole', SETTINGS, (m) => sent.push([m.labelKey || m.status, m.uploaded, m.read]));
+  await startTranslation('1700000000204', SETTINGS, (m) => sent.push([m.labelKey || m.status, m.uploaded, m.read]));
   assert.equal(during.live, undefined);
   assert.equal(during.entry, undefined);
   assert.ok(!server.calls.includes('/translate/gallery/poll'));
-  assert.equal(Object.keys((await api.meta.get('whole')).translations).length, 1);
-  assert.equal((await translateResume.get('whole')).phase, 'polling');
+  assert.equal(Object.keys((await api.meta.get('1700000000204')).translations).length, 1);
+  assert.equal((await translateResume.get('1700000000204')).phase, 'polling');
   // The pages uploaded, a part at a time; none is read before the job starts.
   assert.deepEqual(sent, [['prog.preparing', undefined, undefined], ['prog.uploading', 0, 0], ['prog.uploading', 8, 0],
     ['prog.uploading', 16, 0], ['prog.starting', undefined, undefined]]);
 });
 
 test('a job the server lost during the upload is left to the upload to end', async () => {
-  await seed('lost');
+  await seed('1700000000205');
   const sent = [];
   useServer({ streams: true, onPart: async (part) => {
     if (part === 1) {
       server.routes['/translate/gallery/poll'] = () => new Response(frame(7, text({ cursor: 0, status: 'notfound', done: 0, total: 0 })));
-      await pollTranslation('lost', (m) => sent.push(m.labelKey || m.status));
-      assert.equal((await translateResume.get('lost')).phase, 'uploading');   // not restarted by the poll
+      await pollTranslation('1700000000205', (m) => sent.push(m.labelKey || m.status));
+      assert.equal((await translateResume.get('1700000000205')).phase, 'uploading');   // not restarted by the poll
       return json({ detail: 'the translation server lost this upload — try again' }, 409);
     }
   } });
-  await startTranslation('lost', SETTINGS, (m) => sent.push(m.error || m.labelKey || m.status));
-  assert.equal(await translateResume.get('lost'), null);
+  await startTranslation('1700000000205', SETTINGS, (m) => sent.push(m.error || m.labelKey || m.status));
+  assert.equal(await translateResume.get('1700000000205'), null);
   assert.deepEqual(sent, ['prog.preparing', 'prog.uploading', 'prog.uploading', 'the translation server lost this upload — try again']);
 });
 
 test('an upload interrupted after its job began starts over as a new job', async () => {
-  await seed('cut');
+  await seed('1700000000206');
   let reached;
   const second = new Promise((resolve) => { reached = resolve; });
   // The second part never answers: the context that sent it is taken to be gone.
   useServer({ streams: true, onPart: (part) => (part === 1 ? (reached(), new Promise(() => {})) : null) });
-  startTranslation('cut', SETTINGS, () => {});
+  startTranslation('1700000000206', SETTINGS, () => {});
   await second;
-  const old = await translateResume.get('cut');
+  const old = await translateResume.get('1700000000206');
   assert.equal(old.live, true);
 
   // Another context replays it (a second copy of the module: this one still holds the first run).
   const again = await import('../js/translate.js?replay');
   useServer({ streams: true });
-  await again.startTranslation('cut', SETTINGS, () => {});
+  await again.startTranslation('1700000000206', SETTINGS, () => {});
   assert.deepEqual(server.cancelled, [old.token]);
-  const now = await translateResume.get('cut');
+  const now = await translateResume.get('1700000000206');
   assert.notEqual(now.token, old.token);
   assert.equal(now.phase, 'polling');
   assert.equal(now.cursor || 0, 0);
