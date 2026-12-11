@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.5 — 2026-12-11
+
+### Fixed
+
+- In Shiori Desktop, pages that a Browse source serves scrambled are put back together again, so they open and download instead of failing.
+- In Shiori Desktop, page thumbnails and covers are made in the background again, so the reader stays smooth while they load.
+
 ## v1.4.4 — 2026-12-11
 
 ### Added
