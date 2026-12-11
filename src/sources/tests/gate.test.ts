@@ -13,6 +13,8 @@ test('L1.1 a request goes to a declared host over https, or not at all', async (
     assert.equal(await code(k.gate.fetch(address)), 'changed', address);
   }
   assert.equal(k.sent.length, 0, 'nothing was sent');
+  await assert.rejects(k.gate.fetch('https://elsewhere.example/a'), { message: 'elsewhere.example is a host the manifest doesn\'t declare' }, 'the error says what happened');
+  await assert.rejects(k.gate.fetch('http://example.org/a'), { message: '"http://example.org/a" is not an https address' });
   assert.equal((await k.gate.fetch('https://a.b.cdn.example.net/x')).text, 'fine');
 });
 
@@ -33,6 +35,7 @@ test('L1.2 never a private or loopback address, though a pattern were to name on
   const k = gateOver(() => ok(), { hosts: ['example.org', 'printer.localhost'] });
   assert.equal(await code(k.gate.fetch('https://printer.localhost/')), 'changed');
   assert.equal(await code(k.gate.fetch('https://127.0.0.1/')), 'changed');
+  await assert.rejects(k.gate.fetch('https://printer.localhost/'), { message: 'printer.localhost is a private address, which no source may ask' });
   assert.equal(k.sent.length, 0);
 });
 

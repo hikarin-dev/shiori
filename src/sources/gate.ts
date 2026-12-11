@@ -8,7 +8,7 @@
 import { PRIORITY, type Budget, type Priority } from './budget.ts';
 import type { Clock } from './clock.ts';
 import { SourceError, asSourceError } from './errors.ts';
-import { declaredHosts, fitsAny, httpsAddress, type DeclaredHosts } from './hosts.ts';
+import { declaredHosts, fitsAny, httpsAddress, isPrivateHost, type DeclaredHosts } from './hosts.ts';
 import { mayset } from './manifest.ts';
 import { readPicture } from './pictures.ts';
 import { meaning, readsText, type Meaning } from './signs.ts';
@@ -203,7 +203,8 @@ export class Gate {
   private declared(address: string): { url: URL; rule: HostRule } {
     const url = httpsAddress(address);
     const rule = url && this.hosts.ruleFor(url);
-    if (!url || !rule) throw new SourceError('changed', `"${url ? url.host : address}" is not an https address on a host the manifest declares`);
+    if (!url) throw new SourceError('changed', `"${address}" is not an https address`);
+    if (!rule) throw new SourceError('changed', isPrivateHost(url.hostname) ? `${url.host} is a private address, which no source may ask` : `${url.host} is a host the manifest doesn't declare`);
     return { url, rule };
   }
   private mayRead(headers: Record<string, string>, rule: HostRule): Record<string, string> {

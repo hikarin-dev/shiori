@@ -105,6 +105,8 @@ test('L3.4 sizes are capped', () => {
 test('L3.5 an address is https, and a picture\'s is on a declared host', () => {
   const fatal = (item: object, c = ctx) => readItem({ ref: 'a', title: 'T', ...item }, c).findings.filter((f) => f.fatal).map((f) => [f.at, f.point]);
   assert.deepEqual(fatal({ cover: 'https://elsewhere.example/c.jpg' }), [['item.cover', 'L3.5']]);
+  assert.throws(() => fit(readItem({ ref: 'a', title: 'T', cover: 'https://elsewhere.example/c.jpg' }, ctx)),
+    { message: 'item.cover is on elsewhere.example, a host the manifest doesn\'t declare' }, 'the error says what happened');
   assert.deepEqual(fatal({ cover: 'http://example.org/c.jpg' }), [['item.cover', 'L3.5']]);
   assert.deepEqual(fatal({ cover: { id: 5 } }), [['item.cover', 'L3.5']], 'a value is for a source that has the call');
   assert.deepEqual(fatal({ cover: { id: 5 } }, { ...ctx, calls: { cover: true, page: false } }), []);
@@ -118,7 +120,7 @@ test('a list\'s part, a chapter list\'s, pages and thumbnails', () => {
   assert.deepEqual(fit(readChapters({ items: [{ ref: 'c1', number: 1 }], next: null }, ctx)), { items: [{ ref: 'c1', number: 1 }], next: null });
   assert.deepEqual(fit(readPages([{ picture: 'https://a.cdn.example.net/1.jpg', width: 800, height: 1200 }], ctx)), [{ picture: 'https://a.cdn.example.net/1.jpg', width: 800, height: 1200 }]);
   assert.throws(() => fit(readPages([], ctx)), /at least one page/);
-  assert.throws(() => fit(readPages([{ picture: 'https://elsewhere.example/1.jpg' }], ctx)), /declares/);
+  assert.throws(() => fit(readPages([{ picture: 'https://elsewhere.example/1.jpg' }], ctx)), /doesn't declare/);
   assert.deepEqual(fit(readPages([{ picture: ['hash', 3] }], { ...ctx, calls: { cover: false, page: true } })), [{ picture: ['hash', 3] }]);
   const sheet = { picture: 'https://example.org/sheet.jpg', x: 0, y: 0, w: 100, h: 140 };
   assert.deepEqual(fit(readThumbs({ items: [{ page: 1, picture: sheet }, { page: 2, picture: 'https://example.org/t2.jpg' }], next: null }, ctx)).items.length, 2);

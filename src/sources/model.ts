@@ -124,7 +124,7 @@ class Reader {
     if (this.ctx.calls[call]) return value === null ? this.bad(at, 'is a value for the source\'s own call') : this.json(value, at, CAPS.text * 4);
     const url = httpsAddress(value);
     if (!url) return this.bad(at, 'is an https address', 'L3.5');
-    return this.ctx.hosts.fits(url) ? value as string : this.bad(at, `is on a host the manifest declares (${url.host})`, 'L3.5');
+    return this.ctx.hosts.fits(url) ? value as string : this.bad(at, `is on ${url.host}, a host the manifest doesn't declare`, 'L3.5');
   }
   ref(value: unknown, at: string): string | undefined {
     if (typeof value !== 'string' || !value) return this.bad(at, 'is a ref');
