@@ -74,11 +74,14 @@ function shapeOf(address: string): Shape | null {
     query: [...url.searchParams.entries()],
   };
 }
-// The pattern is read as an address too, with each hole swapped for a mark a URL keeps as it is.
+// The pattern is read as an address too, with each hole swapped for a mark a URL keeps as it is. Where one
+// segment holds several holes, each but the last stops at the first text that follows it, as a ref's parts do:
+// `{ref}-{slug}` reads `ab12-some-title` as `ab12` and `some-title`.
 const MARK = '\u0000';
 function piece(text: string, names: string[], value: string, into: Record<string, string>): boolean {
   let n = 0;
-  const re = new RegExp(`^${text.split(MARK).map(escape).join('(.+)')}$`);
+  const between = text.split(MARK).map(escape);
+  const re = new RegExp(`^${between.map((t, i) => t + (i === between.length - 1 ? '' : i === between.length - 2 ? '(.+)' : '(.+?)')).join('')}$`);
   const m = re.exec(value);
   if (!m) return false;
   for (const got of m.slice(1)) {
