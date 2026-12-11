@@ -13,7 +13,10 @@
 //   model_unavailable  a model the settings name is not on this server
 //   busy               a benchmark runs (here or on the server)
 //   unsupported        the server has no live sessions
-//   unreachable        no answer from the server, or it could not describe its pipeline
+//   unreachable        no answer from the server that can be read: it is down or elsewhere, or it does
+//                      not accept this app's address (a browser refusing the answer for its origin, CORS,
+//                      looks the same here); or it could not describe its pipeline. Told at once, never
+//                      retried here.
 //   unauthorized / forbidden   the access token or key is missing, wrong or not allowed
 //   rate_limited       an opening refused: too many translations at once, or this hour
 //   queue_full         an add refused: too many pictures wait; add again once some are done
