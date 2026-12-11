@@ -29,6 +29,16 @@ test('a pattern fits the hosts it says, and no other', () => {
   assert.ok(fits('example.org:*', 'example.org'));
 });
 
+test('S1.11 a site\'s numbered domains: one # in the label before the last, a number of one to three digits', () => {
+  for (const good of ['cdn#.net', '*.cdn#.net', 'img.cdn#.net:*', 'my-cdn#.net', 'cdn#x.net', '#cdn.net']) assert.equal(patternFault(good), null, good);
+  for (const bad of ['cdn#.n#t', 'a#.net', 'ab#.net', '1#2.net', 'cdn##.net', 'cdn#.cdn#.net', 'cdn.n#t', 'a#b.cdn.net', '*.cdn#*.net', 'cdn#-.net', '-cdn#.net']) {
+    assert.notEqual(patternFault(bad), null, bad);
+  }
+  const fits = (p: string, host: string) => pattern(p).fits(host, '');
+  for (const host of ['a.cdn1.net', 'b.c.cdn2.net', 'a.cdn27.net', 'a.cdn999.net']) assert.ok(fits('*.cdn#.net', host), host);
+  for (const host of ['a.cdn.net', 'a.cdnx.net', 'a.cdn1000.net', 'a.cdn1.org', 'cdn1.net', 'a.xcdn1.net', 'a.cdn1x.net']) assert.ok(!fits('*.cdn#.net', host), host);
+});
+
 test('L1.2 a private, loopback or link-local address is never asked', () => {
   for (const host of ['localhost', 'a.localhost', 'printer.local', 'printer.home.arpa', 'box.internal', 'intranet', '127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1',
     '169.254.1.1', '100.64.0.1', '0.0.0.0', '[::1]', '[::]', '[fc00::1]', '[fd12:3456::1]', '[fe80::1]', '[::ffff:127.0.0.1]', '[::ffff:7f00:1]']) {

@@ -3,10 +3,14 @@
 // A pattern is a host name in lower case. It may start with `*.` for one or more whole labels in front, may
 // hold one `*` inside a label for any run of letters, digits and hyphens, writes its last two labels in full,
 // and may end with a port (`:8443`) or `:*` for any; with none it is 443 alone. Requests are https only.
+// For a site that spreads its servers over numbered domains, the label before the last may hold one `#`, a
+// number of one to three digits, beside at least three letters of its own: `*.cdn#.net` fits `a.cdn1.net`
+// and `a.cdn27.net`, never `a.cdn.net` or `a.cdnx.net`.
 import type { HostPattern, HostRule, Manifest } from './types.ts';
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const STARRED = /^[a-z0-9-]*\*[a-z0-9-]*$/;
+const numbered = (label: string) => label.split('#').length === 2 && LABEL.test(label.replace('#', '0')) && (label.match(/[a-z]/g)?.length ?? 0) >= 3;
 
 export interface Pattern { text: HostPattern; fits(host: string, port: string): boolean }
 
@@ -22,8 +26,14 @@ export function patternFault(text: unknown): string | null {
   if (named.length < 2) return 'a pattern names at least two labels';
   if (/^[0-9.]+$/.test(named.join('.'))) return 'a pattern is a name, never a numeric address';
   if (named.filter((l) => l.includes('*')).length > 1 || named.some((l) => l.split('*').length > 2)) return 'one * inside a label at most';
+  if (text.split('#').length > 2) return 'one # at most';
   for (const [i, label] of named.entries()) {
     const last = i >= named.length - 2;
+    if (label.includes('#')) {
+      if (i !== named.length - 2) return 'a # is for the label before the last';
+      if (!numbered(label)) return 'a # stands beside at least three letters of its label';
+      continue;
+    }
     if (label.includes('*') ? last || !STARRED.test(label) : !LABEL.test(label)) {
       return last && label.includes('*') ? 'the last two labels are written in full' : `"${label}" is not a label`;
     }
@@ -38,7 +48,7 @@ export function pattern(text: HostPattern): Pattern {
   const [host = '', port = '443'] = text.split(':');
   const lead = host.startsWith('*.');
   const body = (lead ? host.slice(2) : host).split('.')
-    .map((label) => label.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace('*', '[a-z0-9-]*')).join('\\.');
+    .map((label) => label.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace('*', '[a-z0-9-]*').replace('#', '[0-9]{1,3}')).join('\\.');
   const re = new RegExp(`^${lead ? '(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+' : ''}${body}$`);
   return { text, fits: (h, p) => (port === '*' || port === (p || '443')) && re.test(h) };
 }
