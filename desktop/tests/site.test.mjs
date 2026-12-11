@@ -73,8 +73,9 @@ test('the bundle and what the pages load are served; the rest of the web root is
 
 // A window's page is cross-origin isolated (server.js `isolated`): a frame of this address embedded
 // elsewhere then never shares its renderer process (on Windows that process's text smoothing is one
-// setting for all its pages). A frame, and what a page loads, are answered as before.
-test('a page opened as a window is cross-origin isolated; a frame of it and what it loads are not', async (t) => {
+// setting for all its pages). A frame, and what a page loads, are answered as before; but a worker's
+// script says it is isolated too, as Chromium starts a worker for an isolated page only then.
+test('a page opened as a window is cross-origin isolated, and so is a worker it starts; a frame of it and what it loads are not', async (t) => {
   const get = await serve(t);
   const policies = async (pathname, dest) => {
     const res = await get(pathname, { headers: { 'sec-fetch-dest': dest } });
@@ -84,5 +85,6 @@ test('a page opened as a window is cross-origin isolated; a frame of it and what
   for (const segment of Object.keys(PAGES)) assert.deepEqual(await policies(`/${segment}`, 'document'), ['same-origin', 'credentialless'], `/${segment}`);
   assert.deepEqual(await policies(`/${PAGES.library}`, 'iframe'), [null, null], 'a frame');
   assert.deepEqual(await policies('/assets/app-abc12345.js', 'script'), [null, null], 'a script');
+  assert.deepEqual(await policies('/assets/app-abc12345.js', 'worker'), [null, 'credentialless'], 'a worker\'s script');
   assert.deepEqual(await policies('/assets/app-abc12345.js', 'document'), [null, null], 'a file that is not a page, opened');
 });

@@ -87,9 +87,13 @@ function errorOf(e) {
 // gives it one renderer process with a frame of this address embedded elsewhere. On Windows a
 // process smooths all its text one way, as the page that last said so asked: a frame whose embedder
 // asks for no ClearType would turn the window's text greyscale. Credentialless: what a page loads
-// from other addresses still loads, without cookies.
-const isolated = (req, file) => (req.headers['sec-fetch-dest'] === 'document' && file.endsWith('.html')
-  ? { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' } : {});
+// from other addresses still loads, without cookies. A worker such a page starts (a picture put
+// back, a thumbnail drawn) is refused unless its script says the same of itself.
+const isolated = (req, file) => {
+  const dest = req.headers['sec-fetch-dest'];
+  if (dest === 'document' && file.endsWith('.html')) return { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' };
+  return dest === 'worker' ? { 'Cross-Origin-Embedder-Policy': 'credentialless' } : {};
+};
 
 // What a site's page needs to read an answer (its own origin, never a wildcard with credentials).
 const cors = (origin) => (origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {});
