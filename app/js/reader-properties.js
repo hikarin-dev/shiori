@@ -7,7 +7,7 @@ import * as api from './api.js';
 import { kv } from './platform.js';
 import { t, getLang } from './i18n.js';
 import { formatBytes } from './format.js';
-import { latestStart } from './page-data.js';
+import { hasSteps, latestStart } from './page-data.js';
 import { hasTranslation } from './page-image.js';
 import { previewPagePlans } from './translate.js';
 
@@ -23,7 +23,7 @@ export function describePage({ record, meta, images = {} }) {
   const entries = meta?.translations || {};
   const entry = pipeline ? entries[pipeline.job] || null : null;
   const translatedOut = hasTranslation(record);
-  const saved = Array.isArray(pipeline?.lines);   // a page can name its translation yet keep no steps
+  const saved = hasSteps(pipeline);   // a page can name its translation yet keep no steps
   const out = {
     url: record.url, galleryId: record.galleryId, mediaId: record.mediaId ?? null, added: record.cachedAt ?? null,
     original: images.original || null,
@@ -39,7 +39,9 @@ export function describePage({ record, meta, images = {} }) {
     const regions = pipeline.regions || [];
     out.steps = {
       recordBytes: _bytes(data),
-      fields: Object.fromEntries(['lines', 'read', 'regions', 'bubbles'].filter(k => k in data).map(k => [k, _bytes(data[k])])),
+      fields: Object.fromEntries(['lines', 'read', 'found', 'styles', 'regions', 'bubbles'].filter(k => k in data).map(k => [k, _bytes(data[k])])),
+      // A record of whole texts (page-data.js): what detection found, and one region a text read.
+      found: Array.isArray(pipeline.found) ? pipeline.found.length : null,
       lines: (pipeline.lines || []).length,
       read: Array.isArray(pipeline.read) ? pipeline.read.length : null,
       regions: Array.isArray(pipeline.regions) ? regions.length : null,

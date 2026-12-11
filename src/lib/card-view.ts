@@ -226,6 +226,7 @@ export function cardView(g: CardGallery, cover: string | null, env: CardEnv): Ca
 //   shown   the job's place shows (its bar and line, in place of the meta line and the tags)
 //   bar     the bar's fill, 0–100; null: no figure yet; undefined: as it was (an error)
 //   done    the fill in the colour of success
+//   layers  what lies behind the fill (job-view.ts): a running translation's pages uploaded and read
 //   label   the line under the bar
 //   hold    the button the job holds: 'translate' (a translation), 'download' (a download, an upload),
 //           or null (a series' sync, which has a bar of its own and holds none)
@@ -234,7 +235,7 @@ export function cardView(g: CardGallery, cover: string | null, env: CardEnv): Ca
 //   ended   a terminal word (done, failed, cancelled, interrupted): it stays JOB_LINGER_MS, then the
 //           card returns to rest
 // Null for news a card doesn't draw (a status it doesn't know: what it showed stays).
-export type CardJob = { shown: boolean; bar: number | null | undefined; done: boolean; label: string; hold: 'translate' | 'download' | null; form: 'cancel' | 'busy' | 'done' | 'rest'; ended: boolean };
+export type CardJob = { shown: boolean; bar: number | null | undefined; done: boolean; layers?: number[]; label: string; hold: 'translate' | 'download' | null; form: 'cancel' | 'busy' | 'done' | 'rest'; ended: boolean };
 
 // How long a job's last word stays on a card before it returns to rest (1.3's JOB_MSG_LINGER_MS).
 export const JOB_LINGER_MS = 4000;
@@ -250,5 +251,5 @@ export function cardJob(job: JobNews, f: JobFormat): CardJob | null {
   const view: JobView | null = jobView(job, f, 'card');
   if (!view) return null;
   // A cancelled job's word shows where the job showed; it doesn't bring the job's place up by itself.
-  return { shown: job.status !== 'cancelled', bar: view.pct, done: view.done, label: view.label, hold: jobButton(job), form: buttonForm(job), ended: !isRunning(job) };
+  return { shown: job.status !== 'cancelled', bar: view.pct, done: view.done, layers: view.layers, label: view.label, hold: jobButton(job), form: buttonForm(job), ended: !isRunning(job) };
 }

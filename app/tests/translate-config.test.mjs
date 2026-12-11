@@ -205,3 +205,67 @@ test('list-valued requires: bubble OCR only with Hayai and a shiori renderer', (
   assert.equal(param(settingsModel(caps, ts('shiori'))).inactive, false);
   assert.equal(param(settingsModel(caps, ts('manga2eng'))).inactive, true);
 });
+
+// ── Models that go together ───────────────────────────────────────────────────────────────────
+// A server may offer a detector whose output only its own clean-up and lettering read: it says so
+// with `provides`, names the detectors each OCR model runs with in the model's `requires`, and
+// marks each option read with only some detectors with `applies`.
+function pairedCaps() {
+  const caps = drop(CAPS);
+  const stage = (id) => caps.stages.find((s) => s.id === id);
+  const lines = { 'detector.detector': stage('detect').implementations.map((i) => i.id) };
+  const whole = { 'detector.detector': 'whole' };
+  stage('detect').implementations.push({ id: 'whole', label: 'Whole texts — with its own clean-up', short: 'Whole',
+    version: 'r1', build: 'x', available: true, unavailable_reason: null, default: false,
+    provides: { inpaint: 'Its clean-up', render: 'Its lettering' } });
+  for (const impl of stage('ocr').implementations) if (impl.id !== 'hayai' && impl.id !== 'mocr_fast') impl.requires = lines;
+  for (const s of caps.stages) for (const p of s.params) if (s.id !== 'translate' && p.key !== 'render.uppercase') p.applies = lines;
+  stage('detect').params.push({ key: 'detector.sound_effects', label: 'Translate sound effects', type: 'bool', default: false, applies: whole },
+    { key: 'detector.font_styles', label: 'Match font styles', type: 'bool', default: true, applies: whole });
+  return caps;
+}
+const withParams = (params) => ({ schema: SETTINGS_SCHEMA, params });
+
+test('a detector that brings its own clean-up and lettering settles those stages', () => {
+  const caps = pairedCaps();
+  const ts = withParams({ 'detector.detector': 'whole', 'ocr.ocr': '48px', 'inpainter.inpainter': 'lama_large', 'render.renderer': 'shiori' });
+  const model = settingsModel(caps, ts);
+  const stage = (id) => model.stages.find((s) => s.id === id);
+  assert.deepEqual(stage('inpaint').choices.map((c) => c.label), ['Its clean-up']);
+  assert.deepEqual(stage('render').choices.map((c) => c.label), ['Its lettering']);
+  assert.equal(stage('inpaint').choices[0].value, stage('inpaint').value, 'the one choice is the stage\'s value');
+  assert.deepEqual(stage('inpaint').params, [], 'its options are not read, so not shown');
+  assert.deepEqual(stage('render').params.map((p) => p.key), ['render.uppercase']);
+  assert.deepEqual(stage('detect').params.map((p) => p.key), ['detector.sound_effects', 'detector.font_styles']);
+  assert.equal(stage('detect').params[0].labelKey, 'tm.sound_effects');
+  assert.deepEqual(model.presets, [], 'presets of a settled stage are not offered');
+  assert.deepEqual(model.problems, []);
+  // OCR: only the models that run with this detector, and a stored one that doesn't gives way.
+  assert.deepEqual(stage('ocr').choices.map((c) => c.value), ['mocr_fast', 'hayai']);
+  assert.equal(stage('ocr').value, 'mocr_fast');
+  const config = buildConfig(ts, caps);
+  assert.equal(config.ocr.ocr, 'mocr_fast');
+  assert.deepEqual(config.detector, { detector: 'whole', sound_effects: false, font_styles: true });
+  assert.deepEqual(Object.keys(config.inpainter), ['inpainter']);
+  assert.equal('mask_dilation_offset' in config, false);
+});
+
+test('with another detector everything is as before, and the stored choices are back', () => {
+  const caps = pairedCaps();
+  const ts = withParams({ 'detector.detector': 'default', 'ocr.ocr': '48px', 'render.renderer': 'shiori' });
+  const model = settingsModel(caps, ts), plain = settingsModel(CAPS, ts);
+  const stage = (m, id) => m.stages.find((s) => s.id === id);
+  assert.equal(stage(model, 'ocr').value, '48px');
+  assert.deepEqual(stage(model, 'ocr').choices, stage(plain, 'ocr').choices);
+  assert.deepEqual(stage(model, 'inpaint').choices, stage(plain, 'inpaint').choices);
+  assert.deepEqual(stage(model, 'detect').params.map((p) => p.key), stage(plain, 'detect').params.map((p) => p.key));
+  assert.deepEqual(buildConfig(ts, caps), buildConfig(ts, CAPS));
+  assert.equal(model.presets.length, plain.presets.length);
+});
+
+test('a settled stage\'s own stored choice is never a problem', () => {
+  const caps = pairedCaps();
+  const ts = withParams({ 'detector.detector': 'whole', 'ocr.ocr': 'hayai', 'inpainter.inpainter': 'gone' });
+  assert.deepEqual(unavailableChoices(ts, caps), []);
+  assert.equal(unavailableChoices(withParams({ 'detector.detector': 'default', 'inpainter.inpainter': 'gone' }), caps).length, 1);
+});

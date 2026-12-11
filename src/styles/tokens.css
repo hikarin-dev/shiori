@@ -49,6 +49,8 @@
     --warning-fill: var(--warning);   /* a button filled with it (the header's Import), and its words: the colour itself here; a light
                                          theme writes in a deeper one and still fills with the yellow (themes.css) */
     --warning-fill-foreground: var(--warning-foreground);
+    --job-track: var(--border);       /* what a job's bar has left to go, beside its fill (--warning-fill): the line here; a light
+                                         theme gives a dark one, the yellow being too close to a light line to be told from it */
     --muted-dim: #7c7c8c;             /* a step dimmer than secondary text; placeholders */
     --muted-faint: #6b6b80;           /* a card's deepest grey */
     --tag-ground: var(--secondary);   /* a library card's tag: its ground, */

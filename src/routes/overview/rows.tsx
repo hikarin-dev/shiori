@@ -152,7 +152,7 @@ export const ChapterRow = memo(function ChapterRow({ chapter, idx, entity, last,
             {view.missing && <span className="missing">{t('card.files_missing')}</span>}
           </div>
           <div className="ch-progress">
-            <Progress value={progress ? progress.pct ?? null : 0} done={!!progress?.done} aria-label={progress?.label || undefined} className="prog-track"
+            <Progress value={progress ? progress.pct ?? null : 0} done={!!progress?.done} layers={progress?.layers} aria-label={progress?.label || undefined} className="prog-track"
               indicatorClassName={cn('prog-fill', progress && progress.pct == null && 'indeterminate', progress?.done && 'done')} />
             <span className="ch-prog-label">{progress?.label ?? ''}</span>
           </div>

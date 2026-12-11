@@ -5,7 +5,8 @@
 // server, and stores the translated variants. The caller passes the settings object and a progress
 // callback — the app wires its own, the extension wires its job reporter.
 //
-// The gallery is uploaded once (in byte-capped parts when needed), then short token-scoped polls
+// The gallery is uploaded once (in byte-capped parts when needed; a server that starts the job on
+// the first part has its results collected while the rest goes up), then short token-scoped polls
 // collect completed pages and study metadata. The server pipelines detection/OCR, translation and
 // rendering, so progress reads Reading → Translating → Rendering even while stages overlap.
 //
@@ -234,6 +235,66 @@ async function _finishGallery(gid, { job = null, entry = null, lang = null } = {
 // Page data frames (status 9) wait here until their page (status 5) arrives, possibly one poll later.
 const _staged = new Map();   // job token → Map(page index → { record, masks })
 
+// A poll's body, frame by frame: { status, data }. A frame cut short ends it.
+export function* pollFrames(buf) {
+  let off = 0;
+  while (buf.length - off >= 5) {
+    const size = ((buf[off + 1] << 24) | (buf[off + 2] << 16) | (buf[off + 3] << 8) | buf[off + 4]) >>> 0;
+    if (buf.length - off < 5 + size) return;
+    yield { status: buf[off], data: buf.subarray(off + 5, off + 5 + size) };
+    off += 5 + size;
+  }
+}
+
+// A page frame's index and payload (tokenLen(1)+token+idx(4 BE)+payload), or null when it is
+// another job's (the mix-up guard).
+const _dec = new TextDecoder();
+export function pageFrame(data, token) {
+  const tlen = data[0];
+  if (_dec.decode(data.subarray(1, 1 + tlen)) !== token) return null;
+  const b = 1 + tlen;
+  const index = ((data[b] << 24) | (data[b + 1] << 16) | (data[b + 2] << 8) | data[b + 3]) >>> 0;
+  return { index, payload: data.subarray(b + 4) };
+}
+
+// A finished page (a status-5 frame's image, empty when the page is its study data) stored as a
+// gallery translation stores it: as a Blob (data URLs cost ~33% more), together with the data that
+// produced it (`staged`, its status-9 frame) — or, when none came back (snapshots are off, or a
+// worker with other builds), only which translation made it. `own` and `source` as for
+// derived.putTranslation. Resolves its { stale }.
+export function storeTranslatedPage(gid, n, image, staged, { job, own, source }) {
+  return api.derived.putTranslation(gid, n, { image: image.length ? new Blob([image], { type: _imgMime(image) }) : null,
+    pipeline: staged ? { job, ...staged.record, masks: staged.masks } : { job }, own, source });
+}
+
+// A status-6 frame's study layers as the library keeps them ({ bg, bubbles, page }), or null when
+// it has none to keep. text_and_image frames carry bg + per-bubble text layers; text_only frames
+// carry metadata only (no bg, no text) and render as DOM text in the reader.
+export async function studyLayers(payload) {
+  let study = null; try { study = JSON.parse(_dec.decode(payload)); } catch {}
+  if (!study || !Array.isArray(study.bubbles) || !study.bubbles.length) return null;
+  const bg = study.bg ? await imageToBlob(study.bg) : null;
+  if (study.bg && !bg) return null;
+  const bubbles = [];
+  for (const bb of study.bubbles) {
+    if (!bb.box) continue;
+    const bubble = { box: bb.box, region: bb.region || bb.box, tr: bb.tr || '', src: bb.src || '' };
+    if (bb.id != null) bubble.id = bb.id;
+    if (bb.line_ids) bubble.lineIds = bb.line_ids;
+    if (bb.raw_tr != null) bubble.rawTr = bb.raw_tr;
+    if (bb.rbox)  bubble.rbox  = bb.rbox;
+    if (bb.style) bubble.style = bb.style;
+    // Optional DOM-text extras: the renderer's drawn rect and source-line furigana.
+    if (Array.isArray(bb.furi)     && bb.furi.length)     bubble.furi     = bb.furi;
+    if (bb.tbox) bubble.tbox = bb.tbox;
+    // The area the renderer laid the text into (page-fraction polygon).
+    if (Array.isArray(bb.shape) && bb.shape.length >= 3) bubble.shape = bb.shape;
+    if (bb.text) { const text = await imageToBlob(bb.text); if (!text) continue; bubble.text = text; }
+    bubbles.push(bubble);
+  }
+  return bubbles.length ? { bg, bubbles, page: study.page || null } : null;
+}
+
 // ── Polling model ───────────────────────────────────────────────────────────────────────────
 // A whole-gallery translation is a SERVER-OWNED job. We POST it once (/translate/gallery/start),
 // then collect results with short /translate/gallery/poll requests instead of one long stream. A
@@ -256,6 +317,7 @@ function _galleryLabelKey(m) {
   if (!m) return { key: 'prog.starting' };
   if ((m.queue || 0) > 0) return { key: 'prog.queue_ahead', args: { n: m.queue } };
   const total = m.total || 0;
+  if (total && _arrived(m) < total) return { key: 'prog.uploading', args: { done: _arrived(m), total } };
   if (!m.dispatched && (m.pre || 0) === 0 && (m.done || 0) === 0) return { key: 'prog.starting' };
   if (total && (m.pre || 0) < total) return { key: 'prog.reading_text', args: { done: m.pre || 0, total } };
   const batches = m.batches || 0;
@@ -267,17 +329,9 @@ function _galleryLabelKey(m) {
   return { key: 'prog.finishing' };
 }
 
-// A weighted overall fraction (0–100) across the three stages, so the bar creeps forward from the
-// first second instead of sitting at 0 until pages start rendering.
-function _galleryPct(m) {
-  const total = (m && m.total) || 0;
-  if (!total) return 0;
-  const read = Math.min(1, (m.pre || 0) / total);
-  const batches = m.batches || 0;
-  const tl = batches ? Math.min(1, (m.tlDone || 0) / batches) : 0;
-  const render = Math.min(1, (m.done || 0) / total);
-  return Math.round((0.25 * read + 0.35 * tl + 0.40 * render) * 100);
-}
+// The job's pages that have reached the server. A server that says nothing of it has them all:
+// it starts a job only once every page is in.
+const _arrived = m => (typeof m.arrived === 'number' ? m.arrived : m.total || 0);
 
 // Start a server-owned gallery job: upload the pages that need work and record the token + page
 // order so any page can poll it (and resume after a navigation / SW kill) without re-uploading.
@@ -318,6 +372,14 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
     forceFrom = (resume && resume.forceFrom) || forceFrom || null;
     pages = (resume && resume.pages) || pages || null;
     after = (resume && resume.after) || after || [];
+    if (resume && resume.live) {
+      // Interrupted after its job began on the server, which has been running the pages it was
+      // sent and may be gone by now. That job is ended and what is left starts as a new one, planned
+      // again: the pages it finished are stored, and a new job's results are read from its start.
+      cancelTranslate({ galleryId: gid, token: resume.token, serverUrl: resume.serverUrl, settings: ts });
+      if (!await translateResume.remove(gid, resume.token)) return;
+      resume = null;
+    }
     // What the server offers (models, options, languages). A server that can't say degrades to
     // sending the stored choices as they are.
     const { doc: capsDoc } = await getCapabilities(serverUrl, ts);
@@ -438,13 +500,31 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
 
     // Upload the pages and create the job — the server runs the worker detached and buffers
     // frames. A remote proxy may cap request bodies, so a big gallery is uploaded as several
-    // deterministic page groups sharing the job token; the server assembles them in order and
-    // starts when the last one lands. Eight pages stay below the request cap even when every
-    // converted page reaches its 8 MB ceiling, and only one group is retained in memory at once.
-    const REMOTE_PAGES_PER_PART = 8;
+    // deterministic page groups sharing the job token. Each says where its pages sit among the
+    // job's, so the server can start the job on the first group and run the pages it has while
+    // the rest go up (`live`: the job exists, and the poller collects from it during the upload);
+    // a server that doesn't assembles the groups in order and starts when the last one lands.
+    // A group is eight pages, or a whole translation batch of nine or ten, which the server can
+    // run the moment it lands; ten stay below the request cap even when every converted page
+    // reaches its 8 MB ceiling, and only one group is retained in memory at once.
+    const REMOTE_PAGES_PER_PART = Math.min(10, Math.max(8, cap));
     const split = !isLocalServer(serverUrl);
     const partCount = split ? Math.ceil(pending.length / REMOTE_PAGES_PER_PART) : 1;
     if (partCount > 200) { await failStart('gallery has too many pages for remote upload'); return; }
+
+    // Recorded before any page names this translation, so a page stored mid-job always points at
+    // a known config (the entry is pruned once no page refers to it).
+    const recordEntry = async () => {
+      const meta = await api.meta.get(gid);
+      if (meta) await api.galleries.mutate(gid, { translations: { ...(meta.translations || {}), [job]: _entry(resolved) } }, { silent: true, onlyIfExists: true });
+    };
+    let live = false;
+    // Until the job runs the upload is all there is to show; from then on the server says how
+    // many pages are in, along with the rest.
+    const before = total - pending.length;       // pages translated before this job: through every stage already
+    const sendUploaded = sent => send({ status: 'progress', done: before, total, uploaded: before + sent, read: before,
+      labelKey: 'prog.uploading', labelArgs: { done: sent, total: pending.length } });
+    if (split) sendUploaded(0);
 
     const headers = _authHeaders(ts);
     for (let i = 0; i < partCount; i++) {
@@ -476,6 +556,8 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       form.append('job_token', jobToken);
       form.append('part', String(i));
       form.append('parts', String(partCount));
+      form.append('first', String(first));
+      form.append('total', String(pending.length));
       if (sourceUrl) form.append('source_url', sourceUrl);
       let resp = null;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -497,12 +579,17 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       try { ack = await resp.json(); } catch {}
       if (!ack || ack.token !== jobToken) { await failStart('translation server returned an invalid job token'); return; }
       if (!await stillOwned()) { cancelRemote(); return; }
+      if (ack.started && !live && i < partCount - 1) {
+        // The job runs already: its pages are collected from here on, while the rest go up.
+        await recordEntry();
+        if (!await translateResume.patch(gid, jobToken, { live: true })) { cancelRemote(); return; }
+        live = true;
+      }
+      // From the part that starts the job on, the server says how many pages are in, with the rest.
+      if (i < partCount - 1 && (!live || ack.started && !ack.existing)) sendUploaded(last);
     }
 
-    // Record this translation before any page names it, so a page stored mid-job always points at
-    // a known config (the entry is pruned once no page refers to it).
-    const meta = await api.meta.get(gid);
-    if (meta) await api.galleries.mutate(gid, { translations: { ...(meta.translations || {}), [job]: _entry(resolved) } }, { silent: true, onlyIfExists: true });
+    if (!live) await recordEntry();
 
     // Atomically hand the durable claim from the upload phase to the poller. If cancellation won
     // this race, stop the just-created remote job and publish nothing over the cancelled state.
@@ -515,7 +602,7 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       }
       return;
     }
-    send({ status: 'started', done: total - pending.length, total, labelKey: 'prog.starting', pct: 0 });
+    if (!live) send({ status: 'started', done: total - pending.length, total, labelKey: 'prog.starting', pct: 0 });
   } catch (error) {
     // An unexpected conversion/FormData/IDB failure must not strand an `uploading` record that
     // the poller can never advance. Clean up only the token this invocation owns, then let the
@@ -545,7 +632,8 @@ const _entry = (resolved) => ({ at: Date.now(), config: resolved.config, builds:
 export async function pollTranslation(galleryId, send = () => {}) {
   const gid = String(galleryId);
   const rec = await translateResume.get(gid);
-  if (!rec || rec.phase === 'uploading') return;
+  // An upload still going is polled only once its job runs on the server (`live`).
+  if (!rec || (rec.phase === 'uploading' && !rec.live)) return;
   const active = _polling.get(gid);
   if (active?.token === rec.token) return;
   const poll = { token: rec.token };
@@ -586,26 +674,20 @@ export async function pollTranslation(galleryId, send = () => {}) {
     const buf = new Uint8Array(await resp.arrayBuffer());
     const dec = new TextDecoder();
 
-    let meta = null, summary = null, errMsg = null, off = 0, refused = null;
+    let meta = null, summary = null, errMsg = null, refused = null;
     // A page's result the library refuses to store — its gallery can't be changed now: its folder is
     // hidden, in use by another app (one app changes a folder's galleries at a time) or still being scanned
     // after it came back (backend-error.js refusedForNow) — ends the job, failed, saying why, rather than
     // asking for the same pages at every tick.
     const store = (write) => write().catch((e) => { if (refusedForNow(e) || e?.reason === 'hidden') { refused = e; return null; } throw e; });
-    while (!refused && buf.length - off >= 5) {
-      const st = buf[off];
-      const size = ((buf[off + 1] << 24) | (buf[off + 2] << 16) | (buf[off + 3] << 8) | buf[off + 4]) >>> 0;
-      if (buf.length - off < 5 + size) break;
-      const data = buf.subarray(off + 5, off + 5 + size);
-      off += 5 + size;
+    for (const { status: st, data } of pollFrames(buf)) {
+      if (refused) break;
       if (st === 7) { try { meta = JSON.parse(dec.decode(data)); } catch {} }   // {cursor,status,state,done,total}
       else if (st === 9 || st === 5 || st === 6) {
-        const tlen = data[0];
-        if (dec.decode(data.subarray(1, 1 + tlen)) !== token) continue;   // mix-up guard
-        const b = 1 + tlen;
-        const idx = ((data[b] << 24) | (data[b + 1] << 16) | (data[b + 2] << 8) | data[b + 3]) >>> 0;
+        const frame = pageFrame(data, token);
+        if (!frame) continue;
+        const { index: idx, payload } = frame;
         const url = pendingUrls[idx];
-        const payload = data.subarray(b + 4);
         if (!url) continue;
         if (st === 9) {
           const page = decodePageData(payload);
@@ -614,42 +696,18 @@ export async function pollTranslation(galleryId, send = () => {}) {
           if (!await ownsToken()) continue;
           const page = staged.get(idx);
           staged.delete(idx);
-          // Stored as a Blob (data URLs cost ~33% more), together with the data that produced it —
-          // or, when none came back (snapshots are off, or a worker with other builds), only
-          // which translation made it; a page that keeps its own settings keeps this translation's.
-          // No image: the page is its study data, in the frame that follows. Kept only while the page
-          // still shows the picture it was made from (`source`; a record from before tokens has none).
+          // A page that keeps its own settings keeps this translation's. No image: the page is its
+          // study data, in the frame that follows. Kept only while the page still shows the picture
+          // it was made from (`source`; a record from before tokens has none).
           const n = await at(url);
-          const put = n == null ? null : await store(() => api.derived.putTranslation(gid, n, { image: payload.length ? new Blob([payload], { type: _imgMime(payload) }) : null,
-            pipeline: page ? { job, ...page.record, masks: page.masks } : { job }, own: rec.pin ? job : undefined, source: pendingSources?.[idx] }));
+          const put = n == null ? null : await store(() => storeTranslatedPage(gid, n, payload, page,
+            { job, own: rec.pin ? job : undefined, source: pendingSources?.[idx] }));
           if (put?.stale) stale.add(idx);
         } else {
-          let study = null; try { study = JSON.parse(dec.decode(payload)); } catch {}
-          if (study && Array.isArray(study.bubbles) && study.bubbles.length) {
-            // text_and_image frames carry bg + per-bubble text layers; text_only frames carry
-            // metadata only (no bg, no text) and render as DOM text in the reader.
-            const bg = study.bg ? await imageToBlob(study.bg) : null;
-            if (!study.bg || bg) {
-              const bubbles = [];
-              for (const bb of study.bubbles) {
-                if (!bb.box) continue;
-                const bubble = { box: bb.box, region: bb.region || bb.box, tr: bb.tr || '', src: bb.src || '' };
-                if (bb.id != null) bubble.id = bb.id;
-                if (bb.line_ids) bubble.lineIds = bb.line_ids;
-                if (bb.raw_tr != null) bubble.rawTr = bb.raw_tr;
-                if (bb.rbox)  bubble.rbox  = bb.rbox;
-                if (bb.style) bubble.style = bb.style;
-                // Optional DOM-text extras: the renderer's drawn rect and source-line furigana.
-                if (Array.isArray(bb.furi)     && bb.furi.length)     bubble.furi     = bb.furi;
-                if (bb.tbox) bubble.tbox = bb.tbox;
-                // The area the renderer laid the text into (page-fraction polygon).
-                if (Array.isArray(bb.shape) && bb.shape.length >= 3) bubble.shape = bb.shape;
-                if (bb.text) { const text = await imageToBlob(bb.text); if (!text) continue; bubble.text = text; }
-                bubbles.push(bubble);
-              }
-              const n = await at(url);
-              if (bubbles.length && n != null && await ownsToken()) await store(() => api.derived.putStudy(gid, n, { bg, bubbles, page: study.page || null }, job));
-            }
+          const study = await studyLayers(payload);
+          if (study) {
+            const n = await at(url);
+            if (n != null && await ownsToken()) await store(() => api.derived.putStudy(gid, n, study, job));
           }
         }
       } else if (st === 0) { try { summary = JSON.parse(dec.decode(data)); } catch {} }
@@ -668,6 +726,9 @@ export async function pollTranslation(galleryId, send = () => {}) {
     if (stale.size > before) await translateResume.patch(gid, token, { stale: [...stale] });
     if (!meta) return;                       // malformed response — try again next tick
     if (meta.status === 'notfound') {
+      // Lost while its pages were still going up: the upload is told so by the server and ends the
+      // job itself, or, if it was interrupted, is replayed from its first part by the runner.
+      if (rec.phase === 'uploading') return;
       // Server lost the job (reaped after a long absence, or restarted) → start fresh for the rest.
       if (await translateResume.remove(gid, token)) {
         const entry = _controllers.get(gid);
@@ -693,7 +754,9 @@ export async function pollTranslation(galleryId, send = () => {}) {
     if (!terminal) {
       if (await ownsToken()) {
         const lbl = _galleryLabelKey(meta);
-        send({ status: 'progress', done, total, labelKey: lbl.key, labelArgs: lbl.args, pct: _galleryPct(meta) });
+        // The bar shows the pages finished, and behind them those read and those uploaded.
+        send({ status: 'progress', done, total, labelKey: lbl.key, labelArgs: lbl.args,
+          uploaded: Math.min(total, startDone + _arrived(meta)), read: Math.min(total, startDone + (meta.pre || 0)) });
       }
       return;
     }
@@ -752,3 +815,10 @@ export async function pollTranslation(galleryId, send = () => {}) {
     if (_polling.get(gid) === poll) _polling.delete(gid);
   }
 }
+
+// What translating pictures as they come (translate-live.js) shares with gallery translation.
+export {
+  _authHeaders as authHeaders, _errorDetail as errorDetail, _fitForUpload as fitForUpload, _uploadableMagic as uploadableMagic,
+  PAGE_BYTE_CAP, _resolve as resolvePipeline, _entry as translationEntry, _jobId as newJobId, _finishGallery as finishGallery,
+  _imgMime as imageMime,
+};

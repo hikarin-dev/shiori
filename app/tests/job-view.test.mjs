@@ -60,6 +60,14 @@ test('started', () => {
 test('a task row: progress and done, by kind', () => {
   assert.deepEqual(task({ kind: 'translate', status: 'progress', pct: 40, labelKey: 'prog.translating' }), v(40, 'prog.translating'));
   assert.deepEqual(task({ kind: 'translate', status: 'progress', done: 1, total: 4 }), v(25, 'prog.translating #1 / #4'));
+  // A translation that counts its stages: the pages finished fill the bar, over those read and those uploaded.
+  for (const view of [task, card]) {
+    assert.deepEqual(view({ kind: 'translate', status: 'progress', done: 5, total: 20, uploaded: 16, read: 10, labelKey: 'prog.uploading' }),
+      { ...v(25, 'prog.uploading'), layers: [80, 50] });
+    assert.deepEqual(view({ kind: 'translate', status: 'progress', done: 0, total: 20, uploaded: 30, labelKey: 'prog.uploading' }).layers, [100, 0], 'no more than the bar, and none read yet');
+    assert.equal(view({ kind: 'translate', status: 'done', done: 20, total: 20, uploaded: 20, read: 20 }).layers, undefined, 'done: the fill alone');
+    assert.equal(view({ kind: 'download', status: 'progress', done: 5, total: 20, uploaded: 16, read: 10 }).layers, undefined, 'a translation\'s only');
+  }
   assert.deepEqual(task({ kind: 'translate', status: 'progress' }), v(0, 'prog.translating '));
   assert.deepEqual(task({ kind: 'translate', status: 'done', done: 3, total: 3, stale: 1, failed: 2, costNote: 'x' }), v(100, 'prog.translated #3/#3 · prog.stale_pages{n:#1}', true));
   assert.deepEqual(task({ kind: 'translate', status: 'done' }), v(100, 'prog.translated #0/#0', true));

@@ -184,3 +184,47 @@ test('a full backup keeps each page\'s pipeline data and masks', async () => {
   assert.equal(rec.own, 'j1', 'a page keeping its own settings still does');
   assert.deepEqual((await api.meta.get('555')).translations, { j1: ENTRY });
 });
+
+// A server may send another record for a detector that finds whole texts: no lines, no masks.
+test('a record of whole texts decodes, restarts where its data allows, and gives context', async () => {
+  const record = { found: [{ label: 'text', score: 0.9, bbox: [0, 0, 9, 9], box: [0, 0, 9, 9], bits: 'eJw=' }],
+    regions: [{ text: 'あ', tr: 'a' }, { text: '', tr: '', keep: false }] };
+  const head = new TextEncoder().encode(JSON.stringify(record));
+  const container = new Uint8Array(4 + head.length);
+  new DataView(container.buffer).setUint32(0, head.length);
+  container.set(head, 4);
+  const decoded = decodePageData(container);
+  assert.deepEqual(decoded.record, record);
+  assert.deepEqual(decoded.masks, {});
+  const pipeline = { job: 'j1', ...record, masks: {} };
+  assert.equal(latestStart(pipeline), 'render');
+  assert.equal(latestStart({ ...pipeline, regions: [{ text: 'あ' }] }), 'translate');
+  assert.equal(latestStart({ job: 'j1', found: record.found, masks: {} }), 'ocr');
+  assert.equal(latestStart({ job: 'j1', found: [], end: 'detect', masks: {} }), 'render');
+  // Planned like any page: a translator change starts at translation; a forced render keeps it.
+  const builds = { prepare: 'a', detect: 'b', ocr: 'c', translate: 'e', inpaint: 'g', render: 'i' };
+  const resolved = { ...resolveWith({ translator: { translator: 'nllb' } }), builds };
+  const entries = { j1: { ...ENTRY, builds } };
+  const rec = page(pipeline);
+  assert.deepEqual(planPage(rec, entries, resolved, new Map()), { from: 'translate', keep: [], data: true });
+  assert.deepEqual(planPage(rec, entries, { ...resolveWith(), builds }, new Map(), 'render'), { from: 'render', keep: [], data: true });
+  const sent = decodePageData(new Uint8Array(await encodePageData(pipeline, { from: 'render', keep: [] }).arrayBuffer()));
+  assert.deepEqual(sent.record, { ...record, from: 'render', keep: [] });
+  const { contextBefore } = await import('../js/page-data.js');
+  assert.deepEqual(contextBefore([{ url: '1', pipeline }], { url: '2' }, (url) => Number(url)), [{ src: ['あ'], tr: ['a'] }]);
+});
+
+// The same record from a server that also read the texts by line: its lines travel in the record
+// itself (no masks), so it plans, and is sent back, as the one above.
+test('a record of whole texts keeps the lines they were read by', async () => {
+  const record = { found: [{ label: 'text', score: 0.9, bbox: [0, 0, 9, 9], box: [0, 0, 9, 9], bits: 'eJw=' }],
+    lines: [{ pts: [[0, 0], [4, 0], [4, 9], [0, 9]], score: 0.9, text: 'あ', prob: 0.9, fg: [0, 0, 0], bg: [0, 0, 0], dir: 'v' },
+            { pts: [[5, 0], [9, 0], [9, 9], [5, 9]], score: 0.9, text: 'い', prob: 0.9, fg: [0, 0, 0], bg: [0, 0, 0], dir: 'v' }],
+    read: [0, 1], regions: [{ text: 'いあ', lines: [1, 0], tr: 'ia' }] };
+  const pipeline = { job: 'j1', ...record, masks: {} };
+  assert.equal(latestStart(pipeline), 'render', 'no mask is waited for: the record has none');
+  assert.equal(latestStart({ ...pipeline, regions: [{ text: 'いあ', lines: [1, 0] }] }), 'translate');
+  const sent = decodePageData(new Uint8Array(await encodePageData(pipeline, { from: 'render', keep: [] }).arrayBuffer()));
+  assert.deepEqual(sent.record, { ...record, from: 'render', keep: [] });
+  assert.deepEqual(sent.masks, {});
+});

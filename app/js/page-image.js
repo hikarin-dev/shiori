@@ -35,13 +35,19 @@ export async function translatedImage(rec) {
   const key = `${rec.pipeline?.job}|${rec.studyBg.size ?? rec.studyBg.length}|${rec.bubbles.map(b => b?.tr).join('\0')}`;
   const hit = _cache.get(rec.url);
   if (hit?.key === key) return hit.blob;
-  let blob = null;
-  try { blob = await _compose(rec.studyBg, rec.bubbles); } catch {}
+  const blob = await composeLayers(rec.studyBg, rec.bubbles);
   if (!blob) return null;
   _cache.delete(rec.url);
   _cache.set(rec.url, { key, blob });
   while (_cache.size > CACHE_MAX) _cache.delete(_cache.keys().next().value);
   return blob;
+}
+
+// Study layers (a background and its balloons, as the library keeps them) composed into one image,
+// whether a page's in the library or held only in memory; null when it can't be. Uncached.
+export async function composeLayers(bg, bubbles) {
+  if (bg == null || !Array.isArray(bubbles) || !bubbles.length) return null;
+  try { return await _compose(bg, bubbles); } catch { return null; }
 }
 
 // Text layers are fully opaque or fully clear, so drawing them over the background reproduces the
