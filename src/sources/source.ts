@@ -8,13 +8,13 @@ import { declaredHosts, httpsAddress } from './hosts.ts';
 import { Kept } from './kept.ts';
 import { wordsOf } from './manifest.ts';
 import {
-  fit, readAccount, readArchive, readCardList, readCards, readChapters, readItem, readPages, readRead, readThumbs, shortIdFault,
+  fit, readAccount, readArchive, readCardList, readCards, readChapters, readItem, readMoved, readPages, readRead, readThumbs, shortIdFault,
   type Finding, type ReadContext, type Reading,
 } from './model.ts';
 import { readPicture } from './pictures.ts';
 import { Running, type RunningHost } from './running.ts';
 import { linkOf, readAddress, shortOf } from './templates.ts';
-import type { Address, CallName, Card, Chapter, How, Item, Json, Manifest, Page, Part, PictureAnswer, Read, Thumb } from './types.ts';
+import type { Address, CallName, Card, Chapter, How, Item, Json, Manifest, Moved, Page, Part, PictureAnswer, Read, Thumb } from './types.ts';
 import type { Port } from './frame/wire.ts';
 
 export interface SourceHost extends GateHost, RunningHost {
@@ -190,12 +190,14 @@ export class Source {
     if (typeof short !== 'string' || shortIdFault(short)) throw new SourceError('changed', `a short id ${shortIdFault(String(short))}`);
     return short;
   }
-  /** Where a ref the site renamed lives now, or null where it didn't move. */
-  async moved(ref: string, kept: Json): Promise<string | null> {
+  /**
+   * Where a gallery kept under an older ref lives now: today's ref, or the series it is in and what finds it in that
+   * series' chapter list (model.ts `matchMoved`). Null where it didn't move.
+   */
+  async moved(ref: string, kept: Json): Promise<Moved | null> {
     if (!this.has.has('moved')) return null;
-    const to = await this.ask('moved', [ref, kept], {});
-    if (to !== null && (typeof to !== 'string' || !to)) throw new SourceError('changed', 'moved answers a ref, or null');
-    return to;
+    const to = this.checked('moved', readMoved(await this.ask('moved', [ref, kept], {})));
+    return typeof to === 'object' && 'none' in to ? null : to;
   }
 
   private ask(call: CallName, args: unknown[], ask: Ask): Promise<unknown> {

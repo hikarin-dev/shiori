@@ -8,7 +8,7 @@ import { SourceError } from './errors.ts';
 import { httpsAddress, type DeclaredHosts } from './hosts.ts';
 import {
   DIRECTIONS, LOCK_KINDS, RELATIONS, ROLES, STATUSES, TAG_KINDS, WEEKDAYS,
-  type Card, type Chapter, type Item, type Json, type Page, type Part, type Picture, type Read, type Thumb,
+  type Card, type Chapter, type Item, type Json, type Match, type Moved, type Page, type Part, type Picture, type Read, type Thumb,
 } from './types.ts';
 
 export interface Finding {
@@ -314,6 +314,36 @@ export function readRead(value: unknown): Reading<Read | { none: true }> {
   const v = r.fields(value, 'reads', ['ref', 'kept', 'chapter']);
   const ref = v && r.ref(v.ref, 'reads.ref');
   return done(r, !v || ref === undefined ? undefined : kept<Read>({ ref, kept: r.json(v.kept, 'reads.kept'), chapter: v.chapter === undefined ? undefined : r.ref(v.chapter, 'reads.chapter') }));
+}
+
+export function readMoved(value: unknown): Reading<Moved | { none: true }> {
+  const r = new Reader(PLAIN);
+  if (value === null) return done(r, { none: true as const });
+  if (typeof value === 'string') return done(r, r.ref(value, 'moved'));
+  const v = r.fields(value, 'moved', ['series', 'match']);
+  const series = v && r.ref(v.series, 'moved.series');
+  const m = v && r.fields(v.match, 'moved.match', ['number', 'kind', 'language', 'posted', 'extra']);
+  if (!m) return done<Moved>(r, undefined);
+  const number = m.number === undefined ? r.bad('moved.match.number', 'is needed') : r.number(m.number, 'moved.match.number');
+  const extra = m.extra === undefined ? undefined : isObject(m.extra) ? r.json(m.extra, 'moved.match.extra') as Record<string, Json> | undefined : r.bad('moved.match.extra', 'is an object');
+  const match = kept<Match>({
+    number: number!, kind: r.word(m.kind, 'moved.match.kind', ['volume']), language: r.lang(m.language, 'moved.match.language'),
+    posted: r.seconds(m.posted, 'moved.match.posted'), extra,
+  });
+  return done(r, series === undefined || number === undefined ? undefined : { series, match });
+}
+
+/**
+ * The chapter a moved gallery is, in its series' chapter list: of those of its number and kind (and language, where
+ * the match says one), the one posted when it says, else the one whose `extra` holds every value it names, else the
+ * first. Null where none is of its number: the gallery stays as it is.
+ */
+export function matchMoved(match: Match, chapters: readonly Chapter[]): Chapter | null {
+  const same = chapters.filter((ch) => ch.number === match.number && (ch.kind === 'volume') === (match.kind === 'volume')
+    && (match.language === undefined || ch.language === match.language));
+  const holds = (ch: Chapter) => isObject(ch.extra) && Object.entries(match.extra!).every(([key, value]) => sameJson((ch.extra as Record<string, unknown>)[key], value));
+  return (match.posted !== undefined ? same.find((ch) => ch.posted === match.posted) : undefined)
+    ?? (match.extra ? same.find(holds) : undefined) ?? same[0] ?? null;
 }
 
 /** A reading's value where it fits. Where it doesn't, the call fails as 'changed' (L3.1), saying what didn't. */

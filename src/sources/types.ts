@@ -102,6 +102,21 @@ export interface Page { picture: Picture; width?: number; height?: number }
 export interface Thumb { page: number; picture: Picture | { picture: Picture; x: number; y: number; w: number; h: number } }
 export interface How { filters?: Record<string, Json>; sort?: string; tags?: { kind: TagKind; name: string }[] }
 export interface Read { ref: string; kept?: Json; chapter?: string }
+/**
+ * Where a gallery kept under an older ref lives now: today's ref, or, where no rule turns the old ref into
+ * today's, the series it is in and what finds it in that series' chapter list (`matchMoved`).
+ */
+export type Moved = string | { series: string; match: Match };
+export interface Match {
+  number: number;
+  /** A volume. Left out: a chapter. */
+  kind?: 'volume';
+  language?: Lang;
+  /** When it was posted, where the gallery kept it: of several of its number, the one posted then. */
+  posted?: Seconds;
+  /** Values its `extra` holds: of several of its number, the one that holds them all. */
+  extra?: Record<string, Json>;
+}
 
 /** What `open` answers. Every call that reaches the site is asynchronous; the last five make no request. */
 export interface Calls {
@@ -120,7 +135,7 @@ export interface Calls {
   link?(ref: string, kept?: Json): Address | null;
   reads?(address: Address): Read | null;
   shortId?(ref: string): string;
-  moved?(ref: string, kept: Json): string | null;
+  moved?(ref: string, kept: Json): Moved | null;
 }
 export const CALLS = ['list', 'search', 'detailsOf', 'item', 'chapters', 'pages', 'page', 'cover', 'thumbs', 'archive',
   'account', 'derive', 'link', 'reads', 'shortId', 'moved'] as const;

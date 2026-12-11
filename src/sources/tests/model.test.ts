@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SourceError } from '../errors.ts';
 import { declaredHosts } from '../hosts.ts';
-import { fit, givenBy, readAccount, readArchive, readCards, readChapters, readItem, readPages, readRead, readThumbs, refFault, shortIdFault, type ReadContext } from '../model.ts';
+import { fit, givenBy, matchMoved, readAccount, readArchive, readCards, readChapters, readItem, readMoved, readPages, readRead, readThumbs, refFault, shortIdFault, type ReadContext } from '../model.ts';
 import type { Item } from '../types.ts';
 
 import { wordsOf } from '../manifest.ts';
@@ -129,6 +129,32 @@ test('a list\'s part, a chapter list\'s, pages and thumbnails', () => {
   assert.deepEqual(fit(readAccount({ name: 'me' })), { name: 'me' });
   assert.deepEqual(fit(readAccount(null)), { none: true });
   assert.deepEqual(fit(readRead({ ref: 'a', kept: { token: 't' }, chapter: 'a~1' })), { ref: 'a', kept: { token: 't' }, chapter: 'a~1' });
+});
+
+test('S9.3 moved answers today\'s ref, or the series and what finds it in its chapter list', () => {
+  assert.equal(fit(readMoved('a~1')), 'a~1');
+  assert.deepEqual(fit(readMoved(null)), { none: true });
+  const match = { number: 3, kind: 'volume', language: 'en', posted: 1_700_000_000, extra: { type: 'official' } };
+  assert.deepEqual(fit(readMoved({ series: 'a', match })), { series: 'a', match });
+  for (const bad of ['', { series: 'a' }, { series: 'a', match: {} }, { series: 'a', match: { number: 'three' } }, { series: 'a', match: { number: 3, kind: 'chapter' } }, { series: 'a', match: { number: 3, extra: 'x' } }, { match: { number: 3 } }]) {
+    assert.throws(() => fit(readMoved(bad)), SourceError, JSON.stringify(bad));
+  }
+
+  const chapters = [
+    { ref: 'a~1', number: 3, language: 'en', posted: 1_600_000_000, extra: { type: 'unofficial' } },
+    { ref: 'a~2', number: 3, language: 'en', posted: 1_700_000_000, extra: { type: 'official' } },
+    { ref: 'a~3', number: 3, language: 'es', posted: 1_700_000_000 },
+    { ref: 'a~v-1', kind: 'volume' as const, number: 3, language: 'en' },
+  ];
+  const found = (m: object) => matchMoved({ number: 3, ...m }, chapters)?.ref ?? null;
+  assert.equal(found({ language: 'en', posted: 1_700_000_000 }), 'a~2', 'the one posted when it says');
+  assert.equal(found({ language: 'en', extra: { type: 'official' } }), 'a~2', 'else the one whose extra holds what it names');
+  assert.equal(found({ language: 'en', posted: 1, extra: { type: 'unofficial' } }), 'a~1');
+  assert.equal(found({ language: 'en' }), 'a~1', 'else the first of its number');
+  assert.equal(found({ language: 'es' }), 'a~3');
+  assert.equal(found({ kind: 'volume' }), 'a~v-1', 'a volume is found among the volumes');
+  assert.equal(found({ language: 'fr' }), null, 'none of its number and language: it stays as it is');
+  assert.equal(matchMoved({ number: 4 }, chapters), null);
 });
 
 test('S1.13 S1.14 what a ref and a short id may be', () => {
