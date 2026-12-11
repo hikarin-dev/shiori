@@ -287,6 +287,8 @@ test('nothing about a built-in source goes over the bridge; a helper\'s source g
   send({ type: 'EXT_READER_POSITION', galleryId: '2', source: 'a-helper-source', sourceRef: 'r', page: 4 });
   off();
   assert.deepEqual(heard, [3, 4], 'both told to this window');
+  // (A fact goes out once the desktop app, where it keeps the library, has said it doesn't run that source.)
+  await until(() => posted.length, 'the helper source\'s fact sent');
   assert.equal(await request({ type: 'EXT_FETCH_COVER', galleryId: '1', source: OWN }, 50), null);
   await request({ type: 'EXT_FETCH_COVER', galleryId: '2', source: 'a-helper-source' }, 50);
   assert.deepEqual(posted.map((m) => [m.type, m.source]), [['EXT_READER_POSITION', 'a-helper-source'], ['EXT_FETCH_COVER', 'a-helper-source']]);

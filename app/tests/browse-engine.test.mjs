@@ -103,7 +103,8 @@ test('where the desktop app is still asked whether it fetches for this page: not
   const heard = new Set(), told = [], asked = [];
   const fetching = { offered: () => offered, watch: (cb) => { heard.add(cb); return () => heard.delete(cb); } };
   const say = (value) => { offered = value; for (const cb of heard) cb(); };
-  const browse = createBrowse({ registry: [entry], transport: async (id, request) => { asked.push(request.url); return ok(text('page')); }, fetching });
+  // (No installed sources: where the desktop app keeps the library, its first word on them would be awaited too.)
+  const browse = createBrowse({ registry: [entry], transport: async (id, request) => { asked.push(request.url); return ok(text('page')); }, fetching, installed: null });
   const stop = browse.watch(() => told.push([browse.sources().length, browse.pending()]));
   assert.deepEqual([browse.sources(), browse.listed(), browse.pending(), browse.builtIn('stand-in').reachable], [[], [], true, false]);
   await assert.rejects(browse.list('stand-in', 'popular'), codeOf('unavailable'));
@@ -119,7 +120,7 @@ test('where the desktop app is still asked whether it fetches for this page: not
   assert.deepEqual(asked, [], 'nothing asked of the source meanwhile');
   // Where no transport is, the question is never asked.
   let questions = 0;
-  const none = createBrowse({ registry: [entry], transport: null, fetching: { offered: () => { questions++; return null; }, watch: () => () => {} } });
+  const none = createBrowse({ registry: [entry], transport: null, fetching: { offered: () => { questions++; return null; }, watch: () => () => {} }, installed: null });
   assert.deepEqual([none.sources(), none.pending(), questions], [[], false, 0]);
 });
 
