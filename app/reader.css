@@ -594,7 +594,7 @@ body.reader-fit-height #stripView > .page-wrap {
   text-align: center; overflow: visible;
   pointer-events: none;
   user-select: none; -webkit-user-select: none;
-  font-family: "CC Victory Speech", "CC Wild Words", "Anime Ace 2.0 BB", "Anime Ace",
+  font-family: var(--study-face,) "CC Victory Speech", "CC Wild Words", "Anime Ace 2.0 BB", "Anime Ace",
                "Comic Sans MS", "Segoe UI", system-ui, sans-serif;
   font-variant-ligatures: normal;   /* lettered like the renderer, not like the UI */
   font-weight: 400;

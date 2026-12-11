@@ -11,6 +11,7 @@
 
 import * as api from './api.js';
 import { textOutline } from './page-image.js';
+import { studyFace } from './study-fonts.js';
 
 // page url -> { bg:Blob|null, bubbles:[{box,region,tr,src,rbox?,style?,furi?,shape?,text?:Blob}], page:{w,h}|null }
 const _pageStudy     = new Map();
@@ -40,6 +41,8 @@ export async function loadStudyRecords(chapterIds) {
   for (const id of chapterIds) {
     for (const rec of await api.derived.studyList(id)) {
       _pageStudy.set(rec.url, { bg: rec.bg, bubbles: rec.bubbles, page: rec.page, job: rec.job, translated: rec.translated });
+      // The faces of what the reader sets as text itself, made ready before a bubble is first shown.
+      for (const b of rec.bubbles || []) if (studyDisplay === 'text' || !b.text) studyFace(b.style && b.style.font);
     }
   }
   return _pageStudy.size > 0;
@@ -274,6 +277,23 @@ export function _buildStudyText(b, hasBg, pageW) {
   const st = b.style || {};
   el.style.setProperty('--fs', (st.fontSize || Math.max(12, Math.round((pageW || 1000) * 0.022))) + 'px');
   if (Array.isArray(st.fg)) el.style.color = `rgb(${st.fg.join(',')})`;
+  // The face it was lettered in, with the weight and slant put on it. Held unseen while the face
+  // is first fetched, so the text never shows in another face first; a face that can't be had
+  // leaves the reader's own.
+  const face = studyFace(st.font);
+  if (face && !(face.done && !face.ok)) {
+    el.style.setProperty('--study-face', `"${face.family}",`);
+    if (!face.done) {
+      el.style.visibility = 'hidden';
+      face.ready.then((ok) => {
+        el.style.visibility = '';
+        if (!ok) el.style.removeProperty('--study-face');
+        if (outlined && el.isConnected) _drawOutlines([el]);
+      });
+    }
+  }
+  if (st.bold) el.style.fontWeight = '700';
+  if (st.italic) el.style.fontStyle = 'italic';
   const outlined = _applyTextOutline(el, st);
   // manga2eng typesets in comic caps with a tight line advance — mirror both, then prefer the
   // exact pitch the renderer drew at when the pipeline recorded it.
