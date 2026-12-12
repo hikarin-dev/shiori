@@ -123,6 +123,8 @@ test('S4.7 a check a person passes names the page they pass it on, where no site
   assert.deepEqual(faultsOf({ signs: [check], pages: [{ name: 'pass', url: 'https://example.org/', earns: 'session' }] }), [], 'a page that earns the pass is the page');
   assert.deepEqual(faultsOf({ signs: [{ ...check, page: 'https://elsewhere.example/' }] }).map((f) => f.at), ['signs[0].page'], 'on a declared host');
   assert.deepEqual(faultsOf({ signs: [{ is: 'banned', status: 403, page: 'https://example.org/' }] }).map((f) => f.at), ['signs[0].page'], 'only a check has one');
+  assert.deepEqual(faultsOf({ signs: [{ ...check, page: '{url}' }] }), [], 'the address of the request that met it');
+  assert.deepEqual(faultsOf({ signs: [{ ...check, page: '{home}/g' }] }).map((f) => f.at), ['signs[0].page'], 'and no other template');
 });
 
 test('S10.1 a site of a family takes its family\'s fields, and joins `site` key by key', () => {

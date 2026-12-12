@@ -21,6 +21,8 @@ export interface Meaning {
   is: Code | 'ok' | 'redirect';
   /** For 'throttled': when the site may be asked again, where the answer names a time. */
   until?: number | null;
+  /** For 'check': the site's page a person passes it on, as the sign names it (`{url}`: the address the answer is of). */
+  page?: string;
 }
 
 const statuses = (status: Sign['status']) => (status === undefined ? null : Array.isArray(status) ? status : [status]);
@@ -46,6 +48,7 @@ export function meaning(signs: Sign[] | undefined, seen: Seen, o: { home: string
   const retryAfter = () => namedTime(seen.headers['retry-after'], o.now);
   for (const sign of signs ?? []) {
     if (!holds(sign, seen, home)) continue;
+    if (sign.is === 'check' && sign.page) return { is: 'check', page: sign.page === '{url}' ? seen.url.href : sign.page };
     if (sign.is !== 'throttled') return { is: sign.is };
     const until = typeof sign.wait === 'number' ? o.now + sign.wait * 1000
       : sign.wait ? namedTime(seen.headers[sign.wait.header], o.now) : retryAfter();

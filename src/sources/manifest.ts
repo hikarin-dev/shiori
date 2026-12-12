@@ -60,7 +60,7 @@ const sign = object({ is: word(SIGN_KINDS) }, {
   on: list(hostPattern, { min: 1 }),
   status: either(status, list(status, { min: 1 })),
   header, value: text(), text: text(), empty: exactly(true), redirect: template,
-  wait: either(number({ min: 0 }), object({ header })), page: address,
+  wait: either(number({ min: 0 }), object({ header })), page: either(address, exactly('{url}')),
 });
 const token = object({ from: id, on: list(hostPattern, { min: 1 }), refused: list(status, { min: 1 }) }, { param: text(), header });
 const sitePage = object({ name: id, url: address }, {
@@ -151,7 +151,7 @@ export function manifestFaults(value: unknown): ManifestFault[] {
   m.pages?.forEach((page, i) => onHost(`pages[${i}].url`, page.url));
   const passes = m.pages?.some((page) => page.earns === 'session');
   m.signs?.forEach((sign, i) => {
-    onHost(`signs[${i}].page`, sign.page);
+    if (sign.page !== '{url}') onHost(`signs[${i}].page`, sign.page);
     if (sign.page && sign.is !== 'check') out(`signs[${i}].page`, 'is for a sign of the kind "check"');
     if (sign.is === 'check' && !sign.page && !passes) out(`signs[${i}].page`, 'is needed: the page a person passes the check on, where no site page earns the pass');
   });

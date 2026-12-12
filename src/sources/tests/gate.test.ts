@@ -144,6 +144,16 @@ test('S4.7 a sign the manifest declares is read first: a ban, a check, a redirec
   assert.equal(k.sent.length, 3);
 });
 
+test('S4.7 a check fails with the page a person passes it on: the address of the answer that met it, where the sign says {url}', async () => {
+  const k = gateOver((r): Reply => (r.url.endsWith('/g/1/') ? { status: 302, headers: { location: 'https://example.org/g/1/ab/' } } : { status: 200, body: 'Continue to the gallery' }), {
+    signs: [{ is: 'check', text: 'Continue to the gallery', page: '{url}' }],
+  });
+  const error = await k.gate.fetch('https://example.org/g/1/').then(() => null, (e: SourceError) => e);
+  assert.ok(error);
+  assert.equal(error.code, 'check');
+  assert.equal(error.page, 'https://example.org/g/1/ab/');
+});
+
 test('L2.6 a throttled answer fails its call, holds the source and is written to the log', async () => {
   const k = gateOver((_r, n) => (n === 1 ? { status: 429, headers: { 'retry-after': '40' } } : ok()));
   const started = k.clock.now();

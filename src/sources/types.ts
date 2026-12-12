@@ -260,8 +260,11 @@ export interface Sign {
   empty?: true;
   redirect?: string;
   wait?: number | { header: string };
-  /** For `check`: the site's page a person opens to pass it, where no site page earns the pass. */
-  page?: Address;
+  /**
+   * For `check`: the site's page a person opens to pass it, where no site page earns the pass. `{url}`: the address of
+   * the request that met the sign, where the site shows its check in place of the page asked for.
+   */
+  page?: Address | '{url}';
 }
 export interface SitePage {
   name: string;

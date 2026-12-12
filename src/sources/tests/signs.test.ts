@@ -45,3 +45,12 @@ test('S4.7 a sign is read before the library\'s own reading, every condition hol
   assert.equal(meaning(signs, seen(200, { text: 'fine', length: 4 }), o).is, 'ok');
   assert.equal(meaning(signs, seen(403, { headers: { 'cf-mitigated': 'challenge' } }), { ...o, see: [403] }).is, 'check', 'a sign comes before `see`');
 });
+
+test('S4.7 a check names the page a person passes it on: the sign\'s own, or the address of the answer that met it', () => {
+  const fixed: Sign[] = [{ is: 'check', text: 'Are you human', page: 'https://example.org/' }];
+  const asked: Sign[] = [{ is: 'check', text: 'Continue to the gallery', page: '{url}' }];
+  const warned = { ...seen(200, { text: 'Continue to the gallery' }), url: new URL('https://example.org/g/12/ab/') };
+  assert.deepEqual(meaning(fixed, seen(403, { text: 'Are you human?' }), o), { is: 'check', page: 'https://example.org/' });
+  assert.deepEqual(meaning(asked, warned, o), { is: 'check', page: 'https://example.org/g/12/ab/' });
+  assert.deepEqual(meaning([{ is: 'check', status: 403 }], seen(403), o), { is: 'check' }, 'a sign naming none names none');
+});

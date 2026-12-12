@@ -262,7 +262,7 @@ export class Gate {
         } else if (means.is === 'throttled') {
           throw new SourceError('throttled', 'the site said to slow down', { until: this.budget.held, status: incoming.status });
         } else if (means.is !== 'unavailable' && means.is !== 'redirect') {
-          throw new SourceError(means.is, `the site answered ${incoming.status}`, { status: incoming.status });
+          throw new SourceError(means.is, `the site answered ${incoming.status}`, { status: incoming.status, ...(means.page ? { page: means.page } : {}) });
         } else if (raw.rule.retry?.on.includes(incoming.status) && again < raw.rule.retry.times) {
           again++;
           await clock.wait(raw.rule.retry.wait).done;
