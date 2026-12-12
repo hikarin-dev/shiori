@@ -2,7 +2,7 @@
 // with a profile of its own (fixtures/source-pages-main.ts), against a stand-in site over https on loopback whose own
 // scripts try to read and to forge what crosses between a page's function and this side. A page's function put in
 // before the page's scripts and once it has loaded, answering plain values; the page and the sender sharing the
-// session's cookies; a page kept to its source's hosts, opening no window and loading no private address; the codes of
+// session's cookies; a page kept to its source's hosts (and those its page adds), opening no window and loading no private address; the codes of
 // a page that doesn't load or answers late, of one whose words a sign reads, and of a function that throws; an unused page closed and opened again.
 // Then through the runner page: a source whose list asks its page, one whose requests carry a token its page earned
 // (refused once, earned again), and one that needs a check passed in its site's page, listed as unavailable and never
@@ -96,7 +96,7 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
       else if (path === '/wander') {
         page(html(`${CLIENT}
           setTimeout(() => { window.open('https://www.example.org/other'); location.href = 'https://elsewhere.example.net/'; }, 50);`,
-        `<img src="https://localhost:${site!.port}/private">`));
+        `<img src="https://localhost:${site!.port}/private"><img src="https://counter.example.net/hit.png"><link rel="stylesheet" href="https://fonts.example.net/face.css">`));
       } else if (path === '/away') res.writeHead(302, { location: 'https://elsewhere.example.net/x' }).end();
       else if (path === '/missing') res.writeHead(404, { 'content-type': 'text/html' }).end('<p>gone');
       else if (path === '/warned') page('<!doctype html><title>Before you go on</title><p>This gallery has a content warning.');
@@ -108,7 +108,7 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
     const appPort = (appServer.address() as { port: number }).port;
 
     const at = (name: string, path: string, more: Partial<SitePage> = {}): SitePage => ({ name, url: `https://www.example.org${path}`, run: 'read', routes: ['pages'], ...more });
-    const direct = manifest({ id: 'pages', pages: [at('early', '/read', { at: 'start' }), at('late', '/read', { at: 'ready' }), at('wander', '/wander'),
+    const direct = manifest({ id: 'pages', pages: [at('early', '/read', { at: 'start' }), at('late', '/read', { at: 'ready' }), at('wander', '/wander', { hosts: ['fonts.example.net'] }),
       at('away', '/away'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned')],
       // A sign that reads a page's words: on a page that loaded, by its title and the text it shows.
       signs: [{ is: 'check', text: 'content warning', page: '{url}' }] });
@@ -168,7 +168,8 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
     assert.ok(r.wander.ok);
     assert.deepEqual(r.wandered, ['https://www.example.org/wander']);
     assert.equal(r.madeByWander, 1, 'its own window, and no other');
-    assert.deepEqual(seen.filter((s) => s.host !== 'www.example.org' && s.host !== 'api.example.org'), [], 'nothing asked of another host');
+    assert.deepEqual(seen.filter((s) => s.host !== 'www.example.org' && s.host !== 'api.example.org').map((s) => s.host + s.path), ['fonts.example.net/face.css'],
+      'nothing asked of another host but the one its page adds: no counter');
     assert.deepEqual([asked('/private'), asked('/other')], [[], []]);
     // A page that doesn't load says why, and is never led off its hosts by a redirect.
     assert.deepEqual([r.away.ok, r.away.code], [false, 'unavailable']);

@@ -278,6 +278,8 @@ export interface SitePage {
   at?: 'start' | 'ready';
   routes?: string[];
   earns?: 'session' | Token;
+  /** Hosts besides the declared ones the page itself may load from (its scripts, styles, a check's frame). */
+  hosts?: HostPattern[];
 }
 export interface Token { from: string; param?: string; header?: string; on: HostPattern[]; refused: number[] }
 

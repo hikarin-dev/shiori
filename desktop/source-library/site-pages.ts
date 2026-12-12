@@ -14,7 +14,9 @@
 //
 // The window is never shown or focused; it is sandboxed, with no preload and no Node, isolated from the app's pages
 // and on none of their sessions; it opens no window and loads only https (a data or blob address of its own aside),
-// never a private or loopback address by name; its top-level navigations go only to the hosts the manifest declares;
+// never a private or loopback address by name, and only from the hosts the manifest declares and those its page adds
+// (`hosts`): a counter, an analytics script or a font from anywhere else is never asked for; its top-level navigations
+// go only to the hosts the manifest declares;
 // it plays no sound. The session grants no permission and downloads nothing (source-sign-in.js prepareSession).
 //
 // One page a source and name, opened on its first exchange, kept while it is used, closed after IDLE unused, on a
@@ -99,14 +101,16 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
   const clock = o.clock ?? realClock;
   const opened = new Map<string, Open>();
   const keyOf = (id: string, name: string) => `${id}\n${name}`;
-  const windows = new Set<number>();
-  // Everything a page's window loads: https (and its sockets), or what it made itself; never a private name.
+  // The hosts each page's window may load from, by its contents' id.
+  const windows = new Map<number, DeclaredHosts>();
+  // Everything a page's window loads: https (and its sockets) from those hosts, or what it made itself; never a private name.
   o.session.webRequest.onBeforeRequest((details, answer) => {
-    if (details.webContentsId === undefined || !windows.has(details.webContentsId)) { answer({}); return; }
+    const may = details.webContentsId === undefined ? undefined : windows.get(details.webContentsId);
+    if (!may) { answer({}); return; }
     let url: URL | null = null;
     try { url = new URL(details.url); } catch {}
     const own = url && (url.protocol === 'data:' || url.protocol === 'blob:');
-    const secure = url && (url.protocol === 'https:' || url.protocol === 'wss:') && !url.username && !url.password && !isPrivateHost(url.hostname);
+    const secure = url && (url.protocol === 'https:' || url.protocol === 'wss:') && !url.username && !url.password && !isPrivateHost(url.hostname) && may.fits(url);
     answer({ cancel: !(own || secure) });
   });
 
@@ -129,7 +133,7 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
     } });
     const contents = win.webContents;
     const contentsId = contents.id;
-    windows.add(contentsId);
+    windows.set(contentsId, declaredHosts([...source.manifest.hosts, ...(page.hosts ?? [])]));
     const open: Open = { win, dbg: contents.debugger, handle: null, waiting: new Set(), busy: 0, idle: null, closed: false, failed: null };
     const fail = (why: Failed) => shut(key, open, why);
     win.on('closed', () => { windows.delete(contentsId); fail(new Failed('unavailable', 'the site\'s page was closed')); });

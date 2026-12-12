@@ -108,6 +108,8 @@ test('what belongs together is checked together', () => {
   assert.ok(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'] } }).some((f) => f.at === 'auth.asks'));
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/' }] }).some((f) => f.at === 'pages[0]'));
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://elsewhere.example/', earns: 'session' }] }).some((f) => f.at === 'pages[0].url'));
+  assert.deepEqual(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', hosts: ['fonts.example.net'] }] }), [], 'hosts its page itself loads from');
+  assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', hosts: ['*'] }] }).some((f) => f.at.startsWith('pages[0].hosts')));
   assert.ok(faultsOf({ filters: [{ id: 'a', name: 'A', kind: 'one' }], search: {} }).some((f) => f.at === 'filters[0].options'));
   assert.ok(faultsOf({ filters: [{ id: 'a', name: 'A', kind: 'toggle' }] }).some((f) => f.at === 'search'));
   assert.ok(faultsOf({ refs: { item: {}, chapter: { reads: ['{home}/c/{ref}'] } } }).some((f) => f.at === 'refs.chapter.of'));
