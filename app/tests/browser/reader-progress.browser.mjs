@@ -744,7 +744,8 @@ test('thumbnails are made while reading, so opening them shows them at once', { 
     const img = document.querySelector('#thumbStrip .thumb-item img');
     return img.naturalWidth ? { w: img.naturalWidth } : null;
   }, null, { what: 'a thumbnail to load' });
-  assert.ok(size.w <= 160, `thumbnails should be made near their shown size, not ${size.w}px wide`);
+  // At most the stored width (page-thumb-store.js STORED_THUMB_W), which the strip uses at a pixel ratio of 1.
+  assert.ok(size.w <= 256, `thumbnails should be made near their shown size, not ${size.w}px wide`);
   // One not made yet (or let go) shows nothing, never the browser's broken-image glyph.
   const hidden = await page.evaluate(() => {
     const img = document.querySelector('#thumbStrip .thumb-item img');
