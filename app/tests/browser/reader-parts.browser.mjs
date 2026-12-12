@@ -313,6 +313,21 @@ async function boxFrames(page, open, sel, filled) {
   } finally { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); }
 }
 
+test('page properties reads each picture\'s size from its file\'s header, decoding none of them', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { study: true });
+  // Every decode of a picture on the page's thread from here on, counted (a worker's are its own).
+  await page.evaluate(() => {
+    const decode = globalThis.createImageBitmap;
+    window.__decodes = 0;
+    globalThis.createImageBitmap = function (source, ...rest) { if (source instanceof Blob) window.__decodes++; return decode.call(this, source, ...rest); };
+  });
+  await openProperties(page);
+  const seen = await page.evaluate((sel) => ({ text: document.querySelector(sel).textContent, decodes: window.__decodes }), PROPERTIES);
+  // The original, the translation, the text-free page and a balloon's text layer: each 600 × 900.
+  assert.ok((seen.text.match(/600 × 900/g) || []).length >= 4, `every picture's size shown: ${seen.text.slice(0, 300)}`);
+  assert.equal(seen.decodes, 0, 'no picture decoded to learn its size');
+});
+
 test('page properties\' box neither moves nor grows after its first frame, the CPU six times slower', { skip: !chromePath() }, async (t) => {
   for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844, hasTouch: true, isMobile: true }]) {
     const page = await reader(t);
