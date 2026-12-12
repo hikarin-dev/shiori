@@ -387,9 +387,12 @@ export const pages = _typed({
   prune: (gid, keepUrls) => backend.deleteStaleGalleryImages(_gid(gid), keepUrls),
   // A page's stored thumbnail (page-thumb-store.js): a Blob, or null when it has none of the picture it shows now.
   thumb: (gid, n, key) => backend.pageThumbGet(_gid(gid), n, key),
-  // `blob` kept as page `n`'s thumbnail, made from an original of `from` bytes: only while the page is still that
-  // picture. Resolves whether it was stored. Counted on the write meters and in the gallery's size, never announced.
-  putThumb: (gid, n, key, blob, from) => backend.pageThumbPut(_gid(gid), n, key, blob, from),
+  // The keys of a gallery's pages that have a thumbnail stored, read in one go (keys only).
+  thumbKeys: (gid) => backend.pageThumbKeys(_gid(gid)),
+  // Thumbnails kept, in one write: each { gid, n, key, blob, from } page `n`'s thumbnail, made from an original of
+  // `from` bytes, only while the page is still that picture. Resolves whether each was stored. Counted on the write
+  // meters and in its gallery's size, never announced.
+  putThumbs: (items) => backend.pageThumbsPut((items || []).map((it) => ({ ...it, gid: _gid(it.gid) }))),
 });
 
 // ── Page-derived data: translations and study layers, by (gallery, page number) ──

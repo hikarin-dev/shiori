@@ -615,7 +615,7 @@ test('page thumbnails: the row says what is stored; Clear thumbnails clears them
   // Two pages' thumbnails stored the way the overview and the reader store them.
   const make = () => run(page, async () => {
     const api = await import('/app/js/api.js');
-    const { storedThumb } = await import('/app/js/page-thumb-store.js');
+    const { storedThumb, storeWaiting } = await import('/app/js/page-thumb-store.js');
     const { resizeToWidth } = await import('/app/js/image-util.js');
     const gid = '1790000000091';
     if (!(await api.pages.list(gid)).length) {
@@ -629,7 +629,7 @@ test('page thumbnails: the row says what is stored; Clear thumbnails clears them
     for (const { pageNum, url } of list) {
       await storedThumb(gid, pageNum, url, { original: () => api.pages.blob(gid, pageNum), resize: (b, w) => resizeToWidth(b, w, { format: 'image/webp', quality: 0.82 }) });
     }
-    await new Promise((r) => setTimeout(r, 100));
+    await storeWaiting();   // (what is made waits a second to be stored with the rest)
     return api.maintenance.thumbnails.total();
   });
   await until(page, () => /\w/.test(document.getElementById('thumbsStatus')?.textContent || ''), null, { what: 'the row' });

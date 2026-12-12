@@ -3587,40 +3587,48 @@ export async function pageThumbGet(galleryId, pageNum, key) {
   });
 }
 
-// Store `blob` as the thumbnail of page `key`, made from an original of `from` bytes: only while the page is
-// still that picture (a page replaced meanwhile keeps none). No change is announced (a thumbnail is no change to
-// the gallery); its size is worked into the gallery's a moment later. Resolves whether it was stored.
-export async function pageThumbPut(galleryId, pageNum, key, blob, from) {
+// The keys of a gallery's pages that have a thumbnail stored (of the picture they show now or not: pageThumbGet
+// says), read in one go, keys only.
+export async function pageThumbKeys(galleryId) {
   const gid = String(galleryId);
-  if (typeof key !== 'string' || _keyPage(key) !== Number(pageNum) || !(blob instanceof Blob) || !Number.isFinite(from)) return false;
   const db = await openDB();
-  const stored = await new Promise((resolve, reject) => {
-    let ok = false;
-    const tx = _tx(db, [STORE, BLOB_STORE], 'readwrite');
-    const page = tx.objectStore(STORE).get(key);
-    page.onsuccess = () => {
-      const rec = page.result;
-      if (!rec || String(rec.galleryId) !== gid || _origSize(rec) !== from) return;
-      tx.objectStore(BLOB_STORE).put({ id: _thumbId(gid, key), blob, from });
-      ok = true;
-    };
-    tx.oncomplete = () => resolve(ok);
+  return new Promise((resolve, reject) => {
+    const tx = _tx(db, BLOB_STORE, 'readonly');
+    const req = tx.objectStore(BLOB_STORE).getAllKeys(_thumbRange(gid));
+    tx.oncomplete = () => resolve((req.result || []).map(id => String(id).slice(_thumbId(gid, '').length)));
     tx.onerror = () => reject(_txError(tx));
   });
-  if (stored) _thumbSizeSoon(gid);
-  return stored;
 }
 
-// A gallery's thumbnails' size worked out again once they stop arriving for a moment (a gallery opened makes them
-// one after another).
-const THUMB_SIZE_SETTLE_MS = 2000;
-const _thumbSizeTimers = new Map();
-function _thumbSizeSoon(gid) {
-  clearTimeout(_thumbSizeTimers.get(gid));
-  _thumbSizeTimers.set(gid, setTimeout(() => {
-    _thumbSizeTimers.delete(gid);
-    refreshGallerySize(gid).then(changed => { if (changed) publishFeed(gid); }, () => {});
-  }, THUMB_SIZE_SETTLE_MS));
+// Store thumbnails, in one write: each item { gid, n, key, blob, from } the thumbnail of page `key` (number `n`) of
+// gallery `gid`, made from an original of `from` bytes — only while the page is still that picture (a page replaced
+// meanwhile keeps none). Their size is worked into their galleries' at once (announced as a change of that size
+// alone). Resolves whether each was stored.
+export async function pageThumbsPut(items) {
+  const list = (Array.isArray(items) ? items : []).map(it => ({ ...it, gid: String(it?.gid) }));
+  const valid = list.map(it => typeof it.key === 'string' && _keyPage(it.key) === Number(it.n) && it.blob instanceof Blob && Number.isFinite(it.from));
+  if (!valid.some(Boolean)) return list.map(() => false);
+  const db = await openDB();
+  const stored = await new Promise((resolve, reject) => {
+    const out = list.map(() => false);
+    const tx = _tx(db, [STORE, BLOB_STORE], 'readwrite');
+    list.forEach((it, k) => {
+      if (!valid[k]) return;
+      const page = tx.objectStore(STORE).get(it.key);
+      page.onsuccess = () => {
+        const rec = page.result;
+        if (!rec || String(rec.galleryId) !== it.gid || _origSize(rec) !== it.from) return;
+        tx.objectStore(BLOB_STORE).put({ id: _thumbId(it.gid, it.key), blob: it.blob, from: it.from });
+        out[k] = true;
+      };
+    });
+    tx.oncomplete = () => resolve(out);
+    tx.onerror = () => reject(_txError(tx));
+  });
+  for (const gid of new Set(list.filter((_, k) => stored[k]).map(it => it.gid))) {
+    if (await refreshGallerySize(gid).catch(() => false)) publishFeed(gid);
+  }
+  return stored;
 }
 
 // Every stored thumbnail: { count, bytes }.
@@ -3646,8 +3654,6 @@ export async function pageThumbsTotal() {
 // as galleries are opened. Deleting writes nothing but the stat records it changes. Resolves { count, bytes } let go.
 export async function pageThumbsClear() {
   const gone = await pageThumbsTotal();
-  for (const t of _thumbSizeTimers.values()) clearTimeout(t);
-  _thumbSizeTimers.clear();
   const db = await openDB();
   await new Promise((resolve, reject) => {
     const tx = _tx(db, [BLOB_STORE, GALLERY_STORE], 'readwrite');

@@ -1840,40 +1840,44 @@ export class Library {
     return this._readThumb(t.file, t.type);
   }
 
-  // `blob` stored as page `key`'s thumbnail, made from an original of `from` bytes: only while the page is still that
-  // picture. Its file is counted on the write meter (writes.js 'pageThumbnails') as it is written, kept or not; its
-  // size is worked into the gallery's a moment later, and nothing is announced. Resolves whether it was stored.
-  async pageThumbPut(galleryId, pageNum, key, blob, from) {
-    const gid = String(galleryId);
-    if (typeof key !== 'string' || !(blob instanceof Blob) || !Number.isFinite(from)) return false;
-    const row = this._pageRowByKey(key);
-    if (!row || row.gid !== gid || row.n !== Number(pageNum) || origSizeOf(row) !== from) return false;
-    const file = `${gid}-${row.n}-${crypto.randomBytes(5).toString('hex')}.${extOf(blob.type)}`;
-    const abs = path.join(this.thumbsDir, file);
-    const bytes = await this._writeThumb(file, blob);
-    const stored = this._tx(() => {
-      const now = this._pageRowByKey(key);
-      if (!now || now.gid !== gid || origSizeOf(now) !== from) return false;
-      const old = this._s('SELECT file FROM page_thumbs WHERE gid = ? AND key = ?').get(gid, key);
-      if (old) this._drop(path.join(this.thumbsDir, old.file));
-      this._s(`INSERT INTO page_thumbs (gid, key, made_from, file, type, size) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(gid, key) DO UPDATE SET made_from = excluded.made_from, file = excluded.file, type = excluded.type, size = excluded.size`)
-        .run(gid, key, from, file, blob.type || '', bytes.length);
-      return true;
-    }, [abs]);
-    if (!stored) { await this._dropThumbFile(file); return false; }
-    this._thumbSizeSoon(gid);
-    return true;
+  // The keys of a gallery's pages that have a thumbnail stored (db.js pageThumbKeys).
+  async pageThumbKeys(galleryId) {
+    return this._s('SELECT key FROM page_thumbs WHERE gid = ?').all(String(galleryId)).map(r => r.key);
   }
 
-  // A gallery's thumbnails' size worked out again once they stop arriving for a moment (db.js THUMB_SIZE_SETTLE_MS).
-  _thumbSizeSoon(gid) {
-    this._thumbTimers ??= new Map();
-    clearTimeout(this._thumbTimers.get(gid));
-    this._thumbTimers.set(gid, this._later(2000, () => {
-      this._thumbTimers.delete(gid);
-      this.refreshGallerySize(gid).then(changed => { if (changed) this.publishFeed(gid); }, () => {});
-    }));
+  // Thumbnails stored, in one transaction: each item { gid, n, key, blob, from } page `key`'s thumbnail, made from an
+  // original of `from` bytes, only while the page is still that picture. Each file is counted on the write meter
+  // (writes.js 'pageThumbnails') as it is written, kept or not; their size is worked into their galleries' a moment
+  // at once (announced as a change of that size alone). Resolves whether each was stored.
+  async pageThumbsPut(items) {
+    const list = (Array.isArray(items) ? items : []).map(it => ({ ...it, gid: String(it?.gid) }));
+    const its = (it) => { const row = this._pageRowByKey(it.key); return !!row && row.gid === it.gid && origSizeOf(row) === it.from; };
+    const written = [];
+    for (const [k, it] of list.entries()) {
+      if (typeof it.key !== 'string' || !(it.blob instanceof Blob) || !Number.isFinite(it.from)) continue;
+      const row = this._pageRowByKey(it.key);
+      if (!row || row.gid !== it.gid || row.n !== Number(it.n) || origSizeOf(row) !== it.from) continue;
+      const file = `${it.gid}-${row.n}-${crypto.randomBytes(5).toString('hex')}.${extOf(it.blob.type)}`;
+      written.push({ k, it, file, size: (await this._writeThumb(file, it.blob)).length });
+    }
+    const stored = list.map(() => false);
+    if (!written.length) return stored;
+    this._tx(() => {
+      for (const { k, it, file, size } of written) {
+        if (!its(it)) continue;
+        const old = this._s('SELECT file FROM page_thumbs WHERE gid = ? AND key = ?').get(it.gid, it.key);
+        if (old) this._drop(path.join(this.thumbsDir, old.file));
+        this._s(`INSERT INTO page_thumbs (gid, key, made_from, file, type, size) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(gid, key) DO UPDATE SET made_from = excluded.made_from, file = excluded.file, type = excluded.type, size = excluded.size`)
+          .run(it.gid, it.key, it.from, file, it.blob.type || '', size);
+        stored[k] = true;
+      }
+    }, written.map(w => path.join(this.thumbsDir, w.file)));
+    for (const w of written) if (!stored[w.k]) await this._dropThumbFile(w.file);
+    for (const gid of new Set(written.filter(w => stored[w.k]).map(w => w.it.gid))) {
+      if (await this.refreshGallerySize(gid).catch(() => false)) this.publishFeed(gid);
+    }
+    return stored;
   }
 
   // Every stored page thumbnail: { count, bytes }.
@@ -1886,8 +1890,6 @@ export class Library {
   // galleries are opened. Resolves { count, bytes } let go.
   async pageThumbsClear() {
     const gone = await this.pageThumbsTotal();
-    for (const t of this._thumbTimers?.values() || []) { clearTimeout(t); this._timers.delete(t); }
-    this._thumbTimers?.clear();
     this._tx(() => {
       for (const { file } of this._s('SELECT file FROM page_thumbs').all()) this._drop(path.join(this.thumbsDir, file));
       this._s('DELETE FROM page_thumbs').run();
