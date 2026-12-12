@@ -161,9 +161,19 @@ function _applyTextOutline(el, st) {
 // rather than a stroke on the DOM text: an HTML text stroke always mitres, so sharp corners grow
 // spikes, and each line paints its stroke over the line before it. In the SVG every stroke lies
 // under every glyph, with round joins. It spans the text's box, so it zooms with the page; it is
-// drawn again whenever the text's own box changes, and once fonts arrive.
+// drawn again whenever the text's box or its lines' box changes, or where it falls on the screen's
+// pixels (_buildOutline), and once its fonts arrive.
+// Drawing one costs a layout of its SVG text (each narrower stroke beneath a thick one, another), so
+// each is drawn once for what it is drawn for: a text in a layer not scaled yet waits for its scale
+// (_syncLayerScale; drawn before it, every text was drawn twice as its page came), and a text away
+// from the screen isn't drawn, nor drawn again with every step of a zoom: it waits, and is drawn as it
+// comes within NEAR screens of it (a zoom step had drawn every text of every page the strip holds,
+// 224 of them: 80–230 ms frames with thin to thickest outlines).
 const SVG_NS = 'http://www.w3.org/2000/svg';
-let _outlined = null, _outlineIds = 0;
+const NEAR = 1.5;   // screens above and below the screen
+let _outlined = null, _outlineIds = 0, _nearby = null;
+let _traced = new WeakSet();    // texts with an outline
+let _waiting = new WeakSet();   // texts away from the screen whose outline is to be drawn once near
 function _traceOutline(content) {
   if (!_outlined && typeof ResizeObserver === 'function') {
     _outlined = new ResizeObserver(entries => _drawOutlines(entries.flatMap(({ target }) => {
@@ -171,30 +181,87 @@ function _traceOutline(content) {
       _outlined.unobserve(target);
       return [];
     })));
-    document.fonts?.addEventListener('loadingdone', () =>
-      _drawOutlines([...document.querySelectorAll('.study-text > .study-outline')].map(outline => outline.parentNode)), { signal: _running?.signal });
+    // Its reports come in a task after the frame a text came within its margin, which is wider than any
+    // wheel moves in a frame (45 screens a second: under a screen a frame at 60 Hz). The margin is a
+    // little inside the one a text waits beyond, so one waiting is never already within it unreported.
+    if (typeof IntersectionObserver === 'function') {
+      _nearby = new IntersectionObserver((entries) => {
+        const due = [];
+        for (const { target, isIntersecting } of entries) {
+          if (!target.isConnected) { _nearby.unobserve(target); _waiting.delete(target); continue; }
+          if (isIntersecting && _waiting.has(target)) due.push(target);
+        }
+        if (due.length) _drawOutlines(due);
+      }, { rootMargin: `${NEAR * 100 - 10}% 0px` });
+    }
+    const all = () => [...document.querySelectorAll('.study-text > .study-outline')].map(outline => outline.parentNode);
+    // A face that came in draws again the texts set in it (not every text, whatever the face).
+    const unquoted = (family) => family.trim().replace(/^["']|["']$/g, '');
+    document.fonts?.addEventListener('loadingdone', (e) => {
+      const families = new Set([...(e.fontfaces || [])].map(face => unquoted(face.family)));
+      _drawOutlines(all().filter(el => !families.size || getComputedStyle(el).fontFamily.split(',').some(f => families.has(unquoted(f)))), true);
+    }, { signal: _running?.signal });
+    window.addEventListener('resize', () => requestAnimationFrame(() => _drawOutlines(all())), { signal: _running?.signal });
   }
-  _outlined?.observe(content);
+  if (!_outlined) return;
+  _traced.add(content.parentNode);
+  _outlined.observe(content);
+  _nearby?.observe(content.parentNode);
 }
 
-// Every text is measured before any outline goes in, so the page is laid out once for them all.
-function _drawOutlines(els) {
-  const outlines = els.map(_buildOutline);
-  els.forEach((el, i) => {
+// Every text is measured before any outline goes in, so the page is laid out once for them all. One
+// already drawn for what it is now isn't drawn again, unless `again` (a face came in).
+function _drawOutlines(els, again = false) {
+  const h = innerHeight, due = [];
+  for (const el of els) {
+    if (!el.isConnected) continue;
+    const layer = el.closest('.bubble-layer');
+    if (layer && !layer.style.getPropertyValue('--pgscale')) continue;
+    const box = el.getBoundingClientRect();
+    if (_nearby && (box.bottom < -NEAR * h || box.top > (1 + NEAR) * h)) { _waiting.add(el); continue; }
+    _waiting.delete(el);
+    const at = _drawnFor(el, box);
+    if (!again && el.querySelector(':scope > .study-outline')?.dataset.at === at) continue;
+    due.push([el, box, at]);
+  }
+  const outlines = due.map(([el, box, at]) => _buildOutline(el, box, at));
+  due.forEach(([el], i) => {
     if (!outlines[i]) return;
     el.querySelector(':scope > .study-outline')?.remove();
     el.prepend(outlines[i]);
   });
 }
+// A layer's texts, drawn once it has its scale.
+const _drawLayerOutlines = (layer) => _drawOutlines([...layer.querySelectorAll('.study-text')].filter(el => _traced.has(el)));
+
+// What a text's outline is drawn for: the pixel ratio, the text's box and where it falls on the
+// screen's pixels (its fraction of a device pixel), and its lines' box.
+function _drawnFor(el, box) {
+  const dpr = devicePixelRatio || 1;
+  const lines = el.querySelector(':scope > .study-text-content')?.getBoundingClientRect();
+  return [dpr, box.width, box.height, (box.left * dpr) % 1, (box.top * dpr) % 1, lines?.width, lines?.height]
+    .map(v => Math.round((v || 0) * 1000) / 1000).join(':');
+}
+
+// How far Chrome moves a box at `at` (CSS px) to draw it from a whole device pixel: it lays out in 64ths of a
+// device pixel and rounds halves up.
+const _snap = (at) => {
+  const dpr = devicePixelRatio || 1, units = Math.round(at * dpr * 64) / 64;
+  return (Math.floor(units + 0.5) - units) / dpr;
+};
 
 // A text's outline, or null while it is hidden (it is drawn when shown). The SVG sits in an inert
 // box, which keeps its copy of the text out of find-in-page; an SVG element can't be inert itself.
-function _buildOutline(el) {
-  const box = el.getBoundingClientRect();
+// Chrome draws an SVG's box from the nearest whole device pixel while the DOM text is drawn where it
+// falls, so at most zooms and pixel ratios every glyph of the outline sat up to 1.6 device pixels off
+// its text (3.4 under ruby): each run is moved back by what the box was moved.
+function _buildOutline(el, box, at) {
   if (!box.width) return null;
+  const snapX = _snap(box.left), snapY = _snap(box.top);
   const outline = document.createElement('div');
   outline.className = 'study-outline';
   outline.inert = true;
+  outline.dataset.at = at;
   const svg = outline.appendChild(document.createElementNS(SVG_NS, 'svg'));
   svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
   svg.setAttribute('preserveAspectRatio', 'none');
@@ -217,7 +284,7 @@ function _buildOutline(el) {
         letterSpacing: cs.letterSpacing, textTransform: cs.textTransform, textOrientation: cs.textOrientation,
         writingMode: vertical ? cs.writingMode : 'horizontal-tb',
       });
-      const x = r.left - box.left, y = r.top - box.top;
+      const x = r.left - box.left - snapX, y = r.top - box.top - snapY;
       // Ruby centres a reading over its base (or a base under a longer reading) with room at its
       // ends, which the run's box takes in: such text is placed by its middle.
       const middle = combined || !!node.parentElement.closest('ruby');
@@ -319,7 +386,7 @@ export function _buildStudyText(b, hasBg, pageW) {
       face.ready.then((ok) => {
         el.style.visibility = '';
         if (!ok) el.style.removeProperty('--study-face');
-        if (outlined && el.isConnected) _drawOutlines([el]);
+        if (outlined && el.isConnected) _drawOutlines([el], true);
       });
     }
   }
@@ -614,8 +681,8 @@ export function startStudy() {
 }
 
 // The reader's stop: nothing of this module's is left. Its listeners go, every bubble layer and its
-// object URLs, the records, the outline observer and its fonts listener, the selection lock, and the
-// preferences go back to their first values (the next start sets its own).
+// object URLs, the records, the outline observers and their fonts and window listeners, the selection
+// lock, and the preferences go back to their first values (the next start sets its own).
 export function stopStudy() {
   _running?.abort();
   _running = null;
@@ -625,6 +692,10 @@ export function stopStudy() {
   _pagePictures.clear();
   _outlined?.disconnect();
   _outlined = null;
+  _nearby?.disconnect();
+  _nearby = null;
+  _waiting = new WeakSet();
+  _traced = new WeakSet();
   _outlineIds = 0;
   studyDisplay = 'hardcoded_images'; studyOriginal = 'image'; studySrcFont = 'yasashisa'; furiganaOn = false;
 }
@@ -666,8 +737,12 @@ export function _sniffSourceLang(bubbles) {
 // layer is first painted, with the width layout already worked out: reading the wrap's width here
 // instead forced a layout for every page mounted, several a frame while the strip scrolls fast.
 export function _syncLayerScale(layer, wrap, pageW) {
-  if (!pageW) return;
-  layer._ro = new ResizeObserver(([entry]) => layer.style.setProperty('--pgscale', String((entry.contentRect.width / pageW) || 1)));
+  if (!pageW) { layer.style.setProperty('--pgscale', '1'); return; }
+  layer._ro = new ResizeObserver(([entry]) => {
+    const first = !layer.style.getPropertyValue('--pgscale');
+    layer.style.setProperty('--pgscale', String((entry.contentRect.width / pageW) || 1));
+    if (first) _drawLayerOutlines(layer);   // its texts' outlines waited for it (_drawOutlines)
+  });
   layer._ro.observe(wrap);
 }
 
