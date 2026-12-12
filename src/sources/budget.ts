@@ -9,7 +9,7 @@ import { SourceError } from './errors.ts';
 import { pattern } from './hosts.ts';
 import { bucketInterval, type FullPace, type SignedIn } from './manifest.ts';
 import { readPattern } from './templates.ts';
-import type { Bucket, Code } from './types.ts';
+import type { Bucket, Code, Scope } from './types.ts';
 
 /** What the person waits for goes first (L2.5). */
 export const PRIORITY = { reader: 1, asked: 2, download: 3, extra: 4 } as const;
@@ -33,16 +33,22 @@ export interface TrafficEntry {
 
 /** One number for the pictures transferring at once over every source: the person's connection is the one thing they share (L2.10). */
 /**
- * Whether a request fits a bucket: its host and its path's start (`match`), and, where the bucket names them, its method
- * and the pattern its path fits (a hole fits one segment; a parameter the pattern doesn't name is ignored).
+ * Whether a request fits a bucket, or any requests named the same way (a token's `on`): its host and its path's start
+ * (`match`), and, where the bucket names them, its method and the pattern its path fits (a hole fits one segment; a
+ * parameter the pattern doesn't name is ignored).
  */
-export function bucketFits(bucket: Bucket): (url: URL, method: Method) => boolean {
+export function bucketFits(bucket: Scope | Bucket): (url: URL, method: Method) => boolean {
   const [host = '', ...path] = bucket.match.split('/');
   const match = pattern(host);
   const start = `/${path.join('/')}`;
   // The pattern is read against the path alone: one made-up host for both.
   const fitsPath = (url: URL) => !bucket.path || readPattern(`bucket.invalid${bucket.path}`, `https://bucket.invalid${url.pathname}${url.search}`, '') !== null;
   return (url, method) => match.fits(url.hostname, url.port) && url.pathname.startsWith(start) && (!bucket.method || bucket.method === method) && fitsPath(url);
+}
+/** Whether a request fits any of `scopes`, each a host pattern, a host with a path's start, or a Scope (a token's `on`). */
+export function scopesFit(scopes: (string | Scope)[]): (url: URL, method: Method) => boolean {
+  const fits = scopes.map((scope) => bucketFits(typeof scope === 'string' ? { match: scope } : scope));
+  return (url, method) => fits.some((one) => one(url, method));
 }
 
 export class PictureCap {

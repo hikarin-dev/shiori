@@ -5,7 +5,7 @@
 // earned), sends what the manifest declares for the host (referer, origin, whose name), takes the request's turn
 // at the budget, reads a code from the answer, and is the one place a failure is tried again. An exchange with a
 // site page takes its turn here too.
-import { PRIORITY, type Budget, type Priority } from './budget.ts';
+import { PRIORITY, scopesFit, type Budget, type Priority } from './budget.ts';
 import type { Clock } from './clock.ts';
 import { SourceError, asSourceError } from './errors.ts';
 import { declaredHosts, fitsAny, httpsAddress, isPrivateHost, type DeclaredHosts } from './hosts.ts';
@@ -78,12 +78,15 @@ export class Gate {
   private readonly flying = new Map<string, Promise<Answer | PictureAnswer>>();
   /** The token each page that earns one has earned, by the page's name, while it holds (L1.8). */
   private readonly tokens = new Map<string, { earning: Promise<string>; token?: string }>();
+  /** Each page that earns a token, with the requests it goes on (`earns.on`). */
+  private readonly earners: { page: Earner; fits: (url: URL, method: 'GET' | 'POST') => boolean }[];
 
   constructor(manifest: Manifest, budget: Budget, host: GateHost) {
     this.manifest = manifest;
     this.hosts = declaredHosts(manifest.hosts);
     this.budget = budget;
     this.host = host;
+    this.earners = (manifest.pages ?? []).filter((p): p is Earner => typeof p.earns === 'object').map((page) => ({ page, fits: scopesFit(page.earns.on) }));
   }
 
   /** `h.fetch`: text, JSON or bytes from a declared host, at the source's pace. */
@@ -152,9 +155,9 @@ export class Gate {
 
   // ── Tokens a site page earns (L1.8) ──
 
-  /** The page that earns a token for requests to `url`, if one does. */
-  private earner(url: URL): Earner | undefined {
-    return this.manifest.pages?.find((p): p is Earner => typeof p.earns === 'object' && fitsAny(p.earns.on, url));
+  /** The page that earns a token for a request to `url` by `method`, if one does: its host, path and method fit `earns.on`. */
+  private earner(url: URL, method: 'GET' | 'POST'): Earner | undefined {
+    return this.earners.find((one) => one.fits(url, method))?.page;
   }
   /** The token `page` earned: asked of it once, and kept while it holds. Requests waiting for one share the asking. */
   private earned(page: Earner, priority: Priority): Promise<string> {
@@ -245,7 +248,7 @@ export class Gate {
     let failures = 0, again = 0, refusals = 0;
     for (;;) {
       // A token the request needs is earned before its own turn: earning takes a turn of its own.
-      const earner = this.earner(first.url);
+      const earner = this.earner(first.url, method);
       if (earner) await this.earned(earner, priority);
       const release = await this.budget.turn(first.url, { priority, picture: kind === 'picture', method });
       let raw: Raw | typeof FAILED;
@@ -295,10 +298,10 @@ export class Gate {
       let { url, rule } = first;
       let how = method, sent = body, sentHeaders = headers;
       for (let hop = 0; ; hop++) {
-        const target = await this.attached(url);
+        const target = await this.attached(url, how);
         let incoming: Incoming;
         try { incoming = await sender.send(this.outgoing(target.url, rule, how, { ...sentHeaders, ...target.headers }, sent, kind === 'picture', abort.signal)); } catch { return FAILED; }
-        const earner = this.earner(url);
+        const earner = this.earner(url, how);
         if (earner?.earns.refused.includes(incoming.status)) {
           return { incoming, url, rule, bytes: null, means: { is: 'check' }, took: clock.now() - started, refused: { page: earner, token: target.token } };
         }
@@ -343,7 +346,7 @@ export class Gate {
   // A key the person entered and a token a site page earned (the one held when the request goes: a step of a
   // redirect is sent with none until one is earned), each attached where the manifest says. The source never sees
   // either (L1.4, L1.8).
-  private async attached(url: URL): Promise<{ url: URL; headers: Record<string, string>; token?: string }> {
+  private async attached(url: URL, method: 'GET' | 'POST'): Promise<{ url: URL; headers: Record<string, string>; token?: string }> {
     const out = new URL(url.href);
     const headers: Record<string, string> = {};
     const put = (where: { header?: string; param?: string }, value: string) => {
@@ -353,7 +356,7 @@ export class Gate {
     const key = this.manifest.auth?.key;
     const secret = key && fitsAny(key.on, url) ? await this.host.secret(this.manifest.id, key.setting) : undefined;
     if (key && secret) put(key, (key.format ?? '{key}').replace('{key}', secret));
-    const earner = this.earner(url);
+    const earner = this.earner(url, method);
     const token = earner && this.tokens.get(earner.name)?.token;
     if (earner && token) put(earner.earns, token);
     return { url: out.href === url.href ? url : out, headers, ...(token ? { token } : {}) };

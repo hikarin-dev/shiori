@@ -6,7 +6,7 @@ import { declaredHosts, httpsAddress, patternFault } from './hosts.ts';
 import { holes, templateFault } from './templates.ts';
 import {
   CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, ROLES, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
-  type Auth, type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Words,
+  type Auth, type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Scope, type Words,
 } from './types.ts';
 
 /** A fault of the manifest, with the spec point it breaks. */
@@ -64,7 +64,10 @@ const sign = object({ is: word(SIGN_KINDS) }, {
   header, value: text(), text: text(), empty: exactly(true), redirect: template,
   wait: either(number({ min: 0 }), object({ header })), page: either(address, exactly('{url}')),
 });
-const token = object({ from: id, on: list(hostPattern, { min: 1 }), refused: list(status, { min: 1 }) }, { param: text(), header });
+// The requests a token goes on: a host pattern, one with a path's start (as a bucket's `match`), or that with a method and
+// a path's pattern (a Scope).
+const scope = object({ match: text() }, { method: word(['GET', 'POST']), path: template });
+const token = object({ from: id, on: list(either(text(), scope), { min: 1 }), refused: list(status, { min: 1 }) }, { param: text(), header });
 const sitePage = object({ name: id, url: address }, {
   run: text({ fits: /^[A-Za-z_$][A-Za-z0-9_$]*$/, says: 'is a function name' }),
   at: word(['start', 'ready']), routes: list(id, { min: 1 }), earns: either(exactly('session'), token), hosts: list(hostPattern, { min: 1 }),
@@ -163,11 +166,15 @@ export function manifestFaults(value: unknown): ManifestFault[] {
     if (p.basis.from === 'default' && numbers) out(at, 'gives no numbers with the basis "default": the library has its own');
     if (p.basis.from !== 'default' && !numbers) out(at, 'gives its numbers, since its basis says where they come from');
   };
+  // Requests named as a bucket names them: a host pattern and a path's start, and a path's pattern of its own.
+  const scopeFaults = (scope: Scope, at: string) => {
+    if (patternFault(scope.match.split('/')[0])) out(`${at}.match`, 'starts with a host pattern');
+    if (scope.path && (!scope.path.startsWith('/') || holes(scope.path).some((h) => h.name === 'home' || h.name.startsWith('extra.')))) out(`${at}.path`, 'is a path\'s pattern, from its first /, with holes of its own');
+  };
   const bucketFaults = (list: Bucket[] | undefined, at: string) => list?.forEach((bucket, i) => {
     if ((bucket.interval === undefined) === (bucket.perMinute === undefined)) out(`${at}[${i}]`, 'has an interval or a number a minute, one of the two');
-    if (patternFault(bucket.match.split('/')[0])) out(`${at}[${i}].match`, 'starts with a host pattern');
+    scopeFaults(bucket, `${at}[${i}]`);
     if (bucket.basis.from === 'default') out(`${at}[${i}].basis`, 'says where the limit comes from');
-    if (bucket.path && (!bucket.path.startsWith('/') || holes(bucket.path).some((h) => h.name === 'home' || h.name.startsWith('extra.')))) out(`${at}[${i}].path`, 'is a path\'s pattern, from its first /, with holes of its own');
   });
   paceFaults(m.pace, 'pace');
   bucketFaults(m.buckets, 'buckets');
@@ -214,6 +221,10 @@ export function manifestFaults(value: unknown): ManifestFault[] {
     if (typeof page.earns === 'object') {
       if (!page.routes?.includes(page.earns.from)) out(`pages[${i}].earns.from`, 'is one of the page\'s routes');
       if ((page.earns.header === undefined) === (page.earns.param === undefined)) out(`pages[${i}].earns`, 'is sent as a header or as a parameter, one of the two');
+      page.earns.on.forEach((scope, j) => {
+        if (typeof scope !== 'string') scopeFaults(scope, `pages[${i}].earns.on[${j}]`);
+        else if (patternFault(scope.split('/')[0])) out(`pages[${i}].earns.on[${j}]`, 'is a host pattern, or one with a path\'s start');
+      });
     }
   });
   if (new Set(m.pages?.map((page) => page.name)).size !== (m.pages?.length ?? 0)) out('pages', 'names no page twice');

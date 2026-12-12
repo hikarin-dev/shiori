@@ -281,7 +281,13 @@ export interface SitePage {
   /** Hosts besides the declared ones the page itself may load from (its scripts, styles, a check's frame). */
   hosts?: HostPattern[];
 }
-export interface Token { from: string; param?: string; header?: string; on: HostPattern[]; refused: number[] }
+/**
+ * The requests a token goes on (`on`): each a host pattern alone (every request to it), a host with a path's start as
+ * a bucket's `match` is ("api.example.org/books/data/"), or a Scope, which names a method and a path's pattern too.
+ */
+export interface Token { from: string; param?: string; header?: string; on: (string | Scope)[]; refused: number[] }
+/** Requests named as a bucket names the ones it holds (traffic.md): a host and a path's start, a method, a path's pattern. */
+export interface Scope { match: string; method?: 'GET' | 'POST'; path?: string }
 
 export type Basis =
   | { from: 'published'; url: Address }
@@ -289,10 +295,7 @@ export type Basis =
   | { from: 'measured'; date: string }
   | { from: 'default' };
 export interface Pace { interval?: number; jitter?: number; images?: number; concurrency?: number; basis: Basis }
-export interface Bucket {
-  match: string;
-  method?: 'GET' | 'POST';
-  path?: string;
+export interface Bucket extends Scope {
   interval?: number;
   perMinute?: number;
   hold?: { remaining: string; resume: string };

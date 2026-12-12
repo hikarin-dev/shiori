@@ -112,6 +112,12 @@ test('what belongs together is checked together', () => {
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://elsewhere.example/', earns: 'session' }] }).some((f) => f.at === 'pages[0].url'));
   assert.deepEqual(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', hosts: ['fonts.example.net'] }] }), [], 'hosts its page itself loads from');
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', hosts: ['*'] }] }).some((f) => f.at.startsWith('pages[0].hosts')));
+  const earning = (on: unknown[]) => faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', run: 'f', routes: ['t'], earns: { from: 't', param: 'k', on, refused: [403] } }] }).map((f) => f.at);
+  assert.deepEqual(earning(['api.example.org', 'api.example.org/data/', { match: 'api.example.org/detail/', method: 'POST', path: '/detail/{id}/{key}' }]), [],
+    'a token goes on a host, a path\'s start, or requests named as a bucket names them');
+  assert.deepEqual(earning(['*/data/', { match: '*' }, { match: 'api.example.org/', path: 'detail/{id}' }]),
+    ['pages[0].earns.on[0]', 'pages[0].earns.on[1].match', 'pages[0].earns.on[2].path']);
+  assert.deepEqual(earning([{ match: 'api.example.org/', method: 'PUT' }]), ['pages[0].earns'], 'a GET or a POST');
   assert.ok(faultsOf({ filters: [{ id: 'a', name: 'A', kind: 'one' }], search: {} }).some((f) => f.at === 'filters[0].options'));
   assert.ok(faultsOf({ filters: [{ id: 'a', name: 'A', kind: 'toggle' }] }).some((f) => f.at === 'search'));
   assert.ok(faultsOf({ refs: { item: {}, chapter: { reads: ['{home}/c/{ref}'] } } }).some((f) => f.at === 'refs.chapter.of'));

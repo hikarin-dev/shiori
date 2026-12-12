@@ -99,6 +99,21 @@ test('L1.8 a token is earned once, before the request that needs it, and sent as
   assert.equal(answer.url, 'https://api.example.org/a?x=1');
 });
 
+test('L1.8 a token named on paths, as a bucket names them, is earned and sent for those requests alone: the rest of its host goes without', async () => {
+  const scoped: SitePage = { ...GATE(), earns: { ...(GATE().earns as object), on: ['api.example.org/data/', { match: 'api.example.org/detail/', method: 'POST', path: '/detail/{id}/{key}' }] } as SitePage['earns'] };
+  const k = gateOver(() => ok(), { pages: [scoped] }, { page: tokens() });
+  await k.gate.fetch('https://api.example.org/list');
+  await k.gate.fetch('https://api.example.org/detail/1/k');
+  await k.gate.fetch('https://api.example.org/detail/1', { method: 'POST' });
+  assert.deepEqual(k.exchanges.length, 0, 'nothing that needs it yet: none earned');
+  await k.gate.fetch('https://api.example.org/detail/1/k', { method: 'POST' });
+  await k.gate.fetch('https://api.example.org/data/1/2');
+  assert.deepEqual(k.exchanges.length, 1, 'earned once');
+  assert.deepEqual(k.sent.map((s) => [s.method ?? 'GET', new URL(s.url).pathname, tokenOf(s)]), [
+    ['GET', '/list', null], ['GET', '/detail/1/k', null], ['POST', '/detail/1', null], ['POST', '/detail/1/k', 'tok-1'], ['GET', '/data/1/2', 'tok-1'],
+  ]);
+});
+
 test('L1.8 a refused token is dropped and earned once more for one more try; refused again, it is the check error', async () => {
   const once = gateOver((r) => (tokenOf(r) === 'tok-1' ? { status: 403 } : ok('let in')), { pages: [GATE()] }, { page: tokens() });
   assert.equal((await once.gate.fetch('https://api.example.org/a')).text, 'let in');
