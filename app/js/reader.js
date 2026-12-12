@@ -15,7 +15,7 @@ import {
   _removeWrapBubbleLayer, _layerUrls, _clipInset, _buildStudyText, _buildStudySrc,
   _studySourceRect, _studyTranslationRect, _positionBubbleIndicator, _buildBubbleShape, _sharedShapes,
   _wireSelectableText, _setStudyTextSelectable, _sourceTextLang, _sniffSourceLang, _syncLayerScale, forgetStudy, hasAnyStudy,
-  notePictures, picturesMissing, dropPictures,
+  notePictures, picturesMissing, dropPictures, facesReady,
   startStudy, stopStudy,
 } from './reader-study.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
@@ -281,11 +281,22 @@ function _loadStudy(lists = null) {
 // The stored bytes the current variant asks for (reader-opening.js pageSource).
 const _variantSrc = (record) => pageSource(record, _showTranslated(), translateDisplay);
 
-async function pageBlobUrl(page) {
-  if (!page?.cached || !page.url) return '';
+// A page's picture as an object URL ('' where it has none), read once: asked again while it is read,
+// the read under way answers.
+const _pageUrlReads = new Map();   // variant key → the read under way
+function pageBlobUrl(page) {
+  if (!page?.cached || !page.url) return Promise.resolve('');
   const key = _variantKey(page);
-  if (_pageUrlCache.has(key)) return _pageUrlCache.get(key);
-  if (!_libraryOpen) return '';
+  if (_pageUrlCache.has(key)) return Promise.resolve(_pageUrlCache.get(key));
+  if (!_libraryOpen) return Promise.resolve('');
+  let read = _pageUrlReads.get(key);
+  if (!read) {
+    read = _readPageUrl(page, key).finally(() => { if (_pageUrlReads.get(key) === read) _pageUrlReads.delete(key); });
+    _pageUrlReads.set(key, read);
+  }
+  return read;
+}
+async function _readPageUrl(page, key) {
   _pageReadsInFlight++;   // the thumbnail warm-up waits for these
   let record;
   try { record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return; }
@@ -391,24 +402,31 @@ function _showSpreadHalf(img, n, url) {
 // asked for last, a flip or two's worth): an image nothing holds can drop out of the browser's cache
 // before the flip, and it also tells a swap each page's true shape up front (see _showPageImage).
 // Asking again for one already held keeps it, so the neighbours of the page being read outlast
-// pages preloaded for a jump (_preloadOnRest).
-const _decoded = new Map();   // image URL → its decoded Image
+// pages preloaded for a jump (_preloadOnRest). An image is decoded once: asked for again while it is
+// decoded, the decode under way answers (asking again had made 8 of 10 decodes a repeat at a held key,
+// each then taking 0.9–1.5 s instead of some 20 ms).
+const _decoded = new Map();    // image URL → its decoded Image
+const _decoding = new Map();   // image URL → its decode under way
 const DECODED_KEEP = 32;
-function _decodeUrls(urls) {
-  for (const u of urls) {
-    const held = u && _decoded.get(u);
-    if (held) { _decoded.delete(u); _decoded.set(u, held); }
-  }
-  return Promise.all(urls.filter(u => u && !_decoded.has(u)).map(u => {
+function _keepDecoded(u, img) {
+  _decoded.set(u, img);
+  while (_decoded.size > DECODED_KEEP) _decoded.delete(_decoded.keys().next().value);
+  _noteLoaded();
+}
+function _decodeUrl(u) {
+  const held = _decoded.get(u);
+  if (held) { _decoded.delete(u); _decoded.set(u, held); return null; }
+  let job = _decoding.get(u);
+  if (!job) {
     const img = new Image();
     img.src = u;
-    return img.decode().then(() => {
-      _decoded.set(u, img);
-      while (_decoded.size > DECODED_KEEP) _decoded.delete(_decoded.keys().next().value);
-      _noteLoaded();
-    }, () => {});
-  }));
+    job = img.decode().then(() => { if (!_rsStopped) _keepDecoded(u, img); }, () => {})
+      .finally(() => { if (_decoding.get(u) === job) _decoding.delete(u); });
+    _decoding.set(u, job);
+  }
+  return job;
 }
+const _decodeUrls = (urls) => Promise.all(urls.filter(Boolean).map(_decodeUrl));
 // null when every image is already decoded (swap now), else the promise of decoding the rest.
 const _whenDecoded = (urls) => urls.every(u => !u || _decoded.has(u)) ? null : _decodeUrls(urls);
 
@@ -424,20 +442,88 @@ function _overlayImageUrls(pageNum) {
   return studyPrefs().original === 'text' ? [urls.bgUrl] : [];
 }
 
-// Pages a flip or two away from n (a double spread's next trail included): kept decoded, overlays
-// too, so turning the page has nothing left to wait for.
-function _nearPages(n) {
-  const near = [];
-  for (let p = Math.max(1, n - 3); p <= Math.min(pages.length, n + 4); p++) near.push(p);
-  return near;
+// Whether page p is shown with an overlay of its own (study layers, a translation as text or as the
+// balloons' text layers): its picture and that overlay go on screen in the same frame (goTo).
+function _pageHasOverlay(p) {
+  const page = pages[p - 1];
+  const study = page?.url && _bubbleLayersOn() ? studyFor(page.url) : null;
+  if (!study) return false;
+  return studyMode ? study.bubbles?.length > 0 : !!translationView(study, translateDisplay).overlay;
+}
+// The faces page p's text is lettered in, asked for: null when they are ready (or it has none).
+const _pageFaces = (p) => (_pageHasOverlay(p) ? facesReady(pages[p - 1].url) : null);
+// A face is fetched once and kept (study-fonts.js); the first time, a page waits this long at most for
+// it, and then shows with its text held unseen until the face is in (_buildStudyText).
+const FACE_WAIT_MS = 1000;
+const _atMost = (promise, ms) => Promise.race([promise, new Promise(done => setTimeout(done, ms))]);
+
+// ── Page modes: what is read and decoded ahead ──
+// As in the strip, the pages ahead in the direction of travel come first and reach further than those
+// behind, and the reach ahead grows with the speed of turning: WARM_LEAD_S of turning at the rate of the
+// last WARM_RATE_MS, never fewer than WARM_AHEAD turns, never more than _decoded holds. Each page is read
+// once and decoded once, its overlay's images and its text's faces with it, WARM_AT_ONCE pages at a time,
+// nearest first. A turn aims the list again: the pages not begun are dropped, and one begun whose page
+// has fallen out of reach is read but not decoded.
+const WARM_AT_ONCE = 4;
+const WARM_AHEAD = 3, WARM_BEHIND = 2;   // in turns
+const WARM_LEAD_S = 0.4;
+const WARM_RATE_MS = 1000;
+let _pageDir = 1;                // 1 turning on, -1 back; kept at rest
+const _turnTimes = [];           // when the recent page-by-page turns were made
+let _warmList = [], _warmAt = 0, _warmActive = 0, _warmReach = new Set();
+
+function _noteTurn(from, to) {
+  if (to === from) return;
+  _pageDir = Math.sign(to - from);
+  if (Math.abs(to - from) > 2) { _turnTimes.length = 0; return; }   // a jump, not a turn
+  const t = performance.now();
+  _turnTimes.push(t);
+  while (t - _turnTimes[0] > WARM_RATE_MS) _turnTimes.shift();
 }
 
-// Pre-create blob URLs (and warm the decode cache) for pages around n and their overlays, so
-// page flips and double-page spreads never show a blank frame.
-function _warmNeighbors(n) {
-  for (const p of _nearPages(n)) {
-    pageBlobUrl(pages[p - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u, ..._overlayImageUrls(p)]); });
+// The pages around n kept decoded, nearest first in the direction of travel (pages behind count double).
+function _nearPages(n) {
+  const per = mode === 'double' ? 2 : 1;
+  const t = performance.now();
+  const rate = _turnTimes.filter(at => t - at <= WARM_RATE_MS).length * 1000 / WARM_RATE_MS;
+  const behind = WARM_BEHIND * per;
+  const ahead = Math.min(DECODED_KEEP - behind - per, per * Math.max(WARM_AHEAD, Math.ceil(rate * WARM_LEAD_S) + 1) + per - 1);
+  const near = [];
+  for (let d = -behind; d <= ahead; d++) {
+    const p = n + d * _pageDir;
+    if (p >= 1 && p <= pages.length) near.push(p);
   }
+  return near.sort((a, b) => _warmCost(a, n) - _warmCost(b, n));
+}
+const _warmCost = (p, n) => ((p - n) * _pageDir >= 0 ? Math.abs(p - n) : 2 * Math.abs(p - n));
+
+// Aim what is read and decoded ahead at page n.
+function _warmNeighbors(n) {
+  _warmList = _nearPages(n);
+  _warmReach = new Set(_warmList);
+  _warmAt = 0;
+  _pumpWarm();
+}
+function _pumpWarm() {
+  while (_warmActive < WARM_AT_ONCE && _warmAt < _warmList.length) {
+    const p = _warmList[_warmAt++];
+    const page = pages[p - 1];
+    if (!page?.cached) continue;
+    const url = _pageUrlCache.get(_variantKey(page));
+    if (url !== undefined && (!url || _decoded.has(url) || _decoding.has(url))) {   // warm, or being made so
+      _pageFaces(p);
+      if (url) _decodeUrls(_overlayImageUrls(p));
+      continue;
+    }
+    _warmActive++;
+    _warmOne(p).finally(() => { _warmActive--; if (!_rsStopped) _pumpWarm(); });
+  }
+}
+async function _warmOne(p) {
+  const url = await pageBlobUrl(pages[p - 1]); if (_rsStopped) return;
+  if (!url || !_warmReach.has(p)) return;   // the reader has moved on
+  _pageFaces(p);
+  await _decodeUrls([url, ..._overlayImageUrls(p)]);
 }
 
 // ── Preloading where the pointer rests ──
@@ -997,12 +1083,12 @@ async function init() {
     _rsUrls.add(first.src);   // revoked with the rest of this reader's (stop)
     notePictures(first.url, first.record);
     _pageUrlCache.set(_variantKey(pages[currentPage - 1]), first.src);
-    first.decoded?.then((img) => {
-      if (!img || _rsStopped || _decoded.has(first.src)) return;
-      _decoded.set(first.src, img);
-      while (_decoded.size > DECODED_KEEP) _decoded.delete(_decoded.keys().next().value);
-      _noteLoaded();
-    });
+    // Its decode is this reader's: asked for again, it answers (_decodeUrl).
+    if (first.decoded) {
+      const job = first.decoded.then((img) => { if (img && !_rsStopped && !_decoded.has(first.src)) _keepDecoded(first.src, img); })
+        .finally(() => { if (_decoding.get(first.src) === job) _decoding.delete(first.src); });
+      _decoding.set(first.src, job);
+    }
   } else {
     releaseOpening(opening);
     pageBlobUrl(pages[currentPage - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u]); });
@@ -1018,7 +1104,7 @@ async function init() {
   _syncUrl();
   if (mode === 'strip') requestAnimationFrame(_scrollStripToCurrent);
   _updateViewToggle();
-  if (_bubbleLayersOn()) _refreshBubbleLayers();
+  if (_bubbleLayersOn() && mode === 'strip') _refreshBubbleLayers();   // (single and double page: with the page, goTo)
   _recomputeFold();  // the title is set now — (re)measure the fold breakpoint for the new title
   if (!o.view.studyFirst) _scheduleStudyLoad();
   // Defer restoring thumbnail-open state — its eager IDB reads otherwise fight the strip's
@@ -1609,6 +1695,43 @@ function _scrollPageModeWhenImgsLoad(imgs, nav) {
   imgs.forEach(img => img.addEventListener('load', () => _scrollPageModeToStartSoon(nav), { once: true, signal: _rsSignal }));
 }
 
+// What single and double page show: the page (or the spread) at n, in each mode, as last put on screen.
+const _shownAt = { single: 0, double: 0 };
+
+// The faces of these pages' text not ready yet: null when they all are.
+function _facesOf(ps) {
+  const waits = ps.map(_pageFaces).filter(Boolean);
+  return waits.length ? Promise.all(waits) : null;
+}
+
+// Whether the page (or spread) at n, turned past while it was made ready, lies between what is shown and
+// the page turned to, its pictures still this reader's: then it shows on the way.
+function _onTheWay(m, n, spread, urls) {   // spread: [lead, trail], urls alongside
+  const at = _shownAt[m];
+  if (!at || (n - at) * (currentPage - n) <= 0) return false;
+  return spread.every((p, i) => !p || !urls[i] || _pageUrlCache.get(_variantKey(pages[p - 1])) === urls[i]);
+}
+
+// Put the page (or the spread) at n on screen with its overlays, in one task: the picture and its text
+// paint in the same frame. Returns the pictures shown.
+function _putPages(m, n, lead, trail, [lUrl, rUrl], nav) {
+  let imgs;
+  if (m === 'single') {
+    imgs = [mainImg];
+    _scrollPageModeWhenImgsLoad(imgs, nav);
+    singleInner.classList.toggle('page-placeholder', _showPageImage(mainImg, lUrl));
+  } else {
+    imgs = [lead && imgLeft, trail && imgRight].filter(Boolean);
+    _scrollPageModeWhenImgsLoad(imgs, nav);
+    doubleInner.classList.toggle('left-placeholder', _showSpreadHalf(imgLeft, lead, lUrl));
+    doubleInner.classList.toggle('right-placeholder', _showSpreadHalf(imgRight, trail, rUrl));
+  }
+  _shownAt[m] = n;
+  _scrollPageModeToStart();
+  if (_bubbleLayersOn()) _refreshBubbleLayers();
+  return imgs;
+}
+
 async function goTo(n, skipDivider = false) {
   if (!pages.length) return;
   if (!skipDivider && _interceptPageDivider(n)) return;   // boundary flips show the transition page
@@ -1618,6 +1741,7 @@ async function goTo(n, skipDivider = false) {
   if (_pageDivider !== null) _hidePageDivider();          // any other navigation dismisses it
   const nav = _beginPageNav();
   n = _landingPage(n);
+  _noteTurn(currentPage, n);
   currentPage = n;
   _lastTurnAt = performance.now();
 
@@ -1625,8 +1749,12 @@ async function goTo(n, skipDivider = false) {
   // neighbours are decoded ahead) has its overlay's images decoded already, so everything lands
   // in one frame — the old overlay never sits on the new page, and the new one never paints
   // before its images. A cold one (a fast click-wheel scrub past the warm pages, a first open)
-  // shows at once instead; its overlay follows once its images are decoded, the old one dropped
-  // right away. Waiting on a cold page would leave a quick scrub showing nothing at all.
+  // with an overlay of its own (study layers, a translation's text) keeps the page before it, with
+  // its overlay, on screen until its picture is decoded and its text's faces are in (FACE_WAIT_MS at
+  // most), then shows picture and text in the same frame; meanwhile the counter, the bar and the keys
+  // have moved on. While a scrub keeps going past cold pages, each that comes ready on the way to the
+  // page turned to shows, so the pages move with it. A cold page without one shows at once, decoded
+  // as it paints. Navigation never waits: a turn is never held up by the one before it.
   try {
     // Update navigation UI immediately; image loads asynchronously below
     updateCounter();
@@ -1634,48 +1762,28 @@ async function goTo(n, skipDivider = false) {
     highlightThumb(n - 1);
     _thumbsFollowPage(n - 1);
 
-    if (mode === 'single') {
-      const url = await pageBlobUrl(pages[n - 1]); if (_rsStopped) return;
-      if (currentPage !== n || mode !== 'single') return;
-      const cold = _whenDecoded([url, ..._overlayImageUrls(n)]);
-      _scrollPageModeWhenImgsLoad([mainImg], nav);
-      const placeholder = _showPageImage(mainImg, url);
-      singleInner.classList.toggle('page-placeholder', placeholder);
-      _scrollPageModeToStart();
+    if (mode === 'single' || mode === 'double') {
+      const m = mode;
       _warmNeighbors(n);
-      if (cold) {
-        _clearBubbleLayers();
-        await cold; if (_rsStopped) return;
-        if (currentPage !== n || mode !== 'single') return;
+      const { lead, trail } = m === 'double' ? _spreadAt(n) : { lead: n, trail: 0 };
+      const urls = await Promise.all([lead, trail].map(p => p ? pageBlobUrl(pages[p - 1]) : '')); if (_rsStopped) return;
+      const shown = [lead, trail].filter(Boolean);
+      const together = shown.some(_pageHasOverlay);
+      if (mode !== m || (currentPage !== n && !together)) return;
+      const pic = _whenDecoded([...urls, m === 'double' && !(lead && trail) ? _defaultBlankSrc() : '', ...shown.flatMap(_overlayImageUrls)]);
+      const faces = together ? _facesOf(shown) : null;
+      if (together && (pic || faces)) {
+        await Promise.all([pic, faces && _atMost(faces, FACE_WAIT_MS)]); if (_rsStopped) return;
+        if (mode !== m || (currentPage !== n && !_onTheWay(m, n, [lead, trail], urls))) return;
       }
-      if (_bubbleLayersOn()) _refreshBubbleLayers();
-      await _waitForImgLayout([mainImg]); if (_rsStopped) return;
-      if (currentPage !== n || mode !== 'single') return;
-      _scrollPageModeToStart();
-    } else if (mode === 'double') {
-      const { lead, trail } = _spreadAt(n);
-      const [lUrl, rUrl] = await Promise.all([lead, trail].map(p => p ? pageBlobUrl(pages[p - 1]) : '')); if (_rsStopped) return;
-      if (currentPage !== n || mode !== 'double') return;
-      const cold = _whenDecoded([lUrl, rUrl, lead && trail ? '' : _defaultBlankSrc(),
-        ...(lead ? _overlayImageUrls(lead) : []), ...(trail ? _overlayImageUrls(trail) : [])]);
-      const pageImgs = [lead && imgLeft, trail && imgRight].filter(Boolean);
-      _scrollPageModeWhenImgsLoad(pageImgs, nav);
-      const leftPlaceholder  = _showSpreadHalf(imgLeft, lead, lUrl);
-      const rightPlaceholder = _showSpreadHalf(imgRight, trail, rUrl);
-      doubleInner.classList.toggle('left-placeholder', leftPlaceholder);
-      doubleInner.classList.toggle('right-placeholder', rightPlaceholder);
-      _scrollPageModeToStart();
-      _warmNeighbors(n);
-      if (cold) {
-        _clearBubbleLayers();
-        await cold; if (_rsStopped) return;
-        if (currentPage !== n || mode !== 'double') return;
+      const imgs = _putPages(m, n, lead, trail, urls, nav);
+      if (pic && !together) { await pic; if (_rsStopped) return; }   // (its decode, not asked again of the page shown)
+      await _waitForImgLayout(imgs); if (_rsStopped) return;
+      if (currentPage !== n || mode !== m) return;
+      if (m === 'double') {
+        if (!lead) _shapeBlankLike(imgLeft, imgRight);
+        if (!trail) _shapeBlankLike(imgRight, imgLeft);
       }
-      if (_bubbleLayersOn()) _refreshBubbleLayers();
-      await _waitForImgLayout(pageImgs); if (_rsStopped) return;
-      if (currentPage !== n || mode !== 'double') return;
-      if (!lead) _shapeBlankLike(imgLeft, imgRight);
-      if (!trail) _shapeBlankLike(imgRight, imgLeft);
       _scrollPageModeToStart();
     }
   } finally {
@@ -3397,6 +3505,13 @@ async function _mountOne(idx, gen, swap) {
     if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + idx + 1);
     return;
   }
+  // A page with text over it shows once its text's faces are in (FACE_WAIT_MS at most), picture and
+  // text together.
+  const faces = _pageFaces(_viewBase + idx + 1);
+  if (faces) {
+    await _atMost(faces, FACE_WAIT_MS); if (_rsStopped) return;
+    if (_stripGen !== gen || idx < _winLo || idx > _winHi) return;
+  }
   const near = _stripCost(idx, _winC) <= _decodeAhead;
   if (swap && near && img.getAttribute('src')) {
     const pre = new Image(); pre.src = url;   // decode the replacement before swapping in
@@ -4488,9 +4603,9 @@ function _swapVisibleVariant() {
   if (mode === 'strip') {
     _syncStripWindow(true);
   } else if (mode === 'single') {
-    _swapImg(mainImg, pages[currentPage - 1]);
+    _swapImg(mainImg, pages[(_shownAt.single || currentPage) - 1]);
   } else if (mode === 'double') {
-    const { lead, trail } = _spreadAt(currentPage);
+    const { lead, trail } = _spreadAt(_shownAt.double || currentPage);
     if (lead) _swapImg(imgLeft, pages[lead - 1]);
     if (trail) _swapImg(imgRight, pages[trail - 1]);
   }
@@ -4813,11 +4928,13 @@ function _overlayStripRows() {
 // Drop every overlay. The layer images of the pages shown (and, in page modes, of the warm pages
 // around them) keep their URLs, so the overlays rebuilt next paint from images already decoded.
 function _clearBubbleLayers() {
-  const keepPages = mode === 'strip' ? _overlayStripRows().map(idx => Number(_stripWraps[idx]?.dataset.page)) : _nearPages(currentPage);
+  const shown = mode === 'double' ? Object.values(_spreadAt(_shownAt.double || currentPage)) : [_shownAt.single];
+  const keepPages = mode === 'strip' ? _overlayStripRows().map(idx => Number(_stripWraps[idx]?.dataset.page)) : [..._nearPages(currentPage), ...shown];
   _removeBubbleLayers(new Set(keepPages.map(p => pages[p - 1]?.url).filter(Boolean)));
 }
 
-// Rebuild the overlays for whichever page images are mounted in the current view.
+// Rebuild the overlays for whichever page images are mounted in the current view (in single and double
+// page, the page shown: a cold turn's page shows once it is ready, goTo).
 function _refreshBubbleLayers() {
   _clearBubbleLayers();
   if (!_bubbleLayersOn()) return;
@@ -4827,9 +4944,9 @@ function _refreshBubbleLayers() {
       if (wrap) _renderBubbleLayer(wrap, parseInt(wrap.dataset.page));
     }
   } else if (mode === 'single') {
-    _renderBubbleLayer(_ensureWrap(mainImg), currentPage);
+    _renderBubbleLayer(_ensureWrap(mainImg), _shownAt.single || currentPage);
   } else if (mode === 'double') {
-    const { lead, trail } = _spreadAt(currentPage);
+    const { lead, trail } = _spreadAt(_shownAt.double || currentPage);
     if (lead) _renderBubbleLayer(_ensureWrap(imgLeft), lead);
     if (trail) _renderBubbleLayer(_ensureWrap(imgRight), trail);
   }

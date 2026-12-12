@@ -56,6 +56,18 @@ export async function loadStudyRecords(chapterIds, lists = null) {
   return _pageStudy.size > 0;
 }
 
+// The faces a page's translations are lettered in, asked for: null when every one is ready (or has
+// failed, or none is named), else the promise of their being so. The reader shows a page's picture
+// and its text together, the text in its face (_buildStudyText).
+export function facesReady(pageUrl) {
+  let waits = null;
+  for (const b of _pageStudy.get(pageUrl)?.bubbles || []) {
+    const face = b?.tr ? studyFace(b.style && b.style.font) : null;
+    if (face && !face.done) (waits ||= new Set()).add(face.ready);
+  }
+  return waits && Promise.all(waits);
+}
+
 // Drop what is held for these pages (translated again: loadStudyRecords reads them back).
 export function forgetStudy(pageUrls) {
   for (const url of pageUrls) {

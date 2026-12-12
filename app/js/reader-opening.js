@@ -22,6 +22,7 @@ import { canDownload } from './sites.js';
 import { resumeAt } from './storage/personal.js';
 import { translationView } from './page-image.js';
 import { imageToBlob } from './image-util.js';
+import { studyFace } from './study-fonts.js';
 
 // The reader's settings, read as it starts.
 export const READER_SETTINGS = ['readerMode', 'readerLastPageMode', 'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth', 'readerDirection', 'readerNavDirection', 'readerPageDirection', 'readerCoverOffset', 'readerDebugLoaded', 'readerAutoScrollSpeed', 'readerDim', 'readerPageGap', 'readerProgressPosition', 'readerView', 'readerTranslateDisplay', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana', 'readerChapterDivider', 'readerStripMode', 'readerAutoBarPosition', 'readerAutoPauseOnUp', 'readerSkipOverview', 'readerSmoothScroll'];
@@ -143,6 +144,7 @@ function readGallery(gid) {
     const settings = await saved;
     const view = openingView(settings, refs.some((c, i) => pages[i].count && !!metas[i]?.translated));
     const study = view.studyFirst && shown.length ? readStudy(shown) : null;
+    study?.then(lists => askFaces(lists, view, settings));
     return { saved: settings, series, refs, members, lists, metas, pages, dims, start, view, study };
   })();
   return { opened, base };
@@ -153,6 +155,22 @@ function readGallery(gid) {
 async function readStudy(ids) {
   const lists = await Promise.all(ids.map(id => api.derived.studyList(id).catch(() => null)));
   return new Map(ids.map((id, i) => [id, lists[i]]));
+}
+
+// The faces the reader's own text is lettered in (study-fonts.js), asked for as soon as the study lists name them:
+// on a first visit a face is fetched while the first page is read, which shows with its text in that face.
+// Translations shown as text, and in the study view those the reader sets as text itself (reader-study.js
+// loadStudyRecords).
+function askFaces(lists, view, settings) {
+  for (const list of lists.values()) {
+    for (const rec of list || []) {
+      const asText = view.view === 'study' ? null : view.view === 'translate' && translationView(rec, view.display).overlay === 'text';
+      if (asText === false) continue;
+      for (const b of rec.bubbles || []) {
+        if (b?.tr && (asText || settings?.readerStudyDisplay === 'text' || !b.text)) studyFace(b.style && b.style.font);
+      }
+    }
+  }
 }
 
 // The first page: its record read, the picture the view shows made an object URL, and that decoded (beside the
