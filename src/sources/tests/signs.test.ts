@@ -54,3 +54,10 @@ test('S4.7 a check names the page a person passes it on: the sign\'s own, or the
   assert.deepEqual(meaning(asked, warned, o), { is: 'check', page: 'https://example.org/g/12/ab/' });
   assert.deepEqual(meaning([{ is: 'check', status: 403 }], seen(403), o), { is: 'check' }, 'a sign naming none names none');
 });
+
+test('S4.7 a sign\'s text is found whatever the case of either', () => {
+  const signs: Sign[] = [{ is: 'check', status: 403, text: 'captcha' }, { is: 'banned', text: 'Your IP Has Been Banned' }];
+  for (const text of ['Captcha required', 'CAPTCHA', 'please solve the captcha']) assert.equal(meaning(signs, seen(403, { text }), o).is, 'check', text);
+  assert.equal(meaning(signs, seen(403, { text: 'your ip has been banned.' }), o).is, 'banned');
+  assert.equal(meaning(signs, seen(403, { text: 'Forbidden' }), o).is, 'unavailable', 'words it doesn\'t hold still don\'t hold');
+});
