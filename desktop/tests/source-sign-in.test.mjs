@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { browserAgent, cookieAddress, cookieOf, hostOf, navigable, prepareSession, signInHandlers, signInOf, signInWindows } from '../source-sign-in.js';
+import { PASTED, browserAgent, cookieAddress, cookieOf, hostOf, keepPasted, navigable, pastedRestorer, prepareSession, signInHandlers, signInOf, signInWindows } from '../source-sign-in.js';
 import { sourceRegistry } from '../server/shared.js';
 
 const SOURCES = [
@@ -67,6 +67,11 @@ function standSession(cookies = []) {
   s.removed = [];
   s.cookies = {
     get: async () => s.jar.map((c) => ({ ...c })),
+    // (As Electron keeps one set for a domain: its domain with a leading dot, in place of one of the same name there.)
+    set: async ({ url: _url, domain, ...rest }) => {
+      const kept = { ...rest, domain: `.${domain}` };
+      s.jar = [...s.jar.filter((c) => !(c.name === kept.name && c.domain === kept.domain)), kept];
+    },
     remove: async (url, name) => { s.removed.push([url, name]); s.jar = s.jar.filter((c) => !(c.name === name && cookieAddress(c) === url)); },
     flushStore: async () => { s.flushed = true; },
   };
@@ -84,6 +89,10 @@ function standWindows() {
       contents.at = '';
       contents.loaded = [];
       contents.loadURL = async (url) => { contents.at = url; contents.loaded.push(url); };
+      contents.loadFile = async (file, o) => { contents.loaded.push([file, o]); };
+      contents.mainFrame = { main: true };
+      contents.handlers = new Map();
+      contents.ipc = { handle: (channel, handler) => { contents.handlers.set(channel, handler); } };
       contents.getURL = () => contents.at;
       contents.setWindowOpenHandler = (h) => { contents.opener = h; };
       this.webContents = contents;
@@ -255,4 +264,119 @@ test('an installed source\'s window opens its manifest\'s page once the packages
   assert.equal(made.length, 2);
   assert.equal(session.jar.length, 2);
   assert.ok(reads >= 1);
+});
+
+// An installed source whose sign-in is by pasting its site's cookies: two names, two domains of its own.
+const PASTING = installedOf('pasted', { auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org', 'cdn.example.net'], asks: ['member', 'pass'] } });
+// (Made-up values: no test holds a real one.)
+const VALUES = { member: '4821', pass: 'made-up-pass-0123' };
+// Where pasted cookies are kept, as keys.ts pastedCookies keeps them: here in memory, and refusing where it can't encrypt.
+function standStore(encrypts = true) {
+  const kept = new Map();
+  return { kept, get: async (id) => kept.get(id), set: async (id, values) => { if (!encrypts) throw new Error('this system can\'t encrypt them, so they aren\'t kept'); kept.set(id, { ...values }); },
+    forget: (id) => kept.delete(id) };
+}
+
+test('a sign-in by pasting: the cookies it names kept where keys are, and set for each of its domains as the site sets its own, ending with the session; or none kept', async () => {
+  assert.deepEqual(signInOf(SOURCES, 'pasted', [PASTING]), { asks: ['member', 'pass'], cookies: ['example.org', 'cdn.example.net'], installed: true });
+  const signIn = signInOf(SOURCES, 'pasted', [PASTING]);
+  const session = standSession([{ name: 'visit', domain: 'www.example.org' }, { name: 'member', domain: '.example.org', value: 'old' }]);
+  const store = standStore();
+
+  // Every name needs a value a cookie can hold, and the system must encrypt: else nothing is kept, and no value is said.
+  for (const [values, says] of [[{ member: '4821' }, /^pass: not a cookie's value$/], [{ ...VALUES, pass: 'a;b' }, /^pass:/],
+    [{ ...VALUES, member: ' ' }, /^member:/], [null, /^member, pass:/]]) {
+    const out = await keepPasted({ session, store, id: 'pasted', signIn, values });
+    assert.equal(out.kept, false);
+    assert.match(out.says, says);
+  }
+  assert.deepEqual(await keepPasted({ session, store: standStore(false), id: 'pasted', signIn, values: VALUES }),
+    { kept: false, says: 'this system can\'t encrypt them, so they aren\'t kept' });
+  assert.equal((await keepPasted({ session, store: undefined, id: 'pasted', signIn, values: VALUES })).kept, false);
+  assert.equal(session.jar.length, 2, 'nothing set');
+  assert.equal(store.kept.size, 0, 'nothing kept');
+
+  // Kept, trimmed; set on each domain and its subdomains, https only, unseen by the site's scripts, with no expiry (so
+  // the session's own store never holds them); the value pasted before replaced, the visitor's cookie left.
+  assert.deepEqual(await keepPasted({ session, store, id: 'pasted', signIn, values: { member: ` ${VALUES.member}\n`, pass: VALUES.pass } }), { kept: true });
+  assert.deepEqual(store.kept.get('pasted'), VALUES);
+  assert.deepEqual(session.jar.map((c) => [c.name, c.domain, c.value, c.secure, c.httpOnly ?? null, c.expirationDate ?? null, c.path]), [
+    ['visit', 'www.example.org', undefined, true, null, null, '/'],
+    ['member', '.example.org', VALUES.member, true, true, null, '/'],
+    ['pass', '.example.org', VALUES.pass, true, true, null, '/'],
+    ['member', '.cdn.example.net', VALUES.member, true, true, null, '/'],
+    ['pass', '.cdn.example.net', VALUES.pass, true, true, null, '/'],
+  ]);
+});
+
+test('what was pasted is put back on the session as the host starts: once a source, for one that runs here and whose sign-in is by pasting', async () => {
+  const session = standSession();
+  const store = standStore();
+  await store.set('pasted', VALUES);
+  await store.set('stopped', VALUES);
+  await store.set('inst', VALUES);
+  const stopped = { ...installedOf('stopped', PASTING.manifest), unavailable: [{ why: 'check', says: 'no' }] };
+  const restore = pastedRestorer({ session, store });
+  const list = [...INSTALLED, PASTING, stopped];
+  assert.equal(await restore(list), list, 'the list handed on');
+  assert.deepEqual(session.jar.map((c) => `${c.name}=${c.value}@${c.domain}`), ['member=4821@.example.org', 'pass=made-up-pass-0123@.example.org',
+    'member=4821@.cdn.example.net', 'pass=made-up-pass-0123@.cdn.example.net']);
+  session.jar = [];
+  await restore(list);
+  assert.deepEqual(session.jar, [], 'once');
+  // One with nothing kept, or not all it asks, is left signed out.
+  const partly = standStore();
+  await partly.set('pasted', { member: '4821' });
+  await pastedRestorer({ session, store: partly })([PASTING]);
+  await pastedRestorer({ session, store: standStore() })([PASTING]);
+  assert.deepEqual(session.jar, []);
+});
+
+test('the window its cookies are pasted in: the app\'s own page, no session of the site\'s, taking what is pasted once; closing it tells its sources, signing out clears them and forgets them', async () => {
+  const session = standSession();
+  const { made, Win } = standWindows();
+  const told = [];
+  const store = standStore();
+  const windows = signInWindows({ sources: SOURCES, session, BrowserWindow: Win, installed: async () => [...INSTALLED, PASTING], changed: (id) => told.push(id), pasted: store });
+  const call = windows.signIn('pasted');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(made.length, 1);
+  const [win] = made;
+  const prefs = win.options.webPreferences;
+  assert.equal(prefs.session, undefined, 'not the sources\' session: the page goes nowhere');
+  assert.deepEqual([prefs.sandbox, prefs.contextIsolation, prefs.nodeIntegration, prefs.devTools], [true, true, false, false]);
+  assert.match(prefs.preload, /[\\/]desktop[\\/]source-paste-preload\.cjs$/);
+  assert.equal(win.title, 'example.org');
+  assert.ok(win.menuRemoved);
+  const [[file, { query }]] = win.webContents.loaded;
+  assert.match(file, /[\\/]desktop[\\/]source-paste\.html$/);
+  assert.deepEqual(query, { names: 'member pass', site: 'example.org' });
+  // It goes nowhere and opens nothing.
+  const leaving = { prevented: false, preventDefault() { this.prevented = true; } };
+  win.webContents.emit('will-navigate', leaving, 'https://example.org/');
+  assert.ok(leaving.prevented);
+  assert.deepEqual(win.webContents.opener({ url: 'https://example.org/' }), { action: 'deny' });
+
+  // What it hands over: from its own page alone, once.
+  const paste = win.webContents.handlers.get(PASTED);
+  assert.deepEqual(await paste({ senderFrame: { main: false } }, VALUES), { kept: false, says: 'not available' });
+  assert.equal(session.jar.length, 0);
+  assert.equal((await paste({ senderFrame: win.webContents.mainFrame }, { member: VALUES.member })).kept, false, 'one left empty: nothing kept, and it may be pasted again');
+  assert.deepEqual(await paste({ senderFrame: win.webContents.mainFrame }, VALUES), { kept: true });
+  assert.deepEqual(session.jar.map((c) => `${c.name}@${c.domain}`), ['member@.example.org', 'pass@.example.org', 'member@.cdn.example.net', 'pass@.cdn.example.net']);
+  assert.deepEqual(await paste({ senderFrame: win.webContents.mainFrame }, { member: 'other', pass: 'other' }), { kept: false, says: 'not available' });
+  assert.deepEqual(store.kept.get('pasted'), VALUES);
+
+  // One window a source, answering as it closes, its sources told; signing out clears its domains' cookies and
+  // forgets what was pasted.
+  windows.signIn('pasted');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(made.length, 1);
+  win.close();
+  await call;
+  assert.deepEqual(told, ['pasted']);
+  assert.equal(await windows.signOut('pasted'), 4);
+  assert.deepEqual(session.jar, []);
+  assert.equal(store.kept.has('pasted'), false);
+  assert.deepEqual(told, ['pasted', 'pasted']);
 });

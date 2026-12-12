@@ -106,6 +106,8 @@ test('S7.1 S8.1 S8.3 a sign-in that unlocks limits says the pace and the buckets
 test('what belongs together is checked together', () => {
   assert.ok(faultsOf({ auth: { kind: 'key', unlocks: ['limits'], key: { setting: 'key', header: 'x-key', on: ['example.org'] } } }).some((f) => f.at === 'auth.key.setting'));
   assert.ok(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'] } }).some((f) => f.at === 'auth.asks'));
+  assert.deepEqual(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'], asks: ['member_id', 'pass'] } }), []);
+  assert.deepEqual(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'], asks: ['a name', 'b=c', ''] } }).map((f) => f.at), ['auth.asks[0]', 'auth.asks[1]', 'auth.asks[2]'], 'each a cookie\'s name');
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/' }] }).some((f) => f.at === 'pages[0]'));
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://elsewhere.example/', earns: 'session' }] }).some((f) => f.at === 'pages[0].url'));
   assert.deepEqual(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', hosts: ['fonts.example.net'] }] }), [], 'hosts its page itself loads from');

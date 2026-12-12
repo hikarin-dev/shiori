@@ -18,6 +18,8 @@ const LANG = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 // value written with an underscore ('on_hiatus') is one, as it is.
 const NAME = /^[a-z][a-z0-9_-]{0,39}$/;
 const HEADER = /^[a-z][a-z0-9-]*$/;
+// A cookie's name, as a Set-Cookie header writes one (RFC 6265, a token).
+const COOKIE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const WORD = /^[a-z][a-z0-9]*(?: [a-z0-9]+){0,3}$/;   // a word of one of the model's lists: 'manga', 'artist cg'
 
 const lang = text({ fits: LANG, says: 'is a language code, such as "en" or "ja-Latn"' });
@@ -95,7 +97,7 @@ const schema = object({
   defaults: object({}, { category: modelWord, rating: modelWord, language: lang, original: lang, direction: word(DIRECTIONS), title: lang }),
   words: object({}, { category: declared, rating: declared }),
   auth: object({ kind: word(['window', 'cookies', 'key']), unlocks: list(word(UNLOCKS), { min: 1 }) }, {
-    page: address, cookies: list(text(), { min: 1 }), asks: list(text(), { min: 1 }),
+    page: address, cookies: list(text(), { min: 1 }), asks: list(text({ fits: COOKIE, says: 'is a cookie\'s name' }), { min: 1 }),
     key: object({ setting: id, on: list(hostPattern, { min: 1 }) }, { header, param: text(), format: text({ fits: /\{key\}/, says: 'holds {key}' }) }),
     pace, buckets,
   }),

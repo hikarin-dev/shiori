@@ -70,9 +70,9 @@ export function sourceOf(p: Listed): TodaySource | null {
     ...(signsIn(p) ? { signIn: true } : {}),
   };
 }
-/** Whether its site is signed in to in Shiori Desktop's window: its manifest's sign-in is of that kind, and the main
- * process, which read the package, doesn't say it runs signed out. */
-const signsIn = (p: Listed) => p.manifest?.auth?.kind === 'window' && !p.without.some((r) => r.why === 'sign-in');
+/** Whether its site is signed in to in a window of Shiori Desktop's: its manifest's sign-in is the site's page there or
+ * its cookies pasted into one, and the main process, which read the package, doesn't say it runs signed out. */
+const signsIn = (p: Listed) => (p.manifest?.auth?.kind === 'window' || p.manifest?.auth?.kind === 'cookies') && !p.without.some((r) => r.why === 'sign-in');
 const filterOf = (f: Filter): TodayFilter => ({
   id: f.id, ...(f.name ? { name: f.name } : {}), kind: f.kind, ...(f.on ? { on: f.on } : {}),
   ...(f.options ? { options: f.options.map(named) } : {}), ...(f.default !== undefined ? { default: f.default } : {}),

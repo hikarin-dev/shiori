@@ -5,6 +5,10 @@
 // else reads one, and nothing here logs or returns one but `get`.
 //
 // Whether a key is kept, and removing a source's keys, need no decrypting, so the tools ask them with no Electron.
+//
+// The cookies a person pastes for a source's sign-in (pastedCookies) are kept the same way, all of a source's in one
+// file: the sources' session holds them only while the host runs (source-sign-in.js), so its own cookie store, which
+// a host started for development keeps unencrypted, never does.
 import { existsSync, rmSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -61,3 +65,48 @@ export function sourceKeys(dir: string, crypt: Crypt) {
   };
 }
 export type SourceKeys = ReturnType<typeof sourceKeys>;
+
+/**
+ * The folder, in a host's data folder, the cookies people pasted for their sources' sign-ins are kept in (a sign-in by
+ * pasting, source-sign-in.js): one file a source, its cookies by name, encrypted as a key is.
+ */
+export const PASTED = 'source-cookies';
+
+/** The file source `id`'s pasted cookies are kept in, under `dir`. Throws for an id no manifest has. */
+function pastedFile(dir: string, id: string): string {
+  if (!ID.test(id)) throw new Error('no such source');
+  return join(dir, `${id}.cookies`);
+}
+
+/** Whether cookies are kept for source `id`'s sign-in by pasting. */
+export const hasPasted = (dir: string, id: string): boolean => existsSync(pastedFile(dir, id));
+
+/** Removes the cookies pasted for source `id`. Whether there were any. */
+export function forgetPasted(dir: string, id: string): boolean {
+  if (!hasPasted(dir, id)) return false;
+  rmSync(pastedFile(dir, id), { force: true });
+  return true;
+}
+
+/** The cookies pasted for sources' sign-ins kept under `dir`, encrypted by `crypt`. */
+export function pastedCookies(dir: string, crypt: Crypt) {
+  return {
+    /** Source `id`'s cookies by name, or undefined where none are kept or they can't be read here. */
+    async get(id: string): Promise<Record<string, string> | undefined> {
+      let data: Buffer;
+      try { data = await readFile(pastedFile(dir, id)); } catch { return undefined; }
+      try { return JSON.parse(crypt.decryptString(data)) as Record<string, string>; } catch { return undefined; }
+    },
+    /** Keeps `values` (cookies by name) for source `id`, in place of any before. */
+    async set(id: string, values: Record<string, string>): Promise<void> {
+      const file = pastedFile(dir, id);
+      if (!crypt.isEncryptionAvailable()) throw new Error('this system can\'t encrypt them, so they aren\'t kept');
+      await mkdir(dir, { recursive: true });
+      await writeFile(`${file}.new`, crypt.encryptString(JSON.stringify(values)));
+      await rename(`${file}.new`, file);
+    },
+    /** Removes source `id`'s cookies. Whether there were any. */
+    forget: (id: string): boolean => forgetPasted(dir, id),
+  };
+}
+export type PastedCookies = ReturnType<typeof pastedCookies>;

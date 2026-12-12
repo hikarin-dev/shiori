@@ -5,8 +5,8 @@
 // unavailable, with the reason, and never run in part (H6). And one working folder, a package in no index, for
 // development: its `manifest.json` as its author wrote it and its `source.js` as the tools build it, listed as
 // unreleased. A package whose site pages run a function has its `page.js` too, read and checked the same way. Of a
-// sign-in (`auth`), the site's own page in Shiori Desktop's window is given (windowSignIn); a source with another
-// kind runs signed out, and says so in `without`.
+// sign-in (`auth`), the site's own page in Shiori Desktop's window is given (windowSignIn), and pasting the site's
+// cookies into one (pastedSignIn); a source with another kind runs signed out, and says so in `without`.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
@@ -130,7 +130,7 @@ function ruled({ manifest, script, page }: Found, indexNeeds: unknown): Installe
   const declared = [(manifest as Partial<Published>).needs, indexNeeds].flatMap((needs) => (Array.isArray(needs) ? needs.map(String) : []));
   const needs = [...new Set([...needsOf(manifest), ...declared])].filter((need) => !GIVES.includes(need));
   const unavailable = needs.map((need) => ({ why: need in NEEDS ? need : 'needs', says: NEEDS[need] ?? `it needs "${need}", which this Shiori Desktop doesn't know: it needs an update` }));
-  const without = manifest.auth && !windowSignIn(manifest) ? [{ why: 'sign-in', says: SIGNED_OUT[manifest.auth.kind] }] : [];
+  const without = manifest.auth && !windowSignIn(manifest) && !pastedSignIn(manifest) ? [{ why: 'sign-in', says: SIGNED_OUT[manifest.auth.kind] }] : [];
   return { id: manifest.id, version: null, name: manifest.name, manifest, ...(unavailable.length ? {} : { script, ...(page !== undefined ? { page } : {}) }), unavailable, without };
 }
 
@@ -140,7 +140,7 @@ function ruled({ manifest, script, page }: Found, indexNeeds: unknown): Installe
 // limits a key raises.)
 const SIGNED_OUT: Record<NonNullable<Manifest['auth']>['kind'], string> = {
   window: 'its sign-in names cookies of a site it doesn\'t ask, which signing out would clear: it runs signed out',
-  cookies: 'signing in by pasting its site\'s cookies isn\'t in Shiori Desktop: it runs signed out',
+  cookies: 'its sign-in names cookies of a site it doesn\'t ask, which signing out would clear: it runs signed out',
   key: 'signing in with a key its site gave isn\'t in Shiori Desktop: it runs signed out',
 };
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
@@ -153,7 +153,26 @@ const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/
  */
 export function windowSignIn(m: Manifest): { page: string; cookies: string[] } | null {
   const auth = m.auth;
-  if (auth?.kind !== 'window' || typeof auth.page !== 'string' || !Array.isArray(auth.cookies) || !auth.cookies.length) return null;
+  if (auth?.kind !== 'window' || typeof auth.page !== 'string' || !ownDomains(m)) return null;
+  return { page: auth.page, cookies: [...auth.cookies!] };
+}
+
+/**
+ * A sign-in by pasting (requests.md, Accounts), for a site whose own sign-in page can't be passed in that window: the
+ * names of the cookies the person pastes (`asks`), copied from the site in their own browser, and the domains each is
+ * kept for and signing out clears, held to the same rule as a window's (each name is a cookie's, as the manifest's
+ * check has it). Null where there is none.
+ */
+export function pastedSignIn(m: Manifest): { asks: string[]; cookies: string[] } | null {
+  const auth = m.auth;
+  if (auth?.kind !== 'cookies' || !Array.isArray(auth.asks) || !auth.asks.length || !ownDomains(m)) return null;
+  return { asks: [...auth.asks], cookies: [...auth.cookies!] };
+}
+
+// Whether the sign-in names domains, each one a name one of the source's declared hosts lies in or under.
+function ownDomains(m: Manifest): boolean {
+  const domains = m.auth?.cookies;
+  if (!Array.isArray(domains) || !domains.length) return false;
   const hosts = m.hosts.map((h) => {
     const host = (typeof h === 'string' ? h : h.host).replace(/:.*$/, '');
     const labels = host.replace(/^\*\./, '').split('.');
@@ -161,8 +180,7 @@ export function windowSignIn(m: Manifest): { page: string; cookies: string[] } |
     return { fixed: labels.slice(starred + 1).join('.'), wild: host.startsWith('*.') || starred >= 0 };
   });
   const ofSource = (d: string) => hosts.some(({ fixed, wild }) => fixed === d || fixed.endsWith(`.${d}`) || (wild && d.endsWith(`.${fixed}`)));
-  if (!auth.cookies.every((d) => typeof d === 'string' && DOMAIN.test(d) && ofSource(d))) return null;
-  return { page: auth.page, cookies: [...auth.cookies] };
+  return domains.every((d) => typeof d === 'string' && DOMAIN.test(d) && ofSource(d));
 }
 
 function specReason(spec: unknown): Reason | null {

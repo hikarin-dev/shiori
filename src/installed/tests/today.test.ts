@@ -26,11 +26,14 @@ test('a source as Browse lists it: its lists, search, filters, orders and the ki
   assert.equal(sourceOf({ id: 'broken', version: 1, name: 'broken', unavailable: [{ why: 'manifest', says: 'no manifest' }], without: [] }), null);
 });
 
-test('a source signs in where its sign-in is in Shiori Desktop\'s window and the main process gives it; else it says none', () => {
+test('a source signs in where its sign-in is in a window of Shiori Desktop\'s (its site\'s page, or its cookies pasted) and the main process gives it; else it says none', () => {
   const auth: Auth = { kind: 'window', unlocks: ['adult'], page: 'https://www.example.org/login', cookies: ['example.org'] };
+  const pasted: Auth = { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['s'] };
   assert.equal(sourceOf(listed({ auth }))!.signIn, true);
   assert.equal(sourceOf({ ...listed({ auth }), without: [{ why: 'sign-in', says: 'it runs signed out' }] })!.signIn, undefined);
-  assert.equal(sourceOf(listed({ auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['s'] } }))!.signIn, undefined);
+  assert.equal(sourceOf(listed({ auth: pasted }))!.signIn, true);
+  assert.equal(sourceOf({ ...listed({ auth: pasted }), without: [{ why: 'sign-in', says: 'it runs signed out' }] })!.signIn, undefined);
+  assert.equal(sourceOf(listed({ auth: { kind: 'key', unlocks: ['archive'], key: { setting: 'k', header: 'x-key', on: ['example.org'] } } }))!.signIn, undefined);
   assert.equal(sourceOf(listed())!.signIn, undefined);
 });
 

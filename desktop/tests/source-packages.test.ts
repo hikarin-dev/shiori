@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readInstalled, windowSignIn } from '../source-library/packages.ts';
+import { pastedSignIn, readInstalled, windowSignIn } from '../source-library/packages.ts';
 import { HANGS, PAGE, SCRIPT, manifest, writeIndex, writeWorking } from './fixtures/source-package.ts';
 
 const scratch = mkdtempSync(join(tmpdir(), 'shiori-source-packages-'));
@@ -33,27 +33,31 @@ test('a package the index lists runs as its files are, each checked against the 
   assert.deepEqual([other!.id, other!.version, other!.script, other!.without], ['other', 3, HANGS, []]);
 });
 
-test('a sign-in in Shiori Desktop\'s window is given where signing out clears only the source\'s own cookies; any other kind runs signed out, saying so', async () => {
+test('a sign-in in Shiori Desktop\'s window, or by pasting the site\'s cookies into one, is given where signing out clears only the source\'s own cookies; any other runs signed out, saying so', async () => {
   const dir = folder();
   const window = (cookies: string[]) => ({ kind: 'window' as const, unlocks: ['adult' as const], page: 'https://www.example.org/login', cookies });
+  const pasted = (cookies: string[]) => ({ kind: 'cookies' as const, unlocks: ['adult' as const], cookies, asks: ['member', 'pass'] });
   writeIndex(dir, [
     { manifest: manifest({ id: 'window', auth: window(['example.org']) }) },
     { manifest: manifest({ id: 'sub', auth: window(['www.example.org', 'cdn.example.net']) }) },
     { manifest: manifest({ id: 'wide', auth: window(['example.org', 'org']) }) },
     { manifest: manifest({ id: 'other', auth: window(['example.com']) }) },
-    { manifest: manifest({ id: 'cookies', auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['session'] } }) },
+    { manifest: manifest({ id: 'cookies', auth: pasted(['example.org', 'www.example.org']) }) },
+    { manifest: manifest({ id: 'cookies-other', auth: pasted(['example.org', 'example.com']) }) },
     { manifest: manifest({ id: 'key', settings: [{ id: 'key', name: 'Key', kind: 'secret' }],
       auth: { kind: 'key', unlocks: ['archive'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
   ]);
   const listed = await readInstalled({ index: dir });
   assert.deepEqual(listed.map((p) => [p.id, why(p), p.without.map((r) => r.why)]), [
-    ['window', [], []], ['sub', [], []], ['wide', [], ['sign-in']], ['other', [], ['sign-in']], ['cookies', [], ['sign-in']], ['key', [], ['sign-in']]]);
+    ['window', [], []], ['sub', [], []], ['wide', [], ['sign-in']], ['other', [], ['sign-in']], ['cookies', [], []], ['cookies-other', [], ['sign-in']], ['key', [], ['sign-in']]]);
   const says = Object.fromEntries(listed.map((p) => [p.id, p.without[0]?.says]));
   assert.match(says.wide!, /cookies of a site it doesn't ask.*runs signed out/);
-  assert.match(says.cookies!, /pasting its site's cookies isn't in Shiori Desktop: it runs signed out/);
+  assert.match(says['cookies-other']!, /cookies of a site it doesn't ask.*runs signed out/);
   assert.match(says.key!, /a key its site gave isn't in Shiori Desktop: it runs signed out/);
   assert.deepEqual(windowSignIn(listed[1]!.manifest!), { page: 'https://www.example.org/login', cookies: ['www.example.org', 'cdn.example.net'] });
   assert.equal(windowSignIn(listed[4]!.manifest!), null);
+  assert.deepEqual(pastedSignIn(listed[4]!.manifest!), { asks: ['member', 'pass'], cookies: ['example.org', 'www.example.org'] });
+  for (const at of [0, 5, 6]) assert.equal(pastedSignIn(listed[at]!.manifest!), null, listed[at]!.id);
 });
 
 test('a file that isn\'t the one the index names, or isn\'t there, is never used', async () => {
