@@ -759,7 +759,7 @@ const THUMB_FORMAT = { format: 'image/webp', quality: 0.82 };
 // strip is counter-zoomed to a fixed physical size, so its thumbs are (_thumbHeight - 7) device pixels
 // tall at a 52:74 aspect — larger only when pinch-zoomed in.
 function _thumbWidth() {
-  const w = (_thumbHeight - 7) * 52 / 74 * (window.visualViewport?.scale || 1);
+  const w = _thumbItemW() * (window.visualViewport?.scale || 1);
   if (thumbFits(w)) return STORED_THUMB_W;
   return Math.min(THUMB_MAX_W, Math.ceil(w * THUMB_SCALE / THUMB_STEP) * THUMB_STEP);
 }
@@ -780,7 +780,7 @@ function _cachedThumb(pageUrl) {
 
 function _thumbImgFor(pageUrl) {
   const idx = _pageIdxByUrl.get(pageUrl);
-  return idx == null ? null : thumbStrip.querySelector(`.thumb-item img[data-idx="${idx}"]`);
+  return idx == null ? null : _thumbImgAt(idx);
 }
 
 function _cacheThumb(pageUrl, entry) {
@@ -817,8 +817,7 @@ function _releaseThumb(pageUrl, oldUrl, newUrl) {
 function _warmThumbsAround(gi) {
   const { base, count } = _thumbScope();
   const width = _thumbWidth();
-  const pitch = _thumbItems.length > 1 ? _thumbItems[1].offsetLeft - _thumbItems[0].offsetLeft : 0;
-  const reach = pitch > 0 ? Math.ceil((thumbStrip.clientWidth || window.innerWidth) / pitch) : 24;
+  const reach = Math.ceil((thumbStrip.clientWidth || window.innerWidth) / _thumbGeom().pitch);
   const want = new Set();
   for (let g = Math.max(base, gi - reach); g <= Math.min(base + count - 1, gi + reach); g++) {
     const page = pages[g];
@@ -1363,7 +1362,7 @@ function _handlePageStored(event) {
     _pageUrlCache.delete(prefix + url);
   }
 
-  const thumb = thumbStrip.querySelector(`.thumb-item img[data-idx="${pageIdx}"]`);
+  const thumb = _thumbImgAt(pageIdx);
   if (thumb) {
     delete thumb.dataset.queued;
     if (thumbsOpen) _enqueueThumb(thumb);
@@ -2080,16 +2079,19 @@ document.addEventListener('click', (e) => { if (!e.defaultPrevented && e.target.
 // Thumbnails cover a SCOPE of the merged list: the whole series when the strip flows the series
 // continuously, the current chapter everywhere else (single/double, and the per-chapter strip).
 // Items are indexed locally; callers keep passing GLOBAL 0-based page indices.
-let _thumbItems = [];      // materialized .thumb-item elements (local index within the scope)
+// Only the thumbs near the view are in the page (_placeThumbs); every thumb's place is known from its index.
+let _thumbTrack = null;    // the row the thumbs stand in, while the scope is built (the strip open)
+const _thumbEls = new Map(); // local index → its .thumb-item, for the thumbs in the page
 let _thumbBase  = 0;       // global page offset of the tracked thumbnail scope
 let _thumbCount = 0;       // page count of the tracked thumbnail scope
 let _activeThumbIdx = -1;  // local index
+const _thumbN = () => (_thumbTrack ? _thumbCount : 0);   // thumbs built
 function highlightThumb(idx) {
   const local = idx - _thumbBase;
   if (local === _activeThumbIdx) return;
-  if (_activeThumbIdx >= 0) _thumbItems[_activeThumbIdx]?.classList.remove('active');
-  _activeThumbIdx = (local >= 0 && local < _thumbItems.length) ? local : -1;
-  if (_activeThumbIdx >= 0) _thumbItems[_activeThumbIdx].classList.add('active');
+  if (_activeThumbIdx >= 0) _thumbEls.get(_activeThumbIdx)?.classList.remove('active');
+  _activeThumbIdx = (local >= 0 && local < _thumbN()) ? local : -1;
+  if (_activeThumbIdx >= 0) (_thumbEls.get(_activeThumbIdx) || _placeThumbs(true, _activeThumbIdx))?.classList.add('active');
 }
 
 // ── Lazy follow ──
@@ -2122,10 +2124,10 @@ function _followReader(x) {
   _thumbFollowX = picking ? null : x;
   if (reached) _thumbFollow = true;
   let to = null;
-  const active = _thumbItems[_activeThumbIdx];
-  if (active && !_thumbFollow) {
-    const aL = active.offsetLeft, aR = aL + active.offsetWidth;
-    const half = active.offsetWidth / 2, lead = half + (parseFloat(getComputedStyle(thumbStrip).columnGap) || 0);
+  if (_activeThumbIdx >= 0 && !_thumbFollow) {
+    const { w: tw, pitch } = _thumbGeom();
+    const aL = _thumbLeft(_activeThumbIdx), aR = aL + tw;
+    const half = tw / 2, lead = half + pitch - tw;
     if ((aR <= left || aL >= left + w) && !stepped) _thumbFollow = true;
     else if (x + half + lead > left + w) to = x + half + lead - w;   // pushing the strip on to the right
     else if (x - half - lead < left) to = x - half - lead;           // or to the left
@@ -2136,14 +2138,14 @@ function _followReader(x) {
   if (Math.abs(to - left) < 0.5) return;
   cancelAnimationFrame(_swipeRaf);
   cancelAnimationFrame(_wheelRaf); _wheelRaf = null; _wheelTarget = null;
-  thumbStrip.scrollLeft = to;
+  _scrollThumbsTo(to);
 }
 
 // A page mode moved to page idx (global). The strip follows the page scroll instead (_setIndicator).
 function _thumbsFollowPage(idx) {
   if (mode === 'strip' || _thumbDragging || !thumbsOpen) return;
-  const t = _thumbItems[idx - _thumbBase];
-  if (t) _followReader(t.offsetLeft + t.offsetWidth / 2);
+  const local = idx - _thumbBase;
+  if (local >= 0 && local < _thumbN()) _followReader(_thumbLeft(local) + _thumbGeom().w / 2);
 }
 
 // Opened, or rebuilt for another scope: the followed point goes to the centre, followed from there.
@@ -2152,8 +2154,7 @@ function _centreThumbsOnReader() {
   _thumbFollow = true;
   _thumbFollowX = null;
   if (mode === 'strip') { _setIndicator(_scrollYToProportion(window.scrollY + _pinOffset())); return; }
-  const t = _thumbItems[_activeThumbIdx];
-  if (t) _followReader(t.offsetLeft + t.offsetWidth / 2);
+  if (_activeThumbIdx >= 0) _followReader(_thumbLeft(_activeThumbIdx) + _thumbGeom().w / 2);
 }
 
 // Single source of truth for the current page: the page at the scrubber position — the reading
@@ -2198,13 +2199,14 @@ function _thumbScope() {
 function _syncThumbScope() {
   const s = _thumbScope();
   const changed = s.base !== _thumbBase || s.count !== _thumbCount;
-  if (!changed && (!thumbsOpen || _thumbItems.length)) return false;
+  if (!changed && (!thumbsOpen || _thumbTrack)) return false;
   _thumbBase = s.base;
   _thumbCount = s.count;
   if (!thumbsOpen) {
-    if (changed && _thumbItems.length) {
+    if (changed && _thumbTrack) {
       thumbStrip.replaceChildren();
-      _thumbItems = [];
+      _thumbTrack = null;
+      _thumbEls.clear();
       _thumbViewport = null;
       _activeThumbIdx = -1;
     }
@@ -2223,7 +2225,7 @@ function buildThumbs() {
   _thumbBase = s.base;
   _thumbCount = s.count;
   thumbStrip.innerHTML = '';
-  _thumbItems = [];
+  _thumbEls.clear();
   _activeThumbIdx = -1;
 
   // Viewport indicator first — stays as first child, sized & positioned via JS.
@@ -2232,29 +2234,110 @@ function buildThumbs() {
   thumbStrip.appendChild(_thumbViewport);
   _attachIndicatorListener();
 
-  for (let i = 0; i < s.count; i++) {
-    const gi = s.base + i;             // global page index — what the generator loads by
-    const div = document.createElement('div');
-    div.className = 'thumb-item';
-    div.dataset.idx = gi;
-    const img = document.createElement('img');
-    img.dataset.idx = gi;
-    // A copy let go meanwhile can't load: show nothing rather than a broken image, and ask again.
-    img.addEventListener('error', () => { img.removeAttribute('src'); delete img.dataset.queued; });
-    div.appendChild(img);
-    const num = document.createElement('span');
-    num.className = 'thumb-num';
-    num.textContent = i + 1;           // numbering is scope-local (chapter page or series page)
-    div.appendChild(num);
-    thumbStrip.appendChild(div);
-    _thumbItems.push(div);
-  }
+  _thumbTrack = document.createElement('div');
+  _thumbTrack.className = 'thumb-track';
+  thumbStrip.appendChild(_thumbTrack);
+  _layoutThumbTrack();
   highlightThumb(Math.min(s.base + s.count, Math.max(s.base + 1, currentPage)) - 1);
+  _placeThumbs(true);
 
   // Generation is NOT started here: thumbs are enqueued when the strip opens (visible-first), and
   // the warm-up has usually made them all by then (_scheduleThumbWarm).
 }
 
+
+// ── The thumbs in the page ──
+// Every thumb is as wide as the next and the gaps are even, so each one's place is its index × a thumb and a
+// gap, from the strip's height (_thumbHeight: --thumb-h): nothing is measured. The track is as long as all of
+// them; only those within a strip's width of the view (THUMB_REACH each side) and the active one are in it,
+// each placed at its own left. The view moves by the strip's own scroll (_placeThumbs from its scroll event,
+// and at once wherever the reader scrolls it: _scrollThumbsTo, so a jump never paints a frame without them).
+// All in the strip's own px (it is zoomed by --zoom-inv; offsetLeft and scrollLeft are in the same).
+const THUMB_REACH = 1;
+let _thumbGeo = null;
+let _thumbLo = 0, _thumbHi = -1;   // the stretch in the page (local indices)
+const _thumbItemW = () => (_thumbHeight - 7) * 52 / 74;   // reader.css .thumb-item's width
+function _thumbGeom() {
+  if (!_thumbGeo) {
+    const cs = getComputedStyle(thumbStrip), w = _thumbItemW();
+    _thumbGeo = { a: parseFloat(cs.paddingLeft) || 0, w, pitch: w + (parseFloat(cs.columnGap) || 0) };
+  }
+  return _thumbGeo;
+}
+// A thumb's left edge in the strip's content (local index).
+const _thumbLeft = (i) => { const g = _thumbGeom(); return g.a + i * g.pitch; };
+// The <img> of the thumb of global page index gi, where it is in the page.
+const _thumbImgAt = (gi) => _thumbEls.get(gi - _thumbBase)?.firstElementChild || null;
+
+// The track's length and the thumbs' places, after the strip's height (or the scope) changed.
+function _layoutThumbTrack() {
+  _thumbGeo = null;
+  if (!_thumbTrack) return;
+  const { pitch, w } = _thumbGeom();
+  _thumbTrack.style.width = `${_thumbCount ? (_thumbCount - 1) * pitch + w : 0}px`;
+  for (const [i, el] of _thumbEls) el.style.left = `${i * pitch}px`;
+}
+
+function _makeThumb(i) {
+  const gi = _thumbBase + i;           // global page index — what the generator loads by
+  const div = document.createElement('div');
+  div.className = i === _activeThumbIdx ? 'thumb-item active' : 'thumb-item';
+  div.dataset.idx = gi;
+  div.style.left = `${i * _thumbGeom().pitch}px`;
+  const img = document.createElement('img');
+  img.dataset.idx = gi;
+  // A copy let go meanwhile can't load: show nothing rather than a broken image, and ask again.
+  img.addEventListener('error', () => { img.removeAttribute('src'); delete img.dataset.queued; });
+  div.appendChild(img);
+  const num = document.createElement('span');
+  num.className = 'thumb-num';
+  num.textContent = i + 1;             // numbering is scope-local (chapter page or series page)
+  div.appendChild(num);
+  return div;
+}
+
+// Put the thumbs within reach of the view in the page, and take those beyond it out. Nothing changes while
+// the view stays within half a reach of the stretch in the page, unless `force`. With `want` (a local
+// index), that thumb is put in too, and returned.
+function _placeThumbs(force = false, want = -1) {
+  if (!_thumbTrack) return null;
+  const n = _thumbCount;
+  const view = _thumbStripW || thumbStrip.clientWidth || window.innerWidth, left = thumbStrip.scrollLeft;
+  if (!force) {
+    const [lo, hi] = _thumbsWithin(left - view * THUMB_REACH / 2, left + view + view * THUMB_REACH / 2);
+    if (lo >= _thumbLo && hi <= _thumbHi) return null;
+  }
+  const [lo, hi] = _thumbsWithin(left - view * THUMB_REACH, left + view + view * THUMB_REACH);
+  _thumbLo = lo; _thumbHi = hi;
+  const keep = (i) => (i >= lo && i <= hi) || i === _activeThumbIdx || i === want;
+  for (const [i, el] of _thumbEls) if (!keep(i) || i >= n) { el.remove(); _thumbEls.delete(i); }
+  const wanted = [];
+  for (let i = lo; i <= hi; i++) wanted.push(i);
+  for (const i of [_activeThumbIdx, want]) if (i >= 0 && i < n && (i < lo || i > hi) && !wanted.includes(i)) wanted.push(i);
+  wanted.sort((x, y) => x - y);
+  // The track's thumbs stay in page order: each new one goes before the first with a later index.
+  let next = _thumbTrack.firstElementChild;
+  const made = [];
+  for (const i of wanted) {
+    while (next && Number(next.dataset.idx) - _thumbBase < i) next = next.nextElementSibling;
+    if (next && Number(next.dataset.idx) - _thumbBase === i) { next = next.nextElementSibling; continue; }
+    const el = _makeThumb(i);
+    _thumbTrack.insertBefore(el, next);
+    _thumbEls.set(i, el);
+    made.push(el);
+  }
+  // A thumb come into the page shows its copy at once where there is one, and asks for one where not.
+  if (thumbsOpen) for (const el of made) _enqueueThumb(el.firstElementChild);
+  return want >= 0 ? _thumbEls.get(want) || null : null;
+}
+
+// The strip scrolled by the reader: the thumbs at its new place are in the page before the frame paints.
+function _scrollThumbsTo(x) {
+  thumbStrip.scrollLeft = x;
+  _placeThumbs();
+}
+let _thumbStripW = 0;   // the strip's width, as its observer last told it
+new ResizeObserver(() => { _thumbStripW = thumbStrip.clientWidth; _placeThumbs(true); }).observe(thumbStrip);
 
 // Show a thumb's copy when there is one; ask for one (or a larger one, after the strip grew) when not.
 function _enqueueThumb(img) {
@@ -2273,7 +2356,7 @@ function _enqueueThumb(img) {
 // The strip was made taller than its copies were made for: remake the ones it shows (the warm-up
 // remakes the rest). Each thumb keeps its current copy until the larger one lands.
 function _refreshThumbSizes() {
-  thumbStrip.querySelectorAll('.thumb-item img[data-queued]').forEach(img => { delete img.dataset.queued; });
+  for (const el of _thumbEls.values()) delete el.firstElementChild.dataset.queued;
   if (thumbsOpen) {
     _enqueueAllThumbs();
     _prioritizeVisibleThumbs();
@@ -2282,18 +2365,15 @@ function _refreshThumbSizes() {
 }
 
 function _enqueueAllThumbs() {
-  thumbStrip.querySelectorAll('.thumb-item img').forEach(_enqueueThumb);
+  for (const el of _thumbEls.values()) _enqueueThumb(el.firstElementChild);
 }
 
-// The thumbs (local indices, first to last) that reach into [lo, hi] of the strip's content. Every
-// thumb is as wide as the first and the gaps are even, so it's arithmetic: measuring each thumb in
-// turn ran a fresh layout per thumb whenever showing one (a src set) had changed the page in between,
-// on every frame the strip scrolled.
+// The thumbs (local indices, first to last) that reach into [lo, hi] of the strip's content: arithmetic,
+// as every thumb is as wide as the next and the gaps are even (_thumbGeom).
 function _thumbsWithin(lo, hi) {
-  const n = _thumbItems.length;
+  const n = _thumbN();
   if (!n) return [0, -1];
-  const a = _thumbItems[0].offsetLeft, w = _thumbItems[0].offsetWidth;
-  const pitch = n > 1 ? _thumbItems[1].offsetLeft - a : w || 1;
+  const { a, w, pitch } = _thumbGeom();
   return [Math.max(0, Math.ceil((lo - w - a) / pitch)), Math.min(n - 1, Math.floor((hi - a) / pitch))];
 }
 
@@ -2302,7 +2382,7 @@ function _enqueueNearbyThumbs() {
   if (!thumbsOpen) return;
   const [first, last] = _thumbsWithin(thumbStrip.scrollLeft - thumbStrip.clientWidth, thumbStrip.scrollLeft + 2 * thumbStrip.clientWidth);
   for (let i = first; i <= last; i++) {
-    const img = _thumbItems[i].querySelector('img');
+    const img = _thumbEls.get(i)?.firstElementChild;
     if (img) _enqueueThumb(img);
   }
 }
@@ -2312,7 +2392,7 @@ function _prioritizeVisibleThumbs() {
   const [first, last] = _thumbsWithin(thumbStrip.scrollLeft, thumbStrip.scrollLeft + thumbStrip.clientWidth);
   const visibleUrls = new Set();
   for (let i = first; i <= last; i++) {
-    const img = _thumbItems[i].querySelector('img');
+    const img = _thumbEls.get(i)?.firstElementChild;
     if (img && !img.getAttribute('src')) visibleUrls.add(pages[parseInt(img.dataset.idx)]?.url);
   }
   if (!visibleUrls.size) return;
@@ -2358,6 +2438,7 @@ function applyThumbHeight(h) {
   }
 
   document.documentElement.style.setProperty('--thumb-h', _thumbHeight + 'px');
+  _layoutThumbTrack();
 
   if (centerFraction !== null) {
     const newCenterContent = centerFraction * thumbStrip.scrollWidth;
@@ -2365,6 +2446,7 @@ function applyThumbHeight(h) {
     thumbStrip.scrollLeft = Math.max(0, Math.min(maxScroll, newCenterContent - thumbStrip.clientWidth / 2));
     _thumbFollowX = null;   // measured at the old size
   }
+  _placeThumbs(true);
 }
 
 // ── Thumb strip ↔ page scroll sync ──────────────────────────────────────────
@@ -2382,12 +2464,10 @@ function _stripAnchors() {
   const z    = rect.width / (thumbStrip.offsetWidth || rect.width);
   // The indicator's full visual width: a thumb's (it may be cropped at the strip's end, see
   // _placeIndicator, so it isn't measured on the indicator itself).
-  const iW   = (_thumbItems[0]?.offsetWidth ?? _thumbViewport?.offsetWidth ?? 0) * z;
-  const thumbs = _thumbItems;   // cached .thumb-item array — same set as the DOM, no per-frame query
-  const a = thumbs.length > 1 ? thumbs[0].offsetLeft : 0;
-  const b = thumbs.length > 1 ? thumbs[thumbs.length - 1].offsetLeft
-          : thumbs.length === 1 ? thumbs[0].offsetLeft
-          : Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
+  const n    = _thumbN();
+  const iW   = (n ? _thumbGeom().w : _thumbViewport?.offsetWidth ?? 0) * z;
+  const a = n > 1 ? _thumbLeft(0) : 0;
+  const b = n > 0 ? _thumbLeft(n - 1) : Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
   return { z, iW, a, b };
 }
 
@@ -2499,9 +2579,9 @@ function _anchoredPath(points, anchor) {
 function _placeIndicator(contentLeft) {
   if (!_thumbViewport) return;
   _thumbViewport.style.left = contentLeft + 'px';
-  const last = _thumbItems[_thumbItems.length - 1];
-  const full = _thumbItems[0]?.offsetWidth || 0;
-  const room = last ? last.offsetLeft + last.offsetWidth - contentLeft : full;
+  const n = _thumbN();
+  const full = n ? _thumbGeom().w : 0;
+  const room = n ? _thumbLeft(n - 1) + full - contentLeft : full;
   _thumbViewport.style.width = full && room < full ? `${Math.max(0, room)}px` : '';
 }
 
@@ -2547,7 +2627,7 @@ function _dragToCursor(clientX) {
     const visualLeft = Math.max(lo, Math.min(vEnd, clientX - rect.left - _dragGrabOffset));
     p = _mapThrough(visualLeft, _anchoredPath(vEnd > hi ? [[lo, 0], [hi, 1], [vEnd, pEnd]] : [[lo, 0], [hi, 1]], _scrubAnchor));
     contentLeft = _proportionToContentLeft(p, a, b);
-    thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z));
+    _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z)));
   } else {
     const end = b + (pEnd - 1) * (b - a);
     const left = Math.max(a, Math.min(end, (clientX - rect.left - _dragGrabOffset) / z));
@@ -2569,7 +2649,7 @@ function _scrubFollowScroll() {
   const p = _scrollYToProportion(window.scrollY + _pinOffset());
   _setCurrentPageFromProportion(p);
   _scheduleStripSync();
-  if (!_thumbItems.length) return;
+  if (!_thumbN()) return;
   if (_barPress?.out) { _barFollowScroll(_barPress, p); return; }
   const { z, a, b } = _stripAnchors();
   const rect = thumbStrip.getBoundingClientRect();
@@ -2577,7 +2657,7 @@ function _scrubFollowScroll() {
   const visualLeft = (_scrubCursorX ?? rect.left + rect.width / 2) - rect.left - (_dragGrabOffset ?? 0);
   _scrubAnchor = [visualLeft, p];
   const maxScrollX = Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
-  thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z));
+  _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z)));
   _placeIndicator(contentLeft);
 }
 
@@ -2588,7 +2668,7 @@ function _scrubFollowScroll() {
 // strip's true ends.
 function _scrubThumbsTo(t, clientX, moveReader = true) {
   const n = _thumbCount;
-  if (!n || !_thumbItems.length) return;
+  if (!n || !_thumbN()) return;
   const pEnd = _scrubEndP();
   const p = n > 1 ? Math.max(0, Math.min(pEnd, t / (n - 1))) : 0;
   const { z, iW, a, b } = _stripAnchors();
@@ -2598,7 +2678,7 @@ function _scrubThumbsTo(t, clientX, moveReader = true) {
   const maxScrollX = Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
   const lo = a * z, hi = Math.max(lo, (b - maxScrollX) * z) + (pEnd - 1) * (b - a) * z;
   const visualLeft = Math.max(lo, Math.min(hi, (clientX ?? rect.left + rect.width / 2) - rect.left - iW / 2));
-  thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z));
+  _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z)));
   if (moveReader) _scrubReaderTo(p);
 }
 
@@ -2680,11 +2760,11 @@ function _clickSnapToThumb(clientX) {
   const { z } = _stripAnchors();
   const rect     = thumbStrip.getBoundingClientRect();
   const contentX = (clientX - rect.left) / z + thumbStrip.scrollLeft;
-  const thumbs   = _thumbItems;
-  let idx = thumbs.length - 1;
-  for (let i = 0; i < thumbs.length; i++) {
-    if (contentX < thumbs[i].offsetLeft + thumbs[i].offsetWidth) { idx = i; break; }
-  }
+  // The first thumb whose right edge is past the point (the last, past them all).
+  const n = _thumbN();
+  if (!n) return;
+  const { a, w, pitch } = _thumbGeom();
+  const idx = Math.max(0, Math.min(n - 1, Math.floor((contentX - a - w) / pitch) + 1));
 
   _stopThumbFollow();
   if (mode === 'strip') {
@@ -2712,7 +2792,7 @@ function _launchSwipeMomentum(velocity) {
   function step() {
     if (Math.abs(velocity) < MIN_V) return;
     const maxScrollX = Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
-    thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, thumbStrip.scrollLeft + velocity));
+    _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, thumbStrip.scrollLeft + velocity)));
     velocity *= FRICTION;
     _swipeRaf = requestAnimationFrame(step);
   }
@@ -2755,7 +2835,7 @@ function _startThumbInteraction(initialEvent) {
       const dt  = Math.max(1, performance.now() - lastT);
       velocity  = dx / dt * 16; // px per frame at 60fps
       const maxScrollX = Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
-      thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, thumbStrip.scrollLeft + dx));
+      _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, thumbStrip.scrollLeft + dx)));
       lastX = ev.clientX;
       lastT = performance.now();
     }
@@ -2791,6 +2871,7 @@ function _startThumbInteraction(initialEvent) {
 
 let _thumbScrollRaf = null;
 thumbStrip.addEventListener('scroll', () => {
+  _placeThumbs();   // a scroll of the strip's own (a finger's, the browser's): before this frame paints
   if (_thumbScrollRaf) return;
   _thumbScrollRaf = requestAnimationFrame(() => {
     _thumbScrollRaf = null;
@@ -2809,9 +2890,9 @@ function _wheelGlide() {
   _wheelTarget = Math.max(0, Math.min(max, _wheelTarget));
   const diff = _wheelTarget - thumbStrip.scrollLeft;
   const from = thumbStrip.scrollLeft;
-  if (Math.abs(diff) >= 0.5) thumbStrip.scrollLeft += diff * 0.2;   // ease ~20% of the remaining distance per frame
+  if (Math.abs(diff) >= 0.5) _scrollThumbsTo(from + diff * 0.2);   // ease ~20% of the remaining distance per frame
   // Close enough, or a step finer than the strip scrolls by (whole pixels): settle on the target.
-  if (Math.abs(diff) < 0.5 || thumbStrip.scrollLeft === from) { thumbStrip.scrollLeft = _wheelTarget; _wheelRaf = null; _wheelTarget = null; return; }
+  if (Math.abs(diff) < 0.5 || thumbStrip.scrollLeft === from) { _scrollThumbsTo(_wheelTarget); _wheelRaf = null; _wheelTarget = null; return; }
   _wheelRaf = requestAnimationFrame(_wheelGlide);
 }
 // Mid-scrub the wheel scrolls the pages and the scrub picks up from wherever they go

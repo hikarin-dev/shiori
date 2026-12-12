@@ -277,7 +277,7 @@ test('pulled all the way out of the bar, the thumbnails scrub and then stay open
   assert.equal(await counterPage(page), 30);
   const indicator = await page.evaluate(() => {
     const strip = document.getElementById('thumbStrip').getBoundingClientRect();
-    const item = document.querySelector('#thumbStrip .thumb-item:nth-of-type(31)').getBoundingClientRect();
+    const item = document.querySelector('#thumbStrip .thumb-item[data-idx="29"]').getBoundingClientRect();
     const view = document.getElementById('thumbViewport').getBoundingClientRect();
     return { onThumb: Math.abs(view.left - item.left) < 4, inStrip: view.left >= strip.left && view.right <= strip.right };
   });
@@ -685,7 +685,7 @@ function stripEnd(page, n) {
   return page.evaluate(n => {
     const strip = document.getElementById('thumbStrip');
     const box = strip.getBoundingClientRect();
-    const item = document.querySelector(`#thumbStrip .thumb-item:nth-of-type(${n + 1})`).getBoundingClientRect();
+    const item = document.querySelector(`#thumbStrip .thumb-item[data-idx="${n - 1}"]`).getBoundingClientRect();
     const view = document.getElementById('thumbViewport').getBoundingClientRect();
     const end = n === 1 ? 0 : strip.scrollWidth - strip.clientWidth;
     return {
@@ -735,11 +735,12 @@ test('thumbnails are made while reading, so opening them shows them at once', { 
   await settle(4000);
   const shown = await page.evaluate(() => {
     document.getElementById('thumbBtn').click();
+    // Only the thumbs near the view are in the page (the strip's own reach), every one of them shown.
     const imgs = [...document.querySelectorAll('#thumbStrip .thumb-item img')];
     return { total: imgs.length, withSrc: imgs.filter(img => img.getAttribute('src')?.startsWith('blob:')).length };
   });
-  assert.equal(shown.total, PAGE_COUNT);
-  assert.equal(shown.withSrc, PAGE_COUNT, 'every thumbnail should be ready the moment the strip opens');
+  assert.ok(shown.total >= 20, `the thumbs about the view are in the page (${shown.total})`);
+  assert.equal(shown.withSrc, shown.total, 'every thumbnail should be ready the moment the strip opens');
   const size = await until(page, () => {
     const img = document.querySelector('#thumbStrip .thumb-item img');
     return img.naturalWidth ? { w: img.naturalWidth } : null;

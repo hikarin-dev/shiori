@@ -59,7 +59,7 @@ const strip = page => page.evaluate(() => {
   const centre = el.scrollLeft + el.clientWidth / 2;
   const followed = document.getElementById('stripView').classList.contains('active')
     ? parseFloat(document.getElementById('thumbViewport').style.left) + active.offsetWidth / 2
-    : active.offsetLeft + active.offsetWidth / 2;
+    : active.offsetLeft + active.offsetParent.offsetLeft + active.offsetWidth / 2;   // (thumbs stand in a track)
   return {
     left: Math.round(el.scrollLeft),
     page: Number(active.dataset.idx) + 1,
@@ -235,7 +235,7 @@ for (const from of [30, 36]) {
       await settle(400);
       await page.mouse.move(640, 200);
     }
-    const thumb = await page.$eval('#thumbStrip .thumb-item', el => el.offsetWidth + parseFloat(getComputedStyle(el.parentElement).columnGap));
+    const thumb = await page.$eval('#thumbStrip .thumb-item', el => el.offsetWidth + parseFloat(getComputedStyle(el.closest('#thumbStrip')).columnGap));
     let worst = 0;
     for (let i = 0; i < 18; i++) {
       await page.keyboard.down('ArrowRight');   // repeats while held
@@ -305,4 +305,82 @@ test('the strip and the overview share each page\'s stored thumbnail: none made 
   assert.ok(first.made.every(m => m.width === 256 || m.width >= 480), JSON.stringify(first.made));
   const second = await visit();
   assert.deepEqual(pages(second.made), [], 'none made on a second visit');
+});
+
+// A long strip holds only the thumbs near its view (plans/reader-spec.md §10): a series of thousands of pages had
+// thousands of thumbs laid out and hit-tested on every frame. Each thumb is where it would be with them all: its
+// index × a thumb and a gap; the strip is as long as all of them; and it follows as it did.
+const LONG = '1790000000403', LONG_COUNT = 1000;
+test('a long strip holds only the thumbs near its view, each in its place, and follows as before', { skip: !chromePath() }, async t => {
+  const seedPage = await openPage(browser, origin);
+  await seedPage.goto(`${origin}/library`, { waitUntil: 'load' });
+  await seedPage.evaluate(async ({ gid, count }) => {
+    const api = await import('/app/js/api.js');
+    await api.meta.put({ galleryId: gid, title: { english: 'Long strip fixture' }, numPages: count });
+    const c = new OffscreenCanvas(60, 85);
+    c.getContext('2d').fillRect(0, 0, 60, 85);
+    const blob = await c.convertToBlob({ type: 'image/png' });
+    for (let n = 1; n <= count; n++) await api.pages.put(gid, n, blob);
+  }, { gid: LONG, count: LONG_COUNT });
+  await seedPage.close();
+  const page = await openPage(browser, origin);
+  t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
+  await page.evaluateOnNewDocument(() => {
+    localStorage.setItem('shiori:readerMode', JSON.stringify('single'));
+    localStorage.setItem('shiori:readerThumbsOpen', 'true');
+  });
+  await page.goto(`${origin}/reader?g=${LONG}&page=500`, { waitUntil: 'load' });
+  await until(page, () => document.querySelector('#thumbStrip .thumb-item.active'), null, { what: 'the thumbnails' });
+  await settle(800);
+  // `pitch`: the place of one thumb to the next, as the first look found it (null: found now).
+  const held = (pitch = null) => page.evaluate((count, pitch) => {
+    const strip = document.getElementById('thumbStrip'), items = [...strip.querySelectorAll('.thumb-item')];
+    const z = strip.getBoundingClientRect().width / strip.offsetWidth;
+    const w = items[0].getBoundingClientRect().width / z, gap = parseFloat(getComputedStyle(strip).columnGap);
+    const track = strip.querySelector('.thumb-track').getBoundingClientRect();
+    const at = (el) => (el.getBoundingClientRect().left - track.left) / z, idx = items.map(el => Number(el.dataset.idx));
+    pitch ??= (at(items.at(-1)) - at(items[0])) / (idx.at(-1) - idx[0]);
+    // Each thumb's left in the track against its index × the pitch; the thumbs on screen.
+    const off = Math.max(...items.map((el, i) => Math.abs(at(el) - idx[i] * pitch)));
+    const r = strip.getBoundingClientRect();
+    const shown = items.filter(el => { const b = el.getBoundingClientRect(); return b.right > r.left && b.left < r.right; }).length;
+    return { count: items.length, perView: Math.ceil(strip.clientWidth / (w + gap)), pitch, pitchOff: Math.abs(pitch - (w + gap)), off, shown,
+      sorted: idx.every((v, i) => !i || v > idx[i - 1]), length: Math.abs(track.width / z - ((count - 1) * pitch + w)) };
+  }, LONG_COUNT, pitch);
+  const open = await held();
+  assert.ok(open.pitchOff < 0.02, `a thumb and a gap apart (${open.pitch})`);
+  assert.ok(open.count <= 3 * open.perView + 4, `${open.count} thumbs in the page, for ${open.perView} a view`);
+  assert.ok(open.shown >= open.perView - 1, `the view is full of thumbs (${open.shown} of ${open.perView})`);
+  assert.ok(open.off < 0.5, `each thumb at its index's place (${open.off}px off)`);
+  assert.ok(open.length < 1, `the track is as long as every thumb (${open.length}px off)`);
+  assert.ok(open.sorted, 'in page order');
+  const start = await strip(page);
+  assert.equal(start.page, 500);
+  assert.ok(Math.abs(start.offCentre) <= 2, `page 500 centred, not ${start.offCentre}px off`);
+  await step(page, 'ArrowRight', 12);
+  const on = await strip(page);
+  assert.equal(on.page, 512);
+  assert.ok(on.visible && Math.abs(on.offCentre) <= 2, `page 512 kept centred (${on.offCentre}px off)`);
+  // A jump to the end: the strip goes there at once, its thumbs with it.
+  await page.keyboard.press('End');
+  await settle(600);
+  const end = await strip(page);
+  assert.equal(end.page, LONG_COUNT);
+  assert.ok(end.whole, 'the last thumb whole in view');
+  const there = await held(open.pitch);
+  assert.ok(there.count <= 3 * there.perView + 4 && there.shown >= there.perView - 1 && there.off < 0.5 && there.sorted, JSON.stringify(there));
+  // A wheel over the strip takes it away from the active thumb, which stays in the page, its highlight on.
+  const box = await page.$eval('#thumbStrip', el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  await page.mouse.move(box.x, box.y);
+  for (let i = 0; i < 12; i++) { await page.mouse.wheel({ deltaY: -2000 }); await settle(30); }
+  await settle(600);
+  const away = await held(open.pitch);
+  assert.ok(away.count <= 3 * away.perView + 5 && away.shown >= away.perView - 1, JSON.stringify(away));
+  assert.equal((await strip(page)).visible, false);
+  await page.mouse.move(640, 200);
+  await page.keyboard.press('ArrowLeft');
+  await settle(200);
+  const back = await strip(page);
+  // (centred as far as the strip's end allows)
+  assert.ok(back.page === LONG_COUNT - 1 && back.whole && back.room.right <= back.halfAhead * 3, `snapped back to the active thumb (${JSON.stringify(back)})`);
 });
