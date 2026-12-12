@@ -102,6 +102,7 @@ const schema = object({
   words: object({}, { category: declared, rating: declared }),
   auth: object({ kind: word(['window', 'cookies', 'key']), unlocks: list(word(UNLOCKS), { min: 1 }) }, {
     page: address, cookies: list(text(), { min: 1 }), asks: list(text({ fits: COOKIE, says: 'is a cookie\'s name' }), { min: 1 }),
+    holds: list(text({ fits: COOKIE, says: 'is a cookie\'s name' }), { min: 1 }),
     key: object({ setting: id, on: list(hostPattern, { min: 1 }) }, { header, param: text(), format: text({ fits: /\{key\}/, says: 'holds {key}' }) }),
     pace, buckets,
   }),
@@ -204,6 +205,8 @@ export function manifestFaults(value: unknown): ManifestFault[] {
     for (const field of ['page', 'cookies', 'asks', 'key'] as const) {
       if (wants.includes(field) !== (a[field] !== undefined)) out(`auth.${field}`, wants.includes(field) ? `is needed with the kind "${a.kind}"` : `is not for the kind "${a.kind}"`);
     }
+    // (The cookies that carry a window's sign-in may be named; a window's alone.)
+    if (a.holds && a.kind !== 'window') out('auth.holds', `is not for the kind "${a.kind}"`);
     if (a.key) {
       if (settingIds.get(a.key.setting)?.kind !== 'secret') out('auth.key.setting', 'names a setting of the kind "secret"');
       if ((a.key.header === undefined) === (a.key.param === undefined)) out('auth.key', 'is sent as a header or as a parameter, one of the two');

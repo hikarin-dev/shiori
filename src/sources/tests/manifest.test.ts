@@ -108,6 +108,10 @@ test('what belongs together is checked together', () => {
   assert.ok(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'] } }).some((f) => f.at === 'auth.asks'));
   assert.deepEqual(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'], asks: ['member_id', 'pass'] } }), []);
   assert.deepEqual(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'], asks: ['a name', 'b=c', ''] } }).map((f) => f.at), ['auth.asks[0]', 'auth.asks[1]', 'auth.asks[2]'], 'each a cookie\'s name');
+  const window = { kind: 'window', unlocks: ['all'], page: 'https://example.org/login', cookies: ['example.org'] };
+  assert.deepEqual(faultsOf({ auth: { ...window, holds: ['session'] } }), [], 'a window may name the cookies that carry its sign-in');
+  assert.deepEqual(faultsOf({ auth: { ...window, holds: ['a name'] } }).map((f) => f.at), ['auth.holds[0]'], 'each a cookie\'s name');
+  assert.deepEqual(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'], asks: ['pass'], holds: ['pass'] } }).map((f) => [f.at, f.point]), [['auth.holds', 'S7.1']], 'a window\'s alone');
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/' }] }).some((f) => f.at === 'pages[0]'));
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://elsewhere.example/', earns: 'session' }] }).some((f) => f.at === 'pages[0].url'));
   assert.deepEqual(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', hosts: ['fonts.example.net'] }] }), [], 'hosts its page itself loads from');

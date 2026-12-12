@@ -151,14 +151,15 @@ const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/
 
 /**
  * The sign-in a source offers here (requests.md, Accounts): its site's own sign-in page, opened in Shiori Desktop's
- * window (source-sign-in.js), and the domains whose cookies signing out clears. Only a sign-in of the kind `window`,
- * and only where each of those domains is a name one of its declared hosts lies in or under: signing out never
- * clears another site's cookies. Null where there is none.
+ * window (source-sign-in.js), the domains whose cookies signing out clears, and, where the manifest names them, the
+ * names of the cookies that carry the sign-in (`holds`, sessions.ts). Only a sign-in of the kind `window`, and only
+ * where each of those domains is a name one of its declared hosts lies in or under: signing out never clears another
+ * site's cookies. Null where there is none.
  */
-export function windowSignIn(m: Manifest): { page: string; cookies: string[] } | null {
+export function windowSignIn(m: Manifest): { page: string; cookies: string[]; holds?: string[] } | null {
   const auth = m.auth;
   if (auth?.kind !== 'window' || typeof auth.page !== 'string' || !ownDomains(m)) return null;
-  return { page: auth.page, cookies: [...auth.cookies!] };
+  return { page: auth.page, cookies: [...auth.cookies!], ...(auth.holds?.length ? { holds: [...auth.holds] } : {}) };
 }
 
 /**

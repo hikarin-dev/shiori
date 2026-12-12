@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PASTED, browserAgent, cookieAddress, cookieOf, hostOf, keepPasted, navigable, pastedRestorer, prepareSession, signInHandlers, signInOf, signInWindows } from '../source-sign-in.js';
 import { sourceRegistry } from '../server/shared.js';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sessionNotes, storedSignIn } from '../source-library/sessions.ts';
@@ -270,23 +270,42 @@ test('an installed source\'s window opens its manifest\'s page once the packages
   assert.ok(reads >= 1);
 });
 
-test('an installed source\'s window notes the cookies it set as its session, by name; signed in while they\'re there, whatever its site names; forgotten on signing out', async () => {
+test('an installed source\'s window notes the cookies that carry its session, by name: set or changed there, and meant to outlast the visit; signed in while they\'re there, whatever its site names; forgotten on signing out', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'shiori-source-sessions-'));
+  const days = (n) => Date.now() / 1000 + n * 86_400;
   try {
-    const session = standSession([{ name: 'visit', domain: 'www.example.org' }, { name: 'x', domain: 'example.com' }]);
+    // (Made-up values: no test holds a real one.) A visitor's cookies before the window opens: one the site gives anyone
+    // and changes as they sign in, one it leaves be, and another site's.
+    const session = standSession([{ name: 'sid', domain: 'www.example.org', value: 'visitor-0', expirationDate: days(90) },
+      { name: 'visit', domain: 'www.example.org', value: 'v-1', expirationDate: days(30) }, { name: 'x', domain: 'example.com' }]);
     const { made, Win } = standWindows();
     const sessions = sessionNotes(join(dir, 'source-sessions'));
     const windows = signInWindows({ sources: SOURCES, session, BrowserWindow: Win, installed: async () => INSTALLED, sessions });
     const stored = (id = 'inst') => storedSignIn({ id, manifest: INSTALLED.find((p) => p.id === id).manifest, keys: join(dir, 'keys'), pasted: join(dir, 'pasted'), notes: sessions, session });
+    const inWindow = async (does, id = 'inst') => {
+      const call = windows.signIn(id);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      does();
+      made.at(-1).close();
+      await call;
+    };
     assert.equal(await stored(), false, 'never signed in');
-    const call = windows.signIn('inst');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    // What the site sets in the window: a member's cookie on its domain, and one on a domain not its sign-in's.
-    session.jar.push({ name: 'member', domain: '.example.org', path: '/', secure: true, expirationDate: Date.now() / 1000 + 3600 }, { name: 'ad', domain: 'ads.example.com', path: '/' });
-    made[0].close();
-    await call;
-    assert.deepEqual(sessions.names('inst'), [{ domain: '.example.org', name: 'member' }], 'by name alone: not the visitor\'s from before, nor another site\'s');
+    // What the site does in the window: its session cookie's value changed, a member's cookie set, an advert's counter
+    // set for ten minutes, and a cookie on a domain not its sign-in's.
+    await inWindow(() => {
+      session.jar.find((c) => c.name === 'sid').value = 'member-1';
+      session.jar.push({ name: 'member', domain: '.example.org', path: '/', secure: true, value: 'm-1', expirationDate: days(30) },
+        { name: 'counter', domain: 'www.example.org', path: '/', value: '1', expirationDate: Date.now() / 1000 + 600 }, { name: 'ad', domain: 'ads.example.com', path: '/' });
+    });
+    assert.deepEqual(sessions.names('inst'), [{ domain: 'www.example.org', name: 'sid' }, { domain: '.example.org', name: 'member' }],
+      'by name alone: the one whose value changed and the one set, not the visitor\'s left be, a cookie gone within the day, nor another site\'s');
+    assert.equal(readFileSync(join(dir, 'source-sessions', 'inst.json'), 'utf8').match(/visitor-0|member-1|m-1/), null, 'no value is written');
     assert.equal(await stored(), true);
+    session.jar = session.jar.filter((c) => c.name !== 'counter');
+    assert.equal(await stored(), true, 'still signed in once the advert\'s counter is gone');
+    // Opened and closed with no sign-in (another counter set, nothing else changed): the note stands.
+    await inWindow(() => session.jar.push({ name: 'counter', domain: 'www.example.org', path: '/', value: '2', expirationDate: Date.now() / 1000 + 600 }));
+    assert.deepEqual(sessions.names('inst').map((c) => c.name), ['sid', 'member']);
     session.jar.find((c) => c.name === 'member').expirationDate = Date.now() / 1000 - 1;
     assert.equal(await stored(), false, 'expired');
     session.jar = session.jar.filter((c) => c.name !== 'member');
@@ -298,6 +317,32 @@ test('an installed source\'s window notes the cookies it set as its session, by 
     made.at(-1).close();
     assert.deepEqual(sessions.names('one'), []);
     assert.equal(await stored('keyed'), false, 'no key entered');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('where the manifest names the cookies that carry its sign-in (holds), the window notes those alone, set or changed there, however long they last', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shiori-source-sessions-'));
+  const named = installedOf('named', { auth: auth({ holds: ['sid'] }) });
+  try {
+    assert.deepEqual(signInOf(SOURCES, 'named', [named]), { page: 'https://www.example.org/login', cookies: ['example.org'], holds: ['sid'], installed: true });
+    const session = standSession([{ name: 'sid', domain: 'www.example.org', value: 'visitor-0' }]);
+    const { made, Win } = standWindows();
+    const sessions = sessionNotes(join(dir, 'source-sessions'));
+    const windows = signInWindows({ sources: SOURCES, session, BrowserWindow: Win, installed: async () => [named], sessions });
+    const inWindow = async (does) => {
+      const call = windows.signIn('named');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      does();
+      made.at(-1).close();
+      await call;
+    };
+    // Something else set, the named one as it was: nothing noted.
+    await inWindow(() => session.jar.push({ name: 'member', domain: '.example.org', path: '/', value: 'm-1', expirationDate: Date.now() / 1000 + 86_400 * 30 }));
+    assert.deepEqual(sessions.names('named'), []);
+    // Its value changed as the person signs in, for an hour: noted, and nothing else.
+    await inWindow(() => Object.assign(session.jar.find((c) => c.name === 'sid'), { value: 'member-1', expirationDate: Date.now() / 1000 + 3600 }));
+    assert.deepEqual(sessions.names('named'), [{ domain: 'www.example.org', name: 'sid' }]);
+    assert.equal(await storedSignIn({ id: 'named', manifest: named.manifest, keys: join(dir, 'keys'), pasted: join(dir, 'pasted'), notes: sessions, session }), true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

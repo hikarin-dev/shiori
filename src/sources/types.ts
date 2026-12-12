@@ -349,6 +349,8 @@ export interface Auth {
   page?: Address;
   cookies?: string[];
   asks?: string[];
+  /** For a window: the names of the cookies on its domains that carry the sign-in, where the site names them. */
+  holds?: string[];
   key?: { setting: string; header?: string; param?: string; format?: string; on: HostPattern[] };
   /** Where it unlocks `limits`: the pace, and the buckets, the library keeps to while the person is signed in. */
   pace?: Pace;

@@ -6,9 +6,10 @@
 // by an address: a built-in source's are the registry's (app/js/sources/registry.js `signIn`: { page, cookies }), an
 // installed one's its manifest's, as the main process read it from the package (source-library/packages.ts
 // windowSignIn). For an installed source, once its window has closed or it is signed out, the installed sources are
-// told (`changed`), so they let go of what they had through the session before; and the cookies its window set on the
-// sign-in's domains are noted by name as its session (`sessions`: source-library/sessions.ts), and forgotten on
-// signing out, so it counts as signed in while they're there whether or not its site names the account.
+// told (`changed`), so they let go of what they had through the session before; and the cookies its window set or
+// changed on the sign-in's domains that carry the sign-in are noted by name as its session (`sessions`:
+// source-library/sessions.ts), and forgotten on signing out, so it counts as signed in while they're there whether or
+// not its site names the account.
 //
 // The window: sandboxed, its pages isolated from each other's code, no preload, no Node; it goes only to https
 // addresses (a link that would open a new window opens in it); nothing is downloaded and no permission granted; its
@@ -24,6 +25,7 @@
 // anywhere else; the window then says it is kept, and nothing more. Nothing here reads any browser's cookies.
 import { join } from 'node:path';
 import { pastedSignIn, windowSignIn } from './source-library/packages.ts';
+import { seen } from './source-library/sessions.ts';
 
 // The sign-in of source `id`: { page, cookies }, or { asks, cookies } for one by pasting, and `installed: true` for an
 // installed source's. A built-in source's where the registry (`sources`) lists the id, else one of `installed`
@@ -183,8 +185,8 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
     return win;
   };
 
-  // The cookies on `domains` now, by name.
-  const named = async (domains) => (await session.cookies.get({})).filter((cookie) => cookieOf(cookie, domains)).map((c) => ({ domain: c.domain ?? '', name: c.name }));
+  // The cookies on `domains` now, by name, with a digest of each value (sessions.ts seen) held only until the window closes.
+  const named = async (domains) => seen((await session.cookies.get({})).filter((cookie) => cookieOf(cookie, domains)));
 
   return {
     // Opens source `id`'s sign-in page, or the window its cookies are pasted in (or brings its window forward);
@@ -197,7 +199,7 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
       const win = signIn.asks ? pasteWindow(id, signIn) : pageWindow(signIn);
       const closed = new Promise((resolve) => win.on('closed', async () => {
         open.delete(id);
-        if (noting) { try { sessions.keep(id, await noting, await named(signIn.cookies)); } catch {} }
+        if (noting) { try { sessions.keep(id, await noting, await named(signIn.cookies), { holds: signIn.holds }); } catch {} }
         if (signIn.installed) changed(id);
         resolve();
       }));
