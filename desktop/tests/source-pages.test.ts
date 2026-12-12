@@ -3,7 +3,7 @@
 // scripts try to read and to forge what crosses between a page's function and this side. A page's function put in
 // before the page's scripts and once it has loaded, answering plain values; the page and the sender sharing the
 // session's cookies; a page kept to its source's hosts, opening no window and loading no private address; the codes of
-// a page that doesn't load or answers late, and of a function that throws; an unused page closed and opened again.
+// a page that doesn't load or answers late, of one whose words a sign reads, and of a function that throws; an unused page closed and opened again.
 // Then through the runner page: a source whose list asks its page, one whose requests carry a token its page earned
 // (refused once, earned again), and one that needs a check passed in its site's page, listed as unavailable and never
 // run. The site's log is the truth of what was sent.
@@ -99,6 +99,7 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
         `<img src="https://localhost:${site!.port}/private">`));
       } else if (path === '/away') res.writeHead(302, { location: 'https://elsewhere.example.net/x' }).end();
       else if (path === '/missing') res.writeHead(404, { 'content-type': 'text/html' }).end('<p>gone');
+      else if (path === '/warned') page('<!doctype html><title>Before you go on</title><p>This gallery has a content warning.');
       else if (path === '/set') { res.setHeader('set-cookie', 'fromSender=1; Path=/; Secure'); res.end('set'); }
       else if (path === '/echo') res.end(req.headers.cookie ?? '');
       else if (path === '/never') { /* no answer at all */ } else res.writeHead(404).end();
@@ -108,7 +109,9 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
 
     const at = (name: string, path: string, more: Partial<SitePage> = {}): SitePage => ({ name, url: `https://www.example.org${path}`, run: 'read', routes: ['pages'], ...more });
     const direct = manifest({ id: 'pages', pages: [at('early', '/read', { at: 'start' }), at('late', '/read', { at: 'ready' }), at('wander', '/wander'),
-      at('away', '/away'), at('missing', '/missing'), at('slow', '/never')] });
+      at('away', '/away'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned')],
+      // A sign that reads a page's words: on a page that loaded, by its title and the text it shows.
+      signs: [{ is: 'check', text: 'content warning', page: '{url}' }] });
     const packages = join(temp, 'packages');
     const script = (calls: string) => `globalThis.source = (h) => ({
       ${calls}
@@ -170,6 +173,7 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
     // A page that doesn't load says why, and is never led off its hosts by a redirect.
     assert.deepEqual([r.away.ok, r.away.code], [false, 'unavailable']);
     assert.deepEqual([r.missing.ok, r.missing.code, r.missing.status], [false, 'not-found', 404]);
+    assert.deepEqual([r.warned.ok, r.warned.code, r.warned.page], [false, 'check', 'https://www.example.org/warned'], 'a sign read the words of a page that loaded');
     assert.deepEqual([r.slow.ok, r.slow.code], [false, 'unavailable']);
     assert.deepEqual([r.hung.ok, r.hung.code], [false, 'unavailable']);
     assert.equal(r.closedByHang, 1, 'a page that didn\'t answer in time is closed');

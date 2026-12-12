@@ -34,7 +34,7 @@ export interface Surface {
   /** The key the person entered for source `id`'s sign-in (its secret setting `setting`), or null where none is kept. */
   secret(id: string, setting: string): Promise<string | null>;
 }
-export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number };
+export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number; page?: string };
 
 /** The gate's way to a source's site page, over the main process's: the page's answer, or its failure with its code. */
 export const pageFor = (surface: Surface) => async (id: string, name: string, route: string, value: Json | undefined): Promise<Json> => {
@@ -44,7 +44,7 @@ export const pageFor = (surface: Surface) => async (id: string, name: string, ro
     throw new SourceError('unavailable', (e as Error).message);
   }
   if (answer.ok) return answer.value;
-  throw new SourceError(answer.code, answer.message, answer.status !== undefined ? { status: answer.status } : {});
+  throw new SourceError(answer.code, answer.message, { ...(answer.status !== undefined ? { status: answer.status } : {}), ...(answer.page !== undefined ? { page: answer.page } : {}) });
 };
 
 /** A frame's port, as the preload posts it on `target`: { shioriSourcePort: frame } with the port, before or after `open` answers. */

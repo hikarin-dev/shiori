@@ -23,7 +23,7 @@ import type { BrowserWindow, Debugger, Session, WebContents } from 'electron';
 import { realClock, type Clock } from '../../src/sources/clock.ts';
 import { isCode } from '../../src/sources/errors.ts';
 import { declaredHosts, httpsAddress, isPrivateHost, type DeclaredHosts } from '../../src/sources/hosts.ts';
-import { meaning } from '../../src/sources/signs.ts';
+import { meaning, readsText, signed } from '../../src/sources/signs.ts';
 import type { Code, Json, Manifest, SitePage } from '../../src/sources/types.ts';
 
 /** How long a page has to load, and an exchange to be answered. */
@@ -32,7 +32,7 @@ export const EXCHANGE = 20_000;
 /** A page no exchange has used for this long is closed. */
 export const IDLE = 5 * 60_000;
 
-export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number };
+export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number; page?: string };
 /** An installed source as this module needs it: its manifest and its page script. */
 export interface PagedSource { id: string; manifest: Manifest; page?: string | undefined }
 
@@ -46,12 +46,15 @@ export interface SitePages {
 class Failed extends Error {
   readonly code: Code;
   readonly status?: number;
+  /** For `check`: the site's page a person passes it on, as the sign names it. */
+  readonly page?: string;
   /** Whether the page is closed with it: it may be in no state to answer the next. */
   readonly closes: boolean;
-  constructor(code: Code, message: string, more: { status?: number; closes?: boolean } = {}) {
+  constructor(code: Code, message: string, more: { status?: number; page?: string; closes?: boolean } = {}) {
     super(message);
     this.code = code;
     if (more.status !== undefined) this.status = more.status;
+    if (more.page !== undefined) this.page = more.page;
     this.closes = more.closes ?? false;
   }
 }
@@ -63,6 +66,8 @@ const CALL = `async function (route, value) {
   }
 }`;
 // The page script, run in a scope of its own: it leaves its exports at \`__page\`, and nothing on the window.
+// What a sign reads of a page that loaded: its title and the text it shows, capped.
+const WORDS = `(document.title + '\\n' + (document.body ? document.body.innerText : '')).slice(0, ${64 * 1024})`;
 const made = (script: string, run: string) => `(() => {\n${script}\n;return __page;\n})()[${JSON.stringify(run)}]`;
 // At `start`: made in the top document before its own scripts, then paused for this side to take it.
 const atStart = (script: string, run: string, key: string) => `(() => {
@@ -174,22 +179,31 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
       if (!details.isMainFrame || details.isSameDocument) return;
       open.handle = null;
       taken = null;
+      documents++;
       if (start) void send('Debugger.enable').catch(() => {});
     });
-    let status: number | null = null;
+    let status: number | null = null, documents = 0;
     contents.on('did-navigate', (_event, _url, code) => { status = code; });
-    // A page that answered outside 2xx, or didn't load, is closed with what it says: its status, or the network's failure.
+    // A page a sign reads as a failure, one that answered outside 2xx, or one that didn't load, is closed with what
+    // it says: the sign's code, its status, or the network's failure. Where a sign reads text, it reads the page's words.
     contents.on('did-fail-load', (_event, code, _words, _url, isMainFrame) => {
       if (isMainFrame && code !== -3) fail(new Failed('unavailable', `the site's page "${page.name}" didn't load (${code})`));
     });
-    contents.on('did-finish-load', () => {
-      if (status !== null && (status < 200 || status >= 300)) { fail(statusFailure(source.manifest, contents.getURL(), status)); return; }
+    contents.on('did-finish-load', () => void (async () => {
+      const loaded = documents;
+      const words = readsText(source.manifest.signs)
+        ? await send('Runtime.evaluate', { expression: WORDS, returnByValue: true }).then((got) => (typeof got.result?.value === 'string' ? got.result.value as string : undefined), () => undefined)
+        : undefined;
+      // (Another document came meanwhile: its own load decides.)
+      if (loaded !== documents) return;
+      const why = loadFailure(source.manifest, contents.getURL(), status ?? 200, words);
+      if (why) { fail(why); return; }
       if (start) { if (taken) handed(taken); else unmade(); return; }
       void send('Runtime.evaluate', { expression: made(script, page.run), objectGroup: 'shiori' }).then((made) => {
         if (made.result?.type === 'function') handed(made.result.objectId);
         else unmade();
       }, () => fail(new Failed('unavailable', 'the site\'s page went away while its function was put in')));
-    });
+    })());
     // (An initial load the page itself leads on to another document is aborted, and isn't a failure.)
     await contents.loadURL(page.url).catch(() => {});
   }
@@ -243,7 +257,7 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
       } catch (thrown) {
         const why = thrown instanceof Failed ? thrown : new Failed('unavailable', String(thrown));
         if (why.closes) shut(key, open, why);
-        return { ok: false, code: why.code, message: why.message, ...(why.status !== undefined ? { status: why.status } : {}) };
+        return { ok: false, code: why.code, message: why.message, ...(why.status !== undefined ? { status: why.status } : {}), ...(why.page !== undefined ? { page: why.page } : {}) };
       } finally {
         open.busy--;
         if (!open.busy && !open.closed) {
@@ -279,10 +293,16 @@ function guard(contents: WebContents, hosts: DeclaredHosts, refused: (address: s
 
 const hostOf = (address: string) => { try { return new URL(address).host; } catch { return 'another address'; } };
 
-// A page that answered outside 2xx, read as an answer to a request is (traffic.md, Errors).
-function statusFailure(manifest: Manifest, address: string, status: number): Failed {
+// A page that loaded, read as an answer to a request is (traffic.md, Errors): by the declared signs, with its words
+// where they were read, and outside 2xx by the library's own reading. Null: the page is fine.
+function loadFailure(manifest: Manifest, address: string, status: number, words: string | undefined): Failed | null {
   let url: URL;
   try { url = new URL(address); } catch { url = new URL(manifest.home); }
-  const is = meaning(manifest.signs, { url, status, headers: {} }, { home: manifest.home, now: Date.now() }).is;
+  const seen = { url, status, headers: {}, ...(words !== undefined ? { text: words, length: words.length } : {}) };
+  const o = { home: manifest.home, now: Date.now() };
+  const sign = signed(manifest.signs, seen, o);
+  if (sign) return new Failed(sign.is, `the site's page answered ${status}`, { status, ...(sign.page ? { page: sign.page } : {}) });
+  if (status >= 200 && status < 300) return null;
+  const is = meaning(undefined, seen, o).is;
   return new Failed(is === 'ok' || is === 'redirect' ? 'unavailable' : is, `the site's page answered ${status}`, { status });
 }

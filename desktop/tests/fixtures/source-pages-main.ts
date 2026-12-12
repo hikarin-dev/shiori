@@ -91,6 +91,7 @@ app.whenReady().then(async () => {
     result.madeByWander = made.length - before;
     result.away = await ask('away', 'a');
     result.missing = await ask('missing', 'm');
+    result.warned = await ask('warned', 'w');
     // A page that doesn't load in time, and an exchange that isn't answered in time.
     const slow = ask('slow', 's');
     await pause(500);
