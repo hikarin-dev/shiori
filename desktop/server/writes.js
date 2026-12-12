@@ -7,9 +7,9 @@
 // library's and isn't here.
 import fs from 'node:fs';
 
-export const KINDS = ['pages', 'pictures', 'descriptions', 'archive', 'database', 'thumbnails', 'exports'];
-// The kinds written to the library folder's drive; database and thumbnails go to this computer's app
-// data, exports (files saved from a window: main.js) wherever the person saves them.
+export const KINDS = ['pages', 'pictures', 'descriptions', 'archive', 'database', 'thumbnails', 'pageThumbnails', 'exports'];
+// The kinds written to the library folder's drive; database and thumbnails (covers', pages') go to this computer's
+// app data, exports (files saved from a window: main.js) wherever the person saves them.
 export const LIBRARY_DRIVE = new Set(['pages', 'pictures', 'descriptions', 'archive']);
 const DESCRIPTIONS = /^(metadata\.json|image_records\.json|series\.json|ComicInfo\.xml|study\/bubbles\.json|covers\/manifest\.json)$/;
 

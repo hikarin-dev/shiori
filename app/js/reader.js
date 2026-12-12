@@ -21,6 +21,7 @@ import {
   startStudy, stopStudy,
 } from './reader-study.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
+import { STORED_THUMB_W, storedThumb, thumbFits } from './page-thumb-store.js';
 import { feedbackKey, editingTarget, feedbackTarget, tagFeedback } from './feedback.js';
 import { openFeedback, feedbackOpen, closeFeedback } from './reader-feedback.js';
 import { openPageProperties, propertiesOpen, closePageProperties } from './reader-properties.js';
@@ -482,11 +483,14 @@ function _pagesShownAt(n) {
   return shown.length ? shown : [n];
 }
 
-// ── Thumbnails: a small WebP copy of each page, made in a worker (thumb-worker.js) — a canvas encode
-// on this thread waits for idle time, which a page being read rarely has: about a second a thumbnail.
-// Copies are sized to the strip's thumbs (1.5× their device pixels, stepped, so one copy serves a
-// range of strip heights) and remade larger when the strip is made taller — a few KB each. They live
-// in a memory LRU bounded by count and bytes; nothing is written anywhere.
+// ── Thumbnails: a small WebP copy of each page. While the strip's thumbs are no wider than the page's
+// stored thumbnail, that one shows (page-thumb-store.js, shared with the overview): read from the library,
+// or made once from the page and stored there — about 19 KB a page, on the write meters. A taller strip
+// (or one pinch-zoomed in) gets copies made in memory as before, never written: 1.5× its thumbs' device
+// pixels, stepped, so one copy serves a range of strip heights, remade larger when the strip is made
+// taller. Copies are made in a worker (thumb-worker.js) — a canvas encode on this thread waits for idle
+// time, which a page being read rarely has: about a second a thumbnail. Both live in a memory LRU bounded
+// by count and bytes.
 const _thumbBlobCache = new Map();   // page.url → { url: blob: URL, width, bytes } (Map order = LRU order)
 let   _thumbCacheBytes = 0;
 const _thumbGenQueue  = [];          // { page, resolve }
@@ -494,18 +498,21 @@ const _thumbInFlight  = new Map();   // page.url → promise of its blob: URL
 let   _thumbGenActive = 0;
 const THUMB_GEN_MAX   = 4;           // in flight — kept low so thumb generation never starves the
                                      // reader's own page loads of library reads and decoder time
-// Thumbnails are what a scrub through a whole gallery looks at, so every page keeps one: a few KB
-// each at the strip's usual height, so a long gallery's set is tens of MB at most.
+// Thumbnails are what a scrub through a whole gallery looks at, so every page keeps one: about 19 KB
+// each at the stored width, so a long gallery's set is tens of MB at most (past what the cache keeps, the
+// warm-up stops: the rest are read from the library as the strip comes to them).
 const THUMB_CACHE_MAX   = 4000;
 const THUMB_CACHE_BYTES = 64 * 1024 * 1024;
 const THUMB_SCALE = 1.5, THUMB_STEP = 32, THUMB_MAX_W = 768;
 const THUMB_FORMAT = { format: 'image/webp', quality: 0.82 };
 
-// The width a copy needs for the strip as it is now, like the overview's tiles: its on-screen pixels
-// × THUMB_SCALE, stepped. The strip is counter-zoomed to a fixed physical size, so its thumbs are
-// (_thumbHeight - 7) device pixels tall at a 52:74 aspect — larger only when pinch-zoomed in.
+// The width a copy needs for the strip as it is now, like the overview's tiles: the thumbs' on-screen pixels ×
+// THUMB_SCALE, stepped — or the stored thumbnail's while that is no narrower (thumbFits). The
+// strip is counter-zoomed to a fixed physical size, so its thumbs are (_thumbHeight - 7) device pixels
+// tall at a 52:74 aspect — larger only when pinch-zoomed in.
 function _thumbWidth() {
   const w = (_thumbHeight - 7) * 52 / 74 * (window.visualViewport?.scale || 1);
+  if (thumbFits(w)) return STORED_THUMB_W;
   return Math.min(THUMB_MAX_W, Math.ceil(w * THUMB_SCALE / THUMB_STEP) * THUMB_STEP);
 }
 // Pinch-zoomed further than the copies were made for: remake them larger once it settles.
@@ -614,8 +621,13 @@ async function _processThumbQueue() {
     const width = _thumbWidth();
     const cached = _cachedThumb(page.url);
     if (cached && cached.width >= width) { resolve(cached.url); return; }
-    const source = _libraryOpen ? await _thumbSource(page) : null; if (_rsStopped) return;
-    const small = source ? await _resizeInWorker(source, width) : null; if (_rsStopped) return;
+    let small = null;
+    if (_libraryOpen && width === STORED_THUMB_W) small = await storedThumb(page.gid, page.pageNum, page.url, { original: () => _thumbSource(page), resize: _resizeInWorker });
+    else if (_libraryOpen) {
+      const source = await _thumbSource(page); if (_rsStopped) return;
+      small = source ? await _resizeInWorker(source, width) : null;
+    }
+    if (_rsStopped) return;
     if (!small) { resolve(cached?.url || ''); return; }
     const entry = { url: URL.createObjectURL(small), width, bytes: small.size };
     _cacheThumb(page.url, entry);
@@ -732,6 +744,8 @@ function _warmNextThumb() {
 function _nextThumbToWarm() {
   const { base, count } = _thumbScope();
   if (!count) return null;
+  // Not past what the cache keeps: one made then would let go of another the warm-up made, which it would make again.
+  if (_thumbBlobCache.size >= THUMB_CACHE_MAX || _thumbCacheBytes >= THUMB_CACHE_BYTES * 0.9) return null;
   const width = _thumbWidth();
   const center = Math.max(base, Math.min(base + count - 1, currentPage - 1));
   const limit = Math.min(count, THUMB_WARM_MAX);

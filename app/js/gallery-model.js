@@ -39,5 +39,5 @@ export function uploadDateSeconds(value) {
 // change; everything else a change names is metadata, kept as given.
 export const DERIVED_FIELDS = new Set([
   'count', 'size', 'origSize', 'latestAt', 'addedAt', 'coverPage',
-  'chapterCount', 'aggPages', 'aggSize', 'aggOrig', 'medianPage', 'pageSizes', 'aggMedianPage',
+  'chapterCount', 'aggPages', 'aggSize', 'aggOrig', 'medianPage', 'pageSizes', 'aggMedianPage', 'thumbSize', 'aggThumb',
 ]);

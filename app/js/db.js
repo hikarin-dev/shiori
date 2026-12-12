@@ -108,26 +108,45 @@ export async function refreshGallerySize(galleryId) {
   const gid = String(galleryId);
   const db = await openDB();
   const stored = await new Promise((resolve, reject) => {
-    const tx = _tx(db, [STORE, META_STORE, COVER_STORE, UNDESCRIBED_STORE], 'readonly');
+    const tx = _tx(db, [STORE, META_STORE, COVER_STORE, UNDESCRIBED_STORE, BLOB_STORE], 'readonly');
     const records = tx.objectStore(STORE).index('galleryId').getAll(IDBKeyRange.only(gid));
     const meta = tx.objectStore(META_STORE).get(gid);
     const cover = tx.objectStore(COVER_STORE).get(gid);
     const mark = tx.objectStore(UNDESCRIBED_STORE).get(gid);
-    tx.oncomplete = () => resolve({ records: records.result || [], meta: meta.result || null, cover: cover.result || null, marked: !!mark.result });
+    const thumbs = tx.objectStore(BLOB_STORE).getAll(_thumbRange(gid));
+    tx.oncomplete = () => resolve({ records: records.result || [], meta: meta.result || null, cover: cover.result || null, marked: !!mark.result, thumbs: thumbs.result || [] });
     tx.onerror = () => reject(_txError(tx));
   });
   const { total, original } = exportSize(galleryFiles({ meta: stored.meta, records: _numbered(stored.records),
     covers: { gallery: stored.cover?.cover, series: stored.cover?.seriesCover } }));
+  // Its stored thumbnails: those of its pages as they are now counted, any other (its page gone or replaced) let go.
+  const byKey = new Map(stored.records.map(r => [r.url, r]));
+  let thumbBytes = 0;
+  const orphans = [];
+  for (const t of stored.thumbs) {
+    if (_thumbOf(t, byKey.get(t.id.slice(_thumbId(gid, '').length)))) thumbBytes += t.blob?.size || 0;
+    else orphans.push(t.id);
+  }
   let changed = null, stat = null;
   await new Promise((resolve, reject) => {
-    const tx = _tx(db, GALLERY_STORE, 'readwrite');
+    const tx = _tx(db, orphans.length ? [GALLERY_STORE, BLOB_STORE, STORE] : GALLERY_STORE, 'readwrite');
     const store = tx.objectStore(GALLERY_STORE);
+    // (Looked at again here: one stored since it was read, for a page stored since, stays.)
+    for (const id of orphans) {
+      const t = tx.objectStore(BLOB_STORE).get(id);
+      const page = tx.objectStore(STORE).get(id.slice(_thumbId(gid, '').length));
+      page.onsuccess = () => {
+        const rec = String(page.result?.galleryId) === gid ? page.result : null;
+        if (t.result && !_thumbOf(t.result, rec)) tx.objectStore(BLOB_STORE).delete(id);
+      };
+    }
     const req = store.get(gid);
     req.onsuccess = () => {
       const cur = stat = req.result;
-      if (!cur || (cur.size === total && cur.origSize === original)) return;
+      if (!cur || (cur.size === total && cur.origSize === original && (cur.thumbSize || 0) === thumbBytes)) return;
       changed = cur;
-      store.put({ ...cur, size: total, origSize: original });
+      const { thumbSize: _, ...rest } = cur;
+      store.put({ ...rest, size: total, origSize: original, ...(thumbBytes ? { thumbSize: thumbBytes } : {}) });
       _logIn(tx, gid, { mark: false });
     };
     tx.oncomplete = () => resolve();
@@ -3269,6 +3288,9 @@ function _entityFrom(id, gal, meta, marks = null, keepFor = null) {
     aggPages: g.aggPages ?? (g.count || 0),
     aggSize: g.aggSize ?? (g.size || 0),
     aggOrig: g.aggOrig ?? g.aggSize ?? (g.origSize ?? (g.size || 0)),
+    // What its pages' stored thumbnails hold (page-thumb-store.js), apart from its size — and a series' chapters'.
+    thumbSize: g.thumbSize || 0,
+    aggThumb: g.aggThumb ?? (g.thumbSize || 0),
     // The typical page ({ w, h, mp, tier }, see page-size.js) — of the gallery, and of a series.
     medianPage: describePage(g.medianPage),
     aggMedianPage: describePage(g.aggMedianPage ?? g.medianPage),
@@ -3525,6 +3547,127 @@ export async function pageList(galleryId) {
     tx.oncomplete = () => resolve(out.sort((a, b) => a.pageNum - b.pageNum));
     tx.onerror = () => reject(_txError(tx));
   });
+}
+
+// ── Page thumbnails ──
+// Each page's stored thumbnail (page-thumb-store.js), a record of its own in BLOB_STORE, never inside the page's
+// record (putting a record rewrites every Blob in it): { id: 'thumb|<gid>|<key>', blob, from } — `from` the size
+// of the original it was made from, so a page replaced by another picture is told by its size (_origSize) and its
+// thumbnail is no longer its own. disk-writes.js counts these records as 'thumbnails'. A thumbnail goes with its
+// gallery (_deleteIn), and one whose page has gone or changed is let go the next time the gallery's size is worked
+// out (refreshGallerySize), which every change to a gallery comes to; `thumbSize` on the gallery's stat record is
+// what its thumbnails hold. They are a cache: no backup, move or export carries them.
+const THUMB = 'thumb|';
+const _thumbId = (gid, key) => `${THUMB}${gid}|${key}`;
+const _thumbRange = (gid) => (gid == null ? IDBKeyRange.bound(THUMB, `${THUMB}￿`) : IDBKeyRange.bound(`${THUMB}${gid}|`, `${THUMB}${gid}|￿`));
+// The size a page's original is stored with (null for a legacy data URL, which gets no stored thumbnail).
+const _origSize = (rec) => {
+  const v = rec?.blob;
+  if (v instanceof Blob) return v.size;
+  return v && typeof v === 'object' && Number.isFinite(v.size) ? v.size : null;
+};
+// Whether stored thumbnail `t` is page record `rec`'s, as the page is now.
+const _thumbOf = (t, rec) => !!rec && t?.from != null && t.from === _origSize(rec);
+
+// Page `key` (number `pageNum`) of a gallery: its stored thumbnail, or null when it has none (or none of the
+// picture the page shows now).
+export async function pageThumbGet(galleryId, pageNum, key) {
+  const gid = String(galleryId);
+  if (typeof key !== 'string' || _keyPage(key) !== Number(pageNum)) return null;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = _tx(db, [STORE, BLOB_STORE], 'readonly');
+    const page = tx.objectStore(STORE).get(key);
+    const thumb = tx.objectStore(BLOB_STORE).get(_thumbId(gid, key));
+    tx.oncomplete = () => {
+      const rec = page.result;
+      resolve(rec && String(rec.galleryId) === gid && _thumbOf(thumb.result, rec) && thumb.result.blob instanceof Blob ? thumb.result.blob : null);
+    };
+    tx.onerror = () => reject(_txError(tx));
+  });
+}
+
+// Store `blob` as the thumbnail of page `key`, made from an original of `from` bytes: only while the page is
+// still that picture (a page replaced meanwhile keeps none). No change is announced (a thumbnail is no change to
+// the gallery); its size is worked into the gallery's a moment later. Resolves whether it was stored.
+export async function pageThumbPut(galleryId, pageNum, key, blob, from) {
+  const gid = String(galleryId);
+  if (typeof key !== 'string' || _keyPage(key) !== Number(pageNum) || !(blob instanceof Blob) || !Number.isFinite(from)) return false;
+  const db = await openDB();
+  const stored = await new Promise((resolve, reject) => {
+    let ok = false;
+    const tx = _tx(db, [STORE, BLOB_STORE], 'readwrite');
+    const page = tx.objectStore(STORE).get(key);
+    page.onsuccess = () => {
+      const rec = page.result;
+      if (!rec || String(rec.galleryId) !== gid || _origSize(rec) !== from) return;
+      tx.objectStore(BLOB_STORE).put({ id: _thumbId(gid, key), blob, from });
+      ok = true;
+    };
+    tx.oncomplete = () => resolve(ok);
+    tx.onerror = () => reject(_txError(tx));
+  });
+  if (stored) _thumbSizeSoon(gid);
+  return stored;
+}
+
+// A gallery's thumbnails' size worked out again once they stop arriving for a moment (a gallery opened makes them
+// one after another).
+const THUMB_SIZE_SETTLE_MS = 2000;
+const _thumbSizeTimers = new Map();
+function _thumbSizeSoon(gid) {
+  clearTimeout(_thumbSizeTimers.get(gid));
+  _thumbSizeTimers.set(gid, setTimeout(() => {
+    _thumbSizeTimers.delete(gid);
+    refreshGallerySize(gid).then(changed => { if (changed) publishFeed(gid); }, () => {});
+  }, THUMB_SIZE_SETTLE_MS));
+}
+
+// Every stored thumbnail: { count, bytes }.
+export async function pageThumbsTotal() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = _tx(db, BLOB_STORE, 'readonly');
+    const out = { count: 0, bytes: 0 };
+    const req = tx.objectStore(BLOB_STORE).openCursor(_thumbRange());
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return;
+      out.count++;
+      out.bytes += c.value?.blob?.size || 0;
+      c.continue();
+    };
+    tx.oncomplete = () => resolve(out);
+    tx.onerror = () => reject(_txError(tx));
+  });
+}
+
+// Every stored thumbnail deleted, and every gallery's (and series') thumbnail size with them: they are made again
+// as galleries are opened. Deleting writes nothing but the stat records it changes. Resolves { count, bytes } let go.
+export async function pageThumbsClear() {
+  const gone = await pageThumbsTotal();
+  for (const t of _thumbSizeTimers.values()) clearTimeout(t);
+  _thumbSizeTimers.clear();
+  const db = await openDB();
+  await new Promise((resolve, reject) => {
+    const tx = _tx(db, [BLOB_STORE, GALLERY_STORE], 'readwrite');
+    tx.objectStore(BLOB_STORE).delete(_thumbRange());
+    const req = tx.objectStore(GALLERY_STORE).openCursor();
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return;
+      if (c.value.thumbSize != null || c.value.aggThumb != null) {
+        const { thumbSize, aggThumb, ...rest } = c.value;
+        c.update(rest);
+      }
+      c.continue();
+    };
+    _logIn(tx, '*', { mark: false });   // (every window reads what it shows again)
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(_txError(tx));
+  });
+  _muchLater();
+  return gone;
 }
 
 // Store page `pageNum` of a gallery (dbPut does the work): under `key`, which must carry that page
@@ -3924,14 +4067,15 @@ export async function getStats() {
   const f = await _folders();
   const entries = (await galleryGetAll()).filter(g => !g.temp && _mounted(g, f));
   const galleries = {};
-  let totalImages = 0, totalSize = 0, totalOrig = 0;
+  let totalImages = 0, totalSize = 0, totalOrig = 0, totalThumbs = 0;
   for (const e of entries) {
     galleries[e.galleryId] = { count: e.count, size: e.size, latestAt: e.latestAt, medianPage: e.medianPage };
     totalImages += e.count;
     totalSize += e.size;
     totalOrig += e.origSize ?? e.size;
+    totalThumbs += e.thumbSize || 0;
   }
-  return { totalImages, totalSize, totalOrig, galleries };
+  return { totalImages, totalSize, totalOrig, totalThumbs, galleries };
 }
 
 // ── Integrity snapshot (read-only) ──
@@ -3947,8 +4091,9 @@ export async function integritySnapshot() {
   const refsOf = (rec, kind) => kind.slots(rec).map(([obj, key]) => obj[key]).filter(v => _isRef(v) && !_isPath(v)).map(v => v[REF]);
   return new Promise((resolve, reject) => {
     const tx = _tx(db, [STORE, META_STORE, GALLERY_STORE, COVER_STORE, BLOB_STORE], 'readonly');
-    const out = { metas: [], galleries: [], pages: [], covers: [], images: [], exportSizes: {}, pagesWithoutGallery: 0 };
+    const out = { metas: [], galleries: [], pages: [], covers: [], images: [], thumbs: [], exportSizes: {}, pagesWithoutGallery: 0 };
     let metaById = null, coverById = null;
+    const pageByKey = new Map();
     const sizeOf = (gid, records) => {
       const cover = coverById.get(gid);
       out.exportSizes[gid] = exportSize(galleryFiles({ meta: metaById.get(gid) || null, records: _numbered(records),
@@ -3958,6 +4103,7 @@ export async function integritySnapshot() {
     const galsReq = tx.objectStore(GALLERY_STORE).getAll();
     const coversReq = tx.objectStore(COVER_STORE).getAll();
     const imagesReq = tx.objectStore(BLOB_STORE).getAllKeys();
+    const thumbsReq = tx.objectStore(BLOB_STORE).getAll(_thumbRange());
     const pageTotalReq = tx.objectStore(STORE).count();
     const pageIndexedReq = tx.objectStore(STORE).index('galleryId').count();
     coversReq.onsuccess = () => {
@@ -3987,12 +4133,19 @@ export async function integritySnapshot() {
         gid = at;
         const rec = cur.value;
         group.push(rec);
+        pageByKey.set(rec.url, rec);
         out.pages.push({ url: rec.url, gid, pageNum: _keyPage(rec.url), refs: refsOf(rec, PAGE) });
         cur.continue();
       };
     };
     tx.oncomplete = () => {
-      out.images = imagesReq.result.map(String);
+      // Page thumbnails apart (a cache, no record refers to them): each with whether its page is there as it was made from.
+      out.images = imagesReq.result.map(String).filter(id => !id.startsWith(THUMB));
+      for (const t of thumbsReq.result || []) {
+        const [gid, ...key] = t.id.slice(THUMB.length).split('|');
+        const rec = pageByKey.get(key.join('|'));
+        out.thumbs.push({ gid, url: key.join('|'), page: String(rec?.galleryId) === gid && _thumbOf(t, rec) });
+      }
       out.pagesWithoutGallery = pageTotalReq.result - pageIndexedReq.result;
       resolve(out);
     };
@@ -4498,7 +4651,7 @@ function _aggregateIn(tx, oid, done = () => {}) {
     if (!chapters || chapters.length < 2) {
       // No longer a series — strip any stale aggregate so the card falls back to its own stats.
       if (owner.chapterCount != null || owner.aggPages != null || owner.aggSize != null) {
-        const { chapterCount, aggPages, aggSize, aggOrig, aggMedianPage, ...rest } = owner;
+        const { chapterCount, aggPages, aggSize, aggOrig, aggThumb, aggMedianPage, ...rest } = owner;
         gals.put(rest);
         _logIn(tx, oid, { mark: false });
         done(true);
@@ -4512,17 +4665,17 @@ function _aggregateIn(tx, oid, done = () => {}) {
       req.onsuccess = () => {
         chapterStats[i] = req.result || null;
         if (--left) return;
-        let aggPages = 0, aggSize = 0, aggOrig = 0;
+        let aggPages = 0, aggSize = 0, aggOrig = 0, aggThumb = 0;
         for (const s of chapterStats) {
-          if (s) { aggPages += s.count || 0; aggSize += s.size || 0; aggOrig += s.origSize ?? s.size ?? 0; }
+          if (s) { aggPages += s.count || 0; aggSize += s.size || 0; aggOrig += s.origSize ?? s.size ?? 0; aggThumb += s.thumbSize || 0; }
         }
         // The series' typical page: the median of every chapter's pages, from their size tallies (a
         // chapter measured before those were kept stands in with its own median for its pages).
         const aggMedianPage = medianPage(chapterStats.filter(Boolean).flatMap(s => (Array.isArray(s.pageSizes)
           ? s.pageSizes.map(([w, h, n]) => ({ w, h, n }))
           : [{ ...s.medianPage, n: s.count }])));
-        const { aggMedianPage: _, ...base } = owner;
-        const next = { ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) };
+        const { aggMedianPage: _, aggThumb: __, ...base } = owner;
+        const next = { ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggThumb ? { aggThumb } : {}), ...(aggMedianPage ? { aggMedianPage } : {}) };
         // Totals that haven't changed aren't written (S40): nothing put, nothing logged.
         if (_sameRecord(next, owner)) { done(false); return; }
         gals.put(next);
@@ -4574,6 +4727,7 @@ function _deleteIn(tx, gid, done = () => {}) {
     const covers = tx.objectStore(COVER_STORE);
     const cover = covers.get(gid);
     cover.onsuccess = () => { _dropBlobs(tx, _refIds(cover.result, COVER)); covers.delete(gid); };
+    tx.objectStore(BLOB_STORE).delete(_thumbRange(gid));   // its pages' thumbnails
     const req = tx.objectStore(STORE).index('galleryId').openCursor(IDBKeyRange.only(gid));
     req.onsuccess = () => {
       const cursor = req.result;

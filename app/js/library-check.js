@@ -26,6 +26,7 @@ const INVARIANTS = {
   I12: { severity: 'warning', text: "A series' chapter count and totals equal its chapters'" },
   I13: { severity: 'warning', text: 'Page numbers are readable and unique within a gallery' },
   I14: { severity: 'warning', text: 'A gallery with pages has real metadata, not just a placeholder' },
+  I15: { severity: 'warning', text: 'Every stored page thumbnail is of a page there, as it is now (none left behind)' },
 };
 
 const SORT_KEYS = ['count', 'size', 'latestAt', 'addedAt', 'uploadDate'];
@@ -149,6 +150,12 @@ export function checkInvariants(snap) {
     if (dupes) add('I13', gid, `${dupes} page number(s) stored twice`);
     if (metas.get(gid)?.isStub) add('I14', gid, `${pages.length} page(s) under placeholder metadata`);
   }
+
+  // I15 — a page thumbnail (page-thumb-store.js) goes with its page and its gallery: none is left of a page
+  // deleted or replaced, or of a gallery deleted.
+  const left = new Map();
+  for (const th of snap.thumbs || []) if (!th.page) left.set(th.gid, (left.get(th.gid) || 0) + 1);
+  for (const [gid, n] of left) add('I15', gid, `${n} page thumbnail(s) of no page there now`);
 
   const summary = {};
   for (const v of violations) summary[v.id] = (summary[v.id] || 0) + 1;

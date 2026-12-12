@@ -37,6 +37,7 @@ export const OPS = new Set([
   'metaGet', 'metaGetAll', 'metaPut', 'personalGet', 'personalAll', 'personalSet',
   'seriesResolve', 'seriesChapters', 'seriesCommand', 'refreshSeriesAggregate',
   'pageList', 'pageDimensions', 'pageSources', 'pageHas', 'pageGet', 'getGalleryImageRecords', 'getPageBlob', 'pagePut', 'deleteStaleGalleryImages',
+  'pageThumbGet', 'pageThumbPut', 'pageThumbsTotal', 'pageThumbsClear',
   'putTranslatedPage', 'putTranslatedImage', 'putPageStudy', 'setPagesOwn', 'clearGalleryTranslations',
   'listGalleryStudyRecords', 'putPageData',
   'coverGet', 'coverThumbnailGet', 'coverPreviewGet', 'coverThumbnailPut', 'coverPut',

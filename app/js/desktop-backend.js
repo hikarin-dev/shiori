@@ -28,6 +28,7 @@ const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery'
   'temporaryList', 'temporarySweep', 'temporarySize', 'temporaryClear', 'temporaryKeepFor', 'temporarySetKeepFor',
   'metaGet', 'metaGetAll', 'metaPut', 'personalGet', 'personalAll', 'personalSet', 'seriesResolve', 'seriesChapters', 'seriesCommand', 'refreshSeriesAggregate',
   'pageList', 'pageDimensions', 'pageSources', 'pageHas', 'pageGet', 'getGalleryImageRecords', 'pagePut', 'deleteStaleGalleryImages',
+  'pageThumbGet', 'pageThumbPut', 'pageThumbsTotal', 'pageThumbsClear',
   'putTranslatedPage', 'putTranslatedImage', 'putPageStudy', 'setPagesOwn', 'clearGalleryTranslations',
   'listGalleryStudyRecords', 'putPageData', 'coverGet', 'coverThumbnailGet', 'coverPreviewGet', 'coverThumbnailPut', 'coverPut',
   'sourceIconGet', 'sourceIconsAll', 'sourceIconPut', 'transferIds', 'transferRead', 'transferWrite',
@@ -278,6 +279,10 @@ export const seriesCommand = ownCall('seriesCommand');
 export const refreshSeriesAggregate = ownCall('refreshSeriesAggregate');
 export const pageList = ownCall('pageList');
 export const pageDimensions = ownCall('pageDimensions');
+export const pageThumbGet = ownCall('pageThumbGet');
+export const pageThumbPut = ownCall('pageThumbPut');
+export const pageThumbsTotal = ownCall('pageThumbsTotal');
+export const pageThumbsClear = ownCall('pageThumbsClear');
 export const pageSources = ownCall('pageSources');
 export const pageHas = ownCall('pageHas');
 export const pageGet = ownCall('pageGet');

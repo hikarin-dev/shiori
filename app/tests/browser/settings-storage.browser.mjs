@@ -607,6 +607,49 @@ test('the write counter: its figure and its tip by kind; Reset asked, cancelled,
   assert.notEqual(was.figure.totalWritesCount.tip, '');
 });
 
+// Since 1.4.5 (not 1.3's): the stored page thumbnails' row — their total, Clear thumbnails, made again as needed.
+test('page thumbnails: the row says what is stored; Clear thumbnails clears them all, and they are made again on demand', async (t) => {
+  if (skip(t)) return;
+  const page = await open(t, NEW, { library: false });
+  t.after(() => assert.deepEqual(page.problems, []));
+  // Two pages' thumbnails stored the way the overview and the reader store them.
+  const make = () => run(page, async () => {
+    const api = await import('/app/js/api.js');
+    const { storedThumb } = await import('/app/js/page-thumb-store.js');
+    const { resizeToWidth } = await import('/app/js/image-util.js');
+    const gid = '1790000000091';
+    if (!(await api.pages.list(gid)).length) {
+      await api.meta.put({ galleryId: gid, title: { english: 'Thumbs', japanese: '', pretty: '' }, tags: [], numPages: 2 });
+      for (let n = 1; n <= 2; n++) {
+        const c = new OffscreenCanvas(600, 860); const x = c.getContext('2d'); x.fillStyle = `hsl(${n * 90} 60% 50%)`; x.fillRect(0, 0, 600, 860);
+        await api.pages.put(gid, n, await c.convertToBlob({ type: 'image/png' }));
+      }
+    }
+    const list = await api.pages.list(gid);
+    for (const { pageNum, url } of list) {
+      await storedThumb(gid, pageNum, url, { original: () => api.pages.blob(gid, pageNum), resize: (b, w) => resizeToWidth(b, w, { format: 'image/webp', quality: 0.82 }) });
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    return api.maintenance.thumbnails.total();
+  });
+  await until(page, () => /\w/.test(document.getElementById('thumbsStatus')?.textContent || ''), null, { what: 'the row' });
+  const none = await words(page, ['thumbsStatus', 'clearThumbsBtn']);
+  assert.deepEqual([none.thumbsStatus.text, none.clearThumbsBtn.disabled], ['None stored', true]);
+  const stored = await make();
+  assert.equal(stored.count, 2);
+  await page.reload({ waitUntil: 'load' });
+  await shownStorage(page);
+  await until(page, () => /thumbnails/.test(document.getElementById('thumbsStatus')?.textContent || ''), null, { what: 'the total' });
+  const shown = await words(page, ['thumbsStatus', 'clearThumbsBtn']);
+  assert.match(shown.thumbsStatus.text, /^[\d.]+ ?KB in 2 thumbnails$/);
+  assert.equal(shown.clearThumbsBtn.disabled, false);
+  assert.equal(shown.clearThumbsBtn.text, 'Clear thumbnails');
+  await page.click('#clearThumbsBtn');
+  await until(page, () => document.getElementById('thumbsStatus').textContent === 'None stored' && document.getElementById('clearThumbsBtn').disabled, null, { what: 'cleared' });
+  assert.deepEqual(await run(page, async () => (await import('/app/js/api.js')).maintenance.thumbnails.total()), { count: 0, bytes: 0 });
+  assert.equal((await make()).count, 2, 'made again when asked for');
+});
+
 test('the library upgrades: the stored layout\'s row, its button off with nothing left; category and rating only while something answers the bridge', async (t) => {
   if (skip(t)) return;
   const quiet = await one(t, async (page) => {

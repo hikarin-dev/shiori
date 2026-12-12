@@ -63,10 +63,12 @@ export function meterWrites(store) {
 export const ignoreWrites = (transaction) => { _ignored.add(transaction); };
 
 // ── IndexedDB ─────────────────────────────────────────────────────────────────────────────────
-// Library records by store (a stored image by whose it is); the job queue's database is one kind.
+// Library records by store (a stored image by whose it is: a cover's, a page's thumbnail — page-thumb-store.js —
+// or a page's); the job queue's database is one kind.
 const _LIBRARY = { images: 'pages', covers: 'covers' };
+const _BLOB_KIND = (id) => (id.startsWith('cover|') ? 'covers' : id.startsWith('thumb|') ? 'thumbnails' : 'pages');
 const _kind = (tx, store, value) => (tx.db.name !== 'shiori-cache' ? (tx.db.name === 'shiori-jobs' ? 'jobs' : 'other')
-  : store === 'blobs' ? (String(value?.id).startsWith('cover|') ? 'covers' : 'pages')
+  : store === 'blobs' ? _BLOB_KIND(String(value?.id))
   : _LIBRARY[store] || 'library');
 
 function _count(request, store, bytes, value) {

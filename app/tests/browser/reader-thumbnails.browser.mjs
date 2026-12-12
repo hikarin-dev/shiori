@@ -254,3 +254,55 @@ for (const from of [30, 36]) {
 }
 
 const pick = (o, ...keys) => Object.fromEntries(keys.map(k => [k, o[k]]));
+
+// Stored thumbnails (plans/reader-spec.md §1, §10): the overview's grid and the reader's strip show the one stored
+// copy of each page (page-thumb-store.js), made once — whichever asks first — and read on every later visit.
+const SHARED = '1790000000402', SHARED_COUNT = 24;
+test('the strip and the overview share each page\'s stored thumbnail: none made again on a second visit', { skip: !chromePath() }, async t => {
+  const seedPage = await openPage(browser, origin);
+  await seedPage.goto(`${origin}/library`, { waitUntil: 'load' });
+  await seedPage.evaluate(async ({ gid, count }) => {
+    const api = await import('/app/js/api.js');
+    await api.meta.put({ galleryId: gid, title: { english: 'Stored thumbnails fixture' }, numPages: count });
+    for (let n = 1; n <= count; n++) {
+      const c = new OffscreenCanvas(600, 850);
+      const x = c.getContext('2d');
+      x.fillStyle = `hsl(${n * 23} 50% 50%)`; x.fillRect(0, 0, 600, 850);
+      await api.pages.put(gid, n, await c.convertToBlob({ type: 'image/png' }));
+    }
+  }, { gid: SHARED, count: SHARED_COUNT });
+  await seedPage.close();
+  // One visit: the overview, then Read (a change of route), the strip open; the copies asked of the workers.
+  async function visit() {
+    const page = await openPage(browser, origin);
+    t.after(() => page.close());
+    await page.evaluateOnNewDocument(() => {
+      localStorage.setItem('shiori:readerMode', JSON.stringify('strip'));
+      localStorage.setItem('shiori:readerFitMode', JSON.stringify('height'));
+      localStorage.setItem('shiori:readerThumbsOpen', 'true');
+      const made = window.__made = [];
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (msg, ...rest) {
+        if (msg?.blob instanceof Blob && typeof msg.width === 'number') made.push({ width: msg.width, path: location.pathname });
+        return post.call(this, msg, ...rest);
+      };
+    });
+    await page.goto(`${origin}/overview?g=${SHARED}`, { waitUntil: 'load' });
+    await until(page, (n) => [...document.querySelectorAll('#ovContent .ov-page img')].filter(i => i.getAttribute('src')).length === n, SHARED_COUNT, { what: 'every tile shown', timeout: 30000 });
+    const tiles = await page.evaluate(() => [...new Set([...document.querySelectorAll('#ovContent .ov-page img')].map(i => i.dataset.width))]);
+    await page.evaluate(() => document.getElementById('readStart').click());
+    await until(page, (n) => [...document.querySelectorAll('#thumbStrip .thumb-item img')].filter(i => i.getAttribute('src') && i.naturalWidth > 0).length === n, SHARED_COUNT, { what: 'every thumb shown', timeout: 30000 });
+    await settle(600);
+    const made = await page.evaluate(() => window.__made);
+    assert.deepEqual(page.problems, []);
+    return { tiles, made };
+  }
+  // (The page's own cover is made too, at its own width: not a page thumbnail.)
+  const pages = (made) => made.filter(m => m.width === 256);
+  const first = await visit();
+  assert.deepEqual(first.tiles, ['256'], 'the overview shows the stored width');
+  assert.equal(pages(first.made).length, SHARED_COUNT, 'each page made once, for the overview and the reader both');
+  assert.ok(first.made.every(m => m.width === 256 || m.width >= 480), JSON.stringify(first.made));
+  const second = await visit();
+  assert.deepEqual(pages(second.made), [], 'none made on a second visit');
+});

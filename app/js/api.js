@@ -385,6 +385,11 @@ export const pages = _typed({
   put:(gid, n, image, opts) => backend.pagePut(gid, n, image, opts),
   // Drop the gallery's pages whose keys aren't in `keepUrls` (the tidy-up after an overwrite).
   prune: (gid, keepUrls) => backend.deleteStaleGalleryImages(_gid(gid), keepUrls),
+  // A page's stored thumbnail (page-thumb-store.js): a Blob, or null when it has none of the picture it shows now.
+  thumb: (gid, n, key) => backend.pageThumbGet(_gid(gid), n, key),
+  // `blob` kept as page `n`'s thumbnail, made from an original of `from` bytes: only while the page is still that
+  // picture. Resolves whether it was stored. Counted on the write meters and in the gallery's size, never announced.
+  putThumb: (gid, n, key, blob, from) => backend.pageThumbPut(_gid(gid), n, key, blob, from),
 });
 
 // ── Page-derived data: translations and study layers, by (gallery, page number) ──
@@ -495,5 +500,11 @@ export const maintenance = _typed({
   storageLayout: {
     status:  () => backend.storageLayoutStatus(),
     convert: (opts) => backend.convertStorage(opts),
+  },
+  // Every stored page thumbnail: { count, bytes }; and all of them deleted (they are made again as needed),
+  // resolving what was let go.
+  thumbnails: {
+    total: () => backend.pageThumbsTotal(),
+    clear: () => backend.pageThumbsClear(),
   },
 });

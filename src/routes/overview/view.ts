@@ -107,11 +107,13 @@ export function heroMeta(hero: { isSeries: boolean; owner: Entity | null; upload
   const count = members.reduce((s, c) => s + (c.entity?.count || 0), 0);
   const size = members.reduce((s, c) => s + (c.entity?.size || 0), 0);
   const orig = members.reduce((s, c) => s + (c.entity?.origSize || 0), 0);
+  const thumbs = members.reduce((s, c) => s + (c.entity?.thumbSize || 0), 0);
   const total = !isSeries && owner?.numPages ? ` / ${f.count(owner.numPages)}` : '';
   item('pages', `${f.count(count)}${total} ${t('card.pages')}`,
     { tip: count ? t('card.tip_page_avg', { size: f.bytes(orig / count) }) : '' });
-  // Hovering the size splits it, as the library card does: the original pages, and the rest.
-  item('size', f.bytes(size), { tip: t('lib.size_split', { orig: f.bytes(orig), rest: f.bytes(Math.max(0, size - orig)) }) });
+  // Hovering the size splits it, as the library card does: the original pages, the rest, and the pages' stored
+  // thumbnails (counted in what it takes, apart from its size).
+  item('size', f.bytes(size + thumbs), { tip: t('lib.size_split', { orig: f.bytes(orig), rest: f.bytes(Math.max(0, size - orig)), thumbs: f.bytes(thumbs) }) });
   const page = f.describePage(isSeries ? owner?.aggMedianPage : owner?.medianPage);
   if (page) item('resolution', `${page.w}×${page.h}`, { tip: f.megapixels(page.mp), badge: page.tier });
   if (!isSeries && owner?.translated) item('translate', t('ov.translated'), { cls: 'done' });

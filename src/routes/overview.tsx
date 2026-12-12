@@ -40,6 +40,7 @@ import { describePage } from '@lib/page-size.js';
 import { memberKind } from '@lib/gallery-model.js';
 import { safeExternalUrl } from '@lib/sanitize.js';
 import { imageToBlob, resizeToWidth } from '@lib/image-util.js';
+import { STORED_THUMB_W, storedThumb, thumbFits } from '@lib/page-thumb-store.js';
 import { tagKey } from '@lib/tag-editor.js';
 import { HeaderSlot } from '@/components/header-slot';
 import type { RerunAsk } from '@/components/rerun-menu';
@@ -138,6 +139,7 @@ export default function Overview() {
   const [grids] = useState(() => createGridEngine({
     pages: api.pages as never, imageToBlob: imageToBlob as never, resizeToWidth: resizeToWidth as never,
     worker: () => new Worker(new URL(`${siteRoot}app/js/thumb-worker.js`, location.origin), { type: 'module' }),
+    stored: { width: STORED_THUMB_W, fits: thumbFits, get: storedThumb },
     readerHref: (gid, n) => `${readerHref(gid)}&page=${n}`,
     noPages: () => t('ov.no_pages'),
   }));

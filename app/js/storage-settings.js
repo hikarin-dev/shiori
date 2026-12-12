@@ -1,8 +1,8 @@
 // storage-settings.js — Settings → Storage's rules that are not drawing, which every page drawing the
 // panel uses: which of its sections show, the write counter's figure and the tip that splits it by
 // kind (this browser's, and a library kept as files' own count), resetting it, the two resets of the
-// danger zone (what each asks, what each clears and in what order), and the library upgrades' rows
-// (what each says, and running it). Moved as they were from 1.3's Settings page.
+// danger zone (what each asks, what each clears and in what order), the library upgrades' rows
+// (what each says, and running it), and the stored page thumbnails (their total, clearing them). Moved as they were from 1.3's Settings page.
 
 import * as api from './api.js';
 import * as platform from './platform.js';
@@ -78,7 +78,7 @@ export async function factoryReset() {
 // ── Storage Writes ────────────────────────────────────────────────────────
 
 // Everything the app has written to this browser's storage; hovering the total splits it by kind.
-export const WRITE_KINDS = ['pages', 'covers', 'library', 'folder', 'jobs', 'settings', 'app', 'staging', 'exports', 'other'];
+export const WRITE_KINDS = ['pages', 'covers', 'thumbnails', 'library', 'folder', 'jobs', 'settings', 'app', 'staging', 'exports', 'other'];
 export const browserWrites = (writes) => ({
   text: formatBytes(writes?.total || 0),
   tip: WRITE_KINDS.filter(kind => writes?.by?.[kind])
@@ -90,8 +90,9 @@ export const browserWrites = (writes) => ({
 // Read again every DESK_WRITES_EVERY while the page is visible.
 export const DESK_WRITES_EVERY = 3000;
 const DESK_KINDS = { pages: 'set.writes_desk_pages', pictures: 'set.writes_desk_pictures', descriptions: 'set.writes_desk_descriptions',
-  archive: 'set.writes_desk_archive', database: 'set.writes_desk_database', thumbnails: 'set.writes_desk_thumbnails' };
-const LIBRARY_DRIVE_KINDS = ['pages', 'pictures', 'descriptions', 'archive'], APP_DATA_KINDS = ['database', 'thumbnails'];
+  archive: 'set.writes_desk_archive', database: 'set.writes_desk_database', thumbnails: 'set.writes_desk_thumbnails',
+  pageThumbnails: 'set.writes_desk_page_thumbnails' };
+const LIBRARY_DRIVE_KINDS = ['pages', 'pictures', 'descriptions', 'archive'], APP_DATA_KINDS = ['database', 'thumbnails', 'pageThumbnails'];
 export function desktopWritesView(desk, own) {
   const sum = (kinds) => kinds.reduce((total, kind) => total + (desk.by[kind] || 0), 0);
   const lines = (kinds) => kinds.filter(kind => desk.by[kind]).map(kind => `  ${t(DESK_KINDS[kind])}: ${formatBytes(desk.by[kind])}`);
@@ -157,3 +158,15 @@ export async function classifyAll() {
   const { classifyNow } = await import('./storage-upgrade.js');
   await classifyNow().catch(() => {});
 }
+
+// ── Page thumbnails ───────────────────────────────────────────────────────
+// The small copies of pages the overview and the reader share, kept by the library: their total, and
+// clearing them all (each is made again when its page is next shown).
+
+// { text, count }: what the row says, and how many are stored.
+export async function thumbnailsStatus() {
+  const { count = 0, bytes = 0 } = await api.maintenance.thumbnails.total();
+  return { text: count ? t('set.thumbs_status', { size: formatBytes(bytes), n: formatCount(count) }) : t('set.thumbs_none'), count };
+}
+
+export const clearThumbnails = () => api.maintenance.thumbnails.clear();

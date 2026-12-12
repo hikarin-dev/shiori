@@ -31,7 +31,7 @@ import { SETTLE_MS, galleryKey, readMark, withEdits } from '@/lib/library-query'
 export type Ref = { id: string; title: string; number?: unknown; kind?: 'volume'; locked?: true };
 export type Entity = {
   id: string;
-  count?: number; numPages?: number; size?: number; origSize?: number;
+  count?: number; numPages?: number; size?: number; origSize?: number; thumbSize?: number;
   tags?: { type: string; name: string }[];
   translated?: boolean; missing?: boolean; archived?: boolean; favorite?: boolean; linked?: boolean;
   sourceId?: string; sourceUrl?: string; source?: string;

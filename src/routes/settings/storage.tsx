@@ -1,7 +1,7 @@
 // Settings → Storage: where the library is kept (./folders.tsx, and in the desktop app's window the
 // archiving card), the library's backup (Export… asks which, Import…, Check…), the library upgrades
-// (the stored layout; category and rating, only while something answers the bridge), the total disk writes
-// with its Reset, and the danger zone (Clear All, Factory Reset: each asked twice, never while a backup runs
+// (the stored layout; category and rating, only while something answers the bridge), the stored page
+// thumbnails (their total, Clear thumbnails), the total disk writes with its Reset, and the danger zone (Clear All, Factory Reset: each asked twice, never while a backup runs
 // in any window). A library kept by the desktop app has no upgrades,
 // and seen from a site no stats either.
 //
@@ -18,8 +18,8 @@ import * as api from '@lib/api.js';
 import * as platform from '@lib/platform.js';
 import { checkBackup, exportBackup, importBackups } from '@lib/backup-ui.js';
 import {
-  DESK_WRITES_EVERY, FACTORY_RELOAD_MS, browserWrites, classifyAll, classifyStatus, clearLibrary, convertLayout, desktopWrites, factoryReset,
-  layoutStatus, resetWrites, storageSections,
+  DESK_WRITES_EVERY, FACTORY_RELOAD_MS, browserWrites, classifyAll, classifyStatus, clearLibrary, clearThumbnails, convertLayout, desktopWrites,
+  factoryReset, layoutStatus, resetWrites, storageSections, thumbnailsStatus,
 } from '@lib/storage-settings.js';
 import { StatusText } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -159,12 +159,35 @@ function useWrites(): [{ text: string; tip: string } | null, () => void] {
   return [own === undefined ? null : browserWrites(own) as { text: string; tip: string }, read];
 }
 
+type Thumbs = { text: string; count: number };
+
+// The stored page thumbnails: their total, read as the panel is drawn (and in another language), and
+// again once they are cleared.
+function ThumbnailsRow() {
+  const t = useT();
+  const [thumbs, setThumbs] = useState<Thumbs | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const live = useRef(true);
+  useEffect(() => () => { live.current = false; }, []);
+  const read = () => (thumbnailsStatus() as Promise<Thumbs>).then((v) => { if (live.current) setThumbs(v); }).catch(() => {});
+  useEffect(() => { live.current = true; read(); }, [t]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <SettingRow kind="action" id="thumbsRow" label={t('set.thumbs')}
+      description={<>{t('set.thumbs_desc')}<span id="thumbsStatus" className="block">{thumbs?.text ?? '—'}</span></>}
+      control={(
+        <Button id="clearThumbsBtn" variant="solid" disabled={!thumbs?.count || clearing}
+          onClick={async () => { setClearing(true); try { await clearThumbnails(); await read(); } finally { setClearing(false); } }}>{t('set.thumbs_clear')}</Button>
+      )} />
+  );
+}
+
 function StatsSection({ shown }: { shown: boolean }) {
   const t = useT();
   const [writes, readAgain] = useWrites();
   const [status, show] = useStatus();
   return (
     <Section id="statsSection" title={t('set.stats')} hidden={!shown}>
+      {shown && <ThumbnailsRow />}
       <SettingRow kind="action" label={t('set.total_writes')} description={t(api.capabilities.archive ? 'set.writes_desk_desc' : 'set.total_writes_desc')}
         control={(
           // (At 480px of panel or less the figure stays its own width, at the row's start.)

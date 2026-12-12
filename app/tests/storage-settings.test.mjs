@@ -20,7 +20,8 @@ const { storageSections, browserWrites, desktopWritesView, WRITE_KINDS: MOVED_KI
 function oracle() {
   const el = { textContent: '', dataset: {} };
   const document = { getElementById: () => el };
-  const WRITE_KINDS = ['pages', 'covers', 'library', 'folder', 'jobs', 'settings', 'app', 'staging', 'exports', 'other'];
+  // (Since 1.4.5 — not 1.3's: stored page thumbnails, a kind of their own in both counts.)
+  const WRITE_KINDS = ['pages', 'covers', 'thumbnails', 'library', 'folder', 'jobs', 'settings', 'app', 'staging', 'exports', 'other'];
   function updateWritesDisplay(writes) {
     const el = document.getElementById('totalWritesCount');
     el.textContent = formatBytes(writes?.total || 0);
@@ -28,8 +29,9 @@ function oracle() {
       .map(kind => `${t(`set.writes_${kind}`)}: ${formatBytes(writes.by[kind])}`).join('\n');
   }
   const DESK_KINDS = { pages: 'set.writes_desk_pages', pictures: 'set.writes_desk_pictures', descriptions: 'set.writes_desk_descriptions',
-    archive: 'set.writes_desk_archive', database: 'set.writes_desk_database', thumbnails: 'set.writes_desk_thumbnails' };
-  const LIBRARY_DRIVE_KINDS = ['pages', 'pictures', 'descriptions', 'archive'], APP_DATA_KINDS = ['database', 'thumbnails'];
+    archive: 'set.writes_desk_archive', database: 'set.writes_desk_database', thumbnails: 'set.writes_desk_thumbnails',
+    pageThumbnails: 'set.writes_desk_page_thumbnails' };
+  const LIBRARY_DRIVE_KINDS = ['pages', 'pictures', 'descriptions', 'archive'], APP_DATA_KINDS = ['database', 'thumbnails', 'pageThumbnails'];
   async function updateDeskWrites(desk, own) {
     if (!desk) return;
     const sum = (kinds) => kinds.reduce((total, kind) => total + (desk.by[kind] || 0), 0);
@@ -63,6 +65,7 @@ const BROWSER = [
   { total: 123456789, by: { pages: 123456789 } },
   { total: 5_500_000, by: { pages: 4_000_000, covers: 300_000, library: 1000, folder: 2000, jobs: 0, settings: 12, app: 900_000, staging: 50, exports: 7, other: 1 } },
   { total: 42, by: { unknown: 42 } },
+  { total: 4_300_000, by: { pages: 4_000_000, thumbnails: 300_000 } },
 ];
 const DESK = [
   [{ total: 0, by: {} }, null],
@@ -70,6 +73,7 @@ const DESK = [
     { total: 777_000, by: { exports: 500, staging: 1000, pages: 100 } }],
   [{ total: 1, by: { database: 1 } }, { total: 3000, by: {} }],
   [{ total: 0, by: {} }, { total: 10, by: { staging: 10 } }],
+  [{ total: 1_250_000, by: { pages: 1_000_000, database: 50_000, thumbnails: 20_000, pageThumbnails: 180_000 } }, { total: 0, by: {} }],
 ];
 
 test('the write counter: the browser\'s figure and its tip by kind, as 1.3\'s page said them', () => {

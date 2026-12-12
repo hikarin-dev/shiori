@@ -6,12 +6,15 @@
 //
 // The overview can show every page as a grid tile (a standalone gallery inline, a series' chapters
 // under an accordion). Tiles are listed from cheap page keys — no image blobs held — and each one
-// only loads when it nears the viewport: the full page is read by url and a small WebP copy is made
-// from it in a worker (thumb-worker.js). Making it on this thread was the slow part: a canvas encode
-// here waits for idle time, which a loading or scrolling page rarely has — about a second a page.
-// A copy is 1.5× the tile's on-screen pixels (browser zoom and pinch-zoom included), so it stays
-// sharp when zoomed a little and is remade larger when zoomed further. Nothing is written anywhere:
-// the copies live in a memory LRU bounded by count and bytes. As in the reader strip, mounting and
+// only loads when it nears the viewport. A tile whose on-screen pixels (browser zoom and pinch-zoom
+// included) the page's stored thumbnail covers shows that one (deps.stored: app/js/page-thumb-store.js,
+// shared with the reader): read from the library, or made once from the full page and stored there. A
+// larger tile gets a copy made in memory: the full page is read by url and a small WebP copy is made
+// from it in a worker (thumb-worker.js) — making it on this thread was the slow part: a canvas encode
+// here waits for idle time, which a loading or scrolling page rarely has, about a second a page. Such a
+// copy is 1.5× the tile's on-screen pixels, so it stays sharp when zoomed a little and is remade larger
+// when zoomed further, and it is never written anywhere. Either lives in a memory LRU bounded by count
+// and bytes. As in the reader strip, mounting and
 // unloading use different distance bands: a tile stays painted well after leaving the load band, so
 // reversing direction cannot expose an unload/reload cycle. The LRU is trimmed only from unmounted
 // tiles, which keeps memory bounded without ever blanking something on screen.
@@ -53,6 +56,14 @@ export type PageThumbDeps = {
   resizeToWidth: (blob: Blob, width: number, format: typeof PAGE_THUMB_FORMAT) => Promise<Blob>;
   // A worker of thumb-worker.js (module).
   worker: () => Worker;
+  // Each page's stored thumbnail (app/js/page-thumb-store.js): its width, whether it covers a tile of so many
+  // device pixels, and the page's (read, or made from `original()` by `resize` and stored). Without it every
+  // copy is made in memory.
+  stored?: {
+    width: number;
+    fits: (devicePx: number) => boolean;
+    get: (gid: string, n: number, key: string, how: { original: () => Promise<Blob | null>; resize: (blob: Blob, width: number) => Promise<Blob | null> }) => Promise<Blob | null>;
+  };
   // A page's reader address, and the empty grid's words.
   readerHref: (gid: string, pageNum: number) => string;
   noPages: () => string;
@@ -98,9 +109,11 @@ export function createPageThumbs(deps: PageThumbDeps) {
     }
   }, { rootMargin: `${PAGE_UNMOUNT_MARGIN}px 0px` });
 
-  // The width a tile's copy should have now: its on-screen pixels × PAGE_THUMB_SCALE, stepped.
+  // The width a tile's copy should have now: its on-screen pixels × PAGE_THUMB_SCALE, stepped — or the stored
+  // thumbnail's while that is no narrower (deps.stored.fits).
   function _pageThumbWidth(img: Img) {
-    return thumbWidth(img.parentElement?.clientWidth || 120, win.devicePixelRatio || 1, win.visualViewport?.scale || 1);
+    const tile = img.parentElement?.clientWidth || 120, ratio = win.devicePixelRatio || 1, pinch = win.visualViewport?.scale || 1;
+    return deps.stored?.fits(tile * ratio * pinch) ? deps.stored.width : thumbWidth(tile, ratio, pinch);
   }
 
   // Zoomed in (browser zoom, pinch-zoom) or resized past what the loaded copies were made for: remake
@@ -334,13 +347,20 @@ export function createPageThumbs(deps: PageThumbDeps) {
   }
 
   async function _makePageThumb(img: Img, width: number): Promise<Made | null> {
+    const gid = img.dataset.gid!, n = Number(img.dataset.pageNum), key = img.dataset.pageUrl!;
     // Read by the page's key, as the reader does: by number alone walks the gallery's index a key at a
     // time, one round trip each through a busy main thread.
-    const rec = await deps.pages.get(img.dataset.gid!, Number(img.dataset.pageNum), img.dataset.pageUrl!).catch(() => null);
-    const fullBlob = await deps.imageToBlob(rec?.blob ?? rec?.dataUrl);
-    if (!fullBlob || stopped) return null;
-    const blob = await _resizeInWorker(fullBlob, width);
-    return blob ? { src: URL.createObjectURL(blob), width, bytes: blob.size } : null;
+    const original = async () => {
+      const rec = await deps.pages.get(gid, n, key).catch(() => null);
+      return stopped ? null : deps.imageToBlob(rec?.blob ?? rec?.dataUrl);
+    };
+    let blob: Blob | null;
+    if (deps.stored && width === deps.stored.width) blob = await deps.stored.get(gid, n, key, { original, resize: _resizeInWorker });
+    else {
+      const fullBlob = await original();
+      blob = fullBlob && !stopped ? await _resizeInWorker(fullBlob, width) : null;
+    }
+    return blob && !stopped ? { src: URL.createObjectURL(blob), width, bytes: blob.size } : null;
   }
 
   // ── Thumbnail workers ──
