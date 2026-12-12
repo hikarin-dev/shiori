@@ -12,11 +12,16 @@
 //            (`sheets` in the route table), less what `start` has
 //   words    a language's words, which start.js adds to the list for the language the page will show
 //            (`languages`, the app's: app/js/languages.js)
+//   reader   the reader's frame, which start.js paints on a hard load of the reader before the app runs:
+//            its markup (the route's, src/routes/reader/frame.html), the words it shows in each language,
+//            and the stylesheets it is drawn with (the route's `sheets`), linked first
 // The entry itself is named apart: start.js adds it first, before the list.
 import fs from 'node:fs';
 import path from 'node:path';
 import { APP_PAGE, PAGES } from '../app/js/pages.js';
 import { SUPPORTED } from '../app/js/languages.js';
+import { LOCALES } from '../app/js/locales.js';
+import { READER_PIN_SVG, READER_UNPIN_SVG, SN_MODE_SVG, SN_PLAY, TB_PLAY } from '../app/js/reader-icons.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -63,7 +68,7 @@ function closure(files, chunks, root) {
 // the header and the meta alone.
 /** @param {{ bundle?: Record<string, any> | null, routes: Record<string, { page: string, app: boolean, header: boolean, sheets?: readonly string[] }>, root?: string }} options */
 export function startData({ bundle = null, routes, root = ROOT }) {
-  const data = { appPage: APP_PAGE, pages: PAGES, languages: SUPPORTED, words: WORDS, entry: null, start: [], routes: {} };
+  const data = { appPage: APP_PAGE, pages: PAGES, languages: SUPPORTED, words: WORDS, entry: null, start: [], routes: {}, reader: readerFrame(routes, root) };
   for (const [segment, route] of Object.entries(routes)) {
     data.routes[segment] = { header: route.header, meta: route.app ? route.page : null, preload: [] };
   }
@@ -102,6 +107,21 @@ export function startData({ bundle = null, routes, root = ROOT }) {
     data.routes[segment].later = [...new Set(later)].filter((file) => !started.has(file) && !data.routes[segment].preload.includes(file));
   }
   return data;
+}
+
+// The reader's frame as start.js paints it (null where no route is the reader): the markup the route draws, the
+// words it shows by language (its data-i18n texts, and what the engine says first as it opens a gallery: the
+// reader's init), the drawings the engine puts in its buttons as it starts (app/js/reader-icons.js: play, the
+// mode it starts in, strip, and the pin by the pin's setting), and the stylesheets the route is drawn with.
+export const READER_FRAME = 'src/routes/reader/frame.html';
+export function readerFrame(routes, root = ROOT) {
+  const route = Object.values(routes).find((r) => r.page === 'reader');
+  if (!route) return null;
+  const markup = fs.readFileSync(path.join(root, READER_FRAME), 'utf8');
+  const keys = [...new Set([...markup.matchAll(/data-i18n="([^"]+)"/g)].map((m) => m[1]))].concat('rd.opening_db');
+  const words = Object.fromEntries(Object.entries(LOCALES).map(([lang, w]) => [lang, Object.fromEntries(keys.map((k) => [k, w[k] ?? LOCALES.en[k]]))]));
+  const icons = { autoBtn: TB_PLAY, snAuto: SN_PLAY, snMode: SN_MODE_SVG.strip, pin: READER_PIN_SVG, unpin: READER_UNPIN_SVG };
+  return { markup, words, icons, sheets: [...(route.sheets ?? [])] };
 }
 
 // The chunk that draws a route (src/routes/<page>.tsx), from the bundle's chunks by file name.

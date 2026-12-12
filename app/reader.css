@@ -948,7 +948,7 @@ html.reader-scroll, body.reader-scroll { height: auto; }
 body.thumbs-open.thumb-revealing #scrollTopBtn { transition: --top-shown 0.2s, background 0.12s, color 0.12s; }
 #scrollTopBtn.visible { --top-shown: 1; pointer-events: all; }
 #scrollTopBtn:hover { background: var(--secondary); color: var(--foreground); }
-body.reader-side-nav #scrollTopBtn { display: none; }
+body.reader-side-nav #scrollTopBtn, :root[data-frame="reader"].reader-side-nav #scrollTopBtn { display: none; }
 
 /* ── Loading / Empty ── */
 #loadingScreen {
@@ -1011,7 +1011,11 @@ body.thumbs-open.thumb-revealing { --sn-bottom: calc(var(--thumb-shown, 0px) * v
 /* The pill, the rail and their hover zones, together for hiding and showing; it has no size and takes
    no pointer itself. Each is fixed to the window on its own, held by its nearest edge as zoom is, so a
    phone's toolbar sliding in or out carries each along with its edge. */
-body.reader-side-nav #sideNav {
+/* On a hard load the page paints the frame before the engine has started (src/start.js), with only the
+   names on <html> (html[data-frame="reader"], until the route takes the frame): the navigation shows as
+   the engine will show it, from those (body.reader-side-nav and .reader-side-hidden follow the same
+   settings). */
+body.reader-side-nav #sideNav, :root[data-frame="reader"].reader-side-nav #sideNav {
   display: block; position: relative; z-index: 210; height: 0; pointer-events: none;
   opacity: var(--sn-shown); transition: --sn-shown 0.25s;
 }
@@ -1178,12 +1182,12 @@ html.sn-settling :is(#snChapter, #snRail, #sideZoom) { transition: none !importa
 }
 
 /* Hidden: nothing to see or press, until the pointer comes where they stand. */
-body.reader-side-hidden #sideNav { --sn-shown: 0; }
+body.reader-side-hidden #sideNav, :root[data-frame="reader"].reader-side-nav.reader-controls-hidden #sideNav { --sn-shown: 0; }
 body.reader-side-hidden :is(#snChapter, #snRail) { pointer-events: none; }
 body.reader-side-hidden #sideNav:is(:hover, :has(:focus-visible)), body.reader-side-hidden.sn-pop-open #sideNav { --sn-shown: 1; }
 body.reader-side-hidden #sideNav:is(:hover, :has(:focus-visible)) :is(#snChapter, #snRail),
 body.reader-side-hidden.sn-pop-open :is(#snChapter, #snRail) { pointer-events: auto; }
-body.reader-side-nav.reader-side-hidden .sn-zone { display: block; }
+body.reader-side-nav.reader-side-hidden .sn-zone, :root[data-frame="reader"].reader-side-nav.reader-controls-hidden .sn-zone { display: block; }
 /* Fit and zoom hide with the controls (html.reader-controls-hidden, set before the frame's first
    paint by the route): the modern navigation hidden, or the classic header unpinned. They come back while
    the pointer is where they stand, or for as long as the navigation shows: the pointer on the modern

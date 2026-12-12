@@ -37,7 +37,7 @@ async function fresh(t, { size = { width: 1280, height: 900 } } = {}) {
   await page.evaluateOnNewDocument(() => {
     window.__shifts = [];
     new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) window.__shifts.push({ value: e.value, nodes: e.sources.map((s) => s.node?.className || s.node?.nodeName) });
+      for (const e of list.getEntries()) window.__shifts.push({ value: e.value, nodes: e.sources.map((s) => s.node?.className || s.node?.nodeName), ids: e.sources.map((s) => s.node?.id) });
     }).observe({ type: 'layout-shift', buffered: true });
   });
   const entry = `${origin}/${START().entry}`;
@@ -285,24 +285,63 @@ test('the library says it is the library in the shiori-app meta from its first p
 
 // The reader, drawn by the one page since its switch (2026-11-26; until then the one address this page
 // handed on, to the reader's own file, and the only one, so the case went with it): it says it is the
-// reader from its first parse, as 1.3's page said it in its markup, and until the reader draws its frame
-// the window shows the reader's ground and nothing else (html[data-frame="reader"]: no header band).
-test('the reader says it is the reader in the shiori-app meta from its first parse, and shows its ground before the app runs, as on 1.3', async (t) => {
-  for (const path of ['/reader?g=1', '/reader?g=1&page=3']) {
-    const page = await fresh(t);
-    if (!page) return;
-    await page.goto(`${origin}${path}`, { waitUntil: 'domcontentloaded' });
-    await until(page, () => performance.getEntriesByType('paint').length > 0, undefined, { what: 'the first paint' });
-    const held = await page.evaluate(() => ({ app: !!document.querySelector('#root .reader-frame'), meta: [...document.querySelectorAll('meta[name="shiori-app"]')].map((m) => m.content),
-      frame: document.documentElement.dataset.frame ?? null, ground: getComputedStyle(document.body).backgroundColor, header: getComputedStyle(document.querySelector('#root > header')).display }));
-    assert.deepEqual(held, { app: false, meta: ['reader'], frame: 'reader', ground: 'rgb(10, 10, 12)', header: 'none' }, `${path}: before the app runs (its entry held back)`);
-    page.release();
-    await until(page, () => document.title.startsWith('Shiori — ') && !!document.querySelector('#root > .reader-frame #emptyScreen'), undefined, { what: 'the reader drawn' });
-    assert.deepEqual(await page.evaluate(() => ({ meta: [...document.querySelectorAll('meta[name="shiori-app"]')].map((m) => m.content), frame: document.documentElement.dataset.frame ?? null,
-      ground: getComputedStyle(document.body).backgroundColor })), { meta: ['reader'], frame: null, ground: 'rgb(10, 10, 12)' }, `${path}: drawn, its own ground`);
-    assert.deepEqual(page.problems, []);
+// reader from its first parse, as 1.3's page said it in its markup, and its frame (the top bar or the side
+// controls, as the person keeps them, and fit and zoom) is painted from the page itself before any of the
+// app runs, as 1.3's page painted its markup (src/start.js, step D of plans/reader-optimization.md): the
+// app's entry is held back here, so nothing of the reader's (no read of the library, no engine) has begun.
+// React then draws the same frame in its place and the engine starts in it: every piece of the chrome
+// where it was, as it was, in its first frame, and nothing shifts.
+const chrome = () => {
+  const out = {};
+  const frame = document.querySelector('#root .reader-frame');
+  if (!frame) return null;
+  for (const el of frame.querySelectorAll('#topbar [id], #topbar, #sideNav [id], #sideNav, #sideZoom [id], #sideZoom, #bottombar [id], #bottombar')) {
+    let shown = 1, none = false;
+    for (let at = el; at && at !== document.documentElement; at = at.parentElement) {
+      const cs = getComputedStyle(at);
+      shown *= Number(cs.opacity);
+      if (cs.display === 'none') none = true;
+    }
+    if (none || shown === 0 || getComputedStyle(el).visibility === 'hidden') { out[el.id] = 'not seen'; continue; }
+    const r = el.getBoundingClientRect();
+    const svg = el.querySelector(':scope > svg');
+    out[el.id] = [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height), shown, el.children.length ? '' : el.textContent.trim(), svg ? svg.innerHTML : ''].join(' ');
   }
-});
+  return out;
+};
+for (const [nav, look] of [['side controls shown', {}], ['side controls hidden', { 'shiori-reader-side-pin': '0' }], ['top bar pinned', { 'shiori-reader-nav': 'top', 'shiori-reader-pin': '1' }], ['top bar unpinned', { 'shiori-reader-nav': 'top' }]]) {
+  test(`a hard load of the reader (${nav}) paints its frame before the app runs, and the app draws it on the same pixels`, async (t) => {
+    for (const path of ['/reader?g=1', '/reader?g=1&page=3']) {
+      const page = await fresh(t);
+      if (!page) return;
+      await page.evaluateOnNewDocument((look) => { for (const [k, v] of Object.entries(look)) if (localStorage.getItem(k) == null) localStorage.setItem(k, v); }, look);
+      await page.evaluateOnNewDocument(`window.__chrome = ${chrome}; (${() => {
+        // The first frame after the route has taken the frame (html[data-frame] gone): React's, the engine started in it.
+        const tick = () => { if (!document.documentElement.dataset.frame && document.querySelector('#root .reader-frame')) { window.__drawn = window.__chrome(); return; } requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      }})()`);
+      await page.goto(`${origin}${path}`, { waitUntil: 'domcontentloaded' });
+      await until(page, () => !!document.querySelector('#root .reader-frame') && performance.getEntriesByType('paint').some((e) => e.name === 'first-contentful-paint'), undefined, { what: 'the frame painted' });
+      const held = await page.evaluate(() => ({ meta: [...document.querySelectorAll('meta[name="shiori-app"]')].map((m) => m.content),
+        frame: document.documentElement.dataset.frame ?? null, ground: getComputedStyle(document.body).backgroundColor, header: !!document.querySelector('#root > header'),
+        gallery: document.querySelector('#tbGallery').textContent, title: document.title }));
+      assert.deepEqual(held, { meta: ['reader'], frame: 'reader', ground: 'rgb(10, 10, 12)', header: false, gallery: '#1', title: 'Shiori' }, `${path}: painted before the app runs (its entry held back)`);
+      const painted = await page.evaluate(() => window.__chrome());
+      assert.ok(Object.values(painted).some((v) => v !== 'not seen'), `${path}: its chrome shows`);
+      page.release();
+      await until(page, () => !!window.__drawn && document.title.startsWith('Shiori — '), undefined, { what: 'the reader drawn' });
+      const drawn = await page.evaluate(() => window.__drawn);
+      for (const id of Object.keys({ ...painted, ...drawn })) assert.equal(painted[id], drawn[id], `${path}: #${id} as painted, in the app's first frame`);
+      assert.deepEqual(await page.evaluate(() => ({ meta: [...document.querySelectorAll('meta[name="shiori-app"]')].map((m) => m.content), frame: document.documentElement.dataset.frame ?? null,
+        ground: getComputedStyle(document.body).backgroundColor, frames: document.querySelectorAll('.reader-frame').length })), { meta: ['reader'], frame: null, ground: 'rgb(10, 10, 12)', frames: 1 }, `${path}: drawn, its own ground, one frame`);
+      // (Unpinned, the top bar shows as the reader opens and slides away: the engine's, as it opens from an
+      // overview too, and as it did before its frame was painted from the page.)
+      const shifts = await page.evaluate(() => window.__shifts.filter((s) => !s.ids.every((id) => id === 'topbar')));
+      assert.deepEqual(shifts, [], 'nothing shifted');
+      assert.deepEqual(page.problems, []);
+    }
+  });
+}
 
 test('a hard load of /components asks for every module it runs at once, by the list, and for none the list did not name', async (t) => {
   const page = await fresh(t);

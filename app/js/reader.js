@@ -26,6 +26,7 @@ import { openPageProperties, propertiesOpen, closePageProperties } from './reade
 import { openPageMenu, pageStatus, closePageMenu, clearPageStatus } from './reader-page-menu.js';
 import { translationView } from './page-image.js';
 import { readOpening, takeOpening, releaseOpening, pageSource, pageVariant } from './reader-opening.js';
+import { READER_PIN_SVG, READER_UNPIN_SVG, snSvg, SN_MODE_SVG, SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from './reader-icons.js';
 import { initPageNav } from './page-nav.js';
 
 // What the reader writes on <html> and <body>, by name: the classes, data attributes and inline
@@ -181,8 +182,6 @@ const _rsEndPageNav = initPageNav(_rsLeave);
 // labels are correct on first paint instead of waiting for the bridge to answer).
 updateSitesStatus();
 
-const READER_PIN_SVG   = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17H19V15L17 13V8L18 7V5H6V7L7 8V13L5 15V17Z"/></svg>';
-const READER_UNPIN_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><line x1="12" y1="17" x2="12" y2="22"/><path d="M9 9v4l-2 2H19"/><path d="M7 7H6V5h8"/></svg>';
 
 const params    = new URLSearchParams(location.search);
 const galleryId = params.get('g');
@@ -2795,18 +2794,13 @@ topbar.addEventListener('pointerleave', (e) => {
 // mode (one button stepping single → double → strip), translate and study (one at a time, or
 // neither), thumbnails, auto-scroll, settings, shortcuts and the pin. The chapter pill sits above
 // them; fit and zoom at the bottom right.
-const _snSvg = (inner) => `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 const SN_MODES = {
-  single: { next: 'double', tip: 'kb.single', svg: _snSvg('<path d="M2 3v18"/><rect width="12" height="18" x="6" y="3" rx="2"/><path d="M22 3v18"/>') },
-  double: { next: 'strip',  tip: 'kb.double', svg: _snSvg('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>') },
-  strip:  { next: 'single', tip: 'kb.strip',  svg: _snSvg('<path d="M3 2h18"/><rect width="18" height="12" x="3" y="6" rx="2"/><path d="M3 22h18"/>') },
+  single: { next: 'double', tip: 'kb.single', svg: SN_MODE_SVG.single },
+  double: { next: 'strip',  tip: 'kb.double', svg: SN_MODE_SVG.double },
+  strip:  { next: 'single', tip: 'kb.strip',  svg: SN_MODE_SVG.strip },
 };
-const SN_PLAY  = _snSvg('<polygon points="7 4 20 12 7 20" fill="currentColor" stroke="none"/>');
-const SN_PAUSE = _snSvg('<rect x="6.5" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/>');
-const TB_PLAY  = SN_PLAY.replace(/width="18" height="18"/, 'width="14" height="14"');
-const TB_PAUSE = SN_PAUSE.replace(/width="18" height="18"/, 'width="14" height="14"');
-const SN_FIT_WIDTH  = _snSvg('<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>');
-const SN_FIT_HEIGHT = _snSvg('<path d="M12 2v20"/><path d="m8 18 4 4 4-4"/><path d="m8 6 4-4 4 4"/>');
+const SN_FIT_WIDTH  = snSvg('<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>');
+const SN_FIT_HEIGHT = snSvg('<path d="M12 2v20"/><path d="m8 18 4 4 4-4"/><path d="m8 6 4-4 4 4"/>');
 
 function _snOn(btn, on) {
   btn.classList.toggle('is-on', on);
