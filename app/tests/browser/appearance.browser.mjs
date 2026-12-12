@@ -171,7 +171,8 @@ test('the reader keeps to the theme\'s dark palette in light mode', { skip: !chr
   await page.goto(`${origin}/reader?g=${IDS[0]}`, { waitUntil: 'load' });
   await until(page, () => document.documentElement.hasAttribute('data-reader') && !!document.querySelector('#topbar'), null, { what: 'the reader' });
   const read = await page.evaluate(() => { const s = getComputedStyle(document.documentElement); return { first: window.__firstFrame, ground: s.backgroundColor, scheme: s.colorScheme, card: s.getPropertyValue('--card').trim(), font: s.fontFamily.split(',')[0].replace(/["']/g, '') }; });
-  assert.deepEqual(read, { first: { frame: 'reader', theme: 'mochi', mode: 'light', ...FIRST }, ground: 'rgb(12, 10, 16)', scheme: 'dark', card: '#1c1924', font: 'Nunito' });
+  // (The reader's frame is painted from the page on a hard load, its names on <html> with it: src/start.js, 5199407.)
+  assert.deepEqual(read, { first: { frame: 'reader', theme: 'mochi', mode: 'light', ...FIRST, reader: '', snPos: 'right', snAlign: 'start' }, ground: 'rgb(12, 10, 16)', scheme: 'dark', card: '#1c1924', font: 'Nunito' });
   await page.close();
 });
 

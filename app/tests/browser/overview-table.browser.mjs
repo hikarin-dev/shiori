@@ -38,9 +38,9 @@ const F18 = (diffs) => diffs.filter((d) => !/^\.count: /.test(d));
 // a page first shows it and measured a moment after, so a read straight after the first showing caught
 // it either side of that (a series of volumes alone, one run in three of 1.3's page).
 const sizesStill = (page) => until(page, async () => {
-  const { totalSize } = await (await import('/app/js/api.js')).galleries.stats();
-  const now = performance.now();
-  if (totalSize !== window.__size) { window.__size = totalSize; window.__sizeSince = now; return false; }
+  const { totalSize, totalThumbs } = await (await import('/app/js/api.js')).galleries.stats();
+  const now = performance.now(), size = totalSize + totalThumbs;
+  if (size !== window.__size) { window.__size = size; window.__sizeSince = now; return false; }
   return now - window.__sizeSince >= 2000;
 }, null, { what: 'the stored sizes still', timeout: 30000 });
 async function shown(g, { width = 1280, then } = {}) {

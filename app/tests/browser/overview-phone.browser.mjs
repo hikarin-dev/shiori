@@ -81,9 +81,9 @@ const views = {
 // measured twice on 2026-11-26: "36.9KB" and "38.1KB", the other data 3KB and 4.2KB of its 7.9KB; the
 // file alone, 16 of 16.)
 const sizesStill = (page) => until(page, async () => {
-  const { totalSize } = await (await import('/app/js/api.js')).galleries.stats();
-  const now = performance.now();
-  if (totalSize !== window.__size) { window.__size = totalSize; window.__sizeSince = now; return false; }
+  const { totalSize, totalThumbs } = await (await import('/app/js/api.js')).galleries.stats();
+  const now = performance.now(), size = totalSize + totalThumbs;
+  if (size !== window.__size) { window.__size = size; window.__sizeSince = now; return false; }
   return now - window.__sizeSince >= 2000;
 }, null, { what: 'the stored sizes still', timeout: 30000 });
 

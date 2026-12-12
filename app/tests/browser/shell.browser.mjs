@@ -403,7 +403,9 @@ test('with the worker installed, an old page\'s file opens its page at its clean
     await until(page, pageDrawn, undefined, { what: `/${segment}` });
     assert.equal(await page.evaluate(address), `/${segment}${query}`);
     assert.deepEqual(asked.filter((url) => url.startsWith(`/${old}`) || url.startsWith(`/${segment}`)), [], 'the worker sent it on and answered: the server was not asked');
-    assert.equal(await page.evaluate(() => document.title), `Shiori — ${TITLE[segment] ?? `${segment[0].toUpperCase()}${segment.slice(1)}`}`);
+    // (Its title is the route's, set once the app draws it: the reader's frame is painted before that, from the page.)
+    const title = `Shiori — ${TITLE[segment] ?? `${segment[0].toUpperCase()}${segment.slice(1)}`}`;
+    await until(page, (title) => document.title === title, title, { what: `/${segment}'s title` });
   }
   assert.deepEqual(page.problems, []);
 });
