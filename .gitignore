@@ -14,6 +14,8 @@ AGENTS.md
 handoff.md
 release.ps1
 .claude/
+.agents/
+skills-lock.json
 .mcp.json
 graphify-out/
 plans/
