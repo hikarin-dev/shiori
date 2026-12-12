@@ -280,6 +280,11 @@ export interface SitePage {
   earns?: 'session' | Token;
   /** Hosts besides the declared ones the page itself may load from (its scripts, styles, a check's frame). */
   hosts?: HostPattern[];
+  /**
+   * The page does its work only once a check the site shows in it is passed (a challenge before its own scripts give
+   * what it's asked for): it needs a host whose pages pass that check (`needs` holds `check`).
+   */
+  check?: true;
 }
 /** What the host hands a site page's function with its route and value: `(route, value, page)`. */
 export interface PageHandles {

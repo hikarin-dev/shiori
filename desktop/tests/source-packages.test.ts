@@ -93,6 +93,15 @@ test('one whose needs this host can\'t give is listed as unavailable, with the r
   assert.match(listed[0]!.unavailable[0]!.says, /check in the site's own page is passed, and Shiori Desktop's windows don't pass such checks/);
   assert.match(listed[1]!.unavailable[0]!.says, /"camera"/);
   assert.ok(listed[0]!.manifest, 'its manifest is still read, to show it');
+  // A page that works only once the site's check is passed in it needs the same; the development start alone may say it
+  // gives it, for a working folder, to run the cases that don't need it.
+  const behind = manifest({ id: 'behind', pages: [{ ...page, check: true }] });
+  writeIndex(dir, [{ manifest: behind, page: PAGE }]);
+  assert.deepEqual((await readInstalled({ index: dir, gives: ['check'] })).map((p) => [p.id, why(p), p.script]), [['behind', ['check'], undefined]], 'never an installed one');
+  const working = folder();
+  writeWorking(working, behind, SCRIPT, PAGE);
+  assert.deepEqual((await readInstalled({ working })).map((p) => [why(p), p.script]), [[['check'], undefined]]);
+  assert.deepEqual((await readInstalled({ working, gives: ['check'] })).map((p) => [why(p), p.script === SCRIPT, p.page]), [[[], true, PAGE]]);
 });
 
 test('a package whose site pages run a function runs with its page.js, checked against the index as source.js is', async () => {

@@ -36,7 +36,7 @@ export interface Installed {
 }
 
 /** What this host gives beyond requests (`needs`): site pages that ask for a source or earn it a token. */
-const GIVES: readonly string[] = ['page'];
+export const GIVES: readonly string[] = ['page'];
 // A pass a site gives only to a page that passes its check is not one Shiori Desktop's windows earn.
 const NEEDS: Record<string, string> = {
   check: 'its site lets it in only once a check in the site\'s own page is passed, and Shiori Desktop\'s windows don\'t pass such checks',
@@ -44,11 +44,15 @@ const NEEDS: Record<string, string> = {
 const FILE = /^[a-z0-9][a-z0-9_-]*\.[a-z]+$/i;
 const [MAJOR, MINOR] = SPEC.split('.').map(Number);
 
-/** The sources in the index at `index` and the working folder at `working`, either left out for none. */
-export async function readInstalled(at: { index?: string | undefined; working?: string | undefined }): Promise<Installed[]> {
+/**
+ * The sources in the index at `index` and the working folder at `working`, either left out for none. `gives`: what the
+ * working folder's package may need beyond what this host gives, for the development start alone, which runs the cases
+ * that don't need it and leaves out those that do.
+ */
+export async function readInstalled(at: { index?: string | undefined; working?: string | undefined; gives?: string[] }): Promise<Installed[]> {
   const listed = at.index ? await fromIndex(at.index) : [];
   if (!at.working) return listed;
-  const own = await fromWorking(at.working);
+  const own = await fromWorking(at.working, at.gives ?? []);
   return [...listed.filter((p) => p.id !== own.id), own];
 }
 
@@ -94,7 +98,7 @@ async function fromEntry(dir: string, entry: Record<string, unknown>): Promise<I
   return { ...ruled(found, entry.needs), version };
 }
 
-async function fromWorking(dir: string): Promise<Installed> {
+async function fromWorking(dir: string, gives: string[]): Promise<Installed> {
   // (One that can't be read is named by its folder.)
   const named = basename(resolve(dir));
   const listed = (fault: Reason): Installed => ({ id: named, version: null, name: named, unreleased: true, unavailable: [fault], without: [] });
@@ -105,7 +109,7 @@ async function fromWorking(dir: string): Promise<Installed> {
   const page = await readFile(join(dir, 'page.js')).catch(() => undefined);
   const found = fromFiles(manifest, script, page, manifestFaults);
   if ('fault' in found) return listed(found.fault);
-  return { ...ruled(found, undefined), unreleased: true };
+  return { ...ruled(found, undefined, gives), unreleased: true };
 }
 
 interface Found { manifest: Manifest; script: string; page?: string }
@@ -126,9 +130,9 @@ function fromFiles(manifest: Buffer, script: Buffer, page: Buffer | undefined, f
 }
 
 // What it can't do here (H6), and what it runs without.
-function ruled({ manifest, script, page }: Found, indexNeeds: unknown): Installed {
+function ruled({ manifest, script, page }: Found, indexNeeds: unknown, gives: string[] = []): Installed {
   const declared = [(manifest as Partial<Published>).needs, indexNeeds].flatMap((needs) => (Array.isArray(needs) ? needs.map(String) : []));
-  const needs = [...new Set([...needsOf(manifest), ...declared])].filter((need) => !GIVES.includes(need));
+  const needs = [...new Set([...needsOf(manifest), ...declared])].filter((need) => !GIVES.includes(need) && !gives.includes(need));
   const unavailable = needs.map((need) => ({ why: need in NEEDS ? need : 'needs', says: NEEDS[need] ?? `it needs "${need}", which this Shiori Desktop doesn't know: it needs an update` }));
   const without = manifest.auth && !windowSignIn(manifest) && !pastedSignIn(manifest) ? [{ why: 'sign-in', says: SIGNED_OUT[manifest.auth.kind] }] : [];
   return { id: manifest.id, version: null, name: manifest.name, manifest, ...(unavailable.length ? {} : { script, ...(page !== undefined ? { page } : {}) }), unavailable, without };

@@ -147,6 +147,7 @@ test('what a manifest asks of a host, and the library\'s numbers where it gives 
   assert.deepEqual(needsOf({}), []);
   assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', run: 'serve', routes: ['a'] }] }), ['page']);
   assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session' }] }), ['page', 'check']);
+  assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', run: 'serve', routes: ['a'], check: true }] }), ['page', 'check'], 'a page that works only once the site\'s check is passed in it');
   assert.deepEqual(paceOf({ basis: { from: 'default' } }), { interval: 1000, jitter: 0, images: 3, concurrency: 1 });
   assert.deepEqual(ratesOf({ pages: 5 }), { ahead: 2, pages: 5, jobs: 2 });
 });

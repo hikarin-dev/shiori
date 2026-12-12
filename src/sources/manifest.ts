@@ -71,6 +71,7 @@ const token = object({ from: id, on: list(either(text(), scope), { min: 1 }), re
 const sitePage = object({ name: id, url: address }, {
   run: text({ fits: /^[A-Za-z_$][A-Za-z0-9_$]*$/, says: 'is a function name' }),
   at: word(['start', 'ready']), routes: list(id, { min: 1 }), earns: either(exactly('session'), token), hosts: list(hostPattern, { min: 1 }),
+  check: exactly(true),
 });
 const refRule = object({}, { shape: template, of: template, link: template, reads: list(template, { min: 1 }), short: template });
 const filter = object({ id, kind: word(FILTER_KINDS) }, { name, names, on: list(id, { min: 1 }), options: list(option, { min: 1 }), default: json });
@@ -298,7 +299,7 @@ export function wordsOf(manifest: Pick<Manifest, 'words'>): Record<keyof Words, 
 /** What a manifest asks of a host beyond requests. */
 export function needsOf(manifest: Pick<Manifest, 'pages'>): Need[] {
   const pages = manifest.pages ?? [];
-  return [...(pages.length ? ['page' as const] : []), ...(pages.some((page) => page.earns === 'session') ? ['check' as const] : [])];
+  return [...(pages.length ? ['page' as const] : []), ...(pages.some((page) => page.earns === 'session' || page.check) ? ['check' as const] : [])];
 }
 
 /** The library's own numbers, for a source that declares none (traffic.md). */
