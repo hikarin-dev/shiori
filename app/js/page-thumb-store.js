@@ -43,7 +43,7 @@ function _storedKeys(gid) {
 // never started as the window goes, so none is left uncounted by a window closing; what waits then is made again
 // next time.
 const STORE_SETTLE_MS = 1000, STORE_MAX_MS = 5000;
-const _waiting = [];   // { gid, n, key, blob, from, done }
+const _waiting = [];   // { gid, n, key, blob, from, since, done }
 let _settle = 0, _latest = 0;
 function _store(item) {
   _waiting.push(item);
@@ -81,11 +81,13 @@ export function storedThumb(gid, n, key, { original, resize }) {
     const keys = await _storedKeys(gid);
     const kept = !keys || keys.has(key) ? await api.pages.thumb(gid, n, key).catch(() => null) : null;
     if (kept) return kept;
+    const since = Date.now();
     const source = await original();
     if (!source) return null;
     const made = await resize(source, STORED_THUMB_W);
-    // Stored only while the page is still the one it was made from (its original's size: `from`).
-    if (made) storing = new Promise((done) => _store({ gid, n, key, blob: made, from: source.size, done }));
+    // Stored only while the page is still the one it was made from: its original's size (`from`), stored no later
+    // than it was read (`since`; a page given another picture of the same size meanwhile keeps none).
+    if (made) storing = new Promise((done) => _store({ gid, n, key, blob: made, from: source.size, since, done }));
     return made || null;
   })().catch(() => null);
   _asked.set(id, job);

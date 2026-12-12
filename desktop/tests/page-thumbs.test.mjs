@@ -98,6 +98,26 @@ test('a page given another picture, a page deleted and a gallery deleted take th
   assert.deepEqual(await leftBehind(s.library), []);
 });
 
+test('a page given another picture of exactly its size takes its thumbnail; one made from the picture before is refused', async (t) => {
+  const s = await open(t);
+  const list = await made(s.library, '351', [3000]);
+  assert.equal(await put(s.library, '351', 1, list[0].url, thumb(500), 3000), true);
+  const since = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await s.library.pagePut('351', 1, png(9, 3000), { key: list[0].url });
+  await s.library.files.flush();
+  assert.equal(await s.library.pageThumbGet('351', 1, list[0].url), null);
+  assert.deepEqual(await files(s.library), [], 'its file deleted');
+  // Made from the picture read before the page was given its new one: refused, though its size is the page's.
+  const item = { gid: '351', n: 1, key: list[0].url, blob: thumb(300), from: 3000 };
+  assert.deepEqual(await s.library.pageThumbsPut([{ ...item, since }]), [false]);
+  assert.deepEqual(await files(s.library), [], 'nothing left written');
+  // Read since: stored.
+  assert.deepEqual(await s.library.pageThumbsPut([{ ...item, since: Date.now() }]), [true]);
+  assert.equal((await s.library.pageThumbGet('351', 1, list[0].url)).size, 300);
+  assert.deepEqual(await leftBehind(s.library), []);
+});
+
 test('a thumbnail file no row records is found by the check', async (t) => {
   const s = await open(t);
   await made(s.library, '401', [3000]);

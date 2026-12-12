@@ -20,11 +20,16 @@ globalThis.localStorage = new Storage();
 const api = await import('../js/api.js');
 const platform = await import('../js/platform.js');
 const { flushWrites, valueBytes } = await import('../js/disk-writes.js');
-// What the write meter (platform.writes, which disk-writes.js hands its counts to) gained by kind since last asked.
+// Run against the desktop library too (npm run test:desktop): its meter (desktop/server/writes.js) names them
+// 'pageThumbnails' and counts each file's bytes; the browser's counts each record as stored.
+const desktop = globalThis.__desktopLibrary;
+const KIND = desktop ? 'pageThumbnails' : 'thumbnails';
+// The library's write meter: the desktop's, or platform.writes, which disk-writes.js hands its counts to.
+const meter = async () => (desktop ? desktop.writes.snapshot() : (await flushWrites(), platform.writes.get()));
+// What the write meter gained by kind since last asked.
 let _seen = {};
 const counted = async () => {
-  await flushWrites();
-  const { by = {} } = await platform.writes.get();
+  const { by = {} } = await meter();
   const out = {};
   for (const [kind, bytes] of Object.entries(by)) if (bytes - (_seen[kind] || 0)) out[kind] = bytes - (_seen[kind] || 0);
   _seen = { ...by };
@@ -98,6 +103,43 @@ test('a page replaced by another picture has no thumbnail until its own is made;
   assert.deepEqual(await api.pages.putThumbs([{ gid, n: 2, key: list[1].url, blob: new Blob([new Uint8Array(10)]), from: 1234 }]), [false]);
 });
 
+test('a page given another picture of exactly its size has no thumbnail until its own is made; one made from the picture before is not stored', async () => {
+  const { gid, list } = await gallery([5300, 6300]);
+  const m = maker();
+  await ask(gid, list, 1, m);
+  await settled();
+  assert.ok(await api.pages.thumb(gid, 1, list[0].url), 'stored');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await api.pages.put(gid, 1, page(5300, 4), { key: list[0].url });
+  assert.equal(await api.pages.thumb(gid, 1, list[0].url), null, 'the old picture\'s thumbnail is not the page\'s, though its size is');
+  await db.refreshGallerySize(gid);
+  assert.deepEqual(await leftBehind(gid), [], 'none left behind');
+  assert.deepEqual(await api.pages.thumbKeys(gid), [], 'and let go');
+  const after = maker();
+  await ask(gid, list, 1, after);
+  assert.deepEqual(after.made.map((x) => x.from), [5300], 'made again from the new picture');
+  await settled();
+  assert.ok(await api.pages.thumb(gid, 1, list[0].url), 'and stored');
+  // A thumbnail made from page 2's picture as it was when read, the page given another of the same size before it is
+  // stored: not stored, and the next ask makes the new picture's.
+  let replaced;
+  const late = maker();
+  const reading = storedThumb(gid, 2, list[1].url, { resize: late.resize, original: async () => {
+    const old = await api.pages.blob(gid, 2);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    replaced = api.pages.put(gid, 2, page(6300, 5), { key: list[1].url });
+    await replaced;
+    return old;
+  } });
+  assert.ok((await reading) instanceof Blob, 'shown meanwhile');
+  await settled();
+  assert.equal(await api.pages.thumb(gid, 2, list[1].url), null, 'not stored');
+  assert.deepEqual(await api.pages.thumbKeys(gid), [list[0].url]);
+  const next = maker();
+  await ask(gid, list, 2, next);
+  assert.equal(next.made.length, 1, 'made from the new picture');
+});
+
 test('a page deleted and a gallery deleted take their thumbnails with them', async () => {
   const { gid, list } = await gallery([5300, 6300, 7300]);
   const m = maker();
@@ -128,14 +170,17 @@ test('every thumbnail byte written is on the write meter, as thumbnails', async 
   const blob = new Blob([new Uint8Array(1100)]);
   assert.deepEqual(await api.pages.putThumbs([{ gid, n: 4, key: list[3].url, blob, from: 8400 }]), [true]);
   const got = await counted();
-  const records = [1, 2, 3].map((n) => ({ id: `thumb|${gid}|${list[n - 1].url}`, blob: new Blob([new Uint8Array(900)]), from: 5400 + (n - 1) * 1000 }))
-    .concat({ id: `thumb|${gid}|${list[3].url}`, blob, from: 8400 });
-  assert.equal(got.thumbnails, records.reduce((sum, r) => sum + valueBytes(r), 0), 'each record counted in full');
-  assert.ok(got.thumbnails >= 3 * 900 + 1100, 'at least every thumbnail\'s bytes');
+  // Each record as stored: its thumbnail, and the size and time of the original it was made from.
+  const at = await Promise.all([1, 2, 3, 4].map(async (n) => (await api.pages.get(gid, n)).cachedAt));
+  assert.ok(at.every(Number.isFinite));
+  const records = [1, 2, 3].map((n) => ({ id: `thumb|${gid}|${list[n - 1].url}`, blob: new Blob([new Uint8Array(900)]), from: 5400 + (n - 1) * 1000, at: at[n - 1] }))
+    .concat({ id: `thumb|${gid}|${list[3].url}`, blob, from: 8400, at: at[3] });
+  assert.equal(got[KIND], desktop ? 3 * 900 + 1100 : records.reduce((sum, r) => sum + valueBytes(r), 0), 'each record counted in full');
+  assert.ok(got[KIND] >= 3 * 900 + 1100, 'at least every thumbnail\'s bytes');
   assert.equal(got.pages, undefined, 'none counted as pages');
   // The settings' split names them.
   const { browserWrites } = await import('../js/storage-settings.js');
-  assert.match(browserWrites({ total: got.thumbnails, by: { thumbnails: got.thumbnails } }).tip, /^Page thumbnails: /);
+  assert.match(browserWrites({ total: got[KIND], by: { thumbnails: got[KIND] } }).tip, /^Page thumbnails: /);
 });
 
 test('a gallery\'s thumbnails are part of its size, and the library\'s', async () => {
@@ -180,7 +225,7 @@ test('thumbnails made are stored together, a moment after they stop coming', asy
   await new Promise((resolve) => setTimeout(resolve, 1300));
   assert.ok(await api.pages.thumb(gid, 1, list[0].url), 'stored once they stopped coming');
   const total = await counted();
-  assert.ok(total.thumbnails >= 3 * 800, 'all three, on the meter');
+  assert.ok(total[KIND] >= 3 * 800, 'all three, on the meter');
 });
 
 test('a gallery\'s size takes its thumbnails as they are stored, and its stat write is on the meter at once', async () => {
@@ -191,8 +236,8 @@ test('a gallery\'s size takes its thumbnails as they are stored, and its stat wr
   await storeWaiting();
   assert.equal((await api.galleries.get(gid)).thumbSize, 1600);
   // (counted() flushes too: what storeWaiting handed over is already there.)
-  const { by } = await platform.writes.get();
-  assert.ok((by.thumbnails || 0) - (_seen.thumbnails || 0) >= 1600, 'the thumbnails, handed to the meter as they committed');
+  const { by } = await meter();
+  assert.ok((by[KIND] || 0) - (_seen[KIND] || 0) >= 1600, 'the thumbnails, handed to the meter as they committed');
   await ask(gid, list, 3, m); await storeWaiting();
   assert.equal((await api.galleries.get(gid)).thumbSize, 2400);
 });

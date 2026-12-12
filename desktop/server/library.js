@@ -1863,18 +1863,21 @@ export class Library {
     return this._s('SELECT key FROM page_thumbs WHERE gid = ?').all(String(galleryId)).map(r => r.key);
   }
 
-  // Thumbnails stored, in one transaction: each item { gid, n, key, blob, from } page `key`'s thumbnail, made from an
-  // original of `from` bytes, only while the page is still that picture. Each file is counted on the write meter
+  // Thumbnails stored, in one transaction: each item { gid, n, key, blob, from, since } page `key`'s thumbnail, made
+  // from an original of `from` bytes read from `since` on (a time; when given), only while the page is still that
+  // picture: the same size, stored no later than `since` (db.js pageThumbsPut). A page given another picture once it
+  // has one drops its row, and with it its thumbnail (page_thumbs' triggers). Each file is counted on the write meter
   // (writes.js 'pageThumbnails') as it is written, kept or not; their size is worked into their galleries' a moment
   // at once (announced as a change of that size alone). Resolves whether each was stored.
   async pageThumbsPut(items) {
     const list = (Array.isArray(items) ? items : []).map(it => ({ ...it, gid: String(it?.gid) }));
-    const its = (it) => { const row = this._pageRowByKey(it.key); return !!row && row.gid === it.gid && origSizeOf(row) === it.from; };
+    const still = (row, it) => origSizeOf(row) === it.from && !(Number.isFinite(it.since) && parse(row.record)?.cachedAt > it.since);
+    const its = (it) => { const row = this._pageRowByKey(it.key); return !!row && row.gid === it.gid && still(row, it); };
     const written = [];
     for (const [k, it] of list.entries()) {
       if (typeof it.key !== 'string' || !(it.blob instanceof Blob) || !Number.isFinite(it.from)) continue;
       const row = this._pageRowByKey(it.key);
-      if (!row || row.gid !== it.gid || row.n !== Number(it.n) || origSizeOf(row) !== it.from) continue;
+      if (!row || row.gid !== it.gid || row.n !== Number(it.n) || !still(row, it)) continue;
       const file = `${it.gid}-${row.n}-${crypto.randomBytes(5).toString('hex')}.${extOf(it.blob.type)}`;
       written.push({ k, it, file, size: (await this._writeThumb(file, it.blob)).length });
     }
@@ -1989,11 +1992,12 @@ export class Library {
     // The gallery it is for (files.js life): a page put as its gallery is deleted goes to none made again since (S34).
     const life = opts.life ?? this.files.life(gid);
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    const size = bytes.length, type = blob.type || '', cachedAt = Date.now();
+    const size = bytes.length, type = blob.type || '';
     const dims = measure(bytes);
     const orig = await this._stage(gid, n, bytes, type);
     let coverChanged = false, aggParent = null, aggSelf = null, movedFrom = null, aggMovedParent = null;
     this._tx(() => {
+      const cachedAt = Date.now();   // as it is stored: no read comes between (pageThumbsPut's `since`)
       if (!this.files.still(life)) throw new BackendError(opts.existing ? 'not-found' : 'aborted', `gallery ${gid} was deleted while its page ${n} was stored`);
       if (opts.existing && !this._statGet(gid)) throw new BackendError('not-found', `gallery ${gid} is not in the library`);
       if (meta) this._metaPutRaw(meta);

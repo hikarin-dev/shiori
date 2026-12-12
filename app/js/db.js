@@ -2647,7 +2647,7 @@ export async function dbPut(url, src, mediaId, galleryId, opts = {}) {
   const canonUrl = url;
   const blob = await imageToBlob(src);
   const size = blob ? blob.size : 0;
-  const cachedAt = Date.now();
+  let cachedAt = Date.now();
   const pageNum = _keyPage(canonUrl) ?? 9999;
   // If this gallery is a chapter (has parentId) or is itself a series owner (has aggregate fields),
   // its size/count just changed → refresh the affected series aggregate after the tx (debounced).
@@ -2664,6 +2664,8 @@ export async function dbPut(url, src, mediaId, galleryId, opts = {}) {
     const page = { url: canonUrl, blob, mediaId: String(mediaId), galleryId: gid, cachedAt, size };
     const left = await _place(home, _pageFiles(page, pageNum), w);
     const coverOf = () => (_isPath(page.blob) ? page.blob : _ref(`${canonUrl}|page`, blob));
+    // Stamped as its write begins: a read begun later waits for it (pageThumbsPut's `since`).
+    page.cachedAt = cachedAt = Date.now();
     await new Promise((resolve, reject) => {
       // META_STORE joins the tx so a brand-new stat record can seed its denormalized uploadDate
       // (the "Published date" sort key) from the gallery's metadata.
@@ -2774,6 +2776,9 @@ async function _replacePages(gid, blobs, { before = async () => {}, life = null 
     let left = false;
     for (const [i, page] of pages.entries()) if (await _place(home, _pageFiles(page, i + 1), w)) left = true;
     await before();
+    // Stamped as their write begins (dbPut).
+    const at = Date.now();
+    for (const page of pages) page.cachedAt = at;
     await new Promise((resolve, reject) => {
       const tx = _tx(db, [STORE, GALLERY_STORE, BLOB_STORE], 'readwrite');
       tx._write = w;
@@ -3551,8 +3556,9 @@ export async function pageList(galleryId) {
 
 // ── Page thumbnails ──
 // Each page's stored thumbnail (page-thumb-store.js), a record of its own in BLOB_STORE, never inside the page's
-// record (putting a record rewrites every Blob in it): { id: 'thumb|<gid>|<key>', blob, from } — `from` the size
-// of the original it was made from, so a page replaced by another picture is told by its size (_origSize) and its
+// record (putting a record rewrites every Blob in it): { id: 'thumb|<gid>|<key>', blob, from, at } — `from` the size
+// of the original it was made from and `at` when that original was stored (the page's `cachedAt`, set anew by every
+// write of a picture to the page), so a page given another picture, of any size, is told by them (_thumbOf) and its
 // thumbnail is no longer its own. disk-writes.js counts these records as 'thumbnails'. A thumbnail goes with its
 // gallery (_deleteIn), and one whose page has gone or changed is let go the next time the gallery's size is worked
 // out (refreshGallerySize), which every change to a gallery comes to; `thumbSize` on the gallery's stat record is
@@ -3566,8 +3572,10 @@ const _origSize = (rec) => {
   if (v instanceof Blob) return v.size;
   return v && typeof v === 'object' && Number.isFinite(v.size) ? v.size : null;
 };
+// When page record `rec`'s original was stored (null for a record from before that was recorded).
+const _origAt = (rec) => (Number.isFinite(rec?.cachedAt) ? rec.cachedAt : null);
 // Whether stored thumbnail `t` is page record `rec`'s, as the page is now.
-const _thumbOf = (t, rec) => !!rec && t?.from != null && t.from === _origSize(rec);
+const _thumbOf = (t, rec) => !!rec && t?.from != null && t.from === _origSize(rec) && (t.at ?? null) === _origAt(rec);
 
 // Page `key` (number `pageNum`) of a gallery: its stored thumbnail, or null when it has none (or none of the
 // picture the page shows now).
@@ -3600,9 +3608,10 @@ export async function pageThumbKeys(galleryId) {
   });
 }
 
-// Store thumbnails, in one write: each item { gid, n, key, blob, from } the thumbnail of page `key` (number `n`) of
-// gallery `gid`, made from an original of `from` bytes — only while the page is still that picture (a page replaced
-// meanwhile keeps none). Their size is worked into their galleries' at once (announced as a change of that size
+// Store thumbnails, in one write: each item { gid, n, key, blob, from, since } the thumbnail of page `key` (number `n`)
+// of gallery `gid`, made from an original of `from` bytes read from `since` on (a time; when given) — only while the
+// page is still that picture: the same size, stored no later than `since` (a page given another picture meanwhile,
+// of any size, keeps none). Their size is worked into their galleries' at once (announced as a change of that size
 // alone). Resolves whether each was stored.
 export async function pageThumbsPut(items) {
   const list = (Array.isArray(items) ? items : []).map(it => ({ ...it, gid: String(it?.gid) }));
@@ -3618,7 +3627,8 @@ export async function pageThumbsPut(items) {
       page.onsuccess = () => {
         const rec = page.result;
         if (!rec || String(rec.galleryId) !== it.gid || _origSize(rec) !== it.from) return;
-        tx.objectStore(BLOB_STORE).put({ id: _thumbId(it.gid, it.key), blob: it.blob, from: it.from });
+        if (Number.isFinite(it.since) && _origAt(rec) > it.since) return;
+        tx.objectStore(BLOB_STORE).put({ id: _thumbId(it.gid, it.key), blob: it.blob, from: it.from, at: _origAt(rec) });
         out[k] = true;
       };
     });
