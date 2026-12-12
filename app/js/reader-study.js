@@ -43,9 +43,11 @@ export const hasAnyStudy = () => _pageStudy.size > 0;
 // chapter, no picture read (a gallery's every background, read and sent up front, held the desktop
 // library's first page for seconds). A page's pictures come with its record (notePictures), turned
 // into object URLs lazily when a layer first shows them.
-export async function loadStudyRecords(chapterIds) {
+// `lists`: the study lists already read (chapter id → list; reader-opening.js), where they were: a chapter's is
+// read here where it has none.
+export async function loadStudyRecords(chapterIds, lists = null) {
   for (const id of chapterIds) {
-    for (const rec of await api.derived.studyList(id)) {
+    for (const rec of (lists?.get(id) ?? await api.derived.studyList(id))) {
       _pageStudy.set(rec.url, { bg: rec.bg, bubbles: rec.bubbles, page: rec.page, job: rec.job, translated: rec.translated });
       // The faces of what the reader sets as text itself, made ready before a bubble is first shown.
       for (const b of rec.bubbles || []) if (studyDisplay === 'text' || !b.text) studyFace(b.style && b.style.font);

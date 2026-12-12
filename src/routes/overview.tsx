@@ -54,7 +54,7 @@ import { galleryQuery, queryClient } from '@/lib/gallery';
 import { useT } from '@/lib/i18n';
 import { createBatchStore } from '@/lib/import-batches';
 import { readAgain } from '@/lib/library-query';
-import { goTo } from '@/lib/links';
+import { goTo, warmOnRest } from '@/lib/links';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
 import { useShiftHeld } from '@/lib/modifiers';
 import { useTitle } from '@/lib/title';
@@ -387,6 +387,10 @@ export default function Overview() {
   }, []);
   const wrap = useRef<HTMLDivElement>(null);
   useShiftHeld(wrap);
+  // Its links to the reader (Read, the cover and title, a chapter, a page tile) read the reader's opening ahead
+  // when the pointer rests on one or one takes the focus (src/routes/reader.tsx warm): the reader then draws
+  // with its first page.
+  useEffect(() => (wrap.current ? warmOnRest(wrap.current) : undefined), []);
 
   now.current.hero = hero;
   const ready = !!frame && (!frame.found || (ownerEntity !== undefined && !!drawnTags.current));

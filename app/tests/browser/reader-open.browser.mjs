@@ -2,7 +2,9 @@
 // row takes its page's shape from the page's header before anything loads, the missing pages' from the
 // chapter's median page, with no page decoded to learn a shape (it used to decode up to five); and a
 // translated gallery's study data comes without its pictures, each page's pictures with the page, shown
-// wherever the view draws them.
+// wherever the view draws them. From the overview, the reader's opening is read ahead as the pointer rests on a
+// link to it, taken by the reader (nothing read twice, its first page shown as it draws), and let go when the
+// person goes elsewhere.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -110,4 +112,84 @@ test('a translated gallery\'s study data comes without its pictures; each page\'
     const bg = document.querySelector('.bubble-layer img.study-page-bg');
     return document.querySelector('.bubble-layer')?.closest('.page-wrap')?.dataset.feedbackPage === '2' && !!bg && bg.complete && bg.naturalWidth === 600;
   }, null, { what: 'the next page\'s, after a turn' });
+});
+
+// The library reads a reader's opening makes, each with where the page was when it was asked (the overview, or
+// the reader), recorded on the app's own api module.
+async function recordReads(page) {
+  await page.evaluate(async () => {
+    const api = await import('/app/js/api.js');
+    const platform = await import('/app/js/platform.js');
+    const reads = (globalThis.__reads = []);
+    const wrap = (group, name, label) => {
+      const real = group[name];
+      group[name] = (...args) => { reads.push({ read: label, gid: String(args[0]), page: args[1] ?? null, at: location.pathname.split('/').pop(), t: performance.now() }); return real(...args); };
+    };
+    wrap(api.meta, 'get', 'meta');
+    wrap(api.pages, 'list', 'list');
+    wrap(api.pages, 'dimensions', 'dimensions');
+    wrap(api.pages, 'get', 'page');
+    wrap(api.derived, 'studyList', 'study');
+    wrap(api.personal, 'get', 'marks');
+    const kv = platform.kv.get;
+    platform.kv.get = (keys, ...rest) => { if (Array.isArray(keys) && keys.includes('readerMode')) reads.push({ read: 'settings', at: location.pathname.split('/').pop(), t: performance.now() }); return kv(keys, ...rest); };
+  });
+}
+const firstPageShown = () => {
+  const img = document.querySelector('#stripView > .page-wrap[data-page="1"] img.page-img');
+  return !!img && img.getAttribute('src')?.startsWith('blob:') && img.complete && img.naturalWidth > 0;
+};
+
+test('from the overview: resting on Read reads the reader\'s opening ahead, and the reader takes it, reading none of it again', { skip: !chromePath() }, async (t) => {
+  const page = await openPage(browser, origin);
+  t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
+  await page.evaluateOnNewDocument(() => { localStorage.setItem('shiori:readerMode', JSON.stringify('strip')); });
+  await page.goto(`${origin}/overview?g=${SHAPES}`, { waitUntil: 'load' });
+  await until(page, () => !!document.getElementById('readStart'), null, { what: 'the overview\'s Read' });
+  await recordReads(page);
+  const box = await (await page.$('#readStart')).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await until(page, async () => (await import('/app/js/reader-opening.js')).openingHeld()?.src?.startsWith('blob:'), null, { what: 'the opening read ahead, its first page with it' });
+  const ahead = await page.evaluate(() => globalThis.__reads.filter((r) => r.at === 'overview').map((r) => r.read));
+  // (Read opens at page 1: where the person left off is not read.)
+  for (const read of ['settings', 'meta', 'list', 'dimensions', 'page']) assert.ok(ahead.includes(read), `${read} read ahead on the overview (${ahead})`);
+  await page.mouse.down();
+  await page.mouse.up();
+  await until(page, firstPageShown, null, { what: 'the reader\'s first page' });
+  const again = await page.evaluate((gid) => globalThis.__reads
+    .filter((r) => r.at === 'reader' && (r.read === 'settings' || r.gid === gid) && (r.read !== 'page' || r.page === 1)).map((r) => r.read), SHAPES);
+  assert.deepEqual(again, [], 'the reader read none of its opening again');
+  assert.equal(await page.evaluate(async () => (await import('/app/js/reader-opening.js')).openingHeld()), null, 'taken: nothing left held');
+});
+
+test('from the overview: a press with no rest before it begins the opening, and the reader takes it as it is still read', { skip: !chromePath() }, async (t) => {
+  const page = await openPage(browser, origin);
+  t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
+  await page.evaluateOnNewDocument(() => { localStorage.setItem('shiori:readerMode', JSON.stringify('strip')); });
+  await page.goto(`${origin}/overview?g=${SHAPES}`, { waitUntil: 'load' });
+  await until(page, () => !!document.getElementById('readStart'), null, { what: 'the overview\'s Read' });
+  await recordReads(page);
+  await page.click('#readStart');
+  await until(page, firstPageShown, null, { what: 'the reader\'s first page' });
+  const reads = await page.evaluate((gid) => globalThis.__reads.filter((r) => r.read === 'settings' || r.gid === gid), SHAPES);
+  assert.ok(reads.some((r) => r.at === 'overview'), `begun on the overview, as the press began (${JSON.stringify(reads)})`);
+  // Each read once, wherever the reader was by then: none of them again by the reader.
+  const opening = reads.filter((r) => r.read !== 'page' || r.page === 1).map((r) => r.read);
+  for (const read of ['settings', 'meta', 'list', 'dimensions', 'page']) assert.equal(opening.filter((x) => x === read).length, 1, `${read} read once (${opening})`);
+});
+
+test('from the overview: what was read ahead is let go when the person goes elsewhere, its first page\'s picture with it', { skip: !chromePath() }, async (t) => {
+  const page = await openPage(browser, origin);
+  t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
+  await page.goto(`${origin}/overview?g=${SHAPES}`, { waitUntil: 'load' });
+  await until(page, () => !!document.getElementById('readStart'), null, { what: 'the overview\'s Read' });
+  await page.focus('#readStart');
+  await until(page, async () => (await import('/app/js/reader-opening.js')).openingHeld()?.src?.startsWith('blob:'), null, { what: 'the opening read ahead as Read took the focus' });
+  const src = await page.evaluate(async () => (await import('/app/js/reader-opening.js')).openingHeld().src);
+  assert.equal(await page.evaluate((src) => fetch(src).then(() => true, () => false), src), true, 'its picture held');
+  // Elsewhere: the library.
+  await page.evaluate(() => document.querySelector('#root > header a.brand-wrap').click());
+  await until(page, () => location.pathname.endsWith('/') || location.pathname.endsWith('/library'), null, { what: 'the library' });
+  await until(page, async () => (await import('/app/js/reader-opening.js')).openingHeld() === null, null, { what: 'the opening let go' });
+  assert.equal(await page.evaluate((src) => fetch(src).then(() => true, () => false), src), false, 'its picture let go (its address revoked)');
 });

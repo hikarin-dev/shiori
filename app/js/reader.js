@@ -1,10 +1,8 @@
 // reader.js — offline gallery reader
 
 import * as api from './api.js';
-import { resolveSeries, chapterNumberLabel } from './series.js';
-import { memberKind } from './gallery-model.js';
 import { request as extRequest, send as extSend } from './ext-bridge.js';
-import { siteName, galleryLink, updateSitesStatus, canDownload } from './sites.js';
+import { siteName, galleryLink, updateSitesStatus } from './sites.js';
 import * as platform from './platform.js';
 import { t, getLang } from './i18n.js';
 import { formatCount } from './format.js';
@@ -27,7 +25,7 @@ import { openFeedback, feedbackOpen, closeFeedback } from './reader-feedback.js'
 import { openPageProperties, propertiesOpen, closePageProperties } from './reader-properties.js';
 import { openPageMenu, pageStatus, closePageMenu, clearPageStatus } from './reader-page-menu.js';
 import { translationView } from './page-image.js';
-import { resumeAt } from './storage/personal.js';
+import { readOpening, takeOpening, releaseOpening, pageSource, pageVariant } from './reader-opening.js';
 import { initPageNav } from './page-nav.js';
 
 // What the reader writes on <html> and <body>, by name: the classes, data attributes and inline
@@ -257,7 +255,7 @@ const _translateAsText = () => _showTranslated() && translateDisplay === 'text';
 // Bubble overlays back two displays: study mode's revealable bubbles, and the translate view's
 // text over the inpainted page (DOM text, or the balloons' text layers of a page kept as them).
 const _bubbleLayersOn = () => studyMode || _showTranslated();
-const _variantKey = (page) => page?.url ? (_translateAsText() ? 'b:' : _showTranslated() ? 't:' : 'o:') + page.url : '';
+const _variantKey = (page) => page?.url ? `${pageVariant(_showTranslated(), translateDisplay)}:${page.url}` : '';
 let _libraryOpen = false;   // the library has answered (init); page reads wait for it
 let _stripGen  = 0; // bumped on every buildStrip call to cancel stale loads
 
@@ -266,12 +264,13 @@ let _stripGen  = 0; // bumped on every buildStrip call to cancel stale loads
 // and later callers cannot rescan or overlap the same large library.
 let _studyLoadPromise = null;
 let _studyLoaded = false;
-function _loadStudy() {
+// `lists`: the chapters' study lists the opening read (chapter id → list), where it did.
+function _loadStudy(lists = null) {
   if (_studyLoadPromise) return _studyLoadPromise;
   if (!_libraryOpen) return Promise.resolve(false);
   _studyLoadPromise = (async () => {
     // Study layers are optional: a gallery whose layers can't be read is read without them.
-    try { hasStudy = await loadStudyRecords(_chapters.map(ch => ch.id)); if (_rsStopped) return; }
+    try { hasStudy = await loadStudyRecords(_chapters.map(ch => ch.id), lists); if (_rsStopped) return; }
     catch { hasStudy = false; }
     _studyLoaded = true;
     _syncStudyAvailability();
@@ -280,14 +279,8 @@ function _loadStudy() {
   return _studyLoadPromise;
 }
 
-// The stored bytes the current variant asks for. A page without a translation of either kind
-// falls back to its untouched original rather than showing nothing.
-function _variantSrc(record) {
-  const original = record.blob ?? record.dataUrl;
-  if (!_showTranslated()) return original;
-  const { source } = translationView({ translated: record.translated != null, bg: record.studyBg, bubbles: record.bubbles }, translateDisplay);
-  return source === 'translated' ? record.translated : source === 'bg' ? record.studyBg : original;
-}
+// The stored bytes the current variant asks for (reader-opening.js pageSource).
+const _variantSrc = (record) => pageSource(record, _showTranslated(), translateDisplay);
 
 async function pageBlobUrl(page) {
   if (!page?.cached || !page.url) return '';
@@ -876,17 +869,20 @@ function _scheduleStudyLoad() {
 }
 
 // ── Init ──
+// What it reads first is its opening (reader-opening.js): read ahead where the reader was about to be opened
+// (a link to it pressed or rested on), else read now. The loading screen waits for it, never for any page but
+// the first.
 async function init() {
   if (!galleryId) { showEmpty(); return; }
 
   tbGallery.textContent = `#${galleryId}`;
   document.title        = `Shiori — #${galleryId}`;
 
-  // The reader's settings depend on nothing of the gallery's: read while the gallery is.
-  const savedRead = platform.kv.get(['readerMode', 'readerLastPageMode', 'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth', 'readerDirection', 'readerNavDirection', 'readerPageDirection', 'readerCoverOffset', 'readerDebugLoaded', 'readerAutoScrollSpeed', 'readerDim', 'readerPageGap', 'readerProgressPosition', 'readerView', 'readerTranslateDisplay', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana', 'readerChapterDivider', 'readerStripMode', 'readerAutoBarPosition', 'readerAutoPauseOnUp', 'readerSkipOverview', 'readerSmoothScroll']);
+  const opening = takeOpening(galleryId, initialPageParam) || readOpening(galleryId, initialPageParam);
   loadingText.textContent = t('rd.opening_db');
-  try { await api.meta.get(galleryId); if (_rsStopped) return; _libraryOpen = true; }
-  catch (e) { showEmpty(); return; }
+  if (!await opening.opened) { releaseOpening(opening); if (!_rsStopped) showEmpty(); return; }
+  if (_rsStopped) { releaseOpening(opening); return; }
+  _libraryOpen = true;
 
   loadingText.textContent = t('rd.loading_pages');
   const gid = String(galleryId);
@@ -896,75 +892,48 @@ async function init() {
     if (g?.missing) import('./notice.js').then(({ showToast }) => { if (_rsStopped) return; showToast({ text: t('rd.files_missing'), closeLabel: t('common.close') }); });
   }).catch(() => {});
 
-  // Series membership FIRST: a series is read as ONE continuous page list — every cached
-  // chapter's pages concatenated in series order — so a chapter transition is just the next
-  // scroll row (or page flip), never a reload.
-  try { _series = await resolveSeries(galleryId); if (_rsStopped) return; } catch { _series = null; }
-  // A series is read one kind of member at a time: the chapters, or the volumes — whichever the
-  // opened gallery is.
-  const readKind = _series ? memberKind(_series.chapters.find(c => String(c.id) === gid)) : 'chapter';
-  // A locked chapter (series.js) keeps its number, as in the overview, but is never read: it is in neither the list
-  // nor the way on or back.
-  const members = _series ? _series.chapters.filter(c => memberKind(c) === readKind) : [];
-  const chapterRefs = _series
-    ? members.map((c, i) => ({ id: String(c.id), num: chapterNumberLabel(c) ?? i + 1, title: c.title || '', kind: readKind }))
-      .filter((c, i) => !members[i].locked)
-    : [{ id: gid, num: 1, title: '' }];
-  _seriesTotal = _series ? members.length : 1;
+  const o = await opening.ready;
+  if (_rsStopped || !o) { releaseOpening(opening); if (!_rsStopped) showEmpty(); return; }
 
-  // Page list (key-only cursor, no image bytes) and metadata for every chapter, in parallel; beside
-  // them, each page's pixel size in the chapter asked for, from its header (no decode), so its rows and
-  // the missing pages' placeholders have their shapes from the first frame (_takeDimensions).
-  const dimsRead = api.pages.dimensions(gid).catch(() => ({}));
-  const [lists, metas] = await Promise.all([
-    Promise.all(chapterRefs.map(c => api.pages.list(c.id).catch(() => []))),
-    Promise.all(chapterRefs.map(c => api.meta.get(c.id).catch(() => null))),
-  ]); if (_rsStopped) return;
-
-  // Merge into the flat list by chapter-local page number. Metadata supplies the true total;
-  // cached keys fill their fixed slots and every gap remains a placeholder until its page arrives.
-  // With no declared total, a chapter holds up to its highest cached page and grows as later pages
-  // or its total arrive (_growChapters). With nothing cached either, a chapter of a series the library
-  // holds reads as one loading page — navigable, and announced like any page so it can fill in (where
-  // something fetches for it); a gallery of its own does when it can still be downloaded, and has nothing
-  // to show if not (nor has a chapter whose gallery is gone).
+  // A series is read as ONE continuous page list — every chapter's pages concatenated in series order — so
+  // a chapter transition is just the next scroll row (or page flip), never a reload. Each chapter's slots:
+  // its pages where the library holds them, every gap a placeholder until its page arrives
+  // (reader-opening.js chapterPages); a chapter with nothing to show is left out.
+  _series = o.series;
+  _seriesTotal = o.members;
   pages = [];
   _chapters = [];
   _pageIdxByUrl.clear();
-  chapterRefs.forEach((c, i) => {
-    const cachedByNum = new Map();
-    let highestCached = 0;
-    for (const { pageNum, url } of lists[i]) {
-      // Pages are read by this key (api.pages.get): the first of two keys for one page answers, as in the library.
-      if (!cachedByNum.has(pageNum)) cachedByNum.set(pageNum, { gid: c.id, pageNum, url, cached: true });
-      highestCached = Math.max(highestCached, pageNum);
-    }
-    const declaredTotal = Number(metas[i]?.numPages);
-    const trueTotal = Number.isSafeInteger(declaredTotal) && declaredTotal > 0 ? declaredTotal : 0;
-    const count = Math.max(highestCached, trueTotal) || ((_series && metas[i]) || canDownload(metas[i]) ? 1 : 0);
+  let startCh = null;
+  o.refs.forEach((c, i) => {
+    const { held, total, count } = o.pages[i];
     if (!count) return;
-    const slots = Array.from({ length: count }, (_, pageIdx) =>
-      cachedByNum.get(pageIdx + 1) || { gid: c.id, pageNum: pageIdx + 1, url: null, cached: false }
-    );
-    _chapters.push({
+    const slots = Array.from({ length: count }, (_, pageIdx) => {
+      const url = held.get(pageIdx + 1);
+      return url ? { gid: c.id, pageNum: pageIdx + 1, url, cached: true } : { gid: c.id, pageNum: pageIdx + 1, url: null, cached: false };
+    });
+    const ch = {
       ...c,
       // A chapter with no title of its own reads as the gallery's own title (what the overview
       // and the library chapter picker show), not as a blank divider subtitle.
-      title: c.title || pickTitle(metas[i], getLang()) || '',
+      title: c.title || pickTitle(o.metas[i], getLang()) || '',
       start: pages.length,
       count,
-      missing: count - cachedByNum.size,
-      growing: !trueTotal,   // its length isn't known yet
-      meta: metas[i],
-    });
+      missing: count - held.size,
+      growing: !total,   // its length isn't known yet
+      meta: o.metas[i],
+    };
+    _chapters.push(ch);
+    if (i === o.start) startCh = ch;
     pages.push(...slots);
   });
   pages.forEach((p, i) => { if (p.url) _pageIdxByUrl.set(p.url, i); });
   _replayQueuedPageStores();
 
-  if (pages.length === 0) {
+  if (!startCh) {
+    releaseOpening(opening);
     // Point the empty screen's source link at the gallery that was actually asked for.
-    const meta = metas[chapterRefs.findIndex(c => c.id === gid)] || null;
+    const meta = o.metas[o.refs.findIndex(c => c.id === gid)] || null;
     const visitUrl = galleryLink(meta, 1, meta?.sourceId || gid);
     const emptyLink = document.getElementById('emptyLink');
     if (visitUrl) {
@@ -978,28 +947,21 @@ async function init() {
     return;
   }
 
-  // The chapter ?g asks for — one with nothing to show (no pages, and no way to download them) falls
-  // back to the first — and, when no page is asked for, where the person left off in it.
-  const startCh = _chapters.find(c => c.id === gid) || _chapters[0];
-  const marks = initialPageParam ? null : api.personal.get(startCh.id).catch(() => null);
-  const saved = await savedRead; if (_rsStopped) return;
-
-  // A saved study view needs its layers before the first paint, and so does a translate view that
-  // draws its text from them — otherwise the inpainted page would paint with empty bubbles until
-  // the scan lands. Every other view can render its first page before the full-library scan runs
-  // during idle time. The study data is the pages' balloons and sizes, no picture (loadStudyRecords),
-  // read beside where the person left off, the pages' sizes and the first page itself.
+  // The view it opens in (reader-opening.js openingView), its flags set before the first paint so pages
+  // load in the right variant with no swap flash. A saved study view, and a translate view that draws its
+  // text from them, have their study layers before the first paint (the opening read them), or the
+  // inpainted page would paint with empty bubbles until the scan lands; every other view reads them
+  // during idle time. (A study view of a gallery found to have no study layers opens off, below: both
+  // show the original.)
+  const saved = o.saved;
   _translateAvailable = _chapters.some(ch => !!ch.meta?.translated);
-  if (saved.readerTranslateDisplay === 'text') translateDisplay = 'text';
-  const initTranslate = saved.readerView === 'translate' || (!saved.readerView && _translateAvailable);
-  const studyFirst = saved.readerView === 'study' || initTranslate;
+  translateDisplay = o.view.display;
   setStudyPrefs({
     display:  saved.readerStudyDisplay === 'text' ? 'text' : 'hardcoded_images',
     original: saved.readerStudyOriginal === 'text' ? 'text' : 'image',
     srcFont:  saved.readerStudySrcFont === 'kiwi' ? 'kiwi' : 'yasashisa',
     furigana: saved.readerFurigana === 'on',
   });
-  const studyRead = studyFirst ? _loadStudy() : null;
   _chapterDividersOn = saved.readerChapterDivider !== false;
   _stripSeriesFlow   = saved.readerStripMode !== 'chapter';
   _skipOverview      = !!saved.readerSkipOverview;
@@ -1020,33 +982,36 @@ async function init() {
   _applyReaderDim(saved.readerDim ?? 0, false);
   _applyReaderProgressPosition(saved.readerProgressPosition || 'bottom', false);
   if (saved.readerLastPageMode) lastPageMode = saved.readerLastPageMode;
+  studyMode     = o.view.view === 'study';
+  translateView = o.view.view === 'translate';
+  if (o.view.studyFirst) await _loadStudy(o.study); if (_rsStopped) { releaseOpening(opening); return; }
 
-  // Resolve the initial view, defaulting to the full translation when available. Set the flags
-  // before the first paint so pages load in the right variant with no swap flash. (A study view of a
-  // gallery found to have no study layers opens off, below: both show the original.)
-  let initView = saved.readerView;
-  if (initView === 'translate' && !_translateAvailable) initView = 'off';
-  if (!initView) initView = _translateAvailable ? 'translate' : 'off';
-  studyMode     = initView === 'study';
-  translateView = initView === 'translate';
-
-  // Resolve the initial position BEFORE the first render — a chapter-scoped strip and the
-  // thumbnails both build around it. ?g targets a chapter (startCh); ?page / ?p is a page within
-  // THAT chapter ('last' = its final page); with neither, it opens where the person left off
-  // (resumeAt: the person's own marks, read beside the settings).
-  const fromEnd = String(initialPageParam).toLowerCase() === 'last';
-  if (fromEnd) startCh.entry = 'end';
-  const within = fromEnd ? startCh.count
-    : initialPageParam ? Math.max(1, Math.min(startCh.count, parseInt(initialPageParam, 10) || 1))
-    : resumeAt(await marks, startCh.count); if (_rsStopped) return;
-  currentPage = startCh.start + within;
-  // The first page read and decoded now, beside the study data and the sizes, rather than after them.
-  pageBlobUrl(pages[currentPage - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u]); });
-  const [, dims] = await Promise.all([studyRead, dimsRead]); if (_rsStopped) return;
+  // The position, resolved BEFORE the first render — a chapter-scoped strip and the thumbnails both
+  // build around it. ?g targets a chapter (startCh); ?page / ?p is a page within THAT chapter ('last' =
+  // its final page); with neither, it opens where the person left off (the opening read the person's own
+  // marks: storage/personal.js resumeAt).
+  if (String(initialPageParam).toLowerCase() === 'last') startCh.entry = 'end';
+  currentPage = startCh.start + o.within;
+  // The first page, read (and being decoded) with the opening: its picture taken as this reader's own.
+  const first = o.first;
+  if (first?.src && _variantKey(pages[currentPage - 1]) === `${first.variant}:${first.url}`) {
+    _rsUrls.add(first.src);   // revoked with the rest of this reader's (stop)
+    notePictures(first.url, first.record);
+    _pageUrlCache.set(_variantKey(pages[currentPage - 1]), first.src);
+    first.decoded?.then((img) => {
+      if (!img || _rsStopped || _decoded.has(first.src)) return;
+      _decoded.set(first.src, img);
+      while (_decoded.size > DECODED_KEEP) _decoded.delete(_decoded.keys().next().value);
+      _noteLoaded();
+    });
+  } else {
+    releaseOpening(opening);
+    pageBlobUrl(pages[currentPage - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u]); });
+  }
   if (studyMode && !hasStudy) studyMode = false;
   document.body.classList.toggle('study-mode', studyMode);
   _syncStudyAvailability();
-  if (startCh.id === gid) _takeDimensions(startCh, dims);
+  if (startCh.id === gid) _takeDimensions(startCh, o.dims);   // (the sizes read are the opened gallery's)
   loadingScreen.style.display = 'none';
   setMode(saved.readerMode || 'strip', true);
   goTo(currentPage, true);
@@ -1056,7 +1021,7 @@ async function init() {
   _updateViewToggle();
   if (_bubbleLayersOn()) _refreshBubbleLayers();
   _recomputeFold();  // the title is set now — (re)measure the fold breakpoint for the new title
-  if (!studyFirst) _scheduleStudyLoad();
+  if (!o.view.studyFirst) _scheduleStudyLoad();
   // Defer restoring thumbnail-open state — its eager IDB reads otherwise fight the strip's
   // own loader for IDB bandwidth, delaying the first visible page by several seconds.
   if (saved.readerThumbsOpen) setTimeout(() => setThumbsOpen(true), 1500);

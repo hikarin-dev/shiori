@@ -23,7 +23,10 @@ export function goTo(navigate: Navigate, path: string) {
 // follows it itself.
 function inApp(event: MouseEvent) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
-  const link = (event.target as Element | null)?.closest?.('a[href]');
+  return linkedTo((event.target as Element | null)?.closest?.('a[href]'));
+}
+// The address inside the app a link goes to, or null where the browser follows it itself.
+function linkedTo(link: Element | null | undefined) {
   if (!(link instanceof HTMLAnchorElement)) return null;
   if ((link.target && link.target !== '_self') || link.hasAttribute('download')) return null;
   const url = new URL(link.href);
@@ -36,7 +39,9 @@ function inApp(event: MouseEvent) {
 
 // `warm`: the press on such a link has begun (the pointer down on it): what the page there needs can
 // be asked for in the time until it is let go, so the page draws whole as it comes.
+let warmed: Navigate | null = null;
 export function keepLinksInApp(navigate: Navigate, warm?: Navigate) {
+  warmed = warm ?? null;
   document.addEventListener('click', (event) => {
     const to = inApp(event);
     if (to == null) return;
@@ -44,4 +49,38 @@ export function keepLinksInApp(navigate: Navigate, warm?: Navigate) {
     navigate(to);
   });
   if (warm) document.addEventListener('pointerdown', (event) => { const to = inApp(event); if (to != null) warm(to); });
+}
+
+// Links under `root` warm the page they go to (keepLinksInApp's `warm`) a little before any press: when the
+// pointer rests on one, REST_MS without leaving it, or one takes the focus. A pointer passing over them warms
+// nothing. (The overview's links to the reader: its Read, cover, title, chapters and page tiles.) Returns what
+// ends it.
+const REST_MS = 50;
+export function warmOnRest(root: HTMLElement) {
+  let over: Element | null = null, timer = 0;
+  const warm = (link: Element) => { const to = linkedTo(link); if (to != null) warmed?.(to); };
+  const linkAt = (event: Event) => {
+    const link = (event.target as Element | null)?.closest?.('a[href]');
+    return link && root.contains(link) ? link : null;
+  };
+  const enter = (event: PointerEvent) => {
+    const link = linkAt(event);
+    if (link === over) return;
+    over = link;
+    clearTimeout(timer);
+    if (link) timer = window.setTimeout(() => warm(link), REST_MS);
+  };
+  const leave = (event: PointerEvent) => {
+    if (over && !(event.relatedTarget instanceof Node && over.contains(event.relatedTarget))) { over = null; clearTimeout(timer); }
+  };
+  const focus = (event: FocusEvent) => { const link = linkAt(event); if (link) warm(link); };
+  root.addEventListener('pointerover', enter);
+  root.addEventListener('pointerout', leave);
+  root.addEventListener('focusin', focus);
+  return () => {
+    clearTimeout(timer);
+    root.removeEventListener('pointerover', enter);
+    root.removeEventListener('pointerout', leave);
+    root.removeEventListener('focusin', focus);
+  };
 }

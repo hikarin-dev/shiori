@@ -22,6 +22,7 @@
 import { memo, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { startReader } from '@lib/reader.js';
+import { dropOpening, warmOpening } from '@lib/reader-opening.js';
 import { follow } from '@lib/browse-read.js';
 import { applyTranslations } from '@lib/i18n.js';
 import { goTo } from '@/lib/links';
@@ -33,6 +34,19 @@ import { keysHost } from './reader/keys-store';
 import { setReaderNames, takeReaderNames } from './reader/names';
 
 type Go = (path: string) => void;
+
+// What the reader reads before its first page (its opening: @lib/reader-opening.js), read ahead as a link to it
+// is pressed or rested on (app.tsx, links.ts), and taken by the engine as it starts, read or still being read.
+// Nothing waits for it: the move to the reader is never held for it (held until the first page was decoded, a press
+// with no rest before it drew the reader after the reads instead of beside them: 124 → 166 ms to the first page).
+// `cool`: the person has gone elsewhere; what was read is let go.
+export function warm(url: URL) {
+  const g = url.searchParams.get('g');
+  if (g) warmOpening(g, url.searchParams.get('page') || url.searchParams.get('p') || '');
+}
+export function cool() {
+  dropOpening();
+}
 
 const ReaderFrame = memo(function ReaderFrame({ go }: { go: Go }) {
   const frame = useRef<HTMLDivElement>(null);

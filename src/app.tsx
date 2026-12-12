@@ -9,12 +9,13 @@ import { siteRoot } from './entry';
 import Frame from './frame';
 import { followLibrary, queryClient } from './lib/gallery';
 import { keepLinksInApp } from './lib/links';
-import { ROUTES } from './routes';
+import { ROUTES, type Route } from './routes';
 import NotFound from './routes/not-found';
 
 // Each page's module (src/routes/<page>.tsx), a chunk of its own. One may say what its page reads, to be
-// asked for before it shows (`warm`, the address it is shown at).
-type PageModule = { default: ComponentType; warm?: (url: URL) => unknown };
+// asked for before it shows (`warm`, the address it is shown at), and let that go again (`cool`) when the person
+// goes to another page instead.
+type PageModule = { default: ComponentType; warm?: (url: URL) => unknown; cool?: () => void };
 const modules = import.meta.glob<PageModule>(['./routes/*.tsx', '!./routes/not-found.tsx']);
 
 // A route's served stylesheets (its `sheets`, from the site's root), linked in the head once, with its
@@ -53,14 +54,20 @@ const router = createBrowserRouter([{
 }], { basename: siteRoot.replace(/\/$/, '') || '/' });
 
 // The page at `url` warmed: its chunk and stylesheets asked for, and what it reads where it says so. Resolves
-// once they are in.
+// once they are in. A page warmed that the person then doesn't go to is cooled once they are on another.
+const warmed = new Map<string, PageModule>();
 function warm(url: URL): Promise<unknown> {
   const segment = url.pathname.slice(new URL(siteRoot, location.href).pathname.length).replace(/\/$/, '');
   const route = ROUTES[segment];
   if (!route) return Promise.resolve();
   return Promise.all([modules[`./routes/${route.page}.tsx`](), linkSheets(route.sheets)])
-    .then(([module]) => module.warm?.(url)).catch(() => {});
+    .then(([module]) => { if (module.cool) warmed.set(route.page, module); return module.warm?.(url); }).catch(() => {});
 }
+router.subscribe((state) => {
+  if (state.navigation.state !== 'idle') return;
+  const here = (state.matches.at(-1)?.route.handle as Route | undefined)?.page;
+  for (const [page, module] of warmed) if (page !== here) { warmed.delete(page); module.cool?.(); }
+});
 const inSite = (to: string) => new URL(to.replace(/^\//, ''), new URL(siteRoot, location.href));
 
 // A link pressed (lib/links.ts), the page it goes to is warmed from the moment the press begins, and the move
