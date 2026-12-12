@@ -1,8 +1,8 @@
 // reader-parts.browser.mjs — the reader's page menu (a right-click on a page), page properties (I, or
 // the menu's last item) and the feedback dialog (F over a bubble in study mode): how each opens and
 // closes, where focus goes, and what each of the reader's keys does while one is open (the engine asks
-// pageMenuOpen(), propertiesOpen() and feedbackOpen()). What is open is read from those three, the
-// engine's own view, whatever draws the parts.
+// pageMenuOpen(), propertiesOpen() and feedbackOpen()), and that their code has come while the reader
+// was idle. What is open is read from those three, the engine's own view, whatever draws the parts.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -111,6 +111,29 @@ async function openFeedback(page, index = 0) {
   await until(page, async () => (await import('/app/js/reader-feedback.js')).feedbackOpen(), null, { what: 'the feedback dialog' });
   await until(page, (sel) => !!document.querySelector(sel)?.contains(document.activeElement), FEEDBACK, { what: 'the feedback dialog drawn, focus in it' });
 }
+
+// The parts' own chunks (src/routes/reader/parts.tsx: page-menu, properties, feedback, settings, keys),
+// by the build's names: the part's name and an 8-character hash.
+const partsFetched = (page) => page.evaluate(() => performance.getEntriesByType('resource')
+  .map((e) => /\/assets\/(page-menu|properties|feedback|settings|keys)-[\w-]{8}\.js$/.exec(e.name)?.[1]).filter(Boolean).sort());
+
+test('the parts\' code comes while the reader is idle, before any is asked for: each opens without fetching any (the keys list\'s when first asked for)', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { study: true });
+  await until(page, () => performance.getEntriesByType('resource').filter((e) => /\/assets\/(page-menu|properties|feedback|settings)-[\w-]{8}\.js$/.test(e.name)).length === 4, null, { what: 'the parts\' code fetched' });
+  const idle = await partsFetched(page);
+  assert.deepEqual(idle, ['feedback', 'page-menu', 'properties', 'settings'], 'fetched idle, nothing asked for');
+  await openMenu(page);
+  await page.keyboard.press('Escape');
+  await openProperties(page);
+  await page.keyboard.press('Escape');
+  await until(page, async () => !(await import('/app/js/reader-properties.js')).propertiesOpen(), null, { what: 'page properties closed' });
+  await openFeedback(page);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await partsFetched(page), idle, 'nothing more fetched to open them');
+  await page.keyboard.press('?');
+  await until(page, () => !!document.querySelector('[data-reader-part="keys"]'), null, { what: 'the keys list' });
+  assert.deepEqual(await partsFetched(page), [...idle, 'keys'].sort(), 'the keys list\'s when first asked for');
+});
 
 test('the page menu opens at the pointer with the page\'s items; Shift+right-click keeps the browser\'s own', { skip: !chromePath() }, async (t) => {
   const page = await reader(t);
