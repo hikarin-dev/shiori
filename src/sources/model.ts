@@ -8,7 +8,7 @@ import { SourceError } from './errors.ts';
 import { httpsAddress, type DeclaredHosts } from './hosts.ts';
 import {
   DIRECTIONS, LOCK_KINDS, RELATIONS, ROLES, STATUSES, TAG_KINDS, WEEKDAYS,
-  type Card, type Chapter, type Item, type Json, type Match, type Moved, type Page, type Part, type Picture, type Read, type Thumb,
+  type Card, type Chapter, type Derived, type Item, type Json, type Match, type Moved, type Page, type Part, type Picture, type Read, type Thumb,
 } from './types.ts';
 
 export interface Finding {
@@ -175,11 +175,12 @@ function chapter(r: Reader, value: unknown, at: string): Chapter | undefined {
   });
 }
 
-function item(r: Reader, value: unknown, at: string): Item | undefined {
+// `partial`: derive's answer, where a field the kept record lacks is left out, `ref` and `title` among them.
+function item(r: Reader, value: unknown, at: string, partial = false): Item | undefined {
   const v = r.fields(value, at, ITEM);
   if (!v) return undefined;
-  const ref = r.ref(v.ref, `${at}.ref`);
-  const title = v.title === undefined ? r.bad(`${at}.title`, 'is needed') : r.byLanguage(v.title, `${at}.title`);
+  const ref = partial && v.ref === undefined ? undefined : r.ref(v.ref, `${at}.ref`);
+  const title = v.title === undefined ? (partial ? undefined : r.bad(`${at}.title`, 'is needed')) : r.byLanguage(v.title, `${at}.title`);
   if (v.title !== undefined && title === undefined && !r.findings.some((f) => f.fatal && f.at.startsWith(`${at}.title`))) r.bad(`${at}.title`, 'is needed');
   const sub = <T extends object>(name: string, known: readonly string[], read: (o: Record<string, unknown>, a: string) => { [K in keyof T]: T[K] | undefined }): T | undefined => {
     if (v[name] === undefined) return undefined;
@@ -195,7 +196,7 @@ function item(r: Reader, value: unknown, at: string): Item | undefined {
       for (const name of needs) if (out[name] === undefined) return r.findings.some((f) => f.at === `${a}.${String(name)}`) ? undefined : r.bad(`${a}.${String(name)}`, 'is needed');
       return out;
     };
-  if (ref === undefined || title === undefined) return undefined;
+  if (!partial && (ref === undefined || title === undefined)) return undefined;
   return kept<Item>({
     ref, title,
     altTitles: r.list(v.altTitles, `${at}.altTitles`, each<{ lang?: string; text: string }>(['lang', 'text'], (o, a) => ({ lang: r.lang(o.lang, `${a}.lang`), text: r.text(o.text, `${a}.text`) }), ['text'])),
@@ -248,6 +249,12 @@ const done = <T>(r: Reader, value: T | undefined): Reading<T> => ({ value: value
 export function readItem(value: unknown, ctx: ReadContext, at = 'item'): Reading<Item> {
   const r = new Reader(ctx);
   return done(r, item(r, value, at));
+}
+/** `derive`'s answer: an item as far as the kept record holds it (Derived), or null for nothing to read. */
+export function readDerived(value: unknown, ctx: ReadContext): Reading<Derived | { none: true }> {
+  const r = new Reader(ctx);
+  if (value === null) return done(r, { none: true as const });
+  return done(r, item(r, value, 'derive', true) as Derived | undefined);
 }
 function part<T>(r: Reader, value: unknown, at: string, each: (entry: unknown, at: string) => T | undefined): Part<T> | undefined {
   const v = r.fields(value, at, ['items', 'next']);

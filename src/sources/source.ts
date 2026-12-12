@@ -8,13 +8,13 @@ import { declaredHosts, httpsAddress } from './hosts.ts';
 import { Kept } from './kept.ts';
 import { wordsOf } from './manifest.ts';
 import {
-  fit, readAccount, readArchive, readCardList, readCards, readChapters, readItem, readMoved, readPages, readRead, readThumbs, shortIdFault,
+  fit, readAccount, readArchive, readCardList, readCards, readChapters, readDerived, readItem, readMoved, readPages, readRead, readThumbs, shortIdFault,
   type Finding, type ReadContext, type Reading,
 } from './model.ts';
 import { readPicture } from './pictures.ts';
 import { Running, type RunningHost } from './running.ts';
 import { linkOf, readAddress, shortOf } from './templates.ts';
-import type { Address, CallName, Card, Chapter, How, Item, Json, Manifest, Moved, Page, Part, PictureAnswer, Read, Thumb } from './types.ts';
+import type { Address, CallName, Card, Chapter, Derived, How, Item, Json, Manifest, Moved, Page, Part, PictureAnswer, Read, Thumb } from './types.ts';
 import type { Port } from './frame/wire.ts';
 
 export interface SourceHost extends GateHost, RunningHost {
@@ -164,8 +164,9 @@ export class Source {
   // ── What needs no request ──
 
   /** The item again from what a gallery kept, with no request (L6.4). */
-  async derive(kept: Json): Promise<Item> {
-    return this.checked('derive', readItem(await this.ask('derive', [kept], {}), this.ctx));
+  async derive(kept: Json): Promise<Derived | null> {
+    const derived = this.checked('derive', readDerived(await this.ask('derive', [kept], {}), this.ctx));
+    return 'none' in derived ? null : derived;
   }
   /** The address of a ref's own page: the manifest's template, or the source's `link`. */
   async link(ref: string, kept?: Json, of: 'item' | 'chapter' = 'item'): Promise<Address | null> {

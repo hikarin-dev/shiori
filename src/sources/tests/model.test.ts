@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SourceError } from '../errors.ts';
 import { declaredHosts } from '../hosts.ts';
-import { fit, givenBy, matchMoved, readAccount, readArchive, readCards, readChapters, readItem, readMoved, readPages, readRead, readThumbs, refFault, shortIdFault, type ReadContext } from '../model.ts';
+import { fit, givenBy, matchMoved, readAccount, readArchive, readCards, readChapters, readDerived, readItem, readMoved, readPages, readRead, readThumbs, refFault, shortIdFault, type ReadContext } from '../model.ts';
 import type { Item } from '../types.ts';
 
 import { wordsOf } from '../manifest.ts';
@@ -41,6 +41,15 @@ test('L3.1 an answer that doesn\'t fit fails the call as changed', () => {
     { ref: 'a', title: 'T', rating: 'x' }, { ref: 'a', title: 'T', direction: 'up' }, { ref: 'a', title: 'T', tags: 'none' }, { ref: 'a', title: 'T', counts: { pages: 1.5 } },
     { ref: 'a', title: 'T', language: 'English' }, { ref: 'a', title: 'T', chapters: [{ ref: 'c', lock: {} }] }, { ref: 'a', title: 'T', people: [{ roles: ['art'] }] }]) {
     assert.throws(() => fit(readItem(bad, ctx)), (e) => e instanceof SourceError && e.code === 'changed', JSON.stringify(bad));
+  }
+});
+
+test('L6.4 derive answers an item as far as the kept record holds it, or null: a field it lacks is left out, a title among them', () => {
+  assert.deepEqual(fit(readDerived({ ref: 'a', tags: [{ kind: 'genre', name: 'action' }] }, ctx)), { ref: 'a', tags: [{ kind: 'genre', name: 'action' }] }, 'no title kept');
+  assert.deepEqual(fit(readDerived({ category: 'manga' }, ctx)), { category: 'manga' }, 'no ref either: the gallery keeps its own');
+  assert.deepEqual(fit(readDerived(null, ctx)), { none: true }, 'nothing it can read');
+  for (const bad of ['text', { ref: '' }, { title: 5 }, { posted: '2020' }]) {
+    assert.throws(() => fit(readDerived(bad, ctx)), (e) => e instanceof SourceError && e.code === 'changed', JSON.stringify(bad));
   }
 });
 

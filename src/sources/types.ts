@@ -137,12 +137,17 @@ export interface Calls {
   thumbs?(ref: string, next: Json, kept?: Json): Promise<Part<Thumb>>;
   archive?(ref: string, kept?: Json): Promise<{ url: Address }>;
   account?(): Promise<{ name: string } | null>;
-  derive(kept: Json): Item;
+  derive(kept: Json): Derived | null;
   link?(ref: string, kept?: Json): Address | null;
   reads?(address: Address): Read | null;
   shortId?(ref: string): string;
   moved?(ref: string, kept: Json): Moved | null;
 }
+/**
+ * What `derive` answers of a kept record: the item as far as the record holds it. A field it lacks is left out, `ref` and
+ * `title` among them, and the gallery keeps its own; null where it holds nothing the source can read (calls.md).
+ */
+export type Derived = Omit<Item, 'ref' | 'title'> & Partial<Pick<Item, 'ref' | 'title'>>;
 export const CALLS = ['list', 'search', 'detailsOf', 'item', 'chapters', 'pages', 'page', 'cover', 'thumbs', 'archive',
   'account', 'derive', 'link', 'reads', 'shortId', 'moved'] as const;
 export type CallName = typeof CALLS[number];
