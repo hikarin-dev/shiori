@@ -100,7 +100,13 @@ export interface Chapter {
 export interface Part<T> { items: T[]; next: Json }
 export interface Page { picture: Picture; width?: number; height?: number }
 export interface Thumb { page: number; picture: Picture | { picture: Picture; x: number; y: number; w: number; h: number } }
-export interface How { filters?: Record<string, Json>; sort?: string; tags?: { kind: TagKind; name: string }[] }
+/** What a list or a search is asked with: a person by a role `search.people` names, a language one of `search.languages`. */
+export interface How {
+  filters?: Record<string, Json>; sort?: string;
+  tags?: { kind: TagKind; name: string }[];
+  people?: { name: string; role: Role }[];
+  language?: Lang;
+}
 export interface Read { ref: string; kept?: Json; chapter?: string }
 /**
  * Where a gallery kept under an older ref lives now: today's ref, or, where no rule turns the old ref into
@@ -285,7 +291,8 @@ export interface Bucket {
 export interface Rates { ahead?: number; pages?: number; jobs?: number }
 
 export type List = string | (Named & { id: string });
-export interface Search { tags?: TagKind[]; sorts?: List[] }
+/** `people`: the roles a person is found by in its search; `languages`: the languages a work is found in. */
+export interface Search { tags?: TagKind[]; people?: Role[]; languages?: Lang[]; sorts?: List[] }
 export const FILTER_KINDS = ['one', 'many', 'toggle', 'text'] as const;
 export interface Filter extends Partial<Named> {
   id: string;

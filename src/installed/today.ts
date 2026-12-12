@@ -33,7 +33,7 @@ import { asSourceError, SourceError } from '../sources/errors.ts';
 import type { Source } from '../sources/source.ts';
 import { readAddress } from '../sources/templates.ts';
 import { SPEC, type Card, type Chapter, type Filter, type How, type Item, type Json, type List, type Manifest, type Part, type Picture, type Published,
-  type TagKind, type Text, type Thumb } from '../sources/types.ts';
+  type Role, type TagKind, type Text, type Thumb } from '../sources/types.ts';
 import type { Listed } from './desktop.ts';
 import type { Installed } from './host.ts';
 import type { Reading } from './reading.ts';
@@ -65,7 +65,7 @@ export function sourceOf(p: Listed): TodaySource | null {
     lists: m.lists.map(named), search: !!m.search,
     ...(m.filters ? { filters: m.filters.map(filterOf) } : {}),
     ...(m.search?.sorts ? { sorts: m.search.sorts.map(named) } : {}),
-    ...(m.search?.tags ? { tags: m.search.tags.filter((kind) => SEARCHED.includes(kind)) } : {}),
+    ...(searched(m).length ? { tags: searched(m) } : {}),
     detailsApart: m.details === 'apart',
     ...(signsIn(p) ? { signIn: true } : {}),
   };
@@ -86,7 +86,13 @@ const TYPES: Partial<Record<TagKind, string>> = {
 };
 const SEARCHED: TagKind[] = ['tag', 'tag:female', 'tag:male', 'parody', 'character', 'group'];
 // The roles the library calls an artist.
-const ARTIST = ['story', 'art', 'author'];
+const ARTIST: Role[] = ['story', 'art', 'author'];
+// The role an artist pressed or typed is searched by: the first the search finds a person by that the library calls one.
+const artistRole = (m: Manifest) => m.search?.people?.find((role) => ARTIST.includes(role));
+/** The library's types of tag a source's search takes: its tags' of a kind both have, `artist` where it finds a person the
+ * library calls one, and `language` where it finds a work by a language. */
+const searched = (m: Manifest): string[] => [...(m.search?.tags ?? []).filter((kind) => SEARCHED.includes(kind)),
+  ...(artistRole(m) ? ['artist'] : []), ...(m.search?.languages?.length ? ['language'] : [])];
 // A language's name as the library's language tags have it, by its code (the first name for a code), else by its
 // primary part.
 const LANGUAGES = new Map<string, string>();
@@ -154,11 +160,20 @@ export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, shor
 export const thumbOf = (t: Thumb): TodayThumb => ({ page: t.page, picture: typeof t.picture === 'object' && t.picture !== null && !Array.isArray(t.picture) && 'x' in t.picture
   ? { ...(t.picture as { x: number; y: number; w: number; h: number }), picture: pictureValue((t.picture as { picture: Picture }).picture) } : pictureValue(t.picture) });
 
-/** Today's `how` ({ filters?, sort?, tags?: [{ type, name }] }) as the model's; undefined where it says nothing. */
-export function howOf(how: unknown): How | undefined {
+/**
+ * Today's `how` ({ filters?, sort?, tags?: [{ type, name }] }) as the model's: an artist as a person by the role `m`'s
+ * search finds one by, a language by its name as the language's code; undefined where it says nothing, and null where
+ * it asks what the search can't find by (a language it doesn't name).
+ */
+export function howOf(how: unknown, m: Manifest): How | undefined | null {
   const h = (how ?? {}) as { filters?: Record<string, Json>; sort?: string; tags?: { type: string; name: string }[] };
+  const tags = (h.tags ?? []).filter((t) => t.type !== 'artist' && t.type !== 'language').map((t) => ({ kind: t.type as TagKind, name: t.name }));
+  const role = artistRole(m);
+  const people = role ? (h.tags ?? []).filter((t) => t.type === 'artist').map((t) => ({ name: t.name, role })) : [];
+  const languages = (h.tags ?? []).filter((t) => t.type === 'language').map((t) => (LANG_NAME_TO_CODE as Record<string, string>)[t.name.toLowerCase()]);
+  if (languages.length > 1 || languages.some((code) => !code || !m.search?.languages?.includes(code))) return null;
   const out: How = { ...(h.filters ? { filters: h.filters } : {}), ...(h.sort ? { sort: h.sort } : {}),
-    ...(h.tags?.length ? { tags: h.tags.map((t) => ({ kind: t.type as TagKind, name: t.name })) } : {}) };
+    ...(tags.length ? { tags } : {}), ...(people.length ? { people } : {}), ...(languages[0] ? { language: languages[0] } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -193,8 +208,12 @@ async function answer(reading: Reading, source: string | null, call: string, arg
   };
   const known = () => reading.known(source, text(0));
   switch (call) {
-    case 'list': return installed.use(source, (s) => part(s, s.list(text(0), next, howOf(args[3]))));
-    case 'search': return installed.use(source, (s) => part(s, s.search(text(0), next, howOf(args[3]))));
+    case 'list': return installed.use(source, (s) => part(s, s.list(text(0), next, howOf(args[3], m) ?? undefined)));
+    case 'search': {
+      const how = howOf(args[3], m);
+      // (A language the search can't find a work in finds nothing.)
+      return how === null ? { items: [], next: null } : installed.use(source, (s) => part(s, s.search(text(0), next, how)));
+    }
     case 'item': return installed.use(source, async (s) => {
       const item = await s.item(text(0), (await known()).kept);
       const roster = m.kind === 'works' ? [] : await s.roster(item);

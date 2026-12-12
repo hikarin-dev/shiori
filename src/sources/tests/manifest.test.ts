@@ -16,7 +16,7 @@ test('S1.1 a manifest that fits has no faults', () => {
     buckets: [{ match: 'api.example.org/at-home/', perMinute: 40, hold: { remaining: 'x-ratelimit-remaining', resume: 'x-ratelimit-retry-after' }, basis: { from: 'published', url: 'https://example.org/limits' } }],
     shares: 'example-servers', rates: { ahead: 3, pages: 4, jobs: 2 },
     pages: [{ name: 'front', url: 'https://example.org/', run: 'serve', at: 'ready', routes: ['ask', 'token'], earns: { from: 'token', param: 'crt', on: ['api.example.org'], refused: [400, 401] } }],
-    search: { tags: ['tag', 'genre'], sorts: ['latest', { id: 'best', name: 'Best' }] },
+    search: { tags: ['tag', 'genre'], people: ['art', 'story'], languages: ['en', 'ja'], sorts: ['latest', { id: 'best', name: 'Best' }] },
     filters: [{ id: 'status', name: 'Status', kind: 'one', options: ['any', { id: 'done', name: 'Completed' }], default: 'any' }, { id: 'full', name: 'Full colour', kind: 'toggle', on: ['latest'] }],
     details: 'inline',
     refs: { item: { link: '{home}/t/{ref}', reads: ['{home}/t/{ref}'], short: '{ref:8}' }, chapter: { shape: '{title}~{chapter}', of: '{title}', reads: ['{home}/t/{title}/{chapter}'] } },
@@ -44,6 +44,11 @@ test('S1.1 a missing field, a wrong shape and a field the schema doesn\'t know a
   assert.deepEqual(faultsOf({ spec: '1.7' }).map((f) => f.at), ['spec'], 'a later minor than this library reads');
   assert.deepEqual(faultsOf({ gives: ['cover', 'colour'] }).map((f) => f.at), ['gives[1]']);
   assert.deepEqual(faultsOf({ lists: ['popular', 'popular'] }).map((f) => f.at), ['lists']);
+});
+
+test('S1.1 a search finds a person by a role of the model\'s, and a work by a language\'s code', () => {
+  assert.deepEqual(faultsOf({ search: { people: ['artist'], languages: ['english'] } }).map((f) => f.at), ['search.people[0]', 'search.languages[0]']);
+  assert.deepEqual(faultsOf({ search: { people: [], languages: [] } }).map((f) => f.at), ['search.people', 'search.languages']);
 });
 
 test('an id of the source\'s own is one word: lower case letters, digits, - and _, starting with a letter', () => {

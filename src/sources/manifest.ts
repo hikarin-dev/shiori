@@ -5,7 +5,7 @@ import { either, exactly, faults, flag, json, list, number, object, record, text
 import { declaredHosts, httpsAddress, patternFault } from './hosts.ts';
 import { holes, templateFault } from './templates.ts';
 import {
-  CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
+  CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, ROLES, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
   type Auth, type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Words,
 } from './types.ts';
 
@@ -89,7 +89,7 @@ const schema = object({
   signs: list(sign), shares: id, buckets,
   rates: object({}, { ahead: number({ whole: true, min: 0, max: 20 }), pages: number({ whole: true, min: 1, max: 16 }), jobs: number({ whole: true, min: 1, max: 8 }) }),
   pages: list(sitePage, { min: 1 }),
-  search: object({}, { tags: list(word(TAG_KINDS), { min: 1 }), sorts: list(either(id, named()), { min: 1 }) }),
+  search: object({}, { tags: list(word(TAG_KINDS), { min: 1 }), people: list(word(ROLES), { min: 1 }), languages: list(lang, { min: 1 }), sorts: list(either(id, named()), { min: 1 }) }),
   filters: list(filter, { min: 1 }),
   details: word(['inline', 'apart']),
   defaults: object({}, { category: modelWord, rating: modelWord, language: lang, original: lang, direction: word(DIRECTIONS), title: lang }),

@@ -20,6 +20,8 @@ test('a source as Browse lists it: its lists, search, filters, orders and the ki
     sorts: ['latest', { id: 'views', name: 'Views' }], tags: ['tag', 'tag:female', 'parody'], detailsApart: true,
   });
   assert.deepEqual(sourceOf({ ...listed(), unreleased: true }), { id: 'example', name: 'Example', unreleased: true, lists: ['popular', 'latest'], search: false, detailsApart: false });
+  assert.deepEqual(sourceOf(listed({ search: { tags: ['group'], people: ['translator', 'art'], languages: ['en'] } }))!.tags, ['group', 'artist', 'language'], 'an artist and a language where its search finds by them');
+  assert.equal(sourceOf(listed({ search: { people: ['translator'] } }))!.tags, undefined, 'a translator is no artist');
   assert.equal(sourceOf({ ...listed(), unavailable: [{ why: 'page', says: 'it opens pages of its site' }] }), null);
   assert.equal(sourceOf({ id: 'broken', version: 1, name: 'broken', unavailable: [{ why: 'manifest', says: 'no manifest' }], without: [] }), null);
 });
@@ -93,10 +95,19 @@ test('thumbnails: a picture as a value, or the part of a sheet with the sheet as
     { page: 2, picture: { picture: '"https://img.cdn.example.net/sheet.png"', x: 10, y: 0, w: 10, h: 14 } });
 });
 
+test('an artist or a language pressed is searched as a person by the role the search finds one by, and as a language\'s code; a language it doesn\'t name, not at all', () => {
+  const m = manifest({ search: { tags: ['group'], people: ['art'], languages: ['en', 'ja'] } });
+  assert.deepEqual(howOf({ tags: [{ type: 'artist', name: 'someone' }, { type: 'group', name: 'circle' }, { type: 'language', name: 'Japanese' }] }, m),
+    { tags: [{ kind: 'group', name: 'circle' }], people: [{ name: 'someone', role: 'art' }], language: 'ja' });
+  assert.equal(howOf({ tags: [{ type: 'language', name: 'chinese' }] }, m), null);
+  assert.equal(howOf({ tags: [{ type: 'language', name: 'english' }, { type: 'language', name: 'japanese' }] }, m), null, 'a work is in one language');
+});
+
 test('what the page chose, in the model\'s terms; a failure in the page\'s codes', () => {
-  assert.equal(howOf(undefined), undefined);
-  assert.equal(howOf({}), undefined);
-  assert.deepEqual(howOf({ filters: { genre: 'drama' }, sort: 'views', tags: [{ type: 'tag:female', name: 'glasses' }] }),
+  const m = manifest();
+  assert.equal(howOf(undefined, m), undefined);
+  assert.equal(howOf({}, m), undefined);
+  assert.deepEqual(howOf({ filters: { genre: 'drama' }, sort: 'views', tags: [{ type: 'tag:female', name: 'glasses' }] }, m),
     { filters: { genre: 'drama' }, sort: 'views', tags: [{ kind: 'tag:female', name: 'glasses' }] });
   assert.deepEqual(failureOf(new SourceError('banned', 'banned for a day')), { code: 'unavailable', message: 'banned for a day' });
   assert.deepEqual(failureOf(new SourceError('sign-in')), { code: 'sign-in', message: 'sign-in' });
