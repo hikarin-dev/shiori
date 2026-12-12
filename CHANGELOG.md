@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.4.7 — 2026-12-13
+
+### Added
+
+- Page thumbnails are saved once with your library, so a gallery's overview and the reader's thumbnail strip show them at once on later visits. Each gallery's size tip shows how much its thumbnails take, and **Settings → Storage** shows the total with a **Clear thumbnails** button.
+- **Pages at screen size** (Reader settings → Display → Debug, on by default): each page is drawn at the full resolution its size on screen can show, which keeps fast reading smooth with large pages. Turn it off to always draw pages from the original.
+
+### Changed
+
+- Opening a gallery in the reader is faster, most of all a translated gallery in Shiori Desktop's library. The reader starts loading as soon as you point at **Read** on an overview.
+- When you reload the reader, its controls appear sooner.
+- Single and double page load pages ahead in the direction you're reading, as the scroll strip does.
+- With a translation shown as text, a page and its text appear together. While a translated page is still loading, the previous page stays up instead of showing the new one without its text.
+- **Dim pages** stops at 80%, so a dimmed page can't be mistaken for one that hasn't loaded.
+- **Clear All Cache** is now **Delete All Galleries**, and other wording no longer calls your galleries a cache.
+
+### Fixed
+
+- The outline of translated text lines up with its letters at every zoom level, and a thick outline no longer makes zooming lag.
+- Long series scroll smoothly with the thumbnail strip open.
+- Reader settings respond faster, and the page menu, page properties and feedback open faster the first time.
+
 ## v1.4.6 — 2026-12-11
 
 ### Added
