@@ -8,7 +8,8 @@
 // And, for the runner page alone (the main process refuses any other), the installed sources (`sources`:
 // source-library/surface.ts): a frame's port arrives as a message on the window, { shioriSourcePort: frame }
 // with the port, since a port can't cross into the page any other way; an exchange with a source's site page
-// (`page(id, name, route, value)`); `serve(answer)`, by which the runner page
+// (`page(id, name, route, value)`); the key entered for a source's sign-in (`secret(id, setting)`), for the gate to
+// attach; `serve(answer)`, by which the runner page
 // answers every page's calls of them; and `signed(heard)`, which hears each of them signed in to or out of. Those
 // calls, for the app's own pages (`installed`: source-library/asking.ts):
 // the installed sources as Browse lists them, and one call of one.
@@ -35,6 +36,7 @@ if (config) {
       },
       stop: (ask) => ipcRenderer.invoke('sources:stop', ask),
       page: (id, name, route, value) => ipcRenderer.invoke('sources:page', id, name, route, value),
+      secret: (id, setting) => ipcRenderer.invoke('sources:secret', id, setting),
       serve: (answer) => {
         ipcRenderer.on('installed:ask', async (_event, n, source, call, args) => ipcRenderer.send('installed:answered', n, await answer(source, call, args)));
       },

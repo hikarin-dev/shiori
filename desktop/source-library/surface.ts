@@ -16,6 +16,9 @@
 //   'sources:stop' (ask)
 //   'sources:page' (id, name, route, value) → { ok: true, value } | { ok: false, code, message, status? } (site-pages.ts
 //                                       PageAnswer). Its turn at the source's pace is the runner page's to take first.
+//   'sources:secret' (id, setting)    → the key the person entered for the source's sign-in (`auth.key`, its `setting`),
+//                                       or null: for the gate to attach where the manifest says (L1.4), and for nothing
+//                                       else. Kept where the host keeps keys (`secret`: keys.ts); none where it keeps none.
 // And one message to it, 'sources:signed' (id): source `id` was signed in to or out of (source-sign-in.js), so the
 // runner page lets go of what it had through the session before; its site pages are closed here first.
 import type { IpcMain, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron';
@@ -50,6 +53,8 @@ export function sourceLibrary(o: {
   pages(): SitePages;
   /** The app's own name and version, for a request sent as the app's. */
   client: string;
+  /** The key kept for source `id`'s secret setting `setting`, where the host keeps keys. */
+  secret?(id: string, setting: string): Promise<string | undefined>;
 }): { signed(id: string): void } {
   let known: Promise<Installed[]> | null = null;
   const runnable = async (id: unknown) => (await (known ??= o.installed())).find((p) => p.id === id && p.script !== undefined && p.manifest);
@@ -114,6 +119,14 @@ export function sourceLibrary(o: {
     const p = await runnable(id);
     if (!p || !opens(asker, id)) throw new Error(`"${String(id)}" is no source open here`);
     return (paging ??= o.pages()).ask({ id: p.id, manifest: p.manifest!, page: p.page }, String(name), route, value);
+  });
+
+  // Only a sign-in's key, of a source that runs here.
+  handle('sources:secret', async (_asker, _contents, id, setting) => {
+    const p = await runnable(id);
+    const key = p?.manifest!.auth?.kind === 'key' ? p.manifest!.auth.key : undefined;
+    if (!p || !o.secret || !key || key.setting !== setting) return null;
+    return (await o.secret(p.id, key.setting)) ?? null;
   });
 
   handle('sources:send', async (asker, _contents, id, asked, ask) => {

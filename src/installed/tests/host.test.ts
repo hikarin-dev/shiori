@@ -312,3 +312,16 @@ test('the runner\'s sender names a request as it hands it over, so stopping it b
   await assert.rejects(senderFor(surface, 'example').send({ method: 'GET', url: 'https://example.org/', headers: {}, session: false, as: 'browser', cache: false, signal: stop.signal }));
   assert.equal(asked.length, 1);
 });
+
+test('a key the main process keeps for a source\'s sign-in goes with its requests to the hosts its manifest names, and none goes where none is kept', async () => {
+  const auth: Auth = { kind: 'key', unlocks: ['archive'], key: { setting: 'key', header: 'authorization', format: 'Key {key}', on: ['api.example.org'] } };
+  const m = manifest({ kind: 'both', search: {}, auth, settings: [{ id: 'key', name: 'API key', kind: 'secret' }] });
+  const asked: string[] = [];
+  let kept: string | null = 'made-up-key';
+  const k = standIn({ manifests: [m], opens: { example: EXAMPLE }, secret: (id, setting) => { asked.push(`${id} ${setting}`); return kept; } });
+  await k.ask('example', 'list', 'popular', null);
+  kept = null;
+  await k.ask('example', 'list', 'latest', null);
+  assert.deepEqual(k.sent.map((r) => r.headers.authorization ?? null), ['Key made-up-key', null], 'asked afresh for each request');
+  assert.deepEqual(asked, ['example key', 'example key'], 'by the setting `auth.key` names');
+});

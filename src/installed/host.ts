@@ -6,7 +6,8 @@
 // What this host gives a source: requests, through the main process's sender; its site pages, in the main process's
 // hidden windows (a page that asks for it, or earns it a token; not one that earns a pass by a check, which no source
 // that needs it is run for); pictures put back together, drawn in a worker and encoded without loss (./arrange.ts);
-// the real clock. No setting has been chosen (each is its manifest's default) and no secret kept.
+// the real clock; and the key a person entered for a source's sign-in, kept by the main process (where it keeps one).
+// No setting has been chosen (each is its manifest's default).
 import { Budgets, PictureCap, type Budget } from '../sources/budget.ts';
 import { realClock, type Clock } from '../sources/clock.ts';
 import { SourceError } from '../sources/errors.ts';
@@ -111,7 +112,9 @@ export class Installed {
   private hostOf(id: string): SourceHost {
     return {
       sender: senderFor(this.surface, id), clock: this.clock,
-      secret: async () => undefined, setting: async () => undefined,
+      // The key the main process keeps for the source's sign-in, asked afresh for each request the gate attaches it to.
+      secret: async (source, setting) => (await this.surface.secret(source, setting).catch(() => null)) ?? undefined,
+      setting: async () => undefined,
       arrange: this.arrange,
       page: pageFor(this.surface),
     };

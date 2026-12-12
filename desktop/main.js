@@ -7,7 +7,7 @@
 // (Settings → System) run in the windows as they would in a browser. One instance runs at a time; a
 // second launch (or a shiori:// link) brings its window forward. Closing the window can leave Shiori
 // in the tray; quitting while work runs asks first.
-import { app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, nativeImage, dialog, shell, ipcMain, protocol, net, session } from 'electron';
+import { app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, nativeImage, dialog, shell, ipcMain, protocol, net, session, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -40,6 +40,7 @@ const { onSession } = await import('./source-library/sender.ts');
 const { sourceLibrary } = await import('./source-library/surface.ts');
 const { sitePages } = await import('./source-library/site-pages.ts');
 const { askingInstalled } = await import('./source-library/asking.ts');
+const { KEYS, sourceKeys } = await import('./source-library/keys.ts');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
 function hide(dir) {
@@ -374,6 +375,8 @@ const installedLibrary = sourceLibrary({
     dir: path.join(UI_ROOT, 'source-frame'), preload: path.join(here, 'source-relay-preload.cjs') }),
   network: () => onSession(net, sourcesSessionOf()),
   pages: () => sitePages({ session: sourcesSessionOf(), BrowserWindow }),
+  // The keys entered for installed sources' sign-ins, kept encrypted in the app's data (source-library/keys.ts).
+  secret: (id, setting) => sourceKeys(path.join(app.getPath('userData'), KEYS), safeStorage).get(id, setting),
 });
 // They run in the runner page, one instance for every page of the app: its windows ask here, any other page of the
 // library over its connection (server.js).

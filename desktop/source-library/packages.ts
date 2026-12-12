@@ -134,7 +134,10 @@ function ruled({ manifest, script, page }: Found, indexNeeds: unknown): Installe
   return { id: manifest.id, version: null, name: manifest.name, manifest, ...(unavailable.length ? {} : { script, ...(page !== undefined ? { page } : {}) }), unavailable, without };
 }
 
-// Why a source with a sign-in runs signed out here, by the kind of its sign-in.
+// Why a source with a sign-in runs signed out here, by the kind of its sign-in. (A key: the main process keeps one and
+// hands it to the gate (keys.ts, surface.ts), but nothing here lets a person enter it yet: the source's secret setting
+// drawn in its settings, kept by keys.ts, removed by signing out; and the budget told who is signed in, for the
+// limits a key raises.)
 const SIGNED_OUT: Record<NonNullable<Manifest['auth']>['kind'], string> = {
   window: 'its sign-in names cookies of a site it doesn\'t ask, which signing out would clear: it runs signed out',
   cookies: 'signing in by pasting its site\'s cookies isn\'t in Shiori Desktop: it runs signed out',
