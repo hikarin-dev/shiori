@@ -282,6 +282,20 @@ function _loadStudy(lists = null) {
 
 // The stored bytes the current variant asks for (reader-opening.js pageSource).
 const _variantSrc = (record) => pageSource(record, _showTranslated(), translateDisplay);
+// The pictures of a page's record a read to show it asks the library for (api.pages.get): the one the view
+// shows, and the study pictures where its layers show them (study mode; a translation kept as its balloons'
+// text layers), as the study list tells. All of them where the list isn't read yet.
+function _picturesFor(page) {
+  if (studyMode) return ['blob', 'studyBg', 'texts'];
+  if (!_showTranslated()) return ['blob'];
+  if (!_studyLoaded) return undefined;
+  const study = studyFor(page.url);
+  if (!study) return ['translated', 'blob'];
+  const { source, overlay } = translationView(study, translateDisplay);
+  if (source === 'translated') return ['translated'];
+  if (source === 'bg') return overlay === 'images' ? ['studyBg', 'texts'] : ['studyBg'];
+  return ['blob'];
+}
 
 // A page's picture as an object URL ('' where it has none), read once: asked again while it is read,
 // the read under way answers.
@@ -301,10 +315,15 @@ function pageBlobUrl(page) {
 async function _readPageUrl(page, key) {
   _pageReadsInFlight++;   // the thumbnail warm-up waits for these
   let record;
-  try { record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return; }
+  try {
+    record = await api.pages.get(page.gid, page.pageNum, page.url, _picturesFor(page)).catch(() => null); if (_rsStopped) return;
+    // The picture the view shows not among those read (the record says what the study list didn't: a
+    // translation since): read again whole.
+    if (record && _variantSrc(record) === true) { record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return; }
+  }
   finally { _pageReadsInFlight--; }
-  // Its study pictures come with it, held before any layer of the page is built (they aren't in the
-  // study list: reader-study.js loadStudyRecords).
+  // Its study pictures come with it where its layers show them, held before any layer of the page is
+  // built (they aren't in the study list: reader-study.js loadStudyRecords).
   notePictures(page.url, record);
   const src = record ? _variantSrc(record) : null;
   const blob = await imageToBlob(src); if (_rsStopped) return;
@@ -893,7 +912,7 @@ async function _thumbSource(page) {
   const held = _pageUrlCache.get('o:' + page.url);
   if (held) { try { return await (await fetch(held)).blob(); } catch {} }   // revoked meanwhile: read it
   if (_rsStopped) return;
-  const record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return;
+  const record = await api.pages.get(page.gid, page.pageNum, page.url, ['blob']).catch(() => null); if (_rsStopped) return;
   return imageToBlob(record?.blob ?? record?.dataUrl);
 }
 
@@ -1570,7 +1589,7 @@ async function _translationRunning(gid) {
 async function _openPageMenu(n, x, y) {
   const page = pages[n - 1];
   const { gid, number } = _pagePlace(n);
-  const [record, busy] = await Promise.all([api.pages.get(gid, number).catch(() => null), _translationRunning(gid)]); if (_rsStopped) return;
+  const [record, busy] = await Promise.all([api.pages.get(gid, number, undefined, []).catch(() => null), _translationRunning(gid)]); if (_rsStopped) return;
   const own = !!record?.own;
   openPageMenu(x, y, [t('page.menu_title', { n: formatCount(number) }), own ? t('page.keeps_own') : ''].filter(Boolean).join(' · '), [
     { label: t('page.translate'), detail: t(busy ? 'page.translate_busy' : 'page.translate_detail'), disabled: busy,
@@ -5124,7 +5143,7 @@ function _layerWaitsForPictures(page) {
   if (!studyMode && translationView(studyFor(page.url), translateDisplay).overlay !== 'images') return false;
   if (_picturesRead.has(page.url)) return true;
   _picturesRead.add(page.url);
-  api.pages.get(page.gid, page.pageNum, page.url).catch(() => null).then((record) => {
+  api.pages.get(page.gid, page.pageNum, page.url, ['studyBg', 'texts']).catch(() => null).then((record) => {
     _picturesRead.delete(page.url);
     if (_rsStopped) return;
     notePictures(page.url, record);

@@ -161,6 +161,22 @@ const RESTORABLE = ['pipeline', 'own', 'translatedLayers'];
 const SORT_COLUMN = { id: 'added_at', updated: 'latest_at', size: 'size', count: 'count', uploadDate: 'upload_date' };
 
 const isRef = (v) => v != null && typeof v === 'object' && !Array.isArray(v) && ('$file' in v || '$own' in v || '$orig' in v || '$page' in v);
+// A page record with only the pictures `pictures` names to be read (pageGet): 'blob' (its original),
+// 'translated', 'studyBg' and 'texts' (its balloons' text layers). Every other stored picture is left
+// as true, saying it has one, as the study list says it.
+function onlyPictures(rec, pictures) {
+  const want = new Set(pictures);
+  const marked = (v) => {
+    if (v == null || typeof v !== 'object') return v;
+    if (isRef(v)) return true;
+    if (Array.isArray(v)) return v.map(marked);
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, marked(x)]));
+  };
+  const bubble = (b) => (b && typeof b === 'object' && !Array.isArray(b)
+    ? Object.fromEntries(Object.entries(b).map(([k, x]) => [k, k === 'text' && want.has('texts') ? x : marked(x)])) : marked(b));
+  return Object.fromEntries(Object.entries(rec).map(([k, v]) => [k,
+    k === 'bubbles' && Array.isArray(v) ? v.map(bubble) : want.has(k) ? v : marked(v)]));
+}
 // A value as an IndexedDB index holds it: a number (not NaN) or a string; anything else isn't indexed.
 const num = (v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null);
 const indexKey = (v) => (typeof v === 'string' || (typeof v === 'number' && !Number.isNaN(v)) ? String(v) : null);
@@ -1807,12 +1823,14 @@ export class Library {
   }
 
   // ── Pages ──
-  async pageGet(galleryId, pageNum) {
+  // `pictures`: only these of its pictures read and sent (onlyPictures); all of them when not given.
+  async pageGet(galleryId, pageNum, _key, pictures) {
     const row = this._pageRow(galleryId, pageNum);
-    return row ? this._readRecord(row) : null;
+    return row ? this._readRecord(row, pictures) : null;
   }
-  async _readRecord(row) {
-    const rec = await this._internalize(parse(row.record), row.gid, parse(row.orig), row.n);
+  async _readRecord(row, pictures) {
+    const record = parse(row.record);
+    const rec = await this._internalize(Array.isArray(pictures) ? onlyPictures(record, pictures) : record, row.gid, parse(row.orig), row.n);
     return { ...rec, pageNum: row.n };
   }
 

@@ -112,7 +112,7 @@ export function readOpening(gid, page = '', gallery = readGallery(String(gid))) 
         : page ? Math.max(1, Math.min(count, parseInt(page, 10) || 1))
         : resumeAt(await api.personal.get(g.refs[g.start].id).catch(() => null), count);
       const url = g.pages[g.start].held.get(within);
-      if (url) first = readFirst(opening, g.refs[g.start].id, within, url, g.view.view === 'translate', g.view.display);
+      if (url) first = readFirst(opening, g.refs[g.start].id, within, url, g.view.view === 'translate', g.view.display, g.view.view === 'study');
     }
     const [study, dims, firstPage] = await Promise.all([g.study, g.dims, first]);
     return { ...g, study, dims, within, first: firstPage };
@@ -174,9 +174,15 @@ function askFaces(lists, view, settings) {
 }
 
 // The first page: its record read, the picture the view shows made an object URL, and that decoded (beside the
-// rest of the opening, never waited for by it).
-async function readFirst(opening, gid, pageNum, url, translated, display) {
-  const record = await api.pages.get(gid, pageNum, url).catch(() => null);
+// rest of the opening, never waited for by it). Of its pictures only those the view may show are read (the
+// study list, which says which, is read beside it): the original, and the study layers in study mode; in the
+// translation view its translation's, as text the text-free page first. A page whose picture is not among
+// them (one not translated) is read again whole.
+const firstPictures = (translated, display, study) => (study ? ['blob', 'studyBg', 'texts'] : !translated ? ['blob']
+  : display === 'text' ? ['studyBg', 'translated'] : ['translated', 'studyBg', 'texts']);
+async function readFirst(opening, gid, pageNum, url, translated, display, study) {
+  let record = await api.pages.get(gid, pageNum, url, firstPictures(translated, display, study)).catch(() => null);
+  if (record && pageSource(record, translated, display) === true) record = await api.pages.get(gid, pageNum, url).catch(() => null);
   const blob = record ? await imageToBlob(pageSource(record, translated, display)).catch(() => null) : null;
   if (opening.dropped) return null;
   const src = blob ? URL.createObjectURL(blob) : '';

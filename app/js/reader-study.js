@@ -79,8 +79,10 @@ export function forgetStudy(pageUrls) {
 
 // A page's study pictures, from its record as the library gives it (pageGet): its background and
 // each balloon's text layer. A page with study data whose record has none (or can't be read: null)
-// holds none, so nothing waits on them again.
+// holds none, so nothing waits on them again. A record read without them (api.pages.get `pictures`:
+// each one it has left as true) holds nothing either: a layer that shows them reads them then.
 export function notePictures(pageUrl, record) {
+  if (record && (record.studyBg === true || (record.bubbles || []).some(b => b?.text === true))) return;
   const has = !!record && (record.studyBg != null || (record.bubbles || []).some(b => b?.text));
   if (!pageUrl || (!has && !_pageStudy.has(pageUrl))) return;
   _pagePictures.set(pageUrl, { bg: record?.studyBg || null, texts: (record?.bubbles || []).map(b => b?.text || null) });

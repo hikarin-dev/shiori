@@ -367,7 +367,11 @@ export const pages = _typed({
   // can't be read is left out.
   dimensions: (gid) => backend.pageDimensions(gid),
   has:  (gid, n) => backend.pageHas(gid, n),
-  get:  (gid, n, key) => backend.pageGet(gid, n, key),            // key: its url from list, read directly
+  // key: its url from list, read directly. pictures: the pictures of the record the caller uses ('blob' its
+  // original, 'translated', 'studyBg', 'texts' its balloons' text layers); a library that reads a page's
+  // pictures to send them (the desktop library's) sends only those, each other one it has as true. All of
+  // them when not given. (The browser's library hands every one: its Blobs are read only when used.)
+  get:  (gid, n, key, pictures) => backend.pageGet(gid, n, key, pictures),
   all:  (gid) => backend.getGalleryImageRecords(gid),           // every page with its data
   // { [pageNum]: token } of what each page shows, read before the pictures for work done away from
   // the library (a translation), which hands each back with its result (derived.putTranslation `source`).
