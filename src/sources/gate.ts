@@ -11,7 +11,7 @@ import { SourceError, asSourceError } from './errors.ts';
 import { declaredHosts, fitsAny, httpsAddress, isPrivateHost, type DeclaredHosts } from './hosts.ts';
 import { mayset } from './manifest.ts';
 import { readPicture } from './pictures.ts';
-import { meaning, readsText, type Meaning } from './signs.ts';
+import { meaning, readsText, signed, type Meaning, type Seen } from './signs.ts';
 import type { Answer, FetchOptions, HostRule, Json, Manifest, PictureAnswer, SitePage, Token } from './types.ts';
 
 /** What the gate hands a host's sender (H1). The sender sends this and nothing else, and follows no redirect. */
@@ -127,12 +127,11 @@ export class Gate {
     const { clock } = this.host;
     const release = await this.budget.turn(url, { priority, picture: false });
     const started = clock.now();
+    let answer: Json;
     try {
-      const answer = await this.host.page(this.manifest.id, page.name, route, value);
+      answer = await this.host.page(this.manifest.id, page.name, route, value);
       // (Held to a text answer's size.)
       if (JSON.stringify(answer).length > CAP.text) throw new SourceError('changed', `the page's answer is over ${CAP.text / 2 ** 20} MB`);
-      this.budget.answered(url, 'ok', { took: clock.now() - started });
-      return answer;
     } catch (thrown) {
       const error = asSourceError(thrown);
       this.budget.answered(url, error.code, {
@@ -140,6 +139,15 @@ export class Gate {
       });
       throw error;
     } finally { release(); }
+    // The site's own answer, as the page's client got it, is read by the declared signs alone: the source reads the rest.
+    const site = siteAnswer(answer) ? answer : null;
+    const means = site && signed(this.manifest.signs, seenOf(url, site), { home: this.manifest.home, now: clock.now() });
+    if (!site || !means) {
+      this.budget.answered(url, 'ok', { took: clock.now() - started });
+      return answer;
+    }
+    this.budget.answered(url, means.is, { status: site.status, until: means.until ?? null, took: clock.now() - started });
+    throw new SourceError(means.is, `the site answered ${site.status}`, { status: site.status, ...(means.is === 'throttled' ? { until: this.budget.held } : {}), ...(means.page ? { page: means.page } : {}) });
   }
 
   // ── Tokens a site page earns (L1.8) ──
@@ -352,6 +360,15 @@ export class Gate {
   }
 }
 
+/** A page's answer that is the site's own (requests.md, Site pages): its status, its type and its body, as the page's client got them. */
+interface SiteAnswer { status: number; type?: Json; data?: Json }
+const siteAnswer = (answer: Json): answer is Json & SiteAnswer => typeof answer === 'object' && answer !== null && !Array.isArray(answer)
+  && Number.isInteger(answer.status) && (answer.status as number) >= 100 && (answer.status as number) < 600;
+/** …as the signs read an answer: on the page's address, `type` its content type, `data` its text. */
+function seenOf(url: URL, { status, type, data }: SiteAnswer): Seen {
+  const text = data === undefined || data === null ? '' : typeof data === 'string' ? data : JSON.stringify(data);
+  return { url, status, headers: typeof type === 'string' ? { 'content-type': type } : {}, text, length: text.length };
+}
 const absolute = (location: string, from: URL): string | undefined => { try { return new URL(location, from).href; } catch { return undefined; } };
 const textual = (headers: Record<string, string>) => /^(?:text\/|application\/(?:json|xml|[a-z.+-]*\+json))/i.test(headers['content-type'] ?? '');
 function decode(bytes: ArrayBuffer, headers: Record<string, string>): string {

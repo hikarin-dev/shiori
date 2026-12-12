@@ -43,17 +43,24 @@ function holds(sign: Sign, seen: Seen, home: string): boolean {
 /** Whether any sign reads the answer's text: the gate then reads the body before it decides. */
 export const readsText = (signs: Sign[] | undefined): boolean => !!signs?.some((sign) => sign.text !== undefined || sign.empty);
 
-export function meaning(signs: Sign[] | undefined, seen: Seen, o: { home: string; now: number; see?: number[] }): Meaning {
+/** What the declared signs alone say of an answer: the first that holds, or null. */
+export function signed(signs: Sign[] | undefined, seen: Seen, o: { home: string; now: number }): (Meaning & { is: Sign['is'] }) | null {
   const home = o.home.replace(/\/+$/, '');
-  const retryAfter = () => namedTime(seen.headers['retry-after'], o.now);
   for (const sign of signs ?? []) {
     if (!holds(sign, seen, home)) continue;
     if (sign.is === 'check' && sign.page) return { is: 'check', page: sign.page === '{url}' ? seen.url.href : sign.page };
     if (sign.is !== 'throttled') return { is: sign.is };
     const until = typeof sign.wait === 'number' ? o.now + sign.wait * 1000
-      : sign.wait ? namedTime(seen.headers[sign.wait.header], o.now) : retryAfter();
+      : namedTime(seen.headers[sign.wait ? sign.wait.header : 'retry-after'], o.now);
     return { is: 'throttled', until };
   }
+  return null;
+}
+
+export function meaning(signs: Sign[] | undefined, seen: Seen, o: { home: string; now: number; see?: number[] }): Meaning {
+  const by = signed(signs, seen, o);
+  if (by) return by;
+  const retryAfter = () => namedTime(seen.headers['retry-after'], o.now);
   const { status } = seen;
   if (o.see?.includes(status)) return { is: 'ok' };
   if (status >= 200 && status < 300) return { is: 'ok' };

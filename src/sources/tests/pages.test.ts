@@ -61,6 +61,26 @@ test('L2.11 L2.6 L7.1 an exchange that fails keeps its code; a throttle holds th
   assert.equal(await code(large.gate.page('reader', 'pages')), 'changed', 'an answer over a text answer\'s size');
 });
 
+test('a page\'s answer that is the site\'s own ({ status, type, data }) is read by the declared signs alone: a check names its page, a throttle holds the source', async () => {
+  const answers: Record<string, Json> = {
+    pages: { status: 403, type: 'text/html', data: '<title>Just a moment</title>' },
+    item: { status: 429, type: 'application/json', data: { message: 'too many' } },
+    plain: { status: 404, data: null },
+  };
+  const k = gateOver(() => ok(), {
+    pages: [{ ...READER, routes: ['pages', 'item', 'plain', 'other'] }],
+    signs: [{ is: 'check', status: 403, text: 'Just a moment', page: '{url}' }, { is: 'throttled', status: 429, wait: 60 }],
+  }, { page: async (_name, route) => answers[route] ?? { route } });
+  const start = k.clock.now();
+  const checked = await k.gate.page('reader', 'pages').then(() => null, (e: SourceError) => e);
+  assert.deepEqual([checked?.code, checked?.status, checked?.page], ['check', 403, 'https://example.org/read'], 'on the page\'s own address');
+  assert.equal(await code(k.gate.page('reader', 'item')), 'throttled');
+  assert.deepEqual(await k.gate.page('reader', 'plain'), { status: 404, data: null }, 'no sign holds: the source reads it');
+  assert.deepEqual(await k.gate.page('reader', 'other'), { route: 'other' });
+  assert.ok(k.exchanges.at(-2)!.at >= start + 60_000, 'held for the sign\'s minute');
+  assert.deepEqual(k.log.map((e) => [e.sign, e.status, e.until! - start >= 60_000]), [['throttled', 429, true]]);
+});
+
 test('L1.8 a token is earned once, before the request that needs it, and sent as the manifest says on its hosts alone', async () => {
   const k = gateOver(() => ok(), { pages: [GATE()] }, { page: tokens() });
   await Promise.all([k.gate.fetch('https://api.example.org/a'), k.gate.fetch('https://api.example.org/b', { as: 'json' }).catch(() => null)]);
