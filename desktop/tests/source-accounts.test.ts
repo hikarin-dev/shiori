@@ -70,7 +70,7 @@ test('an installed source signed in to in Shiori Desktop\'s window, asked who is
       { manifest: manifest({ id: 'acct', name: 'Accounts', auth: { kind: 'window', unlocks: ['adult'], page: 'https://www.example.org/login', cookies: ['example.org'] },
         pages: [{ name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] }] }), page: PAGE, script: SCRIPT },
       { manifest: manifest({ id: 'keyed', settings: [{ id: 'key', name: 'Key', kind: 'secret' }],
-        auth: { kind: 'key', unlocks: ['limits'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
+        auth: { kind: 'key', unlocks: ['archive'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
     ]);
     const resultPath = join(temp, 'result.json');
     const env: Record<string, string | undefined> = { ...process.env, SHIORI_TEST_PROFILE: join(temp, 'profile'), SHIORI_TEST_RESULT: resultPath,

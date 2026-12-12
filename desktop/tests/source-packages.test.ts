@@ -43,7 +43,7 @@ test('a sign-in in Shiori Desktop\'s window is given where signing out clears on
     { manifest: manifest({ id: 'other', auth: window(['example.com']) }) },
     { manifest: manifest({ id: 'cookies', auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['session'] } }) },
     { manifest: manifest({ id: 'key', settings: [{ id: 'key', name: 'Key', kind: 'secret' }],
-      auth: { kind: 'key', unlocks: ['limits'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
+      auth: { kind: 'key', unlocks: ['archive'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
   ]);
   const listed = await readInstalled({ index: dir });
   assert.deepEqual(listed.map((p) => [p.id, why(p), p.without.map((r) => r.why)]), [
