@@ -77,10 +77,10 @@ async function setDebug(page, on) {
   await until(page, () => !document.querySelector('[data-reader-part="settings"]'), null, { what: 'reader settings closed' });
 }
 
-async function reader(t, { at = 1, mode = 'strip', fit = 'height', gallery = GALLERY, count = PAGE_COUNT, position = 'bottom', flow = 'chapter', pinned = false } = {}) {
+async function reader(t, { at = 1, mode = 'strip', fit = 'height', gallery = GALLERY, count = PAGE_COUNT, position = 'bottom', flow = 'chapter', pinned = false, smooth } = {}) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
-  await page.evaluateOnNewDocument((mode, fit, position, flow, pinned) => {
+  await page.evaluateOnNewDocument((mode, fit, position, flow, pinned, smooth) => {
     localStorage.setItem('shiori:readerMode', JSON.stringify(mode));
     localStorage.setItem('shiori:readerFitMode', JSON.stringify(fit));
     localStorage.setItem('shiori:readerThumbsOpen', 'false');
@@ -88,7 +88,8 @@ async function reader(t, { at = 1, mode = 'strip', fit = 'height', gallery = GAL
     localStorage.setItem('shiori:readerStripMode', JSON.stringify(flow));
     localStorage.setItem('shiori-reader-pin', pinned ? '1' : '0');
     localStorage.setItem('shiori:readerDebugLoaded', 'false');
-  }, mode, fit, position, flow, pinned);
+    if (smooth !== undefined) localStorage.setItem('shiori:readerSmoothScroll', JSON.stringify(smooth));
+  }, mode, fit, position, flow, pinned, smooth);
   await page.goto(`${origin}/reader?g=${gallery}&page=${at}`, { waitUntil: 'load' });
   await page.waitForFunction(n => document.querySelectorAll('.scrub-segment').length === n, {}, count);
   await page.waitForFunction(() => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some(img => img.naturalWidth > 0));
@@ -257,6 +258,37 @@ for (const mode of ['strip', 'single']) {
     }
   });
 }
+
+// A far jump glides the strip there, slowing down over the pages before the one it lands on: those are
+// read first, the pages beyond it after (the window faces back the way the glide comes from).
+test('a far jump in the strip reads the pages it passes last before it lands first, then those beyond', { skip: !chromePath() }, async t => {
+  const page = await reader(t, { mode: 'strip', smooth: true });
+  await page.evaluate(() => {
+    globalThis.__mounted = [];
+    const had = new Set([...document.querySelectorAll('#stripView img[src]')].map(img => img.closest('.page-wrap').dataset.page));
+    new MutationObserver((records) => {
+      for (const r of records) {
+        const n = r.target.closest('.page-wrap')?.dataset.page;
+        if (n && r.target.getAttribute('src') && !had.has(n)) { had.add(n); globalThis.__mounted.push(Number(n)); }
+      }
+    }).observe(document.getElementById('stripView'), { subtree: true, attributes: true, attributeFilter: ['src'] });
+  });
+  // The first screen's window read in full first: what is read after the press is the jump's.
+  let seen = -1;
+  for (let still = 0; still < 4;) {
+    await new Promise(r => setTimeout(r, 100));
+    const now = await page.evaluate(() => globalThis.__mounted.length);
+    still = now === seen ? still + 1 : 0;
+    seen = now;
+  }
+  const at = await segmentPoint(page, 30);
+  await page.mouse.click(at.x, at.y);
+  await until(page, () => Number(document.getElementById('pageCounter').textContent.split('/')[0]) === 30
+    && !document.documentElement.classList.contains('reader-strip-gliding'), null, { what: 'landed on page 30' });
+  const first = (await page.evaluate(() => globalThis.__mounted)).slice(seen).filter(n => n !== 30).slice(0, 8);
+  assert.equal(first.length, 8, `pages read on the way: ${first}`);
+  assert.ok(first.filter(n => n < 30).length >= 5, `the pages before page 30 read first: ${first}`);
+});
 
 test('pulled all the way out of the bar, the thumbnails scrub and then stay open as if toggled', { skip: !chromePath() }, async t => {
   const page = await reader(t);

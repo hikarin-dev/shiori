@@ -3621,6 +3621,10 @@ const STRIP_CONCURRENCY = 4;   // full-page loads under way at once, across pass
 const URL_EVICT_BEYOND = 100;  // cached blob URLs farther than this are revoked (encoded bytes only)
 let _mountAhead = 12, _mountBehind = 6, _decodeAhead = 4;   // in pages; re-measured each pass
 let _winLo = 0, _winHi = -1, _winC = 0;   // the window's local rows and its centre, as last aimed
+// The way the window faces: the direction of travel, and during a far glide (_glideBack) back towards
+// where it comes from, so the rows it passes last before it lands, which it slows down over, are read and
+// decoded first.
+let _winDir = 1;
 
 function _measureStripReach(row) {   // row: local index at the reading line
   const perScreen = window.innerHeight / Math.max(1, _stripWraps[row]?.offsetHeight || window.innerHeight);
@@ -3630,8 +3634,8 @@ function _measureStripReach(row) {   // row: local index at the reading line
 }
 
 // How far row i is from the reading row c, rows behind counting double: loads and decodes go ahead
-// in the direction of travel first.
-const _stripCost = (i, c) => ((i - c) * _stripDir >= 0 ? Math.abs(i - c) : 2 * Math.abs(i - c));
+// in the direction the window faces first (_winDir).
+const _stripCost = (i, c) => ((i - c) * _winDir >= 0 ? Math.abs(i - c) : 2 * Math.abs(i - c));
 
 // ── Flying ──
 // Scrubbing (dragging the scrollbar, the progress bar or the thumbnails across hundreds of pages),
@@ -3835,9 +3839,10 @@ function _syncStripWindow(swap = false, aim = currentPage) {
   const gen = ++_stripGen;
   const center = Math.max(1, Math.min(_viewCount, aim - _viewBase));   // local, 1-based
   const c = _winC = center - 1;
+  _winDir = _glideEl?.isConnected && _glideBack ? _glideBack : _stripDir;
   _measureStripReach(c);
-  const lo = _winLo = Math.max(0, c - (_stripDir > 0 ? _mountBehind : _mountAhead));
-  const hi = _winHi = Math.min(_viewCount - 1, c + (_stripDir > 0 ? _mountAhead : _mountBehind));
+  const lo = _winLo = Math.max(0, c - (_winDir > 0 ? _mountBehind : _mountAhead));
+  const hi = _winHi = Math.min(_viewCount - 1, c + (_winDir > 0 ? _mountAhead : _mountBehind));
 
   // Missing pages show their spinner only this near the screen (reader.css).
   const near = new Set();
@@ -4365,6 +4370,9 @@ function _stripJumpTo(n) {
 // as soon as the page isn't where it left it.
 const STRIP_GLIDE_RATE = 22;   // spring rate (1/s): one step is 95 % done in about 0.2 s
 let _glideEl = null, _glideRaf = null, _glideY = 0, _glideV = 0, _glideAt = null;
+// A glide to a page further than the decode reach: the way back from its page to where it comes from
+// (1 down, -1 up; 0 for a nearer one, a page step, which reads on the way it goes).
+let _glideBack = 0;
 
 function _stopStripGlide() {
   cancelAnimationFrame(_glideRaf);
@@ -4378,6 +4386,8 @@ function _glideStripTo(el) {
   // Smooth page scrolling off (Reader settings), or less motion asked for: there at once.
   if (!readerSmoothScroll || matchMedia('(prefers-reduced-motion: reduce)').matches) { _stopStripGlide(); el.scrollIntoView(); return; }
   _glideEl = el;
+  const away = el.getBoundingClientRect().top - _pinOffset();
+  _glideBack = Math.abs(away) > DECODE_SCREENS * window.innerHeight ? -Math.sign(away) : 0;
   // The glide follows the target's live geometry. Automatic scroll anchoring as images load
   // would look like user scrolling to the cancellation check and strand a long jump midway.
   document.documentElement.classList.add('reader-strip-gliding');
