@@ -86,12 +86,12 @@ test('a new gallery goes to the default folder, its pictures laid out there as t
     const dir = 'Folder Gallery';
     const places = await api.folders.list();
     const page1 = await api.pages.blob(gid, 1);
-    const study = await api.derived.studyList(gid);
+    const study = await api.pages.get(gid, 1);
     return { id, gid, folder: entity.folder, count: entity.count,
       files: await Promise.all(['images/0001.png', 'images/0002.png', 'translated/0001.png', 'study/bg/0001.png', 'study/text/0001-0.png']
         .map(p => t.has('Lib A', `${dir}/${p}`))),
       inBrowser: (await t.blobs()).filter(b => !b.startsWith('cover|') && b.includes(gid)),
-      page1: page1?.size || 0, studyText: study[0]?.bubbles?.[0]?.text?.size || 0,
+      page1: page1?.size || 0, studyText: study?.bubbles?.[0]?.text?.size || 0,
       places: places.map(p => [p.kind, p.isDefault, p.galleries]) };
   }, title('Folder Gallery'));
   assert.equal(out.folder, out.id, 'the gallery is kept in the folder');
@@ -165,11 +165,11 @@ test('removing a folder writes everything the library has of its galleries there
     const again = await api.folders.add(await t.folder('Lib B'));
     const scan = await api.folders.scan(b);
     const back = await api.galleries.get(gid);
-    const study = await api.derived.studyList(gid);
+    const study = await api.pages.get(gid, 1);
     const chapter = await api.galleries.get(later);
     const out = { galleries, removed, gone, listed, inBrowser, records, pending, kept, described: described?.sourceUrl, again, added: scan.added,
       folder: back?.folder, count: back?.count, translated: (await api.pages.blob(gid, 1, 'translated'))?.size || 0,
-      studyText: study[0]?.bubbles?.[0]?.text?.size || 0, title: back?.title?.english,
+      studyText: study?.bubbles?.[0]?.text?.size || 0, title: back?.title?.english,
       chapter: chapter && [chapter.count, chapter.folder === b, (await api.meta.get(later))?.sourceUrl] };
     await api.galleries.delete(later);   // the folder as the next tests expect it
     return out;

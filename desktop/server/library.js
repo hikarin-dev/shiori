@@ -1779,6 +1779,12 @@ export class Library {
       .map(r => ({ pageNum: r.n, url: r.key }));
   }
 
+  // Each page's pixel size, { [pageNum]: { w, h } }, as measured from its header when it was stored (db.js's).
+  async pageDimensions(galleryId) {
+    return Object.fromEntries(this._s('SELECT n, w, h FROM pages WHERE gid = ? AND w > 0 AND h > 0').all(String(galleryId))
+      .map(r => [r.n, { w: r.w, h: r.h }]));
+  }
+
   // Each page's source token, { [pageNum]: token } (db.js pageSources).
   async pageSources(galleryId) {
     return Object.fromEntries(this._s('SELECT n, orig, record FROM pages WHERE gid = ?').all(String(galleryId)).map(r => [r.n, sourceToken(parse(r.orig), parse(r.record))]));
@@ -2012,11 +2018,12 @@ export class Library {
     return cleared;
   }
 
+  // db.js's: no file is read, nor any picture sent (`bg` and a balloon's `text` say only that the page
+  // has one): a gallery's every picture, read and sent for this, held a reader's first page for seconds.
   async listGalleryStudyRecords(galleryId) {
-    const hits = this._pageRows(galleryId).filter(r => { const b = parse(r.record).bubbles; return Array.isArray(b) && b.length; });
-    const recs = await Promise.all(hits.map(r => this._readRecord(r)));
-    return recs.map(v => ({ url: v.url, bg: v.studyBg || null, bubbles: v.bubbles, page: v.studyPage || null,
-      job: v.pipeline?.job || null, translated: v.translated != null }));
+    return this._pageRows(galleryId).map(r => parse(r.record)).filter(v => Array.isArray(v.bubbles) && v.bubbles.length)
+      .map(v => ({ url: v.url, bg: v.studyBg != null || null, bubbles: v.bubbles.map(b => (b?.text != null ? { ...b, text: true } : b)),
+        page: v.studyPage || null, job: v.pipeline?.job || null, translated: v.translated != null }));
   }
 
   // ── Covers ──

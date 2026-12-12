@@ -363,6 +363,9 @@ export const series = _typed({
 // ── Pages ──
 export const pages = _typed({
   list: (gid) => backend.pageList(gid),                         // [{ pageNum, url }] by page number
+  // Each page's pixel size, { [pageNum]: { w, h } }, from its header (no decode); a page whose size
+  // can't be read is left out.
+  dimensions: (gid) => backend.pageDimensions(gid),
   has:  (gid, n) => backend.pageHas(gid, n),
   get:  (gid, n, key) => backend.pageGet(gid, n, key),            // key: its url from list, read directly
   all:  (gid) => backend.getGalleryImageRecords(gid),           // every page with its data
@@ -394,6 +397,8 @@ export const derived = _typed({
   putStudy:           (gid, n, study, job) => backend.putPageStudy(_at(gid, n), study, job),
   setOwn:             (list, own) => backend.setPagesOwn(list.map(p => _at(p.galleryId, p.pageNum)), own),
   clear:              (gid, opts) => backend.clearGalleryTranslations(gid, opts),
+  // Every studied page's layers, no picture: [{ url, bg, bubbles, page, job, translated }], `bg` and a
+  // balloon's `text` true where the page has one (its pictures come with the page: pages.get).
   studyList:          (gid) => backend.listGalleryStudyRecords(gid),
   // A page's pipeline data as an export kept it: { pipeline, own, translatedLayers }.
   restore:            (gid, n, data) => backend.putPageData(_at(gid, n), data),

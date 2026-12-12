@@ -36,7 +36,7 @@ export const OPS = new Set([
   'temporaryList', 'temporarySweep', 'temporarySize', 'temporaryClear', 'temporaryKeepFor', 'temporarySetKeepFor',
   'metaGet', 'metaGetAll', 'metaPut', 'personalGet', 'personalAll', 'personalSet',
   'seriesResolve', 'seriesChapters', 'seriesCommand', 'refreshSeriesAggregate',
-  'pageList', 'pageSources', 'pageHas', 'pageGet', 'getGalleryImageRecords', 'getPageBlob', 'pagePut', 'deleteStaleGalleryImages',
+  'pageList', 'pageDimensions', 'pageSources', 'pageHas', 'pageGet', 'getGalleryImageRecords', 'getPageBlob', 'pagePut', 'deleteStaleGalleryImages',
   'putTranslatedPage', 'putTranslatedImage', 'putPageStudy', 'setPagesOwn', 'clearGalleryTranslations',
   'listGalleryStudyRecords', 'putPageData',
   'coverGet', 'coverThumbnailGet', 'coverPreviewGet', 'coverThumbnailPut', 'coverPut',

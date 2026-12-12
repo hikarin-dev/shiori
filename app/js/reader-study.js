@@ -13,8 +13,12 @@ import * as api from './api.js';
 import { textOutline } from './page-image.js';
 import { studyFace } from './study-fonts.js';
 
-// page url -> { bg:Blob|null, bubbles:[{box,region,tr,src,rbox?,style?,furi?,shape?,text?:Blob}], page:{w,h}|null }
+// page url -> { bg:true|null, bubbles:[{box,region,tr,src,rbox?,style?,furi?,shape?,text?:true}], page:{w,h}|null }
+// The library's study list carries no pictures: `bg` and a bubble's `text` only say the page has one.
 const _pageStudy     = new Map();
+// page url -> { bg:Blob|null, texts:[Blob|null] }: a page's study pictures, from its record as the
+// reader reads it to show it (notePictures), held while its page is (dropPictures).
+const _pagePictures  = new Map();
 // page url -> { bgUrl, textUrls:[] } object URLs, revoked on teardown
 const _pageLayerUrls = new Map();
 
@@ -35,8 +39,10 @@ export const studyPrefs = () => ({ display: studyDisplay, original: studyOrigina
 export const studyFor = (pageUrl) => _pageStudy.get(pageUrl) || null;
 export const hasAnyStudy = () => _pageStudy.size > 0;
 
-// Load every chapter's stored study layers. One cursor pass per chapter; bg/text layers stay
-// Blobs, turned into object URLs lazily when a bubble is first revealed.
+// Load every chapter's stored study layers: their balloons and page sizes, one cursor pass per
+// chapter, no picture read (a gallery's every background, read and sent up front, held the desktop
+// library's first page for seconds). A page's pictures come with its record (notePictures), turned
+// into object URLs lazily when a layer first shows them.
 export async function loadStudyRecords(chapterIds) {
   for (const id of chapterIds) {
     for (const rec of await api.derived.studyList(id)) {
@@ -52,8 +58,28 @@ export async function loadStudyRecords(chapterIds) {
 export function forgetStudy(pageUrls) {
   for (const url of pageUrls) {
     _pageStudy.delete(url);
+    _pagePictures.delete(url);
     _releaseLayerUrls(url);
   }
+}
+
+// A page's study pictures, from its record as the library gives it (pageGet): its background and
+// each balloon's text layer. A page with study data whose record has none (or can't be read: null)
+// holds none, so nothing waits on them again.
+export function notePictures(pageUrl, record) {
+  const has = !!record && (record.studyBg != null || (record.bubbles || []).some(b => b?.text));
+  if (!pageUrl || (!has && !_pageStudy.has(pageUrl))) return;
+  _pagePictures.set(pageUrl, { bg: record?.studyBg || null, texts: (record?.bubbles || []).map(b => b?.text || null) });
+}
+// Whether a page has study pictures that aren't held yet.
+export function picturesMissing(pageUrl) {
+  const study = _pageStudy.get(pageUrl);
+  return !!study && !_pagePictures.has(pageUrl) && (!!study.bg || study.bubbles.some(b => b?.text));
+}
+// Let a page's pictures go with its page (its URLs revoked far from where the reader is), unless a
+// layer still shows them.
+export function dropPictures(pageUrl) {
+  if (!_pageLayerUrls.has(pageUrl)) _pagePictures.delete(pageUrl);
 }
 
 export function _ensureWrap(imgEl) {
@@ -96,15 +122,18 @@ export function _removeWrapBubbleLayer(wrap, pageUrl) {
   if (pageUrl) _releaseLayerUrls(pageUrl);
 }
 
-// Object URLs for a page's study layers: one shared bg + one per bubble text, created once.
+// Object URLs for a page's study layers: one shared bg + one per bubble text, created once; null
+// until its pictures are held (picturesMissing).
 export function _layerUrls(pageUrl) {
   let u = _pageLayerUrls.get(pageUrl);
   if (u) return u;
   const study = _pageStudy.get(pageUrl);
   if (!study) return null;
+  const pics = _pagePictures.get(pageUrl);
+  if (!pics && (study.bg || study.bubbles.some(b => b?.text))) return null;
   u = {
-    bgUrl:    study.bg ? URL.createObjectURL(study.bg) : '',
-    textUrls: study.bubbles.map(b => (b.text ? URL.createObjectURL(b.text) : '')),
+    bgUrl:    pics?.bg ? URL.createObjectURL(pics.bg) : '',
+    textUrls: study.bubbles.map((b, i) => (pics?.texts[i] ? URL.createObjectURL(pics.texts[i]) : '')),
   };
   _pageLayerUrls.set(pageUrl, u);
   return u;
@@ -591,6 +620,7 @@ export function stopStudy() {
   _unlockSelectionHost();
   _removeBubbleLayers();
   _pageStudy.clear();
+  _pagePictures.clear();
   _outlined?.disconnect();
   _outlined = null;
   _outlineIds = 0;

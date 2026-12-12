@@ -17,6 +17,7 @@ import {
   _removeWrapBubbleLayer, _layerUrls, _clipInset, _buildStudyText, _buildStudySrc,
   _studySourceRect, _studyTranslationRect, _positionBubbleIndicator, _buildBubbleShape, _sharedShapes,
   _wireSelectableText, _setStudyTextSelectable, _sourceTextLang, _sniffSourceLang, _syncLayerScale, forgetStudy, hasAnyStudy,
+  notePictures, picturesMissing, dropPictures,
   startStudy, stopStudy,
 } from './reader-study.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
@@ -218,8 +219,9 @@ let readerAutoBarPosition = 'bottom';   // the auto-play bar: across the window'
 let readerAutoPauseOnUp = true;         // going back up (a scroll, a page turned back) pauses auto-play
 let readerSmoothScroll = true;          // the strip glides to another page (_glideStripTo), or is there at once
 let _skipOverview = false;              // Settings → Reader: open a series straight to reading (the library reads it)
-// Cached pages may learn their own true aspect ratio as they decode. Missing-page slots share one
-// baseline measured before the first render, so changing reader modes cannot change their geometry.
+// Cached pages know their true aspect ratio before the first render where their header could be read
+// (_takeDimensions), and otherwise learn it as they decode. Missing-page slots share one baseline
+// taken before the first render, so changing reader modes cannot change their geometry.
 const _pageRatios = new Map();   // page index (0-based) → "w / h"
 const A4_PLACEHOLDER_RATIO = '210 / 297';
 const A4_PLACEHOLDER_WIDTH_RATIO = 210 / 297;
@@ -295,6 +297,9 @@ async function pageBlobUrl(page) {
   let record;
   try { record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return; }
   finally { _pageReadsInFlight--; }
+  // Its study pictures come with it, held before any layer of the page is built (they aren't in the
+  // study list: reader-study.js loadStudyRecords).
+  notePictures(page.url, record);
   const src = record ? _variantSrc(record) : null;
   const blob = await imageToBlob(src); if (_rsStopped) return;
   const url = blob ? URL.createObjectURL(blob) : '';
@@ -306,54 +311,19 @@ async function pageBlobUrl(page) {
   return url;
 }
 
-// Read intrinsic dimensions without creating a blob URL. Decodes are deliberately capped because
-// createImageBitmap may materialize a full-size frame even though only its dimensions are needed.
-const PLACEHOLDER_DIM_CONCURRENCY = 2;
-
-async function _cachedPageHeightRatio(page) {
-  let bitmap = null;
-  try {
-    const record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return;
-    const blob = await imageToBlob(record?.blob ?? record?.dataUrl); if (_rsStopped) return;
-    if (!blob) return 0;
-    bitmap = await createImageBitmap(blob); if (_rsStopped) return;
-    return bitmap.width > 0 && bitmap.height > 0 ? bitmap.height / bitmap.width : 0;
-  } catch {
-    return 0;
-  } finally {
-    bitmap?.close();
-  }
-}
-
-// Estimate the missing-page aspect ratio from at most a handful of cached pages, spread evenly
-// across the gallery — decoding every cached page here just to take a median needlessly delays the
-// first paint. Even spacing avoids over-weighting front matter (covers/spreads) clustered up front.
-const PLACEHOLDER_SAMPLE_MAX = 5;
-
-async function _measurePlaceholderRatio() {
-  if (!pages.some(page => !page?.cached)) return;
-  const allCached = pages.filter(page => page?.cached && page.url);
-  if (!allCached.length) return;
-  const step = Math.max(1, Math.floor(allCached.length / PLACEHOLDER_SAMPLE_MAX));
-  const cachedPages = [];
-  for (let i = 0; i < allCached.length && cachedPages.length < PLACEHOLDER_SAMPLE_MAX; i += step) {
-    cachedPages.push(allCached[i]);
-  }
-
+// Each page's shape in chapter `ch`, from its pixel size (`dims`, pages.dimensions: read from the
+// page's header, never a decode), taken by its row from the first frame; and the shape of a page with
+// none — a missing page's placeholder, a page whose size couldn't be read — the chapter's median.
+function _takeDimensions(ch, dims) {
   const heights = [];
-  let next = 0;
-  async function worker() {
-    while (next < cachedPages.length) {
-      const page = cachedPages[next++];
-      const height = await _cachedPageHeightRatio(page); if (_rsStopped) return;
-      if (height > 0) heights.push(height);
-    }
+  for (let n = 1; n <= ch.count; n++) {
+    const d = dims?.[n];
+    if (!(d?.w > 0 && d?.h > 0)) continue;
+    heights.push(d.h / d.w);
+    if (pages[ch.start + n - 1]?.cached) _pageRatios.set(ch.start + n - 1, `${d.w} / ${d.h}`);
   }
-  const workerCount = Math.min(PLACEHOLDER_DIM_CONCURRENCY, cachedPages.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker())); if (_rsStopped) return;
-
   // One landscape page is not representative of the missing portrait slots; keep the A4 fallback.
-  if (cachedPages.length === 1 && heights[0] < 1) return;
+  if (heights.length === 1 && heights[0] < 1) return;
   const medianHeight = _median(heights);
   if (medianHeight > 0) {
     _placeholderRatio = `1 / ${medianHeight}`;
@@ -898,6 +868,8 @@ async function init() {
   tbGallery.textContent = `#${galleryId}`;
   document.title        = `Shiori — #${galleryId}`;
 
+  // The reader's settings depend on nothing of the gallery's: read while the gallery is.
+  const savedRead = platform.kv.get(['readerMode', 'readerLastPageMode', 'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth', 'readerDirection', 'readerNavDirection', 'readerPageDirection', 'readerCoverOffset', 'readerDebugLoaded', 'readerAutoScrollSpeed', 'readerDim', 'readerPageGap', 'readerProgressPosition', 'readerView', 'readerTranslateDisplay', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana', 'readerChapterDivider', 'readerStripMode', 'readerAutoBarPosition', 'readerAutoPauseOnUp', 'readerSkipOverview', 'readerSmoothScroll']);
   loadingText.textContent = t('rd.opening_db');
   try { await api.meta.get(galleryId); if (_rsStopped) return; _libraryOpen = true; }
   catch (e) { showEmpty(); return; }
@@ -926,7 +898,10 @@ async function init() {
     : [{ id: gid, num: 1, title: '' }];
   _seriesTotal = _series ? members.length : 1;
 
-  // Page list (key-only cursor, no image bytes) and metadata for every chapter, in parallel.
+  // Page list (key-only cursor, no image bytes) and metadata for every chapter, in parallel; beside
+  // them, each page's pixel size in the chapter asked for, from its header (no decode), so its rows and
+  // the missing pages' placeholders have their shapes from the first frame (_takeDimensions).
+  const dimsRead = api.pages.dimensions(gid).catch(() => ({}));
   const [lists, metas] = await Promise.all([
     Promise.all(chapterRefs.map(c => api.pages.list(c.id).catch(() => []))),
     Promise.all(chapterRefs.map(c => api.meta.get(c.id).catch(() => null))),
@@ -972,7 +947,6 @@ async function init() {
   });
   pages.forEach((p, i) => { if (p.url) _pageIdxByUrl.set(p.url, i); });
   _replayQueuedPageStores();
-  const placeholderRatioReady = _measurePlaceholderRatio();
 
   if (pages.length === 0) {
     // Point the empty screen's source link at the gallery that was actually asked for.
@@ -994,25 +968,24 @@ async function init() {
   // back to the first — and, when no page is asked for, where the person left off in it.
   const startCh = _chapters.find(c => c.id === gid) || _chapters[0];
   const marks = initialPageParam ? null : api.personal.get(startCh.id).catch(() => null);
-  const saved = await platform.kv.get(['readerMode', 'readerLastPageMode', 'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth', 'readerDirection', 'readerNavDirection', 'readerPageDirection', 'readerCoverOffset', 'readerDebugLoaded', 'readerAutoScrollSpeed', 'readerDim', 'readerPageGap', 'readerProgressPosition', 'readerView', 'readerTranslateDisplay', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana', 'readerChapterDivider', 'readerStripMode', 'readerAutoBarPosition', 'readerAutoPauseOnUp', 'readerSkipOverview', 'readerSmoothScroll']); if (_rsStopped) return;
+  const saved = await savedRead; if (_rsStopped) return;
 
   // A saved study view needs its layers before the first paint, and so does a translate view that
   // draws its text from them — otherwise the inpainted page would paint with empty bubbles until
   // the scan lands. Every other view can render its first page before the full-library scan runs
-  // during idle time.
+  // during idle time. The study data is the pages' balloons and sizes, no picture (loadStudyRecords),
+  // read beside where the person left off, the pages' sizes and the first page itself.
   _translateAvailable = _chapters.some(ch => !!ch.meta?.translated);
   if (saved.readerTranslateDisplay === 'text') translateDisplay = 'text';
   const initTranslate = saved.readerView === 'translate' || (!saved.readerView && _translateAvailable);
   const studyFirst = saved.readerView === 'study' || initTranslate;
-  if (studyFirst) await _loadStudy();
-  if (_rsStopped) return;
-  _syncStudyAvailability();
   setStudyPrefs({
     display:  saved.readerStudyDisplay === 'text' ? 'text' : 'hardcoded_images',
     original: saved.readerStudyOriginal === 'text' ? 'text' : 'image',
     srcFont:  saved.readerStudySrcFont === 'kiwi' ? 'kiwi' : 'yasashisa',
     furigana: saved.readerFurigana === 'on',
   });
+  const studyRead = studyFirst ? _loadStudy() : null;
   _chapterDividersOn = saved.readerChapterDivider !== false;
   _stripSeriesFlow   = saved.readerStripMode !== 'chapter';
   _skipOverview      = !!saved.readerSkipOverview;
@@ -1035,14 +1008,13 @@ async function init() {
   if (saved.readerLastPageMode) lastPageMode = saved.readerLastPageMode;
 
   // Resolve the initial view, defaulting to the full translation when available. Set the flags
-  // before the first paint so pages load in the right variant with no swap flash.
+  // before the first paint so pages load in the right variant with no swap flash. (A study view of a
+  // gallery found to have no study layers opens off, below: both show the original.)
   let initView = saved.readerView;
-  if (initView === 'study' && !hasStudy) initView = 'off';
   if (initView === 'translate' && !_translateAvailable) initView = 'off';
   if (!initView) initView = _translateAvailable ? 'translate' : 'off';
   studyMode     = initView === 'study';
   translateView = initView === 'translate';
-  document.body.classList.toggle('study-mode', studyMode);
 
   // Resolve the initial position BEFORE the first render — a chapter-scoped strip and the
   // thumbnails both build around it. ?g targets a chapter (startCh); ?page / ?p is a page within
@@ -1053,9 +1025,15 @@ async function init() {
   const within = fromEnd ? startCh.count
     : initialPageParam ? Math.max(1, Math.min(startCh.count, parseInt(initialPageParam, 10) || 1))
     : resumeAt(await marks, startCh.count); if (_rsStopped) return;
-  await placeholderRatioReady; if (_rsStopped) return;
-  loadingScreen.style.display = 'none';
   currentPage = startCh.start + within;
+  // The first page read and decoded now, beside the study data and the sizes, rather than after them.
+  pageBlobUrl(pages[currentPage - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u]); });
+  const [, dims] = await Promise.all([studyRead, dimsRead]); if (_rsStopped) return;
+  if (studyMode && !hasStudy) studyMode = false;
+  document.body.classList.toggle('study-mode', studyMode);
+  _syncStudyAvailability();
+  if (startCh.id === gid) _takeDimensions(startCh, dims);
+  loadingScreen.style.display = 'none';
   setMode(saved.readerMode || 'strip', true);
   goTo(currentPage, true);
   _urlLive = true;
@@ -3413,6 +3391,7 @@ function _evictFarUrls(centerIdx) {
     if (idx === undefined || Math.abs(idx - centerIdx) <= URL_EVICT_BEYOND) continue;
     if (url) { try { URL.revokeObjectURL(url); } catch {} }
     _pageUrlCache.delete(key);
+    dropPictures(key.slice(2));
     _noteLoaded();
   }
 }
@@ -4748,12 +4727,30 @@ function _renderTranslateTextLayer(wrap, page) {
   wrap.appendChild(layer);
 }
 
+// A page's pictures are held from the read that shows it (pageBlobUrl). A layer that shows them but
+// finds them not held (its page read before its study data was read again) is built once they are.
+const _picturesRead = new Set();   // page urls being read for their pictures
+function _layerWaitsForPictures(page) {
+  if (!picturesMissing(page.url)) return false;
+  if (!studyMode && translationView(studyFor(page.url), translateDisplay).overlay !== 'images') return false;
+  if (_picturesRead.has(page.url)) return true;
+  _picturesRead.add(page.url);
+  api.pages.get(page.gid, page.pageNum, page.url).catch(() => null).then((record) => {
+    _picturesRead.delete(page.url);
+    if (_rsStopped) return;
+    notePictures(page.url, record);
+    if (_bubbleLayersOn()) _refreshBubbleLayers();
+  });
+  return true;
+}
+
 // Build one page's overlay: a bg sub-layer, a text sub-layer, and the clickable boxes on top.
 // Each hover/click indicator follows whichever source or translation region is currently visible
 // and is positioned by page fraction (percent), so it tracks zoom/resize with no recompute.
 function _renderBubbleLayer(wrap, pageNum) {
   const page = pages[pageNum - 1];
   if (!page) return;
+  if (_layerWaitsForPictures(page)) return;
   wrap.dataset.feedbackPage = String(pageNum);
   if (!studyMode) { _renderTranslateTextLayer(wrap, page); return; }
   const study = studyFor(page.url);

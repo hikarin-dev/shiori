@@ -180,32 +180,8 @@ function scheduleMedianPage(galleryId) {
 export async function refreshMedianPage(galleryId) {
   const gid = String(galleryId);
   const db = await openDB();
-  const pages = await new Promise((resolve, reject) => {
-    const tx = _tx(db, [STORE, BLOB_STORE], 'readonly');
-    const out = [];
-    const req = tx.objectStore(STORE).index('galleryId').getAll(IDBKeyRange.only(gid));
-    req.onsuccess = () => {
-      for (const rec of req.result || []) {
-        const page = { size: rec.size || 0, src: _isRef(rec.blob) ? null : (rec.blob ?? rec.dataUrl ?? null) };
-        out.push(page);
-        if (_isPath(rec.blob)) { page.src = rec.blob; (tx._paths ||= []).push([page, 'src', gid]); continue; }
-        if (!_isRef(rec.blob)) continue;
-        const read = tx.objectStore(BLOB_STORE).get(rec.blob[REF]);
-        read.onsuccess = () => { page.src = read.result?.blob || null; };
-      }
-    };
-    tx.oncomplete = () => _completed(tx, out).then(resolve, reject);
-    tx.onerror = () => reject(_txError(tx));
-  });
-  const sizes = [];
-  let at = 0;
-  await Promise.all(Array.from({ length: Math.min(8, pages.length) }, async () => {
-    while (at < pages.length) {
-      const blob = await imageToBlob(pages[at++].src);
-      const size = blob && await imageSize(blob).catch(() => null);
-      if (size) sizes.push(size);
-    }
-  }));
+  const pages = await _pageSizes(gid);
+  const sizes = pages.map(p => p.dims).filter(Boolean);
   // A gallery whose pages can't be read keeps a 0×0 entry, so it isn't measured again until they change.
   const median = medianPage(sizes);
   const next = pages.length ? { w: median?.w || 0, h: median?.h || 0, ..._pagesSig(pages) } : null;
@@ -234,6 +210,48 @@ export async function refreshMedianPage(galleryId) {
     if (stat.chapterCount != null) scheduleSeriesAggregate(gid);
   }
   return typical;
+}
+
+// A gallery's pages as { pageNum, size, dims }: `dims` its original's pixel size ({ w, h }) read from
+// its header (page-size.js: a few KB, no decode for the usual formats), or null when it can't be read.
+// Read only, never stored.
+async function _pageSizes(gid) {
+  const db = await openDB();
+  const pages = await new Promise((resolve, reject) => {
+    const tx = _tx(db, [STORE, BLOB_STORE], 'readonly');
+    const out = [];
+    const req = tx.objectStore(STORE).index('galleryId').getAll(IDBKeyRange.only(gid));
+    req.onsuccess = () => {
+      for (const rec of req.result || []) {
+        const page = { pageNum: _keyPage(rec.url), size: rec.size || 0, src: _isRef(rec.blob) ? null : (rec.blob ?? rec.dataUrl ?? null), dims: null };
+        out.push(page);
+        if (_isPath(rec.blob)) { page.src = rec.blob; (tx._paths ||= []).push([page, 'src', gid]); continue; }
+        if (!_isRef(rec.blob)) continue;
+        const read = tx.objectStore(BLOB_STORE).get(rec.blob[REF]);
+        read.onsuccess = () => { page.src = read.result?.blob || null; };
+      }
+    };
+    tx.oncomplete = () => _completed(tx, out).then(resolve, reject);
+    tx.onerror = () => reject(_txError(tx));
+  });
+  let at = 0;
+  await Promise.all(Array.from({ length: Math.min(8, pages.length) }, async () => {
+    while (at < pages.length) {
+      const page = pages[at++];
+      const blob = await imageToBlob(page.src);
+      page.dims = (blob && await imageSize(blob).catch(() => null)) || null;
+      page.src = null;
+    }
+  }));
+  return pages;
+}
+
+// Each page's pixel size, { [pageNum]: { w, h } } (_pageSizes): what the reader shapes its rows by
+// before a page is loaded.
+export async function pageDimensions(galleryId) {
+  const out = {};
+  for (const p of await _pageSizes(String(galleryId))) if (p.dims && p.pageNum != null) out[p.pageNum] = { w: p.dims.w, h: p.dims.h };
+  return out;
 }
 
 // Galleries stored before their median page was kept: measure each once. Returns how many.
@@ -3525,25 +3543,28 @@ export async function pagePut(galleryId, pageNum, image, { key, mediaId, meta, e
   return n;
 }
 
-// Study-mode layers for every page of a gallery that has them: { url, bg, bubbles, page }.
-// One cursor pass; bg/text layers stay Blobs (the caller makes object URLs lazily).
+// Study-mode layers for every page of a gallery that has them: { url, bg, bubbles, page, job, translated }.
+// One cursor pass, no picture read: `bg` and a balloon's `text` are true where the page has one, and
+// the pictures come with the page (pageGet) — a gallery's every picture, read for this, held a
+// reader's first page for seconds where they are files (the desktop library's, a library folder's).
 export async function listGalleryStudyRecords(galleryId) {
   const db = await openDB();
   return new Promise((resolve) => {
     const hits = [];
-    const tx = _tx(db, [STORE, BLOB_STORE], 'readonly');
+    const tx = _tx(db, STORE, 'readonly');
     const req = tx.objectStore(STORE).index('galleryId').openCursor(IDBKeyRange.only(String(galleryId)));
     req.onsuccess = (e) => {
       const cursor = e.target.result;
-      if (!cursor) { _loadPages(tx, hits); return; }
+      if (!cursor) return;
       const v = cursor.value;
       if (Array.isArray(v.bubbles) && v.bubbles.length) hits.push(v);
       cursor.continue();
     };
     // bg is null only for older metadata-only study records — those render as boxed DOM text.
     // `translated`: the page also has a translated image (otherwise it is these layers).
-    tx.oncomplete = () => _withFiles(tx).then(() => resolve(hits.map(v => ({ url: v.url, bg: v.studyBg || null, bubbles: v.bubbles, page: v.studyPage || null,
-      job: v.pipeline?.job || null, translated: v.translated != null }))), () => resolve([]));
+    tx.oncomplete = () => resolve(hits.map(v => ({ url: v.url, bg: v.studyBg != null || null,
+      bubbles: v.bubbles.map(b => (b?.text != null ? { ...b, text: true } : b)), page: v.studyPage || null,
+      job: v.pipeline?.job || null, translated: v.translated != null })));
     tx.onerror = () => resolve([]);
   });
 }

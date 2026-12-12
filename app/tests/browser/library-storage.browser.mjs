@@ -235,7 +235,7 @@ test('R03: a study layer for a translation replaced meanwhile never lands over t
       await Promise.all([j1, j2]);
       await t.sleep(500);
       await api.folders.settle();   // a file let go is deleted once the change is published
-      return { job: (await api.pages.all(g))[0]?.pipeline?.job, bg: (await api.derived.studyList(g))[0]?.bg?.size, bg2: bg2.size,
+      return { job: (await api.pages.all(g))[0]?.pipeline?.job, bg: (await api.pages.get(g, 1))?.studyBg?.size, bg2: bg2.size,
         layers: await t.ls('Lib/Study race/study/bg') };
     }, gid);
     assert.equal(out.job, 'j2');
