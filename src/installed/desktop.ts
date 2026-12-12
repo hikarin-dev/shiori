@@ -1,7 +1,7 @@
 // desktop.ts — what the runner page has of Shiori Desktop's main process for the installed sources
 // (desktop/source-library/surface.ts, given to the runner page alone as `shioriDesktop.sources`): the sources, a port
 // to a source's frame, the gate's sender over the main process's, an exchange with a source's site page, and the key
-// a person entered for a source's sign-in.
+// a person entered for a source's sign-in, and whether a sign-in to a source is kept.
 import { SourceError } from '../sources/errors.ts';
 import type { Incoming, Outgoing, Sender } from '../sources/gate.ts';
 import type { Code, Json, Manifest } from '../sources/types.ts';
@@ -33,6 +33,8 @@ export interface Surface {
   page(id: string, name: string, route: string, value: Json | undefined): Promise<PageAnswer>;
   /** The key the person entered for source `id`'s sign-in (its secret setting `setting`), or null where none is kept. */
   secret(id: string, setting: string): Promise<string | null>;
+  /** Whether a sign-in to source `id` is kept (a key, pasted cookies, or the session its window set), whether or not its site names the account. */
+  signedIn(id: string): Promise<boolean>;
 }
 export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number; page?: string };
 

@@ -15,7 +15,9 @@
 //   cover(value)                           → { bytes, type }
 //   link(ref)                              → an address, or null
 //   account()                              → { name }: who is signed in to its site, or null for no one (and for a
-//                                            source with no such sign-in, which isn't asked)
+//                                            source with no such sign-in, which isn't asked). A sign-in kept here counts
+//                                            where its site names no one or the source can't say (`account` not offered):
+//                                            { name: '' }, signed in with no name
 //   length(ref)                            → how many pages a work or a chapter has: its page list's
 //   read(gallery, page)                    → null: the library's gallery of the source read at that page (./reading.ts)
 //   leave(gallery)                         → null: the reader left it
@@ -233,7 +235,11 @@ async function answer(reading: Reading, source: string | null, call: string, arg
       return s.link(text(0), kept, chapter ? 'chapter' : 'item');
     });
     case 'length': return installed.use(source, async (s) => (await s.pages(text(0), (await known()).kept)).length);
-    case 'account': return signsIn(found) ? installed.use(source, async (s) => (s.has.has('account') ? s.account() : null)) : null;
+    case 'account': {
+      if (!signsIn(found)) return null;
+      const who = await installed.use(source, async (s) => (s.has.has('account') ? s.account() : null));
+      return who ?? ((await installed.signedIn(source)) ? { name: '' } : null);
+    }
     case 'read': return reading.read(source, text(0), Number(args[1]));
     case 'leave': return reading.leave(source, text(0));
     default: throw new SourceError('not-found', `no call ${call}`);

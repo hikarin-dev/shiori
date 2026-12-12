@@ -6,7 +6,9 @@
 // by an address: a built-in source's are the registry's (app/js/sources/registry.js `signIn`: { page, cookies }), an
 // installed one's its manifest's, as the main process read it from the package (source-library/packages.ts
 // windowSignIn). For an installed source, once its window has closed or it is signed out, the installed sources are
-// told (`changed`), so they let go of what they had through the session before.
+// told (`changed`), so they let go of what they had through the session before; and the cookies its window set on the
+// sign-in's domains are noted by name as its session (`sessions`: source-library/sessions.ts), and forgotten on
+// signing out, so it counts as signed in while they're there whether or not its site names the account.
 //
 // The window: sandboxed, its pages isolated from each other's code, no preload, no Node; it goes only to https
 // addresses (a link that would open a new window opens in it); nothing is downloaded and no permission granted; its
@@ -123,9 +125,10 @@ export function pastedRestorer({ session, store }) {
 // The sign-in windows over `session`, made with `BrowserWindow`, for `sources` (the registry's SOURCES) and, where
 // given, the installed ones: `installed()` reads them afresh (packages.ts readInstalled), and `changed(id)` is told
 // once an installed source's window has closed or it has been signed out. `pasted` (keys.ts pastedCookies) keeps the
-// cookies pasted for a sign-in by pasting.
-/** @param {{ sources: any[], installed?: (() => Promise<any[]>) | null, changed?: (id: string) => void, session: any, BrowserWindow: any, icon?: string, pasted?: any }} o */
-export function signInWindows({ sources, installed = null, changed = () => {}, session, BrowserWindow, icon, pasted }) {
+// cookies pasted for a sign-in by pasting; `sessions` (sessions.ts sessionNotes) notes what an installed source's
+// window set.
+/** @param {{ sources: any[], installed?: (() => Promise<any[]>) | null, changed?: (id: string) => void, session: any, BrowserWindow: any, icon?: string, pasted?: any, sessions?: any }} o */
+export function signInWindows({ sources, installed = null, changed = () => {}, session, BrowserWindow, icon, pasted, sessions }) {
   const open = new Map();   // source id → { win, closed }
   // Source `id`'s sign-in: a built-in source's at once, an installed one's once the packages are read.
   const lookUp = (id, then) => (!installed || sources.some((s) => s.id === id) ? then(signInOf(sources, id))
@@ -180,15 +183,21 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
     return win;
   };
 
+  // The cookies on `domains` now, by name.
+  const named = async (domains) => (await session.cookies.get({})).filter((cookie) => cookieOf(cookie, domains)).map((c) => ({ domain: c.domain ?? '', name: c.name }));
+
   return {
     // Opens source `id`'s sign-in page, or the window its cookies are pasted in (or brings its window forward);
     // resolves once its window is closed.
     signIn: (id) => lookUp(id, (signIn) => {
       const now = open.get(id);
       if (now) { if (now.win.isMinimized()) now.win.restore(); now.win.focus(); return now.closed; }
+      // (What is on the sign-in's domains before the window opens: asked before its page is.)
+      const noting = signIn.installed && !signIn.asks && sessions ? named(signIn.cookies) : null;
       const win = signIn.asks ? pasteWindow(id, signIn) : pageWindow(signIn);
-      const closed = new Promise((resolve) => win.on('closed', () => {
+      const closed = new Promise((resolve) => win.on('closed', async () => {
         open.delete(id);
+        if (noting) { try { sessions.keep(id, await noting, await named(signIn.cookies)); } catch {} }
         if (signIn.installed) changed(id);
         resolve();
       }));
@@ -201,6 +210,7 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
       const now = open.get(id);
       if (now && !now.win.isDestroyed()) { now.win.close(); await now.closed; }
       if (asks) pasted?.forget(id);
+      else if (isInstalled) sessions?.forget(id);
       const going = (await session.cookies.get({})).filter((cookie) => cookieOf(cookie, domains));
       for (const cookie of going) await session.cookies.remove(cookieAddress(cookie), cookie.name);
       await session.cookies.flushStore();

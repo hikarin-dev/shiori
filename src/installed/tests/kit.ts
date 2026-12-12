@@ -64,12 +64,13 @@ export function libraryOf() {
  * The installed sources over a stand-in surface. `body(url)`: a request's answer (JSON, or null for a picture), by
  * default bodyOf's; `status(url)`: its status where not 200; `hold(url)`: a promise its answer waits for, the clock held
  * meanwhile. A picture's answer says its length, and its body comes in two halves, each heard. `draw`: where a picture
- * is put back together (none: the app's worker, which Node hasn't). `secret(id, setting)`: the key the main process keeps.
+ * is put back together (none: the app's worker, which Node hasn't). `secret(id, setting)`: the key the main process keeps;
+ * `signedIn(id)`: whether it keeps a sign-in to the source.
  */
 export function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>; listed?: Partial<Listed>[]; body?: (url: string) => unknown;
   status?: (url: string) => number | undefined; hold?: (url: string) => Promise<void> | undefined;
   page?: (id: string, name: string, route: string, value: unknown) => Promise<PageAnswer>; draw?: Draw;
-  secret?: (id: string, setting: string) => string | null }) {
+  secret?: (id: string, setting: string) => string | null; signedIn?: (id: string) => boolean }) {
   const clock = new VirtualClock(1_000_000);
   const sent: Request[] = [], stopped: number[] = [], opened: string[] = [], closed: number[] = [];
   const frames = new Map<number, Port>();
@@ -106,6 +107,7 @@ export function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>;
     async stop(ask) { stopped.push(ask); },
     page: async (id, name, route, value) => o.page ? o.page(id, name, route, value) : { ok: true, value: null },
     secret: async (id, setting) => o.secret?.(id, setting) ?? null,
+    signedIn: async (id) => o.signedIn?.(id) ?? false,
   };
   const installed = new Installed({ surface, port: async (frame) => frames.get(frame)!, clock, ...(o.draw ? { draw: o.draw } : {}) });
   const lib = libraryOf();

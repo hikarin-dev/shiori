@@ -9,6 +9,10 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PASTED, browserAgent, cookieAddress, cookieOf, hostOf, keepPasted, navigable, pastedRestorer, prepareSession, signInHandlers, signInOf, signInWindows } from '../source-sign-in.js';
 import { sourceRegistry } from '../server/shared.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sessionNotes, storedSignIn } from '../source-library/sessions.ts';
 
 const SOURCES = [
   { id: 'one', hosts: ['www.one.test'], signIn: { page: 'https://login.one.test/sign-in?back=https%3A%2F%2Fwww.one.test%2F', cookies: ['one.test'] } },
@@ -264,6 +268,37 @@ test('an installed source\'s window opens its manifest\'s page once the packages
   assert.equal(made.length, 2);
   assert.equal(session.jar.length, 2);
   assert.ok(reads >= 1);
+});
+
+test('an installed source\'s window notes the cookies it set as its session, by name; signed in while they\'re there, whatever its site names; forgotten on signing out', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shiori-source-sessions-'));
+  try {
+    const session = standSession([{ name: 'visit', domain: 'www.example.org' }, { name: 'x', domain: 'example.com' }]);
+    const { made, Win } = standWindows();
+    const sessions = sessionNotes(join(dir, 'source-sessions'));
+    const windows = signInWindows({ sources: SOURCES, session, BrowserWindow: Win, installed: async () => INSTALLED, sessions });
+    const stored = (id = 'inst') => storedSignIn({ id, manifest: INSTALLED.find((p) => p.id === id).manifest, keys: join(dir, 'keys'), pasted: join(dir, 'pasted'), notes: sessions, session });
+    assert.equal(await stored(), false, 'never signed in');
+    const call = windows.signIn('inst');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // What the site sets in the window: a member's cookie on its domain, and one on a domain not its sign-in's.
+    session.jar.push({ name: 'member', domain: '.example.org', path: '/', secure: true, expirationDate: Date.now() / 1000 + 3600 }, { name: 'ad', domain: 'ads.example.com', path: '/' });
+    made[0].close();
+    await call;
+    assert.deepEqual(sessions.names('inst'), [{ domain: '.example.org', name: 'member' }], 'by name alone: not the visitor\'s from before, nor another site\'s');
+    assert.equal(await stored(), true);
+    session.jar.find((c) => c.name === 'member').expirationDate = Date.now() / 1000 - 1;
+    assert.equal(await stored(), false, 'expired');
+    session.jar = session.jar.filter((c) => c.name !== 'member');
+    assert.equal(await stored(), false, 'gone');
+    await windows.signOut('inst');
+    assert.deepEqual(sessions.names('inst'), [], 'forgotten');
+    // A built-in source's window notes nothing; a key's or pasted cookies' sign-in is known by what is kept.
+    windows.signIn('one');
+    made.at(-1).close();
+    assert.deepEqual(sessions.names('one'), []);
+    assert.equal(await stored('keyed'), false, 'no key entered');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // An installed source whose sign-in is by pasting its site's cookies: two names, two domains of its own.

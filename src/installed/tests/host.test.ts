@@ -116,9 +116,28 @@ test('who is signed in: asked of a source that signs in in Shiori Desktop\'s win
   name = undefined;
   assert.deepEqual(await k.ask('example', 'account'), { ok: true, value: null }, 'no one');
   assert.deepEqual([await k.ask('plain', 'account'), await k.ask('pasted', 'account')], [{ ok: true, value: null }, { ok: true, value: null }]);
-  assert.deepEqual(k.opened, ['example'], 'neither of those opened');
+  assert.deepEqual(k.opened, ['example', 'pasted'], 'one that signs in by pasting is asked too; one with no sign-in never opened');
   assert.deepEqual(await k.ask('mute', 'account'), { ok: true, value: null }, 'a source with no account() can\'t tell');
-  assert.deepEqual(paths(k.sent), ['me', 'me']);
+  assert.deepEqual(paths(k.sent), ['me', 'me', 'me']);
+});
+
+test('a sign-in kept in Shiori Desktop counts as signed in, with no name, where the site names no one or the source can\'t say', async () => {
+  const auth: Auth = { kind: 'window', unlocks: ['adult'], page: 'https://example.org/login', cookies: ['example.org'] };
+  const WHO: Open = (h) => ({ ...(EXAMPLE(h, {}) as object), account: async () => {
+    const who = await json(h, 'me') as { name?: string };
+    return who.name ? { name: who.name } : null;
+  } }) as never;
+  let name: string | undefined = 'reader';
+  const kept = new Set(['example', 'mute', 'plain']);
+  const k = standIn({ manifests: [manifest({ auth }), manifest({ id: 'mute', auth }), manifest({ id: 'plain' })], opens: { example: WHO, mute: EXAMPLE, plain: WHO },
+    body: (url) => (url.endsWith('/me') ? (name ? { name } : {}) : {}), signedIn: (id) => kept.has(id) });
+  assert.deepEqual(await k.ask('example', 'account'), { ok: true, value: { name: 'reader' } }, 'the name its site gives, where it gives one');
+  name = undefined;
+  assert.deepEqual(await k.ask('example', 'account'), { ok: true, value: { name: '' } }, 'its site names no one: signed in, with no name');
+  assert.deepEqual(await k.ask('mute', 'account'), { ok: true, value: { name: '' } }, 'no account() to ask');
+  assert.deepEqual(await k.ask('plain', 'account'), { ok: true, value: null }, 'no sign-in here to keep');
+  kept.clear();
+  assert.deepEqual([await k.ask('example', 'account'), await k.ask('mute', 'account')], [{ ok: true, value: null }, { ok: true, value: null }], 'none kept: no one');
 });
 
 test('signed in or out: an open source lets go of the tokens its pages earned, its cache, and the lists and page lists it keeps', async () => {

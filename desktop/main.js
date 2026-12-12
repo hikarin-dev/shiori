@@ -41,6 +41,7 @@ const { sourceLibrary } = await import('./source-library/surface.ts');
 const { sitePages } = await import('./source-library/site-pages.ts');
 const { askingInstalled } = await import('./source-library/asking.ts');
 const { KEYS, PASTED, pastedCookies, sourceKeys } = await import('./source-library/keys.ts');
+const { sessionNotes, storedSignIn } = await import('./source-library/sessions.ts');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
 function hide(dir) {
@@ -358,7 +359,7 @@ ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
 let signingIn = null;
 const signIns = signInHandlers({ fromApp, windows: () => (signingIn ??= signInWindows({ sources: sourceRegistry.SOURCES,
   installed: installedNow, changed: (id) => installedLibrary.signed(id),
-  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png'), pasted: pastedStore() })) });
+  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png'), pasted: pastedStore(), sessions: sessionsStore() })) });
 ipcMain.handle('shiori:source-sign-in', signIns.signIn);
 ipcMain.handle('shiori:source-sign-out', signIns.signOut);
 
@@ -369,6 +370,8 @@ ipcMain.handle('shiori:source-sign-out', signIns.signOut);
 // The cookies pasted for their sign-ins are kept encrypted in the app's data (source-library/keys.ts), and put back on
 // the sources' session the first time a list holding their source is read, before it runs (source-sign-in.js).
 const pastedStore = () => pastedCookies(path.join(app.getPath('userData'), PASTED), safeStorage);
+// What an installed source's sign-in window set, noted by name: its session (source-library/sessions.ts).
+const sessionsStore = () => sessionNotes(path.join(app.getPath('userData'), 'source-sessions'));
 let restorePasted = null;
 const installedNow = () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING })
   .then((list) => (restorePasted ??= pastedRestorer({ session: sourcesSessionOf(), store: pastedStore() }))(list));
@@ -382,6 +385,9 @@ const installedLibrary = sourceLibrary({
   pages: () => sitePages({ session: sourcesSessionOf(), BrowserWindow }),
   // The keys entered for installed sources' sign-ins, kept encrypted in the app's data (source-library/keys.ts).
   secret: (id, setting) => sourceKeys(path.join(app.getPath('userData'), KEYS), safeStorage).get(id, setting),
+  // A sign-in kept here counts, whether or not the source's site names the account.
+  signedIn: (id, manifest) => storedSignIn({ id, manifest, keys: path.join(app.getPath('userData'), KEYS),
+    pasted: path.join(app.getPath('userData'), PASTED), notes: sessionsStore(), session: sourcesSessionOf() }),
 });
 // They run in the runner page, one instance for every page of the app: its windows ask here, any other page of the
 // library over its connection (server.js).

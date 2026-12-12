@@ -56,6 +56,8 @@ export class Installed {
 
   /** Source `id` was signed in to or out of: its open instance lets go of what it had through the session before. */
   signed(id: string): void { this.opened.get(id)?.source?.forget(); }
+  /** Whether a sign-in to source `id` is kept, whether or not its site names the account. */
+  signedIn(id: string): Promise<boolean> { return this.surface.signedIn(id).catch(() => false); }
 
   /** `run` with source `id`, open. */
   async use<T>(id: string, run: (source: Source) => Promise<T>): Promise<T> {

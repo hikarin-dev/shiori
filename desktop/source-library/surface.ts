@@ -19,6 +19,9 @@
 //   'sources:secret' (id, setting)    → the key the person entered for the source's sign-in (`auth.key`, its `setting`),
 //                                       or null: for the gate to attach where the manifest says (L1.4), and for nothing
 //                                       else. Kept where the host keeps keys (`secret`: keys.ts); none where it keeps none.
+//   'sources:signed-in' (id)          → whether a sign-in to the source is kept here (a key, pasted cookies, or the
+//                                       session its window set: sessions.ts storedSignIn), whether or not its site
+//                                       names the account. False where the host keeps none.
 // And one message to it, 'sources:signed' (id): source `id` was signed in to or out of (source-sign-in.js), so the
 // runner page lets go of what it had through the session before; its site pages are closed here first.
 import type { IpcMain, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron';
@@ -26,6 +29,7 @@ import type { Incoming } from '../../src/sources/gate.ts';
 import { declaredHosts } from '../../src/sources/hosts.ts';
 import { realClock } from '../../src/sources/clock.ts';
 import { initFor } from '../../src/sources/running.ts';
+import type { Manifest } from '../../src/sources/types.ts';
 import type { Installed } from './packages.ts';
 import { sender, type SenderNet, type SourceSender } from './sender.ts';
 import type { SitePages } from './site-pages.ts';
@@ -55,6 +59,8 @@ export function sourceLibrary(o: {
   client: string;
   /** The key kept for source `id`'s secret setting `setting`, where the host keeps keys. */
   secret?(id: string, setting: string): Promise<string | undefined>;
+  /** Whether a sign-in to source `id` (of manifest `m`) is kept, where the host keeps sign-ins. */
+  signedIn?(id: string, m: Manifest): Promise<boolean>;
 }): { signed(id: string): void } {
   let known: Promise<Installed[]> | null = null;
   const runnable = async (id: unknown) => (await (known ??= o.installed())).find((p) => p.id === id && p.script !== undefined && p.manifest);
@@ -127,6 +133,11 @@ export function sourceLibrary(o: {
     const key = p?.manifest!.auth?.kind === 'key' ? p.manifest!.auth.key : undefined;
     if (!p || !o.secret || !key || key.setting !== setting) return null;
     return (await o.secret(p.id, key.setting)) ?? null;
+  });
+
+  handle('sources:signed-in', async (_asker, _contents, id) => {
+    const p = await runnable(id);
+    return !!p && !!o.signedIn && await o.signedIn(p.id, p.manifest!);
   });
 
   handle('sources:send', async (asker, _contents, id, asked, ask) => {
