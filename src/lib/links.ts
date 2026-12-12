@@ -74,13 +74,18 @@ export function warmOnRest(root: HTMLElement) {
     if (over && !(event.relatedTarget instanceof Node && over.contains(event.relatedTarget))) { over = null; clearTimeout(timer); }
   };
   const focus = (event: FocusEvent) => { const link = linkAt(event); if (link) warm(link); };
+  // A press warms its link itself (keepLinksInApp): the rest it began on is over. Left running, the rest's warm
+  // could come after the page it warms had started and read its own, and read it all again for nothing.
+  const press = () => clearTimeout(timer);
   root.addEventListener('pointerover', enter);
   root.addEventListener('pointerout', leave);
   root.addEventListener('focusin', focus);
+  root.addEventListener('pointerdown', press);
   return () => {
     clearTimeout(timer);
     root.removeEventListener('pointerover', enter);
     root.removeEventListener('pointerout', leave);
     root.removeEventListener('focusin', focus);
+    root.removeEventListener('pointerdown', press);
   };
 }
