@@ -6,9 +6,9 @@
       "shown moving | ↓ 293KB | dl: stop Stop downloading | tr: Translate gallery",
       "shown 21% | ~1 / 4 · 585.9KB | dl: stop Stop downloading | tr: Translate gallery",
       "shown 85% | Extracting… | dl: stop Stop downloading | tr: Translate gallery",
-      "shown 89% | 1 / 4 (1 already cached) | dl: stop Stop downloading | tr: Translate gallery",
-      "shown 96% | Storing · 3/4 (1 already cached) | dl: stop Stop downloading | tr: Translate gallery",
-      "shown 100% done | Done — 4/4 (1 already cached) | dl: done ✓ Download all 4 pages | tr: Translate gallery",
+      "shown 89% | 1 / 4 (1 already in the library) | dl: stop Stop downloading | tr: Translate gallery",
+      "shown 96% | Storing · 3/4 (1 already in the library) | dl: stop Stop downloading | tr: Translate gallery",
+      "shown 100% done | Done — 4/4 (1 already in the library) | dl: done ✓ Download all 4 pages | tr: Translate gallery",
       "at rest |  | dl: done ✓ Download all 4 pages | tr: Translate gallery",
       "at rest |  | dl: Download all 4 pages | tr: Translate gallery"
     ],

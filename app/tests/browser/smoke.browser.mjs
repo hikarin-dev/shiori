@@ -115,7 +115,7 @@ test('the reader shows a gallery\'s pages', async (t) => {
   const page = await visit(`/reader?g=${G.plain}`, t);
   if (!page) return;
   await until(page, blobImages, null, { what: 'a page image' });
-  assert.equal(await page.evaluate(() => /Loading cached pages/.test(document.body.innerText)), false);
+  assert.equal(await page.evaluate(() => /Loading pages…/.test(document.body.innerText)), false);
   await finish(page);
 });
 

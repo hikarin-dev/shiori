@@ -489,14 +489,14 @@ test('feedback: sending and exporting a report, each outcome said in its status 
   await says(await words('feedback.failed', { error: await words('feedback.bad_ack') }), 'a receipt not the report\'s');
   await press('feedback.save');
   await says(await words('feedback.saved'), 'a kept report');
-  // Exported with a receipt: the server's copy; after a change to the form, the cached evidence.
+  // Exported with a receipt: the server's copy; after a change to the form, the saved evidence.
   await press('feedback.export');
   await says(await words('feedback.exported'), 'the server\'s copy exported');
   await page.focus(`${FEEDBACK} textarea`);
   await page.keyboard.type('x');
   assert.equal(await status(), '', 'a change to the form clears the outcome');
   await press('feedback.export');
-  await says(await words('feedback.exported_cached'), 'the cached evidence exported');
+  await says(await words('feedback.exported_cached'), 'the saved evidence exported');
 });
 
 // Left open when the reader is left (Back to Tasks, a change of route): the reader's stop closes each, its
