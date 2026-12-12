@@ -7,6 +7,10 @@
 // is typed in it, a wheel over it), whether an Escape is the dialog's (escape: an open picker is put
 // away first) and which keys the dialog keeps (ownsKey: its focused control's, an open picker's or
 // list's). The tab last shown is the dialog's and lasts for one start of the reader.
+//
+// Each control reads only its own value (useSettingsValue): a step of a slider, or of the zoom, draws that
+// control again and nothing else, the dialog and its tabs not at all (plans/reader-optimization.md P10).
+import { useRef, useSyncExternalStore } from 'react';
 
 // What each control shows (_settingsValues in app/js/reader.js).
 export type Edge = 'top' | 'left' | 'right' | 'bottom';
@@ -55,6 +59,32 @@ const changed = () => { for (const l of listeners) l(); };
 
 export const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const getShown = () => shown;
+// What the dialog itself draws from: whether it shows, whether it has values yet, the engine's functions (the
+// same object from opening to closing). A change of values alone changes none of them.
+export const isOpen = () => shown.open;
+export const hasValues = () => shown.values !== null;
+export const getActions = () => shown.actions;
+
+// A part of the values (`pick`: a value, or a few in an object or array, compared one by one), drawn again only
+// when that part changes.
+const same = (a: unknown, b: unknown) => {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+};
+export function useSettingsValue<T>(pick: (v: SettingsValues) => T): T {
+  const last = useRef<{ from: SettingsValues; out: T } | null>(null);
+  return useSyncExternalStore(subscribe, () => {
+    const from = shown.values as SettingsValues;
+    const was = last.current;
+    if (was?.from === from) return was.out;
+    const out = pick(from);
+    if (was && same(was.out, out)) { was.from = from; return was.out; }
+    last.current = { from, out };
+    return out;
+  });
+}
 // Whether reader settings have been opened since the page started: their code is fetched on first use.
 export const wasAsked = () => asked;
 export const getTab = () => tab;

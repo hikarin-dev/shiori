@@ -23,7 +23,7 @@
 // them away; a press elsewhere, the tab scrolling or the window resizing put them away. Placed by CSS
 // alone (anchored to the open button, clamped 71px inside the window); where the window leaves a button
 // less room on its right than that, the place buttons stand in from the right by just what is missing.
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { InfoTip } from '@/components/ui/info-tip';
@@ -37,7 +37,7 @@ import { Eyebrow } from '@/components/ui/text';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useT, type Translate } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { getShown, getTab, registerParts, setTab, subscribe, type SettingsActions, type SettingsValues } from './settings-store';
+import { getActions, getTab, hasValues, isOpen, registerParts, setTab, subscribe, useSettingsValue, type SettingsActions, type SettingsValues } from './settings-store';
 
 // ── Icons (1.3's drawings: Lucide's lines) ──
 function Ico({ children, className }: { children: ReactNode; className?: string }) {
@@ -143,19 +143,22 @@ function usePickers(byKeys: () => boolean) {
     close(true);
     now.spec.pick(edge, along || (cell.dataset.opens !== undefined ? 'center' : undefined));
   };
-  // A press anywhere else, the tab scrolling under it or the window resizing puts it away.
+  // A press anywhere else, the tab scrolling under it or the window resizing puts it away. Attached while
+  // one is open, not again on every draw.
+  const away = useEffectEvent(() => close());
+  const shown = !!open;
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     const down = (e: PointerEvent) => {
       const target = e.target as Element | null;
       const now = openRef.current;
-      if (now && !target?.closest?.('#rsPicker') && !buttons.current.get(now.spec.id)?.contains(target)) close();
+      if (now && !target?.closest?.('#rsPicker') && !buttons.current.get(now.spec.id)?.contains(target)) away();
     };
-    const away = () => close();
+    const resize = () => away();
     document.addEventListener('pointerdown', down, true);
-    window.addEventListener('resize', away);
-    return () => { document.removeEventListener('pointerdown', down, true); window.removeEventListener('resize', away); };
-  });
+    window.addEventListener('resize', resize);
+    return () => { document.removeEventListener('pointerdown', down, true); window.removeEventListener('resize', resize); };
+  }, [shown]);
   const buttonProps = (spec: Spec) => ({
     ref: (el: HTMLButtonElement | null) => { if (el) buttons.current.set(spec.id, el); else buttons.current.delete(spec.id); },
     'aria-expanded': open?.spec.id === spec.id,
@@ -341,81 +344,110 @@ function Spread({ order }: { order: [string, string] }) {
 }
 
 // ── The tabs ──
-function Reading({ v, act, t }: { v: SettingsValues; act: SettingsActions; t: Translate }) {
+// Each control is drawn from its own part of the values (Bound): a change draws that control again, and
+// nothing around it. The tabs themselves are drawn once, and again only when the language changes (or, for
+// Display, a picker opens).
+function Bound<T>({ pick, children }: { pick: (v: SettingsValues) => T; children: (value: T) => ReactNode }) {
+  return <>{children(useSettingsValue(pick))}</>;
+}
+
+const Reading = memo(function Reading({ act, t }: { act: SettingsActions; t: Translate }) {
   return (
     <>
       <Section title={t('rd.reader_mode')}>
-        <Choices value={v.mode} size="stack" attr="data-reader-mode" onPick={act.mode} items={[
-          { value: 'single', label: t('kb.single'), icon: <Ico>{ICON.single}</Ico>, kbd: '1' },
-          { value: 'double', label: t('kb.double'), icon: <Ico>{ICON.double}</Ico>, kbd: '2' },
-          { value: 'strip', label: t('kb.strip'), icon: <Ico>{ICON.strip}</Ico>, kbd: '3' },
-        ]} />
+        <Bound pick={(v) => v.mode}>{(mode) => (
+          <Choices value={mode} size="stack" attr="data-reader-mode" onPick={act.mode} items={[
+            { value: 'single', label: t('kb.single'), icon: <Ico>{ICON.single}</Ico>, kbd: '1' },
+            { value: 'double', label: t('kb.double'), icon: <Ico>{ICON.double}</Ico>, kbd: '2' },
+            { value: 'strip', label: t('kb.strip'), icon: <Ico>{ICON.strip}</Ico>, kbd: '3' },
+          ]} />
+        )}</Bound>
       </Section>
       <Section title={t('rd.sec_view')}>
         <div className={ROW} data-rs="row">
           <div className={LABEL}>{t('rd.image_fit')}</div>
-          <Choices value={v.fit} size="stack" attr="data-reader-fit" onPick={act.fit} items={[
-            { value: 'off', label: t('rd.original_size'), icon: <Ico>{ICON.off}</Ico> },
-            { value: 'width', label: t('kb.fit_width'), icon: <Ico>{ICON.width}</Ico>, kbd: 'Shift+E' },
-            { value: 'height', label: t('kb.fit_height'), icon: <Ico>{ICON.height}</Ico>, kbd: 'Shift+Q' },
-          ]} />
+          <Bound pick={(v) => v.fit}>{(fit) => (
+            <Choices value={fit} size="stack" attr="data-reader-fit" onPick={act.fit} items={[
+              { value: 'off', label: t('rd.original_size'), icon: <Ico>{ICON.off}</Ico> },
+              { value: 'width', label: t('kb.fit_width'), icon: <Ico>{ICON.width}</Ico>, kbd: 'Shift+E' },
+              { value: 'height', label: t('kb.fit_height'), icon: <Ico>{ICON.height}</Ico>, kbd: 'Shift+Q' },
+            ]} />
+          )}</Bound>
         </div>
         <div className={ROW_INLINE} data-rs="row">
           <div className={LABEL}>{t('rd.zoom')}</div>
-          <NumberField id="readerZoom" aria-label={t('rd.zoom')} decrementLabel={t('rd.zoom_out')} incrementLabel={t('rd.zoom_in')}
-            value={v.zoom.scale} min={v.zoom.min} max={v.zoom.max} step={0.1} format={{ style: 'percent', maximumFractionDigits: 0 }}
-            onValueChange={(next) => { if (next != null && next !== v.zoom.scale) act.zoom(next > v.zoom.scale ? 1 : -1); }} />
+          <Bound pick={(v) => v.zoom}>{(zoom) => (
+            <NumberField id="readerZoom" aria-label={t('rd.zoom')} decrementLabel={t('rd.zoom_out')} incrementLabel={t('rd.zoom_in')}
+              value={zoom.scale} min={zoom.min} max={zoom.max} step={0.1} format={PERCENT}
+              onValueChange={(next) => { if (next != null && next !== zoom.scale) act.zoom(next > zoom.scale ? 1 : -1); }} />
+          )}</Bound>
         </div>
-        <SliderRow id="readerGap" label={t('rd.page_gap')} value={v.gap} shown={`${v.gap} px`} min={0} max={40} step={1} onChange={act.gap} />
-        <SliderRow id="readerDim" label={t('rd.dim_pages')} value={v.dim} shown={`${v.dim}%`} min={0} max={v.dimMax} step={1} onChange={act.dim} />
+        <Bound pick={(v) => v.gap}>{(gap) => (
+          <SliderRow id="readerGap" label={t('rd.page_gap')} value={gap} shown={`${gap} px`} min={0} max={40} step={1} onChange={act.gap} />
+        )}</Bound>
+        <Bound pick={(v) => [v.dim, v.dimMax]}>{([dim, dimMax]) => (
+          <SliderRow id="readerDim" label={t('rd.dim_pages')} value={dim} shown={`${dim}%`} min={0} max={dimMax} step={1} onChange={act.dim} />
+        )}</Bound>
       </Section>
       <Section title={t('rd.sec_autoplay')}>
-        <SliderRow id="readerAutoScroll" label={t('rd.autoscroll_speed')} value={v.speed} shown={v.speedLabel} min={20} max={1000} step={10} onChange={act.speed} />
+        <Bound pick={(v) => [v.speed, v.speedLabel] as const}>{([speed, label]) => (
+          <SliderRow id="readerAutoScroll" label={t('rd.autoscroll_speed')} value={speed} shown={label} min={20} max={1000} step={10} onChange={act.speed} />
+        )}</Bound>
       </Section>
     </>
   );
+});
+const PERCENT = { style: 'percent', maximumFractionDigits: 0 } as const;
+
+// A setting that is on or off, drawn from its own value.
+function BoundSwitch({ pick, ...row }: { pick: (v: SettingsValues) => boolean; id: string; label: string; tip?: string; kbd?: string; onChange: (on: boolean) => void }) {
+  return <Bound pick={pick}>{(checked) => <SwitchRow {...row} checked={checked} />}</Bound>;
 }
 
-function Pages({ v, act, t }: { v: SettingsValues; act: SettingsActions; t: Translate }) {
+const Pages = memo(function Pages({ act, t }: { act: SettingsActions; t: Translate }) {
   return (
     <>
       {/* The two spread settings act in double page; they are set from any mode, the reading mode being on another tab. */}
       <Section title={t('rd.sec_turning')}>
         <div className={ROW} data-rs="row">
           <Name label={t('rd.nav_direction')} tip={t('rd.nav_direction_desc')} />
-          <Choices value={v.navDirection} attr="data-nav-direction" onPick={act.navDirection} items={[
-            { value: 'ltr', label: t('rd.left_to_right'), icon: <Ico>{ICON.ltr}</Ico> },
-            { value: 'rtl', label: t('rd.right_to_left'), icon: <Ico>{ICON.rtl}</Ico> },
-          ]} />
+          <Bound pick={(v) => v.navDirection}>{(value) => (
+            <Choices value={value} attr="data-nav-direction" onPick={act.navDirection} items={[
+              { value: 'ltr', label: t('rd.left_to_right'), icon: <Ico>{ICON.ltr}</Ico> },
+              { value: 'rtl', label: t('rd.right_to_left'), icon: <Ico>{ICON.rtl}</Ico> },
+            ]} />
+          )}</Bound>
         </div>
         <div className={ROW} data-rs="row">
           <Name label={t('rd.page_direction')} tip={t('rd.page_direction_desc')} />
-          <Choices value={v.pageDirection} attr="data-page-direction" onPick={act.pageDirection} items={[
-            { value: 'ltr', label: t('rd.left_to_right'), icon: <Spread order={['1', '2']} /> },
-            { value: 'rtl', label: t('rd.right_to_left'), icon: <Spread order={['2', '1']} /> },
-          ]} />
+          <Bound pick={(v) => v.pageDirection}>{(value) => (
+            <Choices value={value} attr="data-page-direction" onPick={act.pageDirection} items={[
+              { value: 'ltr', label: t('rd.left_to_right'), icon: <Spread order={['1', '2']} /> },
+              { value: 'rtl', label: t('rd.right_to_left'), icon: <Spread order={['2', '1']} /> },
+            ]} />
+          )}</Bound>
         </div>
-        <SwitchRow id="readerCoverOffset" label={t('rd.cover_offset')} kbd="C" tip={t('rd.cover_offset_desc')} checked={v.coverOffset} onChange={act.coverOffset} />
-        <SwitchRow id="readerSmoothScroll" label={t('rd.smooth_scroll')} tip={t('rd.smooth_scroll_desc')} checked={v.smoothScroll} onChange={act.smoothScroll} />
+        <BoundSwitch pick={(v) => v.coverOffset} id="readerCoverOffset" label={t('rd.cover_offset')} kbd="C" tip={t('rd.cover_offset_desc')} onChange={act.coverOffset} />
+        <BoundSwitch pick={(v) => v.smoothScroll} id="readerSmoothScroll" label={t('rd.smooth_scroll')} tip={t('rd.smooth_scroll_desc')} onChange={act.smoothScroll} />
       </Section>
       <Section title={t('rd.sec_chapters')}>
-        <SwitchRow id="readerOverview" label={t('set.skip_overview')} tip={t('set.skip_overview_desc')} checked={v.overview} onChange={act.overview} />
-        <SwitchRow id="readerStripFlow" label={t('set.strip_flow')} tip={t('set.strip_flow_desc')} checked={v.stripFlow} onChange={act.stripFlow} />
-        <SwitchRow id="readerTransitions" label={t('set.ch_divider')} tip={t('set.ch_divider_desc')} checked={v.transitions} onChange={act.transitions} />
+        <BoundSwitch pick={(v) => v.overview} id="readerOverview" label={t('set.skip_overview')} tip={t('set.skip_overview_desc')} onChange={act.overview} />
+        <BoundSwitch pick={(v) => v.stripFlow} id="readerStripFlow" label={t('set.strip_flow')} tip={t('set.strip_flow_desc')} onChange={act.stripFlow} />
+        <BoundSwitch pick={(v) => v.transitions} id="readerTransitions" label={t('set.ch_divider')} tip={t('set.ch_divider_desc')} onChange={act.transitions} />
       </Section>
       <Section title={t('rd.sec_autoplay')}>
-        <SwitchRow id="readerPauseOnUp" label={t('rd.pause_on_up')} tip={t('rd.pause_on_up_desc')} checked={v.pauseOnUp} onChange={act.pauseOnUp} />
+        <BoundSwitch pick={(v) => v.pauseOnUp} id="readerPauseOnUp" label={t('rd.pause_on_up')} tip={t('rd.pause_on_up_desc')} onChange={act.pauseOnUp} />
       </Section>
     </>
   );
-}
+});
 
 const FONTS = [
   { value: 'yasashisa', label: 'やさしさアンチック', className: "font-['Yasashisa_Antique',sans-serif]" },
   { value: 'kiwi', label: 'Kiwi Maru', className: "font-['Kiwi_Maru',sans-serif]" },
 ];
 
-function Display({ v, act, t, pickers }: { v: SettingsValues; act: SettingsActions; t: Translate; pickers: Pickers }) {
+const Display = memo(function Display({ act, t, pickers }: { act: SettingsActions; t: Translate; pickers: Pickers }) {
   const ids = useId();
   const imageOrText = (value: string, image: string, attr: string, onPick: (v: string) => void) => (
     <Choices value={value} size="sm" attr={attr} onPick={onPick} items={[{ value: image, label: t('set.image') }, { value: 'text', label: t('set.text') }]} />
@@ -424,25 +456,33 @@ function Display({ v, act, t, pickers }: { v: SettingsValues; act: SettingsActio
     <>
       <Section title={t('rd.nav_bar')}>
         <div className={ROW} data-rs="row">
-          <Choices value={v.nav} attr="data-reader-nav" onPick={act.nav} items={[
-            { value: 'top', label: t('rd.nav_classic'), icon: <Ico>{ICON.top}</Ico> },
-            { value: 'side', label: t('rd.nav_modern'), icon: <Ico>{ICON.side}</Ico> },
-          ]} />
+          <Bound pick={(v) => v.nav}>{(nav) => (
+            <Choices value={nav} attr="data-reader-nav" onPick={act.nav} items={[
+              { value: 'top', label: t('rd.nav_classic'), icon: <Ico>{ICON.top}</Ico> },
+              { value: 'side', label: t('rd.nav_modern'), icon: <Ico>{ICON.side}</Ico> },
+            ]} />
+          )}</Bound>
         </div>
         {/* Classic has no place: the row stays, greyed out, so nothing moves. */}
-        <PlaceRow pickers={pickers} t={t} label={t('rd.nav_position')} disabled={v.off.navPlace}
-          spec={{ id: 'readerNavPlace', edges: ['top', 'left', 'right', 'bottom'], along: true, current: v.navPlace, pick: act.navPlace }} />
+        <Bound pick={(v) => ({ edge: v.navPlace.edge, along: v.navPlace.along, off: v.off.navPlace })}>{({ edge, along, off }) => (
+          <PlaceRow pickers={pickers} t={t} label={t('rd.nav_position')} disabled={off}
+            spec={{ id: 'readerNavPlace', edges: ['top', 'left', 'right', 'bottom'], along: true, current: { edge, along }, pick: act.navPlace }} />
+        )}</Bound>
       </Section>
       <Section title={t('rd.sec_bars')}>
-        <PlaceRow pickers={pickers} t={t} label={t('rd.page_bar')}
-          spec={{ id: 'readerProgress', edges: ['top', 'left', 'right', 'bottom'], off: [1, 1], current: { edge: v.progress }, pick: act.progress }} />
-        <PlaceRow pickers={pickers} t={t} label={t('rd.auto_bar')}
-          spec={{ id: 'readerAutoBar', edges: ['top', 'bottom'], current: { edge: v.autoBar }, pick: act.autoBar }} />
+        <Bound pick={(v) => v.progress}>{(edge) => (
+          <PlaceRow pickers={pickers} t={t} label={t('rd.page_bar')}
+            spec={{ id: 'readerProgress', edges: ['top', 'left', 'right', 'bottom'], off: [1, 1], current: { edge }, pick: act.progress }} />
+        )}</Bound>
+        <Bound pick={(v) => v.autoBar}>{(edge) => (
+          <PlaceRow pickers={pickers} t={t} label={t('rd.auto_bar')}
+            spec={{ id: 'readerAutoBar', edges: ['top', 'bottom'], current: { edge }, pick: act.autoBar }} />
+        )}</Bound>
       </Section>
       <Section title={t('set.translation_short')}>
         <div className={ROW_INLINE} data-rs="row">
           <Name label={t('set.tr_display')} tip={t('set.tr_display_desc')} />
-          {imageOrText(v.translateDisplay, 'image', 'data-translate-display', act.translateDisplay)}
+          <Bound pick={(v) => v.translateDisplay}>{(value) => imageOrText(value, 'image', 'data-translate-display', act.translateDisplay)}</Bound>
         </div>
       </Section>
       <Section title={t('set.study')}>
@@ -450,31 +490,33 @@ function Display({ v, act, t, pickers }: { v: SettingsValues; act: SettingsActio
         <div className="grid grid-cols-2 gap-[20px]">
           <div className="grid min-w-0 content-start gap-[8px]" data-rs="col">
             <div className={LABEL}>{t('set.original')}</div>
-            {imageOrText(v.study.original, 'image', 'data-study-original', (x) => act.study('original', x))}
+            <Bound pick={(v) => v.study.original}>{(value) => imageOrText(value, 'image', 'data-study-original', (x) => act.study('original', x))}</Bound>
             {/* The original as text has a font and furigana; as the image, neither applies. */}
-            <div className={cn('grid min-w-0 gap-[8px]', v.off.studyText && 'opacity-[.42]')} data-rs="study-text" aria-disabled={v.off.studyText || undefined}>
-              <Select id="readerStudyFont" aria-label={t('set.font')} options={FONTS} value={v.study.srcFont} disabled={v.off.studyText}
-                onValueChange={(x) => act.study('srcFont', x)} className="data-disabled:opacity-100 disabled:opacity-100" />
-              <div className="flex min-w-0 items-center justify-between gap-[16px]">
-                <span className="text-11 font-semibold text-muted-foreground" id={`${ids}-furigana`}>{t('set.study_furi')}</span>
-                <Switch id="readerFurigana" aria-labelledby={`${ids}-furigana`} checked={v.study.furigana} disabled={v.off.studyText}
-                  onCheckedChange={(on) => act.study('furigana', on)} className="data-disabled:opacity-100" />
+            <Bound pick={(v) => ({ off: v.off.studyText, srcFont: v.study.srcFont, furigana: v.study.furigana })}>{({ off, srcFont, furigana }) => (
+              <div className={cn('grid min-w-0 gap-[8px]', off && 'opacity-[.42]')} data-rs="study-text" aria-disabled={off || undefined}>
+                <Select id="readerStudyFont" aria-label={t('set.font')} options={FONTS} value={srcFont} disabled={off}
+                  onValueChange={(x) => act.study('srcFont', x)} className="data-disabled:opacity-100 disabled:opacity-100" />
+                <div className="flex min-w-0 items-center justify-between gap-[16px]">
+                  <span className="text-11 font-semibold text-muted-foreground" id={`${ids}-furigana`}>{t('set.study_furi')}</span>
+                  <Switch id="readerFurigana" aria-labelledby={`${ids}-furigana`} checked={furigana} disabled={off}
+                    onCheckedChange={(on) => act.study('furigana', on)} className="data-disabled:opacity-100" />
+                </div>
               </div>
-            </div>
+            )}</Bound>
           </div>
           <div className="grid min-w-0 content-start gap-[8px]" data-rs="col">
             <div className={LABEL}>{t('set.translation_short')}</div>
-            {imageOrText(v.study.display, 'hardcoded_images', 'data-study-display', (x) => act.study('display', x))}
+            <Bound pick={(v) => v.study.display}>{(value) => imageOrText(value, 'hardcoded_images', 'data-study-display', (x) => act.study('display', x))}</Bound>
           </div>
         </div>
       </Section>
       <Section title={t('rd.sec_debug')}>
-        <SwitchRow id="readerDebugLoaded" label={t('rd.debug_loaded')} tip={t('rd.debug_loaded_desc')} checked={v.debugLoaded} onChange={act.debugLoaded} />
-        <SwitchRow id="readerDisplaySize" label={t('rd.debug_display_size')} tip={t('rd.debug_display_size_desc')} checked={v.displaySize} onChange={act.displaySize} />
+        <BoundSwitch pick={(v) => v.debugLoaded} id="readerDebugLoaded" label={t('rd.debug_loaded')} tip={t('rd.debug_loaded_desc')} onChange={act.debugLoaded} />
+        <BoundSwitch pick={(v) => v.displaySize} id="readerDisplaySize" label={t('rd.debug_display_size')} tip={t('rd.debug_display_size_desc')} onChange={act.displaySize} />
       </Section>
     </>
   );
-}
+});
 
 // ── The keys it keeps ──
 // The keys a focused control uses itself: a slider's arrows, Home, End and page keys (and the zoom's);
@@ -491,7 +533,11 @@ function controlKey(el: Element, e: KeyboardEvent) {
 }
 
 export default function ReaderSettings() {
-  const { open, values: v, actions: act } = useSyncExternalStore(subscribe, getShown);
+  // The dialog draws from whether it shows and the engine's functions, never from the values themselves:
+  // each control reads its own (Bound).
+  const open = useSyncExternalStore(subscribe, isOpen);
+  const ready = useSyncExternalStore(subscribe, hasValues);
+  const act = useSyncExternalStore(subscribe, getActions);
   const t = useT();
   const [tab, setShownTab] = useState(getTab);
   const popup = useRef<HTMLDivElement>(null);
@@ -513,9 +559,11 @@ export default function ReaderSettings() {
   // they come (a capture on the window, before anything acts on them): a list closing on Escape stops
   // the key there, and anything else reaches the engine with what was open when it was pressed.
   const inner = useRef<{ event: KeyboardEvent | null; open: boolean }>({ event: null, open: false });
+  const escapePicker = useEffectEvent(() => pickers.close(true));
+  const pickerOpen = useEffectEvent(() => pickers.isOpen());
   useEffect(() => {
     if (!open) return;
-    const note = (e: KeyboardEvent) => { inner.current = { event: e, open: pickers.isOpen() || listOpen() }; };
+    const note = (e: KeyboardEvent) => { inner.current = { event: e, open: pickerOpen() || listOpen() }; };
     window.addEventListener('keydown', note, true);
     const off = registerParts({
       contains: (el) => {
@@ -525,20 +573,21 @@ export default function ReaderSettings() {
         return !!box.parentElement?.contains(el) || (listOpen() && !!el.closest('[data-slot="select-positioner"]'));
       },
       escape: () => {
-        if (pickers.isOpen()) { pickers.close(true); return true; }
+        if (pickerOpen()) { escapePicker(); return true; }
         return false;
       },
       ownsKey: (e) => {
-        const was = inner.current.event === e ? inner.current.open : pickers.isOpen() || listOpen();
-        if (was || pickers.isOpen() || listOpen()) return true;
+        const was = inner.current.event === e ? inner.current.open : pickerOpen() || listOpen();
+        if (was || pickerOpen() || listOpen()) return true;
         const el = e.target instanceof Element ? e.target : null;
         return !!el && !!popup.current?.contains(el) && controlKey(el, e);
       },
     });
     return () => { window.removeEventListener('keydown', note, true); off(); };
-  });
-  useEffect(() => { if (!open) pickers.drop(); });
-  if (!v || !act) return null;
+  }, [open]);
+  const dropPickers = useEffectEvent(() => pickers.drop());
+  useEffect(() => { if (!open) dropPickers(); }, [open]);
+  if (!ready || !act) return null;
   const focusClose = () => { close.current?.focus({ preventScroll: true, focusVisible: byKey.current } as FocusOptions); return false as const; };
   const showTab = (next: string) => { setTab(next); setShownTab(next); pickers.close(); };
   const PIECE = 'pointer-events-auto border border-solid border-input bg-popover shadow-dialog';
@@ -588,9 +637,9 @@ export default function ReaderSettings() {
             </div>
             {/* Every tab in one grid cell: the box as tall as the tallest, its top where it was from tab to tab. */}
             <TabsPanels className="min-h-0 grid-rows-[minmax(0,1fr)]">
-              <TabsPanel value="reading" data-rs-panel="reading" className={PANEL} onScroll={() => pickers.close()}><Reading v={v} act={act} t={t} /></TabsPanel>
-              <TabsPanel value="pages" data-rs-panel="pages" className={PANEL} onScroll={() => pickers.close()}><Pages v={v} act={act} t={t} /></TabsPanel>
-              <TabsPanel value="display" data-rs-panel="display" className={PANEL} onScroll={() => pickers.close()}><Display v={v} act={act} t={t} pickers={pickers} /></TabsPanel>
+              <TabsPanel value="reading" data-rs-panel="reading" className={PANEL} onScroll={() => pickers.close()}><Reading act={act} t={t} /></TabsPanel>
+              <TabsPanel value="pages" data-rs-panel="pages" className={PANEL} onScroll={() => pickers.close()}><Pages act={act} t={t} /></TabsPanel>
+              <TabsPanel value="display" data-rs-panel="display" className={PANEL} onScroll={() => pickers.close()}><Display act={act} t={t} pickers={pickers} /></TabsPanel>
             </TabsPanels>
           </Tabs>
           {/* The placement picker (one at a time): the choices around the button that opened it. */}
