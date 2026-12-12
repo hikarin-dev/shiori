@@ -306,7 +306,7 @@ export type Word = Named & { id: string };
 export interface Words { category?: Word[]; rating?: Word[] }
 export interface RefRule { shape?: string; of?: string; link?: string; reads?: string[]; short?: string }
 
-export const UNLOCKS = ['all', 'adult', 'bought', 'original', 'limits'] as const;
+export const UNLOCKS = ['all', 'adult', 'bought', 'original', 'archive', 'limits'] as const;
 export interface Auth {
   kind: 'window' | 'cookies' | 'key';
   unlocks: typeof UNLOCKS[number][];
