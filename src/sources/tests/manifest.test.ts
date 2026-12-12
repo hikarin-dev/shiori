@@ -80,6 +80,8 @@ test('what belongs together is checked together', () => {
   assert.ok(faultsOf({ filters: [{ id: 'a', name: 'A', kind: 'toggle' }] }).some((f) => f.at === 'search'));
   assert.ok(faultsOf({ refs: { item: {}, chapter: { reads: ['{home}/c/{ref}'] } } }).some((f) => f.at === 'refs.chapter.of'));
   assert.ok(faultsOf({ continuity: { pageKey: 'ex://{ref}/{n}' } }).some((f) => f.at === 'continuity.pageKey'));
+  assert.deepEqual(faultsOf({ continuity: { pageKey: 'https://example.org/{extra.media_id}/{n}.{ext}' } }), [], 'a page key may name a value the gallery keeps');
+  assert.ok(faultsOf({ refs: { item: { link: '{home}/g/{extra.media_id}' } } }).some((f) => f.at === 'refs.item.link'), 'no other template may');
 });
 
 test('S4.7 a check a person passes names the page they pass it on, where no site page earns the pass', () => {

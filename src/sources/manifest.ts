@@ -215,6 +215,13 @@ export function manifestFaults(value: unknown): ManifestFault[] {
   }
   if (m.refs.chapter?.reads && !m.refs.chapter.of) out('refs.chapter.of', 'is needed for a chapter\'s address to open its series');
   if (m.continuity?.pageKey && !/\/\{n\}\.\{ext\}$/.test(m.continuity.pageKey)) out('continuity.pageKey', 'ends /{n}.{ext}');
+  // A value the gallery keeps is a stored page's key's alone: every other template is filled before anything is kept.
+  const keptHole = (at: string, template?: string) => { if (template && holes(template).some((h) => h.name.startsWith('extra.'))) out(at, 'names {extra.…} only in continuity.pageKey'); };
+  for (const [which, rule] of Object.entries(m.refs)) {
+    for (const field of ['shape', 'of', 'link', 'short'] as const) keptHole(`refs.${which}.${field}`, rule[field]);
+    rule.reads?.forEach((t, i) => keptHole(`refs.${which}.reads[${i}]`, t));
+  }
+  m.signs?.forEach((sign, i) => keptHole(`signs[${i}].redirect`, sign.redirect));
 
   const known = wordsOf(m);
   for (const list of ['category', 'rating'] as const) {

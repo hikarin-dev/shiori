@@ -62,3 +62,12 @@ test('L6.3 a stored page\'s key: the library\'s own, or the one a source declare
   const old = manifest({ continuity: { pageKey: 'ex://{title}/c{chapter}/{n}.{ext}' } });
   assert.equal(pageKey(old, { shape: '{title}~{chapter}' }, 't~12', 3, 'webp'), 'ex://t/c12/3.webp');
 });
+
+test('L6.3 a declared key may name a value its gallery keeps, from its extra', () => {
+  const kept = manifest({ continuity: { pageKey: 'https://img.example.org/g/{extra.media_id}/{n}.{ext}' } });
+  assert.equal(pageKey(kept, {}, '123', 1, 'jpg', { media_id: 987, title: 'x' }), 'https://img.example.org/g/987/1.jpg', 'a number is written as text');
+  assert.equal(pageKey(kept, {}, '123', 2, 'png', { media_id: '987' }), 'https://img.example.org/g/987/2.png');
+  assert.throws(() => pageKey(kept, {}, '123', 1, 'jpg'), /doesn't keep/, 'a gallery that keeps none has no key');
+  assert.throws(() => pageKey(kept, {}, '123', 1, 'jpg', { media_id: { id: 1 } }), /doesn't keep/, 'only text or a number');
+  assert.equal(pageKey(manifest(), {}, 'abc', 1, 'jpg', { ref: 'other' }), 'example://abc/1.jpg', 'what is kept never stands for the ref');
+});

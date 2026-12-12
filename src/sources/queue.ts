@@ -225,7 +225,7 @@ export class Queue {
           const arriving = `${i}:${n}`;
           try {
             const picture = storable(await source.pagePicture(list[n - 1]!, { ...ask, progress: (part) => { d.arriving.set(arriving, part); this.tell(d, true); } }));
-            await this.host.store.store(unit.gallery, n, pageKey(source.manifest, rule, unit.ref, n, EXT[picture.type as PictureType]), picture);
+            await this.host.store.store(unit.gallery, n, pageKey(source.manifest, rule, unit.ref, n, EXT[picture.type as PictureType], unit.kept), picture);
             d.arriving.delete(arriving);
             d.stored[i]!++;
             this.tell(d);
@@ -335,7 +335,7 @@ export class Queue {
       this.ahead.add(key(p));
       try {
         const picture = storable(await source.pagePicture(pages[p - 1]!, ask));
-        await this.host.store.store(unit.gallery, p, pageKey(source.manifest, rule, unit.ref, p, EXT[picture.type as PictureType]), picture);
+        await this.host.store.store(unit.gallery, p, pageKey(source.manifest, rule, unit.ref, p, EXT[picture.type as PictureType], unit.kept), picture);
       } catch { /* the reader asks for the page itself when it gets there, and is told why then */ } finally { this.ahead.delete(key(p)); }
     });
   }
