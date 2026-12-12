@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': 'Gỡ lỗi',
   'rd.debug_loaded': 'Hiện các trang đã tải',
   'rd.debug_loaded_desc': 'Các trang trình đọc đang giữ trong bộ nhớ, sẵn sàng hiển thị, sẽ có màu xanh lam trên thanh tiến trình.',
+  'rd.debug_display_size': 'Trang theo kích thước màn hình',
+  'rd.debug_display_size_desc': 'Mỗi trang được giải mã ở kích thước hiển thị, không bao giờ lớn hơn bản gốc: tốn ít bộ nhớ hơn, lật trang nhanh hơn. Tắt: mọi trang được giải mã đầy đủ.',
   'rd.autoscroll_speed': 'Tốc độ tự cuộn',
   'rd.dim_pages': 'Làm tối trang',
   'rd.tip_overview': 'Tổng quan',

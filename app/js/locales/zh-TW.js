@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': '偵錯',
   'rd.debug_loaded': '顯示已載入的頁面',
   'rd.debug_loaded_desc': '閱讀器保存在記憶體中、可立即顯示的頁面會在進度列上顯示為藍色。',
+  'rd.debug_display_size': '依螢幕尺寸顯示頁面',
+  'rd.debug_display_size_desc': '每頁依顯示的尺寸解碼，絕不大於原圖：佔用更少記憶體，翻頁更快。關閉：每頁都依原圖完整解碼。',
   'rd.autoscroll_speed': '自動捲動速度',
   'rd.dim_pages': '調暗頁面',
   'rd.tip_overview': '概覽',

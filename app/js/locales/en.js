@@ -275,6 +275,8 @@ export default {
   'rd.sec_debug': 'Debug',
   'rd.debug_loaded': 'Show loaded pages',
   'rd.debug_loaded_desc': 'Pages the reader holds in memory, ready to show, turn blue on the progress bar.',
+  'rd.debug_display_size': 'Pages at screen size',
+  'rd.debug_display_size_desc': 'Each page is decoded at the size it is shown, never larger than the original: less memory, faster page turns. Off: every page is decoded in full.',
   'rd.autoscroll_speed': 'Auto-scroll speed',
   'rd.dim_pages': 'Dim pages',
   'rd.tip_overview': 'Overview',

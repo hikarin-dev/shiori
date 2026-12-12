@@ -50,11 +50,18 @@ after(async () => { await browser?.close(); server?.close(); });
 //              again in a task after it (its scale is set by a ResizeObserver, after the frame's layout and before
 //              its paint).
 //   __decodes  each img.decode() asked: its picture, when, when it ended.
+//   __copies   each page asked of the workers that decode pages at screen size (spec §1): its picture (the
+//              blob: address read for it).
 //   __reads    each page read from the library: its page, when, when it ended (api.pages.get).
 //   A face named by the test (__face) is answered 300 ms late, as a first visit fetches it.
 function watch({ face, mode }) {
   const w = globalThis;
-  w.__frames = []; w.__unscaled = 0; w.__decodes = []; w.__reads = [];
+  w.__frames = []; w.__unscaled = 0; w.__decodes = []; w.__reads = []; w.__copies = [];
+  const read = w.fetch;
+  w.fetch = function (url, ...rest) {
+    if (String(url).startsWith('blob:') && new Error().stack.includes('reader-renditions')) w.__copies.push(String(url));
+    return read.call(this, url, ...rest);
+  };
   const decode = HTMLImageElement.prototype.decode;
   HTMLImageElement.prototype.decode = function () {
     const d = { src: this.src, t: performance.now(), end: 0 };
@@ -148,7 +155,8 @@ const askedAgain = (page) => page.evaluate(() => {
     if (end != null && (end === 0 || Math.abs(end) > d.t)) again++;
     open.set(d.src, d.end);
   }
-  return { asked: globalThis.__decodes.length, again };
+  const copies = globalThis.__copies;
+  return { asked: globalThis.__decodes.length + copies.length, again, copiesAgain: copies.length - new Set(copies).size };
 });
 
 for (const mode of ['single', 'double']) {
@@ -157,7 +165,7 @@ for (const mode of ['single', 'double']) {
     await page.goto(`${origin}/reader?g=${GID}&page=1`, { waitUntil: 'load' });
     await until(page, () => globalThis.__frames.some((f) => f.length && f.every(([, text]) => text === 'shown')), null, { what: 'the first page and its text' });
     await sleep(500);
-    await page.evaluate(() => { globalThis.__frames.length = 0; globalThis.__decodes.length = 0; });
+    await page.evaluate(() => { globalThis.__frames.length = 0; globalThis.__decodes.length = 0; globalThis.__copies.length = 0; });
     await holdKey(page, 'ArrowRight', 1500);
     await sleep(800);
     const got = await bare(page);
@@ -167,6 +175,7 @@ for (const mode of ['single', 'double']) {
     const decodes = await askedAgain(page);
     assert.ok(decodes.asked > 10, `pages were decoded ahead (${decodes.asked})`);
     assert.equal(decodes.again, 0, 'no decode asked again while one of the same picture was under way');
+    assert.equal(decodes.copiesAgain, 0, 'no page asked twice of the workers that decode at screen size');
   });
 }
 

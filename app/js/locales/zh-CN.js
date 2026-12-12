@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': '调试',
   'rd.debug_loaded': '显示已加载的页面',
   'rd.debug_loaded_desc': '阅读器保存在内存中、可立即显示的页面会在进度条上显示为蓝色。',
+  'rd.debug_display_size': '按屏幕尺寸显示页面',
+  'rd.debug_display_size_desc': '每页按显示的尺寸解码，绝不大于原图：占用更少内存，翻页更快。关闭：每页都按原图完整解码。',
   'rd.autoscroll_speed': '自动滚动速度',
   'rd.dim_pages': '调暗页面',
   'rd.tip_overview': '概览',

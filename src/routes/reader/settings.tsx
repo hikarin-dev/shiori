@@ -470,6 +470,7 @@ function Display({ v, act, t, pickers }: { v: SettingsValues; act: SettingsActio
       </Section>
       <Section title={t('rd.sec_debug')}>
         <SwitchRow id="readerDebugLoaded" label={t('rd.debug_loaded')} tip={t('rd.debug_loaded_desc')} checked={v.debugLoaded} onChange={act.debugLoaded} />
+        <SwitchRow id="readerDisplaySize" label={t('rd.debug_display_size')} tip={t('rd.debug_display_size_desc')} checked={v.displaySize} onChange={act.displaySize} />
       </Section>
     </>
   );

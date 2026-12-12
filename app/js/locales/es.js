@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': 'Depuración',
   'rd.debug_loaded': 'Mostrar páginas cargadas',
   'rd.debug_loaded_desc': 'Las páginas que el lector guarda en memoria, listas para mostrarse, se ven en azul en la barra de progreso.',
+  'rd.debug_display_size': 'Páginas a tamaño de pantalla',
+  'rd.debug_display_size_desc': 'Cada página se decodifica al tamaño en que se muestra, nunca mayor que el original: menos memoria y cambios de página más rápidos. Desactivado: cada página se decodifica completa.',
   'rd.autoscroll_speed': 'Velocidad del desplazamiento automático',
   'rd.dim_pages': 'Oscurecer páginas',
   'rd.tip_overview': 'Vista general',

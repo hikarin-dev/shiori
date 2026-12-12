@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': 'Debug',
   'rd.debug_loaded': 'Tampilkan halaman yang dimuat',
   'rd.debug_loaded_desc': 'Halaman yang disimpan pembaca di memori, siap ditampilkan, berwarna biru di bilah kemajuan.',
+  'rd.debug_display_size': 'Halaman seukuran layar',
+  'rd.debug_display_size_desc': 'Setiap halaman didekode pada ukuran tampilannya, tidak pernah lebih besar dari aslinya: memori lebih sedikit, berganti halaman lebih cepat. Mati: setiap halaman didekode penuh.',
   'rd.autoscroll_speed': 'Kecepatan gulir otomatis',
   'rd.dim_pages': 'Redupkan halaman',
   'rd.tip_overview': 'Ringkasan',

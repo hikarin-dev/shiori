@@ -28,6 +28,7 @@ import { translationView } from './page-image.js';
 import { readOpening, takeOpening, releaseOpening, pageSource, pageVariant } from './reader-opening.js';
 import { READER_PIN_SVG, READER_UNPIN_SVG, snSvg, SN_MODE_SVG, SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from './reader-icons.js';
 import { initPageNav } from './page-nav.js';
+import { createRenditions } from './reader-renditions.js';
 
 // What the reader writes on <html> and <body>, by name: the classes, data attributes and inline
 // style properties it sets, toggles or removes (reader-study.js writes study-sel-lock and
@@ -207,6 +208,7 @@ let readerNavDirection  = 'ltr'; // 'rtl': the left side / ←, A turns forward
 let readerPageDirection = 'ltr'; // 'rtl': a double spread reads right to left (2 1)
 let readerCoverOffset   = false; // double spreads open on a blank page before each chapter's first
 let readerDebugLoaded   = false; // debug: the bar shows which pages the reader holds (_paintLoaded)
+let readerDisplaySize   = true;  // Reader settings → Debug: pages decoded at the size they're shown (_applyReaderDisplaySize)
 let readerAutoScrollSpeed = 150; // px/s: how fast auto-play reads on (the play buttons, K; _speedLabel)
 let readerDim = 0;               // 0–READER_DIM_MAX: how far the pages are darkened (Reader settings → Dim pages)
 const READER_DIM_MAX = 80;       // never darker: a page dimmed further reads as one that hasn't loaded
@@ -312,7 +314,19 @@ async function _readPageUrl(page, key) {
     return _pageUrlCache.get(key);
   }
   _pageUrlCache.set(key, url);
+  _notePageUrl(url, page);
   return url;
+}
+
+// Which page a picture's URL shows: its copy at screen size is made for that page's box (_renditionBox),
+// and its size, where the header told it, says whether one is needed at all.
+const _blobPage = new Map();   // blob: URL → page index (0-based)
+function _notePageUrl(url, page) {
+  const idx = url ? _pageIdxByUrl.get(page?.url) : undefined;
+  if (idx === undefined) return;
+  _blobPage.set(url, idx);
+  const [w, h] = String(_pageRatios.get(idx) || '').split('/').map(Number);
+  _rend.noteNatural(url, w, h);
 }
 
 // Each page's shape in chapter `ch`, from its pixel size (`dims`, pages.dimensions: read from the
@@ -341,8 +355,18 @@ async function _swapImg(imgEl, page) {
   if (!imgEl || !page) return;
   const url = await pageBlobUrl(page); if (_rsStopped) return;
   if (!url) return;
-  try { const pre = new Image(); pre.src = url; await pre.decode(); if (_rsStopped) return; } catch {}
+  if (!await _readyInBox(url, imgEl)) {
+    try { const pre = new Image(); pre.src = url; await pre.decode(); } catch {}
+  }
+  if (_rsStopped) return;
   imgEl.src = url;
+  _showRendition(imgEl);
+}
+// Picture url made ready to show in img's box at screen size: true once its copy is held, false where the
+// original is the way to show it (decoded by the caller).
+async function _readyInBox(url, img) {
+  if (!_displaySizeOn()) return false;
+  return _rend.make(url, _rend.measure(img));
 }
 
 // "w / h" (an aspect-ratio value) → w / h.
@@ -372,12 +396,13 @@ function _showPageImage(img, url) {
     // A page decoded ahead already knows its shape: lay it out at that shape now rather than at the
     // previous page's until this <img> loads (its load event re-seeds the same values). Overlays
     // are placed as fractions of the page, so they'd jump with it.
-    const pre = _decoded.get(url);
+    const pre = _decoded.get(url) || _rend.natural(url);
     if (pre?.naturalWidth) {
       img.style.aspectRatio = `${pre.naturalWidth} / ${pre.naturalHeight}`;
       _setPageRatioVars(img, pre);
     }
   }
+  _showRendition(img);   // its copy at screen size, in the same task: the picture paints with the page
   return placeholder;
 }
 
@@ -394,7 +419,135 @@ function _showSpreadHalf(img, n, url) {
   if (n) return _showPageImage(img, url);
   img.classList.remove('page-placeholder');
   img.src = _defaultBlankSrc();
+  _showRendition(img);
   return false;
+}
+
+// ── Pages at screen size (Reader settings → Debug; reader-renditions.js) ──
+// A page shown smaller than its pixels is decoded at the size it is shown, in device pixels (the reader's
+// zoom, the browser's and the pixel ratio included), never above its own size, and drawn 1:1 over its
+// <img>; where no copy at that size is held the original shows, in full. Each page is decoded for the box
+// it will have where it is put: a strip row's own box, and in single and double page the box the page
+// mode gives a page of its shape (_boxOf). Switched off, every page is decoded in full, as before.
+const _rend = createRenditions({
+  Worker, ResizeObserver, setTimeout, clearTimeout, ensureWrap: _ensureWrap,
+  onSettle: () => _redrawRenditions(), onChange: () => _noteLoaded(),
+});
+const _displaySizeOn = () => readerDisplaySize && _rend.on();
+// Asked once the task's changes are in (a microtask, before the frame): a spread's two halves are put one
+// after the other, and each moves the other (they are centred together), so a half measured before its
+// partner is put has a box it won't keep.
+const _renditionsDue = new Set();
+function _showRendition(img) {
+  if (!_renditionsDue.size) queueMicrotask(() => {
+    const due = [..._renditionsDue];
+    _renditionsDue.clear();
+    for (const one of due) {
+      if (_displaySizeOn()) _rend.render(one);
+      else if (one._rend) _rend.show(one);
+    }
+  });
+  _renditionsDue.add(img);
+}
+// The box a copy of picture u is made for (its CSS size, and the device pixels it is painted at), where a
+// copy is the way to show it.
+function _renditionBox(u) {
+  if (!_displaySizeOn()) return null;
+  const idx = _blobPage.get(u);
+  const box = idx === undefined ? null : _boxOf(idx + 1);
+  return box && _rend.applies(u, box.w, box.h) ? box : null;
+}
+// The box page p is shown in, in the mode shown: a strip row's own; in single and double page where the
+// page modes will lay it out. Its device pixels depend on where it falls (its edges are rounded to the
+// screen's pixels), so the place is worked out as the stylesheet lays it: single page centred across, a
+// spread's two pages centred together with the gap between, and both centred down the room they have
+// while they fit it. (A page the same size as the one its img shows now is where that one is.)
+// (The browser lays out in 64ths of a device pixel, and halves a space by dropping what falls below one.)
+const _lu = (v) => { const d = window.devicePixelRatio || 1; return Math.trunc(v * d * 64 + 1e-6) / (64 * d); };
+function _boxOf(p) {
+  if (mode === 'strip') return _rend.measure(_stripImgs[p - 1 - _viewBase]);
+  if (mode !== 'single' && mode !== 'double') return null;
+  const size = _slotSize(p);
+  if (!size) return null;
+  if (mode === 'single') {
+    const now = _rend.measure(mainImg);
+    if (now && Math.abs(now.w - size.w) < 0.01 && Math.abs(now.h - size.h) < 0.01) return now;
+    const inner = singleInner.getBoundingClientRect();
+    const x = inner.left + _lu((inner.width - size.w) / 2);
+    const y = _pageTop(singleView, [mainImg], size.h);
+    return y === null ? _rend.predict(null, size.w, size.h) : _rend.boxAt(x, y, size.w, size.h);
+  }
+  const { lead, trail } = _spreadAt(p);
+  const other = p === lead ? trail : lead;
+  const pair = (other && _slotSize(other)) || size;   // a lone page's blank half is shaped like it
+  const [L, R] = p === lead ? [size, pair] : [pair, size];
+  const slot = p === lead ? imgLeft : imgRight, partner = p === lead ? imgRight : imgLeft;
+  const now = _rend.measure(slot), then = _rend.measure(partner);
+  const same = (a, b) => a && Math.abs(a.w - b.w) < 0.01 && Math.abs(a.h - b.h) < 0.01;
+  if (same(now, size) && same(then, pair)) return now;
+  const inner = doubleInner.getBoundingClientRect();
+  const gap = parseFloat(getComputedStyle(doubleInner).columnGap) || 0;
+  const left = inner.left + _lu((inner.width - (L.w + gap + R.w)) / 2);
+  const rtl = document.body.classList.contains('reader-page-rtl');   // (the lead page drawn on the right)
+  const x = (p === lead) !== rtl ? left : left + (rtl ? R.w : L.w) + gap;
+  const y = _pageTop(doubleView, [imgLeft, imgRight], Math.max(L.h, R.h));
+  return y === null ? _rend.predict(null, size.w, size.h) : _rend.boxAt(x, y, size.w, size.h);
+}
+// Where a page (or spread) h CSS px tall starts down the page modes' room: centred in it while it fits
+// (as the pages shown now are), else null (it starts at the room's top and scrolls; not worked out).
+function _pageTop(view, shownImgs, h) {
+  const room = parseFloat(getComputedStyle(view).minHeight) || 0;
+  const shown = shownImgs.map(img => (img.offsetWidth ? img.getBoundingClientRect() : null)).filter(Boolean);
+  if (!shown.length || !(h <= room)) return null;
+  const top = Math.min(...shown.map(r => r.top)), tall = Math.max(...shown.map(r => r.height));
+  if (!(tall <= room)) return null;
+  const roomTop = top - _lu((room - tall) / 2);   // (the room's own top, as the browser halves the space)
+  return roomTop + _lu((room - h) / 2);
+}
+// The size single or double page gives page p (CSS px), from its shape: null while its shape is unknown.
+function _slotSize(p) {
+  const n = _naturalSize(p);
+  return n ? _slotBox(n[0], n[1]) : null;
+}
+// Page p's own size in pixels (from its header, or its picture once read): null while unknown.
+function _naturalSize(p) {
+  const [w, h] = String(_pageRatios.get(p - 1) || '').split('/').map(Number);
+  if (w > 0 && h > 0) return [w, h];
+  const url = _pageUrlCache.get(_variantKey(pages[p - 1]));
+  const n = url && (_rend.natural(url) || _decoded.get(url));
+  return n?.naturalWidth ? [n.naturalWidth, n.naturalHeight] : null;
+}
+// The box single or double page gives a page of nw × nh pixels: the page modes' own rules, read off a hidden
+// page wrap of that shape in the mode's row holding an image of that size (reader.css .page-size-probe), so
+// they are stated once and the height is the browser's own. Single page unfitted sizes the page whatever its
+// shape (its width is #mainImg's own). Read once a frame a shape.
+const _slotBoxes = new Map();
+let _slotBoxesFrame = 0;
+const _sizeProbes = {};
+function _slotBox(nw, nh) {
+  const key = `${mode}:${readerFitMode}:${nw}/${nh}`;
+  let box = _slotBoxes.get(key);
+  if (box !== undefined) return box;
+  let probe = _sizeProbes[mode];
+  if (!probe?.isConnected) {
+    probe = _sizeProbes[mode] = _rsOwn(document.createElement('div'));
+    probe.className = 'page-wrap page-size-probe';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.appendChild(document.createElement('img'));
+    (mode === 'single' ? singleInner : doubleInner).appendChild(probe);
+  }
+  const img = probe.firstElementChild;
+  probe.style.removeProperty('display');
+  img.width = nw; img.height = nh;
+  probe.style.setProperty('--page-ratio', nw / nh);
+  if (mode === 'single' && readerFitMode === 'off') probe.style.width = `${_fitItemForImg(mainImg).getBoundingClientRect().width}px`;
+  else probe.style.removeProperty('width');
+  const r = img.getBoundingClientRect();
+  probe.style.display = 'none';   // (laid out, it would be part of what the room scrolls over)
+  box = r.width > 0 ? { w: r.width, h: r.height } : null;
+  _slotBoxes.set(key, box);
+  if (!_slotBoxesFrame) _slotBoxesFrame = requestAnimationFrame(() => { _slotBoxesFrame = 0; _slotBoxes.clear(); });
+  return box;
 }
 
 // Decode images off-screen; once done, an <img> given the same URL paints complete in its first
@@ -414,6 +567,15 @@ function _keepDecoded(u, img) {
   _noteLoaded();
 }
 function _decodeUrl(u) {
+  const box = _renditionBox(u);
+  if (box) {
+    if (_rend.held(u, box)) return null;
+    const job = _rend.make(u, box).then(ok => { if (!ok && !_rsStopped) return _decodeFull(u); });
+    return _decoded.has(u) ? null : job;   // decoded in full already: it shows at once, its copy follows
+  }
+  return _decodeFull(u);
+}
+function _decodeFull(u) {
   const held = _decoded.get(u);
   if (held) { _decoded.delete(u); _decoded.set(u, held); return null; }
   let job = _decoding.get(u);
@@ -427,8 +589,16 @@ function _decodeUrl(u) {
   return job;
 }
 const _decodeUrls = (urls) => Promise.all(urls.filter(Boolean).map(_decodeUrl));
+// Whether picture u shows complete the frame it is put on screen: its copy at screen size held for the box
+// it will have, or the original decoded.
+function _isHeld(u) {
+  if (_decoded.has(u)) return true;
+  const box = _renditionBox(u);
+  return !!box && _rend.held(u, box);
+}
+const _isMaking = (u) => _decoding.has(u) || _rend.making(u);
 // null when every image is already decoded (swap now), else the promise of decoding the rest.
-const _whenDecoded = (urls) => urls.every(u => !u || _decoded.has(u)) ? null : _decodeUrls(urls);
+const _whenDecoded = (urls) => urls.every(u => !u || _isHeld(u)) ? null : _decodeUrls(urls);
 
 // The images a page's overlay shows the moment it mounts: the inpainted background under
 // original-as-text (study mode), or the balloons' text layers of a page kept as study layers
@@ -510,7 +680,7 @@ function _pumpWarm() {
     const page = pages[p - 1];
     if (!page?.cached) continue;
     const url = _pageUrlCache.get(_variantKey(page));
-    if (url !== undefined && (!url || _decoded.has(url) || _decoding.has(url))) {   // warm, or being made so
+    if (url !== undefined && (!url || _isHeld(url) || _isMaking(url))) {   // warm, or being made so
       _pageFaces(p);
       if (url) _decodeUrls(_overlayImageUrls(p));
       continue;
@@ -1062,6 +1232,7 @@ async function init() {
   _applyReaderPageDirection(saved.readerPageDirection || saved.readerDirection || 'ltr', false);
   _applyReaderCoverOffset(saved.readerCoverOffset === true, false);
   _applyReaderDebugLoaded(saved.readerDebugLoaded === true, false);
+  _applyReaderDisplaySize(saved.readerDisplaySize !== false, false);
   _applyReaderPageGap(saved.readerPageGap ?? 4, false);
   _applyReaderAutoScrollSpeed(saved.readerAutoScrollSpeed ?? 150, false);
   _applyReaderDim(saved.readerDim ?? 0, false);
@@ -1083,6 +1254,7 @@ async function init() {
     _rsUrls.add(first.src);   // revoked with the rest of this reader's (stop)
     notePictures(first.url, first.record);
     _pageUrlCache.set(_variantKey(pages[currentPage - 1]), first.src);
+    _notePageUrl(first.src, pages[currentPage - 1]);
     // Its decode is this reader's: asked for again, it answers (_decodeUrl).
     if (first.decoded) {
       const job = first.decoded.then((img) => { if (img && !_rsStopped && !_decoded.has(first.src)) _keepDecoded(first.src, img); })
@@ -1643,7 +1815,7 @@ const _nextLayoutFrame = () => new Promise(resolve => requestAnimationFrame(() =
 
 function _waitForImgDecode(img) {
   if (!img || !img.src || (img.complete && img.naturalWidth > 0)) return Promise.resolve();
-  if (img.decode) return img.decode().catch(() => {});
+  if (img.decode && !img._rend) return img.decode().catch(() => {});   // (its copy shows: the original isn't decoded)
   return new Promise(resolve => {
     const done = () => {
       img.removeEventListener('load', done);
@@ -3470,7 +3642,7 @@ function _evictFarUrls(centerIdx) {
   for (const [key, url] of _pageUrlCache) {
     const idx = _pageIdxByUrl.get(key.slice(2));   // strip the variant prefix
     if (idx === undefined || Math.abs(idx - centerIdx) <= URL_EVICT_BEYOND) continue;
-    if (url) { try { URL.revokeObjectURL(url); } catch {} }
+    if (url) { try { URL.revokeObjectURL(url); } catch {} _rend.forget(url); _blobPage.delete(url); }
     _pageUrlCache.delete(key);
     dropPictures(key.slice(2));
     _noteLoaded();
@@ -3480,8 +3652,12 @@ function _evictFarUrls(centerIdx) {
 // Release a strip row: its page leaves memory.
 function _releaseStripRow(idx) {
   const img = _stripImgs[idx];
+  const url = img.getAttribute('src');
   _removeWrapBubbleLayer(_stripWraps[idx], pages[_viewBase + idx]?.url);
   img.removeAttribute('src');
+  _rend.show(img);       // its copy at screen size goes with it
+  _rend.unwatch(img);
+  if (url) _rend.release(url);
   delete img.dataset.vk;
   _decodeWaits.get(img)?.();
   _mountedIdx.delete(idx);
@@ -3514,13 +3690,17 @@ async function _mountOne(idx, gen, swap) {
   }
   const near = _stripCost(idx, _winC) <= _decodeAhead;
   if (swap && near && img.getAttribute('src')) {
-    const pre = new Image(); pre.src = url;   // decode the replacement before swapping in
-    try { await pre.decode(); if (_rsStopped) return; } catch {}
-    if (_stripGen !== gen) return;
+    if (!await _readyInBox(url, img)) {   // the replacement made ready before swapping in
+      const pre = new Image(); pre.src = url;
+      try { await pre.decode(); } catch {}
+    }
+    if (_rsStopped || _stripGen !== gen) return;
   }
   img.src = url;
   img.dataset.vk = vk;
   _mountedIdx.add(idx);
+  if (_displaySizeOn()) _rend.watch(img);
+  _rend.show(img);   // a copy held at its box shows at once
   const wrap = _stripWraps[idx];
   if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + idx + 1);
   if (near) await _decodeRow(img);
@@ -3536,7 +3716,9 @@ function _decodeRow(img) {
   return new Promise(done => {
     const end = () => { if (_decodeWaits.get(img) === end) _decodeWaits.delete(img); done(); };
     _decodeWaits.set(img, end);
-    img.decode().then(end, end);
+    // At screen size: its copy, or (shown at or above its own size) the original.
+    if (_displaySizeOn()) _rend.render(img).then(ok => (ok ? end() : img.decode().then(end, end)), end);
+    else img.decode().then(end, end);
   });
 }
 
@@ -3575,13 +3757,19 @@ function _syncStripWindow(swap = false, aim = currentPage) {
     _releaseStripRow(idx);
   }
   _evictFarUrls(_viewBase + c);
+  // Pages at screen size: a row's copy is kept while it is within twice the decode reach, then let go (as the
+  // browser lets go of a decoded original it no longer draws); it is made again as the row comes back near.
+  for (const idx of _mountedIdx) {
+    const img = _stripImgs[idx];
+    if (img?._rend && _stripCost(idx, c) > 2 * _decodeAhead) _rend.letGo(img);
+  }
 
   const pending = [];
   for (let i = lo; i <= hi; i++) {
     const img = _stripImgs[i];
     if (img.getAttribute('src') && img.dataset.vk === _variantKey(pages[_viewBase + i])) {
       // Already mounted: re-warm the decode cache near the viewport (no-op when still resident).
-      if (_stripCost(i, c) <= _decodeAhead) img.decode().catch(() => {});
+      if (_stripCost(i, c) <= _decodeAhead) { if (_displaySizeOn()) _rend.render(img); else img.decode().catch(() => {}); }
       const wrap = _stripWraps[i];
       if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + i + 1);
       continue;
@@ -3797,6 +3985,38 @@ function _noteLoaded() {
   if (readerDebugLoaded && !_loadedRaf) _loadedRaf = requestAnimationFrame(_paintLoaded);
 }
 
+// ── Debug: pages at screen size (Reader settings → Debug) ──
+// On (the owner's choice, 2026-12-12), a page shown smaller than its pixels is decoded at the size it is
+// shown (_rend above); off, every page is decoded in full, as before step F. Kept as a switch so the owner
+// can compare the two on their own screens. Turned off, the pages on screen are decoded in full before
+// their copies go, so none of them blanks.
+function _applyReaderDisplaySize(on, persist = true) {
+  readerDisplaySize = !!on;
+  if (persist) platform.kv.set({ readerDisplaySize });
+  _syncReaderSettingsUI();
+  if (readerDisplaySize) {
+    _rend.setEnabled(true);
+    for (const img of [mainImg, imgLeft, imgRight]) { _ensureWrap(img); _rend.watch(img); }
+    if (persist) _redrawRenditions();
+    return;
+  }
+  const shown = mode === 'strip'
+    ? [..._mountedIdx].filter(i => _stripCost(i, _winC) <= _decodeAhead).map(i => _stripImgs[i])
+    : (mode === 'single' ? [mainImg] : [imgLeft, imgRight]);
+  Promise.all(shown.filter(img => img._rend).map(img => img.decode().catch(() => {})))
+    .then(() => { if (!_rsStopped && !readerDisplaySize) { _rend.setEnabled(false); _redrawRenditions(); } });
+}
+// The pages shown, and those read ahead, asked for again at the size they are shown now (or, switched off,
+// in full): after boxes changed and settled (a zoom, a resize, a pinch let go), or the switch was turned.
+function _redrawRenditions() {
+  if (!pages.length || _rsStopped) return;
+  if (mode === 'strip') { _lastSyncCenter = Infinity; _syncStripWindow(); }
+  else if (mode === 'single' || mode === 'double') {
+    for (const img of mode === 'single' ? [mainImg] : [imgLeft, imgRight]) _showRendition(img);
+    _warmNeighbors(currentPage);
+  }
+}
+
 function _paintLoaded() {
   _loadedRaf = 0;
   const ch = _chapters[_curChIdx];
@@ -3806,7 +4026,7 @@ function _paintLoaded() {
       const img = _stripImgs[idx];
       if (img?.complete && img.naturalWidth) held.add(_viewBase + idx);
     }
-    for (const [key, url] of _pageUrlCache) if (url && _decoded.has(url)) held.add(_pageIdxByUrl.get(key.slice(2)));
+    for (const [key, url] of _pageUrlCache) if (url && (_decoded.has(url) || _rend.holds(url))) held.add(_pageIdxByUrl.get(key.slice(2)));
   }
   const segs = scrubSegments.children;
   for (let i = 0; i < segs.length; i++) {
@@ -4977,7 +5197,7 @@ function _settingsValues() {
     overview: !_skipOverview, stripFlow: _stripSeriesFlow, transitions: _chapterDividersOn, pauseOnUp: readerAutoPauseOnUp,
     nav: readerNavLayout, navPlace: { edge: readerNavPos, along: readerNavAlign }, progress: readerProgressPosition, autoBar: readerAutoBarPosition,
     translateDisplay, study: { original: study.original, display: study.display, srcFont: study.srcFont, furigana: study.furigana },
-    debugLoaded: readerDebugLoaded,
+    debugLoaded: readerDebugLoaded, displaySize: readerDisplaySize,
     // What is greyed out: the modern navigation's place (the classic one has none), and the original's
     // font and furigana (for the original shown as text).
     off: { navPlace: readerNavLayout !== 'side', studyText: study.original !== 'text' },
@@ -5014,6 +5234,7 @@ const _settingsActions = {
   translateDisplay: (next) => _applyTranslateDisplay(next),
   study: (key, value) => _applyStudyPref(key, value),
   debugLoaded: (on) => _applyReaderDebugLoaded(on),
+  displaySize: (on) => _applyReaderDisplaySize(on),
 };
 
 function _syncReaderSettingsUI() {
@@ -5539,6 +5760,7 @@ init();
 // would otherwise run on or stay open with nothing to end it.
 function _rsBeforeStop() {
   _saveProgress();                       // where the person left off
+  _rend.close();                         // the copies at screen size, their workers and observers
   if (_shownGallery) api.galleries.reading(null).catch(() => {});
   _stopScroll();                         // a held key's scroll
   if (_autoRaf) setAutoScroll(false);

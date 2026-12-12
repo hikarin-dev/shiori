@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': 'デバッグ',
   'rd.debug_loaded': '読み込み済みのページを表示',
   'rd.debug_loaded_desc': 'メモリに保持され、すぐに表示できるページをプログレスバー上で青く表示します。',
+  'rd.debug_display_size': '画面サイズでページを表示',
+  'rd.debug_display_size_desc': '各ページを表示サイズでデコードします（元の画像より大きくはなりません）。メモリが減り、ページ送りが速くなります。オフ：すべてのページを元のサイズでデコードします。',
   'rd.autoscroll_speed': '自動スクロールの速度',
   'rd.dim_pages': 'ページを暗くする',
   'rd.tip_overview': '概要',

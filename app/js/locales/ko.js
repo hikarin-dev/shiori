@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': '디버그',
   'rd.debug_loaded': '불러온 페이지 표시',
   'rd.debug_loaded_desc': '리더가 메모리에 보관해 바로 표시할 수 있는 페이지가 진행 표시줄에서 파란색으로 표시됩니다.',
+  'rd.debug_display_size': '화면 크기로 페이지 표시',
+  'rd.debug_display_size_desc': '각 페이지를 표시되는 크기로 디코딩하며, 원본보다 커지지 않습니다. 메모리가 줄고 페이지 넘김이 빨라집니다. 끄면 모든 페이지를 원본 크기로 디코딩합니다.',
   'rd.autoscroll_speed': '자동 스크롤 속도',
   'rd.dim_pages': '페이지 어둡게',
   'rd.tip_overview': '개요',

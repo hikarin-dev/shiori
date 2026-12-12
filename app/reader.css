@@ -536,6 +536,21 @@ body.reader-fit-height #stripView > .page-wrap {
 /* ── Study mode: per-bubble translation overlays (layered) ── */
 /* Each page image lives in a relative wrap so overlays anchor to the image box in every mode. */
 .page-wrap { position: relative; display: block; }
+
+/* ── Pages at screen size (reader-renditions.js) ──
+   A page shown smaller than its pixels is drawn from a copy decoded at its box's device size, in a canvas
+   of exactly the copy's device pixels at the box's top left (never resampled), clipped to the box. Its
+   <img> stays, with its box and its clicks, and isn't drawn while the copy shows. A copy whose
+   box has just changed is stretched to it (.settling) only until the original is decoded. */
+.page-rendition { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.page-rendition > canvas { display: block; image-rendering: pixelated; }
+.page-rendition > canvas.settling { width: 100% !important; height: 100% !important; image-rendering: auto; }
+img.page-rendered { opacity: 0; }
+/* The size single and double page give a page of a shape (_slotBox): a hidden wrap their own rules
+   size, never laid out in the row (and not laid out at all between measures). */
+#singleInner > .page-size-probe,
+#doubleInner > .page-size-probe { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
+.page-size-probe > img { display: block; width: 100%; height: auto; }
 .bubble-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 /* Two stacked layers: every revealed bubble's inpaint background sits in .bubble-bg (below)
    and its translated text in .bubble-fg (above), so overlapping bubbles never let one's

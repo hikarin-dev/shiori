@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': 'Débogage',
   'rd.debug_loaded': 'Afficher les pages chargées',
   'rd.debug_loaded_desc': 'Les pages que le lecteur garde en mémoire, prêtes à s’afficher, deviennent bleues dans la barre de progression.',
+  'rd.debug_display_size': 'Pages à la taille de l’écran',
+  'rd.debug_display_size_desc': 'Chaque page est décodée à la taille où elle s’affiche, jamais plus grande que l’original : moins de mémoire, pages tournées plus vite. Désactivé : chaque page est décodée en entier.',
   'rd.autoscroll_speed': 'Vitesse du défilement auto',
   'rd.dim_pages': 'Assombrir les pages',
   'rd.tip_overview': 'Aperçu',

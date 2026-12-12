@@ -256,6 +256,8 @@ export default {
   'rd.sec_debug': 'Debug',
   'rd.debug_loaded': 'Geladene Seiten anzeigen',
   'rd.debug_loaded_desc': 'Seiten, die der Reader im Speicher hält und sofort zeigen kann, werden in der Fortschrittsleiste blau.',
+  'rd.debug_display_size': 'Seiten in Bildschirmgröße',
+  'rd.debug_display_size_desc': 'Jede Seite wird in der Größe dekodiert, in der sie angezeigt wird, nie größer als das Original: weniger Speicher, schnelleres Blättern. Aus: Jede Seite wird vollständig dekodiert.',
   'rd.autoscroll_speed': 'Auto-Scroll-Tempo',
   'rd.dim_pages': 'Seiten abdunkeln',
   'rd.tip_overview': 'Übersicht',
