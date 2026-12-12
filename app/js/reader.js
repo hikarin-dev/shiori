@@ -209,7 +209,8 @@ let readerPageDirection = 'ltr'; // 'rtl': a double spread reads right to left (
 let readerCoverOffset   = false; // double spreads open on a blank page before each chapter's first
 let readerDebugLoaded   = false; // debug: the bar shows which pages the reader holds (_paintLoaded)
 let readerAutoScrollSpeed = 150; // px/s: how fast auto-play reads on (the play buttons, K; _speedLabel)
-let readerDim = 0;               // 0–100: how far the pages are darkened (Reader settings → Dim pages)
+let readerDim = 0;               // 0–READER_DIM_MAX: how far the pages are darkened (Reader settings → Dim pages)
+const READER_DIM_MAX = 80;       // never darker: a page dimmed further reads as one that hasn't loaded
 let _autoRaf = 0;                // the auto-scroll's frame request; non-zero while it runs (_autoScrollFrame)
 let readerPageGap = 4;
 let readerProgressPosition = 'bottom';
@@ -3755,7 +3756,7 @@ function _applyReaderAutoScrollSpeed(next, persist = true) {
 }
 // Dim pages: the pages (and what's drawn over them) darkened by this much, 0–100 %.
 function _applyReaderDim(next, persist = true) {
-  readerDim = Math.max(0, Math.min(100, Math.round(Number(next) || 0)));
+  readerDim = Math.max(0, Math.min(READER_DIM_MAX, Math.round(Number(next) || 0)));
   document.documentElement.style.setProperty('--reader-dim', String(1 - readerDim / 100));
   document.body.classList.toggle('reader-dim', readerDim > 0);
   if (persist) platform.kv.set({ readerDim });
@@ -4884,7 +4885,7 @@ function _settingsValues() {
   return {
     mode, fit: readerFitMode,
     zoom: { scale: _readerZoomScale(), min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
-    gap: readerPageGap, dim: readerDim, speed: readerAutoScrollSpeed, speedLabel: _speedLabel(),
+    gap: readerPageGap, dim: readerDim, dimMax: READER_DIM_MAX, speed: readerAutoScrollSpeed, speedLabel: _speedLabel(),
     navDirection: readerNavDirection, pageDirection: readerPageDirection, coverOffset: readerCoverOffset, smoothScroll: readerSmoothScroll,
     overview: !_skipOverview, stripFlow: _stripSeriesFlow, transitions: _chapterDividersOn, pauseOnUp: readerAutoPauseOnUp,
     nav: readerNavLayout, navPlace: { edge: readerNavPos, along: readerNavAlign }, progress: readerProgressPosition, autoBar: readerAutoBarPosition,

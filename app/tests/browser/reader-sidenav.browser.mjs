@@ -837,6 +837,17 @@ test('dim pages darkens the pages by the chosen amount', { skip: !chromePath() }
   assert.equal(await filter(), 'none');
 });
 
+test('dim pages stops at 80%, so a dimmed page never reads as one not loaded', { skip: !chromePath() }, async t => {
+  const page = await reader(t);
+  await page.evaluate(() => localStorage.setItem('shiori:readerDim', '100'));   // kept from before the cap
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => [...document.querySelectorAll('#stripView img[src]')].some(img => img.naturalWidth > 0));
+  assert.equal(await page.$eval('#stripView .page-wrap', w => getComputedStyle(w).filter), 'brightness(0.2)');
+  await openSettings(page);
+  assert.equal(await page.$eval('#readerDimValue', el => el.textContent), '80%');
+  assert.equal(await page.$eval('#readerDim input[type="range"]', el => el.max), '80');
+});
+
 test('the fit button switches fit width and fit height, fit height first from a zoom, and zooming turns it off', { skip: !chromePath() }, async t => {
   const page = await reader(t, { mode: 'single', fit: 'off' });
   const fit = () => page.evaluate(() => ({

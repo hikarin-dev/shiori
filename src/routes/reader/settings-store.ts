@@ -15,7 +15,7 @@ export type SettingsValues = {
   mode: 'single' | 'double' | 'strip';
   fit: 'off' | 'width' | 'height';
   zoom: { scale: number; min: number; max: number };
-  gap: number; dim: number; speed: number; speedLabel: string;
+  gap: number; dim: number; dimMax: number; speed: number; speedLabel: string;
   navDirection: 'ltr' | 'rtl'; pageDirection: 'ltr' | 'rtl'; coverOffset: boolean; smoothScroll: boolean;
   overview: boolean; stripFlow: boolean; transitions: boolean; pauseOnUp: boolean;
   nav: 'top' | 'side'; navPlace: { edge: Edge; along: Along }; progress: Edge | 'off'; autoBar: 'top' | 'bottom';

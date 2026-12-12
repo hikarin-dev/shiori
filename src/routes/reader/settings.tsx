@@ -367,7 +367,7 @@ function Reading({ v, act, t }: { v: SettingsValues; act: SettingsActions; t: Tr
             onValueChange={(next) => { if (next != null && next !== v.zoom.scale) act.zoom(next > v.zoom.scale ? 1 : -1); }} />
         </div>
         <SliderRow id="readerGap" label={t('rd.page_gap')} value={v.gap} shown={`${v.gap} px`} min={0} max={40} step={1} onChange={act.gap} />
-        <SliderRow id="readerDim" label={t('rd.dim_pages')} value={v.dim} shown={`${v.dim}%`} min={0} max={100} step={1} onChange={act.dim} />
+        <SliderRow id="readerDim" label={t('rd.dim_pages')} value={v.dim} shown={`${v.dim}%`} min={0} max={v.dimMax} step={1} onChange={act.dim} />
       </Section>
       <Section title={t('rd.sec_autoplay')}>
         <SliderRow id="readerAutoScroll" label={t('rd.autoscroll_speed')} value={v.speed} shown={v.speedLabel} min={20} max={1000} step={10} onChange={act.speed} />
