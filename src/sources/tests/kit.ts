@@ -3,7 +3,7 @@
 import { afterEach } from 'node:test';
 import { Budgets, PictureCap, type TrafficEntry } from '../budget.ts';
 import { Gate, type GateHost, type Incoming, type Outgoing, type Sender } from '../gate.ts';
-import { paceOf } from '../manifest.ts';
+import { paceOf, signedInOf } from '../manifest.ts';
 import { VirtualClock } from '../testing/clock.ts';
 import { serve } from '../frame/serve.ts';
 import type { Port } from '../frame/wire.ts';
@@ -63,7 +63,7 @@ export function gateOver(script: (request: Outgoing, n: number) => Reply, more: 
   const log: TrafficEntry[] = [];
   const m = manifest(more);
   const budgets = new Budgets({ clock, cap: new PictureCap(o.pictures ?? 6), log: (entry) => log.push(entry) });
-  const budget = budgets.for(m, paceOf(m.pace), m.buckets ?? []);
+  const budget = budgets.for(m, paceOf(m.pace), m.buckets ?? [], signedInOf(m.auth));
   const sender = scripted(clock, script);
   const exchanges: Exchange[] = [];
   const host: GateHost = {

@@ -23,7 +23,11 @@ test('S1.1 a manifest that fits has no faults', () => {
     defaults: { category: 'audio drama', rating: 'mature', language: 'en', direction: 'rtl', title: 'en' },
     words: { category: [{ id: 'audio drama', name: 'Audio drama', names: { ja: 'ドラマCD' } }], rating: [{ id: 'mature', name: 'Mature' }] },
     gives: ['cover', 'tags', 'chapters', 'chapter.number', 'counts.chapters'],
-    auth: { kind: 'key', unlocks: ['archive', 'limits'], key: { setting: 'key', header: 'authorization', format: 'Key {key}', on: ['api.example.org'] } },
+    auth: {
+      kind: 'key', unlocks: ['archive', 'limits'], key: { setting: 'key', header: 'authorization', format: 'Key {key}', on: ['api.example.org'] },
+      pace: { interval: 250, basis: { from: 'reference', url: 'https://example.org/limits' } },
+      buckets: [{ match: 'api.example.org/at-home/', perMinute: 80, basis: { from: 'published', url: 'https://example.org/limits' } }],
+    },
     settings: [{ id: 'key', name: 'API key', kind: 'secret' }, { id: 'quality', name: 'Quality', kind: 'one', options: ['original', 'saver'] }, { id: 'pages', name: 'Pages', kind: 'number', default: 5, min: 1, max: 10 }],
     continuity: { pageKey: 'ex://{title}/{chapter}/{n}.{ext}', moves: true },
     na: { 'S3.10': { reason: 'The site serves no page thumbnails', evidence: 'https://example.org/t/1' } },
@@ -69,6 +73,20 @@ test('each kind of fault names its point', () => {
   assert.deepEqual(points({ pace: { interval: 500, basis: { from: 'default' } } }), ['S8.1']);
   assert.deepEqual(points({ pace: { basis: { from: 'measured', date: '2026-12-10' } } }), ['S8.1']);
   assert.deepEqual(points({ buckets: [{ match: 'api.example.org/x/', interval: 100, perMinute: 5, basis: { from: 'measured', date: '2026-12-10' } }] }), ['S8.3']);
+});
+
+test('S7.1 S8.1 S8.3 a sign-in that unlocks limits says the pace and the buckets kept to while signed in, and only it', () => {
+  const key = { setting: 'key', header: 'authorization', on: ['example.org'] };
+  const settings = [{ id: 'key', name: 'Key', kind: 'secret' }];
+  const reference = { from: 'reference', url: 'https://example.org/limits' };
+  const auth = (more: Record<string, unknown>) => faultsOf({ settings, auth: { kind: 'key', key, ...more } }).map((f) => [f.at, f.point]);
+  assert.deepEqual(auth({ unlocks: ['limits'], pace: { interval: 250, basis: reference } }), []);
+  assert.deepEqual(auth({ unlocks: ['limits'], buckets: [{ match: 'example.org/search', perMinute: 20, basis: reference }] }), []);
+  assert.deepEqual(auth({ unlocks: ['limits'] }), [['auth.unlocks', 'S7.1']], 'higher limits are a pace or buckets');
+  assert.deepEqual(auth({ unlocks: ['archive'], pace: { interval: 250, basis: reference } }), [['auth', 'S7.1']], 'only where it unlocks limits');
+  assert.deepEqual(auth({ unlocks: ['limits'], pace: { interval: 250 } }), [['auth.pace.basis', 'S8.1']]);
+  assert.deepEqual(auth({ unlocks: ['limits'], pace: { basis: reference } }), [['auth.pace', 'S8.1']]);
+  assert.deepEqual(auth({ unlocks: ['limits'], buckets: [{ match: 'example.org/search', basis: reference }] }), [['auth.buckets[0]', 'S8.3']]);
 });
 
 test('what belongs together is checked together', () => {

@@ -314,6 +314,9 @@ export interface Auth {
   cookies?: string[];
   asks?: string[];
   key?: { setting: string; header?: string; param?: string; format?: string; on: HostPattern[] };
+  /** Where it unlocks `limits`: the pace, and the buckets, the library keeps to while the person is signed in. */
+  pace?: Pace;
+  buckets?: Bucket[];
 }
 export const SETTING_KINDS = ['toggle', 'one', 'many', 'text', 'secret', 'number'] as const;
 export interface Setting extends Named {

@@ -10,7 +10,7 @@ function make(pace: Partial<{ interval: number; jitter: number; images: number; 
   const clock = new VirtualClock(0);
   const log: TrafficEntry[] = [];
   const cap = new PictureCap(most);
-  const budget = new Budget('example', { interval: 1000, jitter: 0, images: 3, concurrency: 1, ...pace }, buckets, { clock, cap, log: (e) => log.push(e) });
+  const budget = new Budget('example', 'example', { interval: 1000, jitter: 0, images: 3, concurrency: 1, ...pace }, buckets, { clock, cap, log: (e) => log.push(e) });
   return { clock, log, cap, budget };
 }
 const page = new URL('https://example.org/list'), pic = new URL('https://img.example.org/1.jpg');
@@ -142,6 +142,39 @@ test('L2.1 S8.4 sources that share servers are one visitor: one pace, the slowes
   a.answered(page, 'banned');
   assert.equal(b.halted, 'banned', 'one ban');
   assert.equal(c.halted, null);
+});
+
+test('L2.2 L2.3 while the person is signed in, the pace and the buckets declared for it are kept to in place of the source\'s own', async () => {
+  const clock = new VirtualClock(0);
+  const budgets = new Budgets({ clock, cap: new PictureCap(6) });
+  const own = { interval: 1000, jitter: 0, images: 3, concurrency: 1 };
+  const search: Bucket = { match: 'example.org/search', perMinute: 10, basis };
+  const budget = budgets.for({ id: 'a' }, own, [search], { pace: { ...own, interval: 250 }, buckets: [{ ...search, perMinute: 20 }] });
+  const starts: number[] = [];
+  const one = async (url: URL) => { const release = await budget.turn(url, { priority: PRIORITY.asked, picture: false }); starts.push(clock.now()); release(); budget.answered(url, 'ok'); };
+  const searched = new URL('https://example.org/search?q=a');
+  await Promise.all([one(page), one(page)]);
+  assert.deepEqual(starts, [0, 1000], 'signed out: its own pace');
+  budget.signed('a', true);
+  assert.deepEqual(budget.running, { interval: 250, images: 3, slow: 1 });
+  starts.length = 0;
+  await Promise.all([one(page), one(page), one(searched), one(searched)]);
+  assert.deepEqual(starts.map((t) => t - starts[0]!), [0, 250, 500, 3500], 'signed in: its pace, and its bucket of 20 a minute');
+  budget.signed('a', false);
+  assert.deepEqual(budget.running, { interval: 1000, images: 3, slow: 1 }, 'signed out again: its own');
+  const other = budgets.for({ id: 'b' }, own, []);
+  other.signed('b', true);
+  assert.deepEqual(other.running, { interval: 1000, images: 3, slow: 1 }, 'a source that declares nothing for it keeps its own');
+});
+
+test('L2.1 a shared budget keeps to the slowest of its sources, each as it stands signed in or out', async () => {
+  const clock = new VirtualClock(0);
+  const budgets = new Budgets({ clock, cap: new PictureCap(6) });
+  const own = { interval: 1000, jitter: 0, images: 3, concurrency: 1 };
+  const a = budgets.for({ id: 'a', shares: 'servers' }, own, [], { pace: { ...own, interval: 250 } });
+  budgets.for({ id: 'b', shares: 'servers' }, { ...own, interval: 500 }, []);
+  a.signed('a', true);
+  assert.equal(a.running.interval, 500, 'b, signed out, is the slower');
 });
 
 test('L2.12 a `tell` is outside the pace, and capped at one for each picture fetched', async () => {

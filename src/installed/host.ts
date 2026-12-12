@@ -10,7 +10,7 @@
 import { Budgets, PictureCap, type Budget } from '../sources/budget.ts';
 import { realClock, type Clock } from '../sources/clock.ts';
 import { SourceError } from '../sources/errors.ts';
-import { paceOf } from '../sources/manifest.ts';
+import { paceOf, signedInOf } from '../sources/manifest.ts';
 import { KEEP, Source, type SourceHost } from '../sources/source.ts';
 import type { Manifest } from '../sources/types.ts';
 import type { Port } from '../sources/frame/wire.ts';
@@ -105,7 +105,7 @@ export class Installed {
   // One budget per source for as long as the page runs, kept across its frame's openings.
   private budgetOf(m: Manifest): Budget {
     let budget = this.budget.get(m.id);
-    if (!budget) this.budget.set(m.id, budget = this.budgets.for(m, paceOf(m.pace), m.buckets ?? []));
+    if (!budget) this.budget.set(m.id, budget = this.budgets.for(m, paceOf(m.pace), m.buckets ?? [], signedInOf(m.auth)));
     return budget;
   }
   private hostOf(id: string): SourceHost {
