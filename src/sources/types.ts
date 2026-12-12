@@ -281,6 +281,15 @@ export interface SitePage {
   /** Hosts besides the declared ones the page itself may load from (its scripts, styles, a check's frame). */
   hosts?: HostPattern[];
 }
+/** What the host hands a site page's function with its route and value: `(route, value, page)`. */
+export interface PageHandles {
+  /**
+   * Asks `read` until it gives a value (not undefined or null), and gives it; undefined once `within` milliseconds have
+   * passed with none (10 seconds at the most, the default). For a value the site's page sets in its own time, such as a
+   * token its check leaves in its storage: `page.ts` has no timers of its own.
+   */
+  wait<T>(read: () => T | null | undefined | Promise<T | null | undefined>, within?: number): Promise<T | undefined>;
+}
 /**
  * The requests a token goes on (`on`): each a host pattern alone (every request to it), a host with a path's start as
  * a bucket's `match` is ("api.example.org/books/data/"), or a Scope, which names a method and a path's pattern too.

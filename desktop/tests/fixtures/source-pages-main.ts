@@ -82,6 +82,7 @@ app.whenReady().then(async () => {
     result.locked = await ask('early', 'locked');
     result.thrown = await ask('early', 'throw');
     result.unlisted = await pages.ask(source, 'early', 'other', null);
+    result.waited = await ask('waiting', 'wait');
 
     // A page that tries to go elsewhere, open a window and load what it may not.
     const before = made.length;

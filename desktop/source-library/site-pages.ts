@@ -31,6 +31,9 @@ import type { Code, Json, Manifest, SitePage } from '../../src/sources/types.ts'
 /** How long a page has to load, and an exchange to be answered. */
 export const LOAD = 30_000;
 export const EXCHANGE = 20_000;
+/** The longest a page's function may wait for a value to appear (`wait`, requests.md), and how often it looks. */
+export const WAIT = 10_000;
+const LOOK = 100;
 /** A page no exchange has used for this long is closed. */
 export const IDLE = 5 * 60_000;
 
@@ -61,9 +64,20 @@ class Failed extends Error {
   }
 }
 
-// What an exchange runs in the page, on the function's handle: the function's answer, or what it threw.
+// What an exchange runs in the page, on the function's handle: the function's answer, or what it threw. The function is
+// handed `wait` with its route and value: `read` asked until it gives a value (not undefined or null), at most `within`
+// (WAIT at the longest), the value or undefined.
 const CALL = `async function (route, value) {
-  try { return { ok: await this(route, value) }; } catch (e) {
+  const wait = async (read, within) => {
+    const until = Date.now() + Math.min(typeof within === 'number' && within >= 0 ? within : ${WAIT}, ${WAIT});
+    for (;;) {
+      const got = await read();
+      if (got !== undefined && got !== null) return got;
+      if (Date.now() >= until) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, ${LOOK}));
+    }
+  };
+  try { return { ok: await this(route, value, { wait }) }; } catch (e) {
     return { failed: { code: e && typeof e.code === 'string' ? e.code : null, message: String(e && e.message || e) } };
   }
 }`;

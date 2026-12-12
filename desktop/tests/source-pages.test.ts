@@ -57,6 +57,7 @@ const CLIENT = `
   };
   document.cookie = 'fromScript=1; path=/; secure';
   addEventListener('load', () => forge('loaded'));
+  addEventListener('load', () => setTimeout(() => sessionStorage.setItem('later', 'came'), 400));
 `;
 const html = (script: string, more = '') => `<!doctype html><meta charset="utf-8"><title>Site</title><body><script>${script}</script>${more}`;
 
@@ -109,7 +110,7 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
 
     const at = (name: string, path: string, more: Partial<SitePage> = {}): SitePage => ({ name, url: `https://www.example.org${path}`, run: 'read', routes: ['pages'], ...more });
     const direct = manifest({ id: 'pages', pages: [at('early', '/read', { at: 'start' }), at('late', '/read', { at: 'ready' }), at('wander', '/wander', { hosts: ['fonts.example.net'] }),
-      at('away', '/away'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned')],
+      at('away', '/away'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned'), at('waiting', '/read')],
       // A sign that reads a page's words: on a page that loaded, by its title and the text it shows.
       signs: [{ is: 'check', text: 'content warning', page: '{url}' }] });
     const packages = join(temp, 'packages');
@@ -161,6 +162,11 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
 
     // A function that throws: its code where it gives one, else changed; a route the manifest doesn't list never asked.
     assert.deepEqual([r.locked.ok, r.locked.code, r.locked.message], [false, 'sign-in', 'locked']);
+    // A function waits for what the site's page keeps in its own time, and for no longer than it says.
+    assert.ok(r.waited.ok, JSON.stringify(r.waited));
+    assert.deepEqual([r.waited.value.later, r.waited.value.never], ['came', true]);
+    assert.ok(r.waited.value.tookLater >= 200 && r.waited.value.tookLater < 5000, `waited ${r.waited.value.tookLater} ms`);
+    assert.ok(r.waited.value.tookNever >= 300 && r.waited.value.tookNever < 2000, `gave up after ${r.waited.value.tookNever} ms`);
     assert.deepEqual([r.thrown.ok, r.thrown.code], [false, 'changed']);
     assert.deepEqual([r.unlisted.ok, r.unlisted.code], [false, 'changed']);
 
