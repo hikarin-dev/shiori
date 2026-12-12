@@ -44,6 +44,7 @@ const pace = object({ basis }, {
   images: number({ whole: true, min: 1, max: 16 }), concurrency: number({ whole: true, min: 1, max: 16 }),
 });
 const buckets = list(object({ match: text(), basis }, {
+  method: word(['GET', 'POST']), path: template,
   interval: number({ whole: true, min: 1 }), perMinute: number({ min: 0.1 }),
   hold: object({ remaining: header, resume: header }),
 }));
@@ -164,6 +165,7 @@ export function manifestFaults(value: unknown): ManifestFault[] {
     if ((bucket.interval === undefined) === (bucket.perMinute === undefined)) out(`${at}[${i}]`, 'has an interval or a number a minute, one of the two');
     if (patternFault(bucket.match.split('/')[0])) out(`${at}[${i}].match`, 'starts with a host pattern');
     if (bucket.basis.from === 'default') out(`${at}[${i}].basis`, 'says where the limit comes from');
+    if (bucket.path && (!bucket.path.startsWith('/') || holes(bucket.path).some((h) => h.name === 'home' || h.name.startsWith('extra.')))) out(`${at}[${i}].path`, 'is a path\'s pattern, from its first /, with holes of its own');
   });
   paceFaults(m.pace, 'pace');
   bucketFaults(m.buckets, 'buckets');

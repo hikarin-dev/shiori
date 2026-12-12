@@ -239,20 +239,20 @@ export class Gate {
       // A token the request needs is earned before its own turn: earning takes a turn of its own.
       const earner = this.earner(first.url);
       if (earner) await this.earned(earner, priority);
-      const release = await this.budget.turn(first.url, { priority, picture: kind === 'picture' });
+      const release = await this.budget.turn(first.url, { priority, picture: kind === 'picture', method });
       let raw: Raw | typeof FAILED;
       try { raw = await this.once(kind, first, method, headers, body, o.see, progress); } finally { release(); }
 
       // A refused token is dropped and earned once more, for one more try. Refused again, the site wants a check.
       if (raw !== FAILED && raw.refused) {
-        this.budget.answered(first.url, 'check', { status: raw.incoming.status, took: raw.took });
+        this.budget.answered(first.url, 'check', { method, status: raw.incoming.status, took: raw.took });
         this.drop(raw.refused.page, raw.refused.token);
         if (++refusals > 1) throw new SourceError('check', `the site refused the token its page "${raw.refused.page.name}" earned, earned once more`, { status: raw.incoming.status });
         continue;
       }
       if (raw !== FAILED) {
         const { means, incoming } = raw;
-        this.budget.answered(first.url, means.is === 'redirect' ? 'unavailable' : means.is, { status: incoming.status, headers: incoming.headers, until: means.until ?? null, took: raw.took });
+        this.budget.answered(first.url, means.is === 'redirect' ? 'unavailable' : means.is, { method, status: incoming.status, headers: incoming.headers, until: means.until ?? null, took: raw.took });
         if (means.is === 'ok') {
           try { return finish(raw); } catch (thrown) {
             const error = asSourceError(thrown);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Budget, Budgets, PictureCap, PRIORITY, type TrafficEntry } from '../budget.ts';
+import { Budget, Budgets, PictureCap, PRIORITY, bucketFits, type TrafficEntry } from '../budget.ts';
 import { SourceError } from '../errors.ts';
 import { VirtualClock } from '../testing/clock.ts';
 import type { Bucket } from '../types.ts';
@@ -80,6 +80,36 @@ test('L2.3 a bucket holds its own pace, and holds on the headers that say none a
   const at = k.clock.now();
   await Promise.all([ask(k, after, { url: fits }), ask(k, after, { url: other })]);
   assert.deepEqual(after.sort((a, b) => a - b), [3100, at + 60_000], 'the bucket waits for the time named; the rest goes on at the pace');
+});
+
+test('L2.3 a bucket may name a method and the pattern a path fits, beside its host and its path\'s start', () => {
+  const download = bucketFits({ match: 'api.example.org/galleries/', method: 'POST', path: '/galleries/{id}/download', perMinute: 2, basis });
+  const at = (path: string) => new URL(`https://api.example.org${path}`);
+  assert.equal(download(at('/galleries/12/download?format=zip'), 'POST'), true, 'a parameter the pattern doesn\'t name is ignored');
+  assert.equal(download(at('/galleries/12/download/'), 'POST'), true);
+  assert.equal(download(at('/galleries/12/download'), 'GET'), false, 'another method');
+  assert.equal(download(at('/galleries/12'), 'POST'), false, 'another path');
+  assert.equal(download(at('/galleries/12/pages/download'), 'POST'), false, 'a hole fits one segment');
+  assert.equal(download(new URL('https://example.org/galleries/12/download'), 'POST'), false, 'another host');
+  const any = bucketFits({ match: 'api.example.org/galleries/', perMinute: 15, basis });
+  assert.equal(any(at('/galleries/12/download'), 'POST'), true, 'one that names neither fits every method and path under its start');
+});
+
+test('L2.3 a request is held by the first bucket it fits, in the order declared', async () => {
+  const gallery: Bucket = { match: 'api.example.org/galleries/', method: 'GET', perMinute: 20, basis };
+  const download: Bucket = { match: 'api.example.org/galleries/', method: 'POST', path: '/galleries/{id}/download', perMinute: 2, basis };
+  const k = make({ interval: 0, concurrency: 4 }, [gallery, download]);
+  const one = async (starts: number[], url: string, method: 'GET' | 'POST') => {
+    const release = await k.budget.turn(new URL(url), { priority: PRIORITY.asked, picture: false, method });
+    starts.push(k.clock.now());
+    release();
+  };
+  const read: number[] = [], downloads: number[] = [];
+  await Promise.all([
+    one(read, 'https://api.example.org/galleries/1', 'GET'), one(downloads, 'https://api.example.org/galleries/1/download', 'POST'),
+    one(read, 'https://api.example.org/galleries/2', 'GET'), one(downloads, 'https://api.example.org/galleries/2/download', 'POST'),
+  ]);
+  assert.deepEqual([read, downloads], [[0, 3000], [0, 30_000]], 'the gallery\'s limit and the download\'s, apart');
 });
 
 test('L2.6 a throttle holds everything, halves the pace, and the pace steps back after twenty clean answers', async () => {

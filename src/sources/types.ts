@@ -275,6 +275,8 @@ export type Basis =
 export interface Pace { interval?: number; jitter?: number; images?: number; concurrency?: number; basis: Basis }
 export interface Bucket {
   match: string;
+  method?: 'GET' | 'POST';
+  path?: string;
   interval?: number;
   perMinute?: number;
   hold?: { remaining: string; resume: string };

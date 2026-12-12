@@ -68,6 +68,23 @@ test('L1.4 L1.5 the session, the key, referer, origin and the name are attached 
   assert.equal(byParam.sent[0]!.url, 'https://api.example.org/list?page=2&api_key=k');
 });
 
+test('L2.3 a request takes its turn in the bucket its method and path fit', async () => {
+  const basis = { from: 'published', url: 'https://example.org/limits' } as const;
+  const k = gateOver(() => ok('{}'), {
+    pace: { interval: 0, concurrency: 2, basis },
+    buckets: [
+      { match: 'api.example.org/g/', method: 'POST', path: '/g/{id}/download', perMinute: 2, basis },
+      { match: 'api.example.org/g/', perMinute: 20, basis },
+    ],
+  });
+  await Promise.all([
+    k.gate.fetch('https://api.example.org/g/1/download', { method: 'POST' }), k.gate.fetch('https://api.example.org/g/1'),
+    k.gate.fetch('https://api.example.org/g/2/download', { method: 'POST' }), k.gate.fetch('https://api.example.org/g/2'),
+  ]);
+  const at = (method: string) => k.sent.filter((s) => s.method === method).map((s) => s.at - k.sent[0]!.at);
+  assert.deepEqual([at('POST'), at('GET')], [[0, 30_000], [0, 3000]]);
+});
+
 test('L1.6 text is never answered from an HTTP cache; a picture may be', async () => {
   const k = gateOver((r) => (r.url.endsWith('.png') ? { body: png() } : ok()));
   await k.gate.fetch('https://example.org/a');

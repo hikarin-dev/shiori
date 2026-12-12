@@ -75,6 +75,15 @@ test('each kind of fault names its point', () => {
   assert.deepEqual(points({ buckets: [{ match: 'api.example.org/x/', interval: 100, perMinute: 5, basis: { from: 'measured', date: '2026-12-10' } }] }), ['S8.3']);
 });
 
+test('S8.3 a bucket may name a method and the pattern its path fits', () => {
+  const bucket = (more: Record<string, unknown>) => faultsOf({ buckets: [{ match: 'api.example.org/galleries/', perMinute: 2, basis: { from: 'measured', date: '2026-12-10' }, ...more }] }).map((f) => [f.at, f.point]);
+  assert.deepEqual(bucket({ method: 'POST', path: '/galleries/{id}/download' }), []);
+  assert.deepEqual(bucket({ method: 'PUT' }), [['buckets[0].method', 'S8.3']]);
+  assert.deepEqual(bucket({ path: 'galleries/{id}' }), [['buckets[0].path', 'S8.3']], 'from its first /');
+  assert.deepEqual(bucket({ path: '/galleries/{id' }), [['buckets[0].path', 'S8.3']]);
+  assert.deepEqual(bucket({ path: '{home}/galleries/{id}' }), [['buckets[0].path', 'S8.3']]);
+});
+
 test('S7.1 S8.1 S8.3 a sign-in that unlocks limits says the pace and the buckets kept to while signed in, and only it', () => {
   const key = { setting: 'key', header: 'authorization', on: ['example.org'] };
   const settings = [{ id: 'key', name: 'Key', kind: 'secret' }];

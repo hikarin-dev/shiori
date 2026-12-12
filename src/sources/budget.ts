@@ -6,8 +6,9 @@
 import type { Clock } from './clock.ts';
 import { namedTime } from './clock.ts';
 import { SourceError } from './errors.ts';
-import { pattern, type Pattern } from './hosts.ts';
+import { pattern } from './hosts.ts';
 import { bucketInterval, type FullPace, type SignedIn } from './manifest.ts';
+import { readPattern } from './templates.ts';
 import type { Bucket, Code } from './types.ts';
 
 /** What the person waits for goes first (L2.5). */
@@ -31,6 +32,19 @@ export interface TrafficEntry {
 }
 
 /** One number for the pictures transferring at once over every source: the person's connection is the one thing they share (L2.10). */
+/**
+ * Whether a request fits a bucket: its host and its path's start (`match`), and, where the bucket names them, its method
+ * and the pattern its path fits (a hole fits one segment; a parameter the pattern doesn't name is ignored).
+ */
+export function bucketFits(bucket: Bucket): (url: URL, method: Method) => boolean {
+  const [host = '', ...path] = bucket.match.split('/');
+  const match = pattern(host);
+  const start = `/${path.join('/')}`;
+  // The pattern is read against the path alone: one made-up host for both.
+  const fitsPath = (url: URL) => !bucket.path || readPattern(`bucket.invalid${bucket.path}`, `https://bucket.invalid${url.pathname}${url.search}`, '') !== null;
+  return (url, method) => match.fits(url.hostname, url.port) && url.pathname.startsWith(start) && (!bucket.method || bucket.method === method) && fitsPath(url);
+}
+
 export class PictureCap {
   inFlight = 0;
   readonly most: number;
@@ -42,7 +56,8 @@ export class PictureCap {
 }
 
 interface Waiter { priority: Priority; picture: boolean; bucket: Held | null; start: (release: () => void) => void; fail: (error: SourceError) => void; seq: number }
-interface Held { fits(url: URL): boolean; interval: number; next: number; until: number; hold?: Bucket['hold'] }
+type Method = 'GET' | 'POST';
+interface Held { fits(url: URL, method: Method): boolean; interval: number; next: number; until: number; hold?: Bucket['hold'] }
 /** A source on the budget: what it declares, and what it declares for while the person is signed in. */
 interface Member { pace: FullPace; buckets: Held[]; signedIn: { pace: FullPace; buckets: Held[] } | null; on: boolean }
 
@@ -79,15 +94,9 @@ export class Budget {
 
   /** Another source on the same budget: one pace, the slowest declared among them, and every bucket. */
   join(source: string, pace: FullPace, buckets: Bucket[], signedIn?: SignedIn) {
-    const held = (list: Bucket[]) => list.map((bucket): Held => {
-      const [host = '', ...path] = bucket.match.split('/');
-      const match: Pattern = pattern(host);
-      const start = `/${path.join('/')}`;
-      return {
-        fits: (url) => match.fits(url.hostname, url.port) && url.pathname.startsWith(start),
-        interval: bucketInterval(bucket), next: 0, until: 0, ...(bucket.hold ? { hold: bucket.hold } : {}),
-      };
-    });
+    const held = (list: Bucket[]) => list.map((bucket): Held => ({
+      fits: bucketFits(bucket), interval: bucketInterval(bucket), next: 0, until: 0, ...(bucket.hold ? { hold: bucket.hold } : {}),
+    }));
     const own = held(buckets);
     this.members.set(source, {
       pace, buckets: own, on: this.members.get(source)?.on ?? false,
@@ -122,11 +131,14 @@ export class Budget {
   get held() { return Math.max(this.until, 0); }
   get halted() { return this.stopped; }
 
-  /** A turn: resolves when the request may start, with what to call when its answer has come. */
-  turn(url: URL, o: { priority: Priority; picture: boolean }): Promise<() => void> {
+  /**
+   * A turn: resolves when the request may start, with what to call when its answer has come. A request is held by the
+   * first bucket it fits, in the order declared. `method`: a GET where left out.
+   */
+  turn(url: URL, o: { priority: Priority; picture: boolean; method?: Method }): Promise<() => void> {
     if (this.stopped) return Promise.reject(new SourceError(this.stopped));
     return new Promise((start, fail) => {
-      this.waiting.push({ priority: o.priority, picture: o.picture, bucket: this.buckets.find((b) => b.fits(url)) ?? null, start, fail, seq: this.seq++ });
+      this.waiting.push({ priority: o.priority, picture: o.picture, bucket: this.buckets.find((b) => b.fits(url, o.method ?? 'GET')) ?? null, start, fail, seq: this.seq++ });
       this.pump();
     });
   }
@@ -167,7 +179,7 @@ export class Budget {
   }
 
   /** What an answer said about the pace. Every answer is told here, with the code read from it. */
-  answered(url: URL, code: Code | 'ok', o: { status?: number; headers?: Record<string, string>; until?: number | null; took?: number } = {}) {
+  answered(url: URL, code: Code | 'ok', o: { method?: Method; status?: number; headers?: Record<string, string>; until?: number | null; took?: number } = {}) {
     const now = this.clock.now();
     const entry = (sign: TrafficEntry['sign'], more: Partial<TrafficEntry> = {}) => this.log({
       at: now, budget: this.key, sign, pace: { interval: this.pace.interval, images: this.pace.images, slow: this.slow },
@@ -186,7 +198,7 @@ export class Budget {
       if (o.took !== undefined && o.took >= SLOW_ANSWER) entry('slow');
       if (++this.clean >= CLEAN_RUN && this.slow > 1) { this.slow /= 2; this.clean = 0; }
     }
-    const bucket = this.buckets.find((b) => b.fits(url));
+    const bucket = this.buckets.find((b) => b.fits(url, o.method ?? 'GET'));
     if (bucket?.hold && o.headers) {
       const left = Number(o.headers[bucket.hold.remaining]);
       const resume = namedTime(o.headers[bucket.hold.resume], now);
