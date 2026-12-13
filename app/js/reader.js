@@ -633,6 +633,10 @@ function _overlayImageUrls(pageNum) {
   return studyPrefs().original === 'text' ? [urls.bgUrl] : [];
 }
 
+// How many pictures page p lays over itself (a translation's text layers, study's background): the browser
+// decodes them in full, each as large as the page, a page's several at once.
+const _overlayPictures = (p) => (p >= 1 && p <= pages.length ? _overlayImageUrls(p).length : 0);
+
 // Whether page p is shown with an overlay of its own (study layers, a translation as text or as the
 // balloons' text layers): its picture and that overlay go on screen in the same frame (goTo).
 function _pageHasOverlay(p) {
@@ -696,6 +700,8 @@ function _turnRate(t = performance.now()) {
 function _leadTurns() {
   if (!_displaySizeOn() || (mode !== 'single' && mode !== 'double')) return 0;
   const rate = _turnRate();
+  // (none where the page lays pictures over itself: those are not copies, and show as they come ready, below)
+  if (_overlayPictures(currentPage)) return 0;
   const turns = rate * (_rend.serviceMs() || 250) / 1000;
   return turns >= 1 ? Math.ceil(turns * LEAD_MARGIN) + 1 : 0;
 }
@@ -720,6 +726,12 @@ function _copyRank(u) {
   if (idx === undefined) return 0;
   const p = idx + 1, k = _turnsTo(p), lead = _leadTurns();
   if (lead) return k < 0 ? -1 : k < lead ? Infinity : k - lead;
+  // A page laying pictures over itself, turned past while turning fast: its copy is made while the page is
+  // still on the way from what is shown to the page turned to (it shows as it comes ready), nearest that first.
+  if (k < 0 && _overlayPictures(p) && _turnRate()) {
+    const at = _shownAt[mode];
+    return at && (p - at) * _pageDir > 0 ? -k : Infinity;
+  }
   if (k && !_warmReach.has(p) && !_preloadPages.has(p)) return Infinity;
   return k >= 0 ? k : -2 * k;
 }
@@ -791,12 +803,14 @@ function _warmSpan() {
 function _keepCopiesNear(n) {
   if (!_displaySizeOn()) return;
   const { behind, ahead } = _warmSpan();
-  const shown = mode === 'double' ? Object.values(_spreadAt(_shownAt.double || n)) : [_shownAt.single || n];
+  const at = _shownAt[mode] || n;
+  const shown = mode === 'double' ? Object.values(_spreadAt(at)) : [at];
   _rend.keepOnly((u) => {
     const idx = _blobPage.get(u);
     if (idx === undefined) return true;
     const p = idx + 1, d = (p - n) * _pageDir;
-    return (d >= -behind && d <= ahead) || shown.includes(p) || _preloadPages.has(p);
+    // (and those on the way from what is shown to page n, which show as they come ready)
+    return (d >= -behind && d <= ahead) || shown.includes(p) || (p - at) * (n - p) > 0 || _preloadPages.has(p);
   });
 }
 
@@ -834,9 +848,12 @@ async function _warmOne(p) {
   const url = await pageBlobUrl(pages[p - 1]); if (_rsStopped) return;
   if (!url || !_warmReach.has(p)) return;   // the reader has moved on
   _pageFaces(p);
-  const job = _decodeUrls([url, ..._overlayImageUrls(p)]);
+  const all = [url, ..._overlayImageUrls(p)];
+  const job = _decodeUrls(all);
   // A copy waits its turn in the workers' queue, which orders them (_copyRank): no need to hold a place here.
-  if (!_renditionBox(url)) await job;
+  // A picture the browser decodes in full (a page's text layers) holds one, so those
+  // come nearest first, a few pages at a time.
+  if (all.some(u => u && !_renditionBox(u))) await job;
 }
 
 // ── Preloading where the pointer rests ──
@@ -2089,13 +2106,18 @@ async function goTo(n, skipDivider = false) {
       const hold = together || (_leadTurns() > 0 && urls.some(u => u && _renditionBox(u)));
       if (mode !== m || (currentPage !== n && !hold)) return;
       const all = [...urls, m === 'double' && !(lead && trail) ? _defaultBlankSrc() : '', ...shown.flatMap(_overlayImageUrls)];
+      // Turned to while turning fast, with none of its pictures under way (read ahead aims past it): it will be
+      // passed before they are made, so none is begun; it shows if landed on (step L).
+      if (hold && _leadTurns() > 0 && all.some(u => u && !_isHeld(u) && !_isMaking(u))) {
+        await _landed(); if (_rsStopped || mode !== m || currentPage !== n) return;
+      }
       const pic = _whenDecoded(all);
       const faces = together ? _facesOf(shown) : null;
       if (hold && (pic || faces)) {
         const ready = Promise.all([pic, faces && _atMost(faces, FACE_WAIT_MS)]);
         await (together ? ready : Promise.race([ready, _landed()])); if (_rsStopped) return;
-        // (on the way only with its pictures made: one let go, passed before it was begun, isn't)
-        if (mode !== m || (currentPage !== n && !(_onTheWay(m, n, [lead, trail], urls) && all.every(u => !u || _isHeld(u))))) return;
+        // (on the way only with its copies made: one let go, passed before it was begun, isn't)
+        if (mode !== m || (currentPage !== n && !(_onTheWay(m, n, [lead, trail], urls) && all.every(u => !u || !_renditionBox(u) || _isHeld(u))))) return;
       }
       const imgs = _putPages(m, n, lead, trail, urls, nav);
       if (pic && !hold) { await pic; if (_rsStopped) return; }   // (its decode, not asked again of the page shown)
