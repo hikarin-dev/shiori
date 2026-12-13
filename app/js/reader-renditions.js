@@ -231,6 +231,11 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
     if (e && !e.img) drop(e);
   }
 
+  // Every copy held that isn't on screen and `keep(url)` doesn't want let go.
+  function keepOnly(keep) {
+    for (const e of [...byUrl.values()]) if (!e.img && !keep(e.url)) drop(e);
+  }
+
   // img's copy let go though img stays (its page went out of the reach the reader keeps decoded): the
   // original is its picture again, decoded by the browser only if it comes to be drawn.
   function letGo(img) {
@@ -431,7 +436,7 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
     serviceMs: () => (took.length ? [...took].sort((a, b) => a - b)[Math.floor(took.length * 0.8)] : 0),
     // How many are made at once.
     atOnce: () => (workers?.length || WORKERS) * AT_ONCE,
-    applies, held, making, make, release, letGo, show, render, watch, unwatch, revalidate, measure, predict, boxAt,
+    applies, held, making, make, release, keepOnly, letGo, show, render, watch, unwatch, revalidate, measure, predict, boxAt,
     natural: (url) => naturals.get(url) || null,
     noteNatural(url, nw, nh) { if (url && nw > 0 && nh > 0 && !naturals.has(url)) naturals.set(url, { naturalWidth: nw, naturalHeight: nh }); },
     holds: (url) => byUrl.has(url),

@@ -450,7 +450,7 @@ function _showSpreadHalf(img, n, url) {
 // mode gives a page of its shape (_boxOf). Switched off, every page is decoded in full, as before.
 const _rend = createRenditions({
   Worker, ResizeObserver, setTimeout, clearTimeout, ensureWrap: _ensureWrap,
-  onSettle: () => _redrawRenditions(), onChange: () => _noteLoaded(), rank: (u) => _copyRank(u),
+  onSettle: () => _redrawRenditions(), onChange: () => { _noteLoaded(); _keepCopiesSoon(); }, rank: (u) => _copyRank(u),
   room: () => (_leadTurns() ? Math.ceil(_rend.atOnce() / 2) : Infinity),
 });
 const _displaySizeOn = () => readerDisplaySize && _rend.on();
@@ -651,14 +651,15 @@ const _atMost = (promise, ms) => Promise.race([promise, new Promise(done => setT
 // ── Page modes: what is read and decoded ahead ──
 // As in the strip, the pages ahead in the direction of travel come first and reach further than those
 // behind, and the reach ahead grows with the speed of turning: WARM_LEAD_S of turning at the rate of the
-// last WARM_RATE_MS, never fewer than WARM_AHEAD turns, never more than _decoded holds. Each page is read
+// last turns (_turnRate; 0 once they stop), never fewer than WARM_AHEAD turns, never more than _decoded
+// holds. Each page is read
 // once and decoded once, its overlay's images and its text's faces with it, WARM_AT_ONCE pages at a time,
 // nearest first. A turn aims the list again: the pages not begun are dropped, and one begun whose page
 // has fallen out of reach is read but not decoded.
 const WARM_AT_ONCE = 4;
 const WARM_AHEAD = 3, WARM_BEHIND = 2;   // in turns
 const WARM_LEAD_S = 0.4;
-const WARM_RATE_MS = 1000;
+const WARM_RATE_MS = 1000;      // the turns remembered
 let _pageDir = 1;                // 1 turning on, -1 back; kept at rest
 const _turnTimes = [];           // when the recent page-by-page turns were made
 let _warmList = [], _warmAt = 0, _warmActive = 0, _warmReach = new Set();
@@ -760,14 +761,7 @@ function _noteTurn(from, to) {
 // Turning faster than copies are made, those from where the reader will be once a copy begun now is made
 // (`_leadTurns`), as many on as the workers make at once, nearest that point first; none behind it.
 function _nearPages(n) {
-  const per = mode === 'double' ? 2 : 1;
-  const t = performance.now();
-  const rate = _turnTimes.filter(at => t - at <= WARM_RATE_MS).length * 1000 / WARM_RATE_MS;
-  const lead = _leadTurns() * per;
-  const behind = lead ? 0 : WARM_BEHIND * per;
-  const reach = per * Math.max(WARM_AHEAD, Math.ceil(rate * WARM_LEAD_S) + 1) + per - 1;
-  const ahead = lead ? Math.min(URL_EVICT_BEYOND - per, lead + Math.max(reach, _rend.atOnce() * per))
-    : Math.min(DECODED_KEEP - behind - per, reach);
+  const { per, lead, behind, ahead } = _warmSpan();
   const near = [];
   for (let d = lead ? 0 : -behind; d <= ahead; d++) {
     if (d && d < lead) continue;
@@ -778,9 +772,44 @@ function _nearPages(n) {
   return near.sort((a, b) => cost(a) - cost(b));
 }
 const _warmCost = (p, n) => ((p - n) * _pageDir >= 0 ? Math.abs(p - n) : 2 * Math.abs(p - n));
+// How far read ahead reaches, in pages: `behind` and `ahead` of the page shown in the direction of travel,
+// and `lead`, the pages turned past while a copy begun now is made.
+function _warmSpan() {
+  const per = mode === 'double' ? 2 : 1;
+  const rate = _turnRate();   // (0 once the turns stop: the reach comes back in with them)
+  const lead = _leadTurns() * per;
+  const behind = lead ? 0 : WARM_BEHIND * per;
+  const reach = per * Math.max(WARM_AHEAD, Math.ceil(rate * WARM_LEAD_S) + 1) + per - 1;
+  const ahead = lead ? Math.min(URL_EVICT_BEYOND - per, lead + Math.max(reach, _rend.atOnce() * per))
+    : Math.min(DECODED_KEEP - behind - per, reach);
+  return { per, lead, behind, ahead };
+}
+// Copies at screen size are kept for the pages read ahead and those shown (or preloaded where the pointer
+// rests), no more (step K, 2026-12-13): a copy costs 4 bytes a pixel of its box, more than the browser's own
+// decoded original of a page near the screen's size, and up to 32 were kept whatever the reach. Kept behind:
+// the pages read ahead behind (two turns at rest); the rest are let go as the reader moves on.
+function _keepCopiesNear(n) {
+  if (!_displaySizeOn()) return;
+  const { behind, ahead } = _warmSpan();
+  const shown = mode === 'double' ? Object.values(_spreadAt(_shownAt.double || n)) : [_shownAt.single || n];
+  _rend.keepOnly((u) => {
+    const idx = _blobPage.get(u);
+    if (idx === undefined) return true;
+    const p = idx + 1, d = (p - n) * _pageDir;
+    return (d >= -behind && d <= ahead) || shown.includes(p) || _preloadPages.has(p);
+  });
+}
 
 // Aim what is read and decoded ahead at page n.
+// (A copy begun before the reader came to rest, made after: let go too, once the task is done.)
+let _keepCopiesDue = false;
+function _keepCopiesSoon() {
+  if (_keepCopiesDue || (mode !== 'single' && mode !== 'double') || _turnRate()) return;
+  _keepCopiesDue = true;
+  setTimeout(() => { _keepCopiesDue = false; if (!_rsStopped && !_turnRate()) _keepCopiesNear(currentPage); });
+}
 function _warmNeighbors(n) {
+  _keepCopiesNear(n);
   _warmList = _nearPages(n);
   _warmReach = new Set(_warmList);
   _warmAt = 0;
