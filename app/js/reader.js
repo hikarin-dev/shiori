@@ -450,7 +450,8 @@ function _showSpreadHalf(img, n, url) {
 // mode gives a page of its shape (_boxOf). Switched off, every page is decoded in full, as before.
 const _rend = createRenditions({
   Worker, ResizeObserver, setTimeout, clearTimeout, ensureWrap: _ensureWrap,
-  onSettle: () => _redrawRenditions(), onChange: () => _noteLoaded(),
+  onSettle: () => _redrawRenditions(), onChange: () => _noteLoaded(), rank: (u) => _copyRank(u),
+  room: () => (_leadTurns() ? Math.ceil(_rend.atOnce() / 2) : Infinity),
 });
 const _displaySizeOn = () => readerDisplaySize && _rend.on();
 // Asked once the task's changes are in (a microtask, before the frame): a spread's two halves are put one
@@ -589,7 +590,8 @@ function _decodeUrl(u) {
   const box = _renditionBox(u);
   if (box) {
     if (_rend.held(u, box)) return null;
-    const job = _rend.make(u, box).then(ok => { if (!ok && !_rsStopped) return _decodeFull(u); });
+    // (null: let go, its page passed before it was begun; nothing else is asked for it)
+    const job = _rend.make(u, box).then(ok => { if (ok === false && !_rsStopped) return _decodeFull(u); });
     return _decoded.has(u) ? null : job;   // decoded in full already: it shows at once, its copy follows
   }
   return _decodeFull(u);
@@ -661,6 +663,90 @@ let _pageDir = 1;                // 1 turning on, -1 back; kept at rest
 const _turnTimes = [];           // when the recent page-by-page turns were made
 let _warmList = [], _warmAt = 0, _warmActive = 0, _warmReach = new Set();
 
+// ── Page modes turned faster than pages are made (step I, 2026-12-13) ──
+// A copy at screen size can't be stopped once begun, and takes some time to make (`_rend.serviceMs()`: a
+// 28 MP page some 150–300 ms). Turned faster than that, the reader is pages further on by the time a copy
+// begun for the page shown is made. So while it turns, a copy is begun only for a page the reader will
+// still be short of, or on, when it is made: `_leadTurns()` turns ahead of the page shown (the rate of the
+// last turns × the time a copy takes), the nearest to that point first (_copyRank, asked by the workers'
+// queue each time one is free); one for a page the reader has passed is let go before it is begun. A page
+// turned to cold whose copy is on its way keeps the page before it on screen until the copy is made, then
+// shows if the reader is still on it or it lies on the way (`_onTheWay`): the browser never decodes a
+// whole original as it paints, which held up every frame and the input with it. Once the turns stop
+// (no turn for three of their intervals, LAND_MS at least) the page landed on comes first.
+const LAND_MS = 50;
+const LEAD_MARGIN = 1.5;         // a copy aimed this much further on: the turns speed up, copies slow down with more under way
+const TURN_RATE_MS = 300;        // the turns the rate is read from
+let _landTimer = 0;
+// Turns a second now, from the last few (TURN_RATE_N, within TURN_RATE_MS): 0 at rest (no turn for three
+// of their intervals).
+const TURN_RATE_N = 6;
+function _turnRate(t = performance.now()) {
+  const k = _turnTimes.length;
+  if (k < 2) return 0;
+  const last = _turnTimes[k - 1];
+  let i = k - 1;
+  while (i > 0 && k - i <= TURN_RATE_N && last - _turnTimes[i - 1] <= TURN_RATE_MS) i--;
+  if (i === k - 1) return 0;
+  const iv = Math.max(1, (last - _turnTimes[i]) / (k - 1 - i));
+  return t - last > Math.max(LAND_MS, 3 * iv) ? 0 : 1000 / iv;
+}
+// Turns the reader makes while a copy begun now is made: 0 at rest or turning slower than copies are made.
+function _leadTurns() {
+  if (!_displaySizeOn() || (mode !== 'single' && mode !== 'double')) return 0;
+  const rate = _turnRate();
+  const turns = rate * (_rend.serviceMs() || 250) / 1000;
+  return turns >= 1 ? Math.ceil(turns * LEAD_MARGIN) + 1 : 0;
+}
+// Turns from what is shown to page p in the direction of travel (0: shown; below 0: passed).
+function _turnsTo(p) {
+  if (mode === 'double') {
+    const { lead, trail } = _spreadAt(currentPage);
+    if (p === lead || p === trail) return 0;
+    const d = (p - currentPage) * _pageDir;
+    return d > 0 ? Math.ceil((d - 1) / 2) : Math.floor((d + 1) / 2);
+  }
+  return (p - currentPage) * _pageDir;
+}
+// The workers' queue's order for page modes (reader-renditions.js `rank`): while turning, the pages at or
+// past where the reader will be once the copy is made, nearest that point first, the rest waiting, those
+// passed let go; at rest, the page shown first, then nearest first in the direction of travel, those
+// behind counting double, and none outside what is read ahead (or preloaded where the pointer rests).
+let _preloadPages = new Set();
+function _copyRank(u) {
+  if (mode !== 'single' && mode !== 'double') return 0;
+  const idx = _blobPage.get(u);
+  if (idx === undefined) return 0;
+  const p = idx + 1, k = _turnsTo(p), lead = _leadTurns();
+  if (lead) return k < 0 ? -1 : k < lead ? Infinity : k - lead;
+  if (k && !_warmReach.has(p) && !_preloadPages.has(p)) return Infinity;
+  return k >= 0 ? k : -2 * k;
+}
+// The turns stopped: what is read ahead is aimed at the page landed on, and its copy comes first. Copies
+// still under way for pages further on are stopped where the page landed on isn't made yet: each slows
+// the others, and that page is the one waited for now.
+function _onLanded() {
+  _landTimer = 0;
+  if (mode !== 'single' && mode !== 'double') return;
+  if (_turnRate()) { _landSoon(); return; }
+  _warmNeighbors(currentPage);
+  _rend.pump();
+  const wake = _landWake; _landWake = null; wake?.();
+}
+// A page without text turned to cold while turning fast waits for its copy only until the turns stop:
+// then it shows at once (decoded as it paints), its copy following.
+let _landWake = null, _landWait = null;
+function _landed() {
+  if (!_landWake) _landWait = new Promise(r => { _landWake = r; });
+  return _landWait;
+}
+function _landSoon() {
+  clearTimeout(_landTimer);
+  const k = _turnTimes.length;
+  const iv = k > 1 ? _turnTimes[k - 1] - _turnTimes[k - 2] : 0;
+  _landTimer = setTimeout(_onLanded, Math.max(LAND_MS, 3 * iv) + 1);
+}
+
 function _noteTurn(from, to) {
   if (to === from) return;
   _pageDir = Math.sign(to - from);
@@ -671,18 +757,25 @@ function _noteTurn(from, to) {
 }
 
 // The pages around n kept decoded, nearest first in the direction of travel (pages behind count double).
+// Turning faster than copies are made, those from where the reader will be once a copy begun now is made
+// (`_leadTurns`), as many on as the workers make at once, nearest that point first; none behind it.
 function _nearPages(n) {
   const per = mode === 'double' ? 2 : 1;
   const t = performance.now();
   const rate = _turnTimes.filter(at => t - at <= WARM_RATE_MS).length * 1000 / WARM_RATE_MS;
-  const behind = WARM_BEHIND * per;
-  const ahead = Math.min(DECODED_KEEP - behind - per, per * Math.max(WARM_AHEAD, Math.ceil(rate * WARM_LEAD_S) + 1) + per - 1);
+  const lead = _leadTurns() * per;
+  const behind = lead ? 0 : WARM_BEHIND * per;
+  const reach = per * Math.max(WARM_AHEAD, Math.ceil(rate * WARM_LEAD_S) + 1) + per - 1;
+  const ahead = lead ? Math.min(URL_EVICT_BEYOND - per, lead + Math.max(reach, _rend.atOnce() * per))
+    : Math.min(DECODED_KEEP - behind - per, reach);
   const near = [];
-  for (let d = -behind; d <= ahead; d++) {
+  for (let d = lead ? 0 : -behind; d <= ahead; d++) {
+    if (d && d < lead) continue;
     const p = n + d * _pageDir;
     if (p >= 1 && p <= pages.length) near.push(p);
   }
-  return near.sort((a, b) => _warmCost(a, n) - _warmCost(b, n));
+  const cost = lead ? (p) => Math.abs((p - n) * _pageDir - lead) : (p) => _warmCost(p, n);
+  return near.sort((a, b) => cost(a) - cost(b));
 }
 const _warmCost = (p, n) => ((p - n) * _pageDir >= 0 ? Math.abs(p - n) : 2 * Math.abs(p - n));
 
@@ -712,7 +805,9 @@ async function _warmOne(p) {
   const url = await pageBlobUrl(pages[p - 1]); if (_rsStopped) return;
   if (!url || !_warmReach.has(p)) return;   // the reader has moved on
   _pageFaces(p);
-  await _decodeUrls([url, ..._overlayImageUrls(p)]);
+  const job = _decodeUrls([url, ..._overlayImageUrls(p)]);
+  // A copy waits its turn in the workers' queue, which orders them (_copyRank): no need to hold a place here.
+  if (!_renditionBox(url)) await job;
 }
 
 // ── Preloading where the pointer rests ──
@@ -728,7 +823,8 @@ let _hoverTimer = 0;
 function _preloadOnRest(n, thumbsToo) {
   clearTimeout(_hoverTimer);
   _hoverTimer = setTimeout(() => {
-    for (const p of _pagesShownAt(n)) {
+    _preloadPages = new Set(_pagesShownAt(n));
+    for (const p of _preloadPages) {
       pageBlobUrl(pages[p - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u, ..._overlayImageUrls(p)]); });
     }
     if (thumbsToo) _warmThumbsAround(n - 1);
@@ -1934,6 +2030,7 @@ async function goTo(n, skipDivider = false) {
   _noteTurn(currentPage, n);
   currentPage = n;
   _lastTurnAt = performance.now();
+  if (mode === 'single' || mode === 'double') _landSoon();
 
   // Page modes swap page, overlays and scroll together. A warm page (a normal flip: its
   // neighbours are decoded ahead) has its overlay's images decoded already, so everything lands
@@ -1959,15 +2056,20 @@ async function goTo(n, skipDivider = false) {
       const urls = await Promise.all([lead, trail].map(p => p ? pageBlobUrl(pages[p - 1]) : '')); if (_rsStopped) return;
       const shown = [lead, trail].filter(Boolean);
       const together = shown.some(_pageHasOverlay);
-      if (mode !== m || (currentPage !== n && !together)) return;
-      const pic = _whenDecoded([...urls, m === 'double' && !(lead && trail) ? _defaultBlankSrc() : '', ...shown.flatMap(_overlayImageUrls)]);
+      // Turned faster than its copy is made: shown once it is, as a page with text is (step I).
+      const hold = together || (_leadTurns() > 0 && urls.some(u => u && _renditionBox(u)));
+      if (mode !== m || (currentPage !== n && !hold)) return;
+      const all = [...urls, m === 'double' && !(lead && trail) ? _defaultBlankSrc() : '', ...shown.flatMap(_overlayImageUrls)];
+      const pic = _whenDecoded(all);
       const faces = together ? _facesOf(shown) : null;
-      if (together && (pic || faces)) {
-        await Promise.all([pic, faces && _atMost(faces, FACE_WAIT_MS)]); if (_rsStopped) return;
-        if (mode !== m || (currentPage !== n && !_onTheWay(m, n, [lead, trail], urls))) return;
+      if (hold && (pic || faces)) {
+        const ready = Promise.all([pic, faces && _atMost(faces, FACE_WAIT_MS)]);
+        await (together ? ready : Promise.race([ready, _landed()])); if (_rsStopped) return;
+        // (on the way only with its pictures made: one let go, passed before it was begun, isn't)
+        if (mode !== m || (currentPage !== n && !(_onTheWay(m, n, [lead, trail], urls) && all.every(u => !u || _isHeld(u))))) return;
       }
       const imgs = _putPages(m, n, lead, trail, urls, nav);
-      if (pic && !together) { await pic; if (_rsStopped) return; }   // (its decode, not asked again of the page shown)
+      if (pic && !hold) { await pic; if (_rsStopped) return; }   // (its decode, not asked again of the page shown)
       await _waitForImgLayout(imgs); if (_rsStopped) return;
       if (currentPage !== n || mode !== m) return;
       if (m === 'double') {

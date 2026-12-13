@@ -48,8 +48,12 @@ export function renditionsSupported() {
 
 // `Worker`, `ResizeObserver`, `setTimeout`, `clearTimeout`: the reader's own (stopped with it).
 // `ensureWrap(img)`: the img's positioned wrap. `onSettle()`: boxes changed and have stopped changing: ask
-// for the pages shown again. `onChange()`: what is held changed (the debug view).
-export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTimeout, ensureWrap, onSettle, onChange }) {
+// for the pages shown again. `onChange()`: what is held changed (the debug view). `rank(url)`: which copy
+// waiting to be begun goes first, asked each time a worker is free (a copy can't be stopped once begun):
+// the lowest first; Infinity, not yet (it would be passed before it is made: it waits); below 0, never (its
+// page was passed: let go, its waiters told null). Without it, first asked first begun.
+// `room()`: how many copies may be under way at once now (all the workers take, without it).
+export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTimeout, ensureWrap, onSettle, onChange, rank, room }) {
   const supported = renditionsSupported();
   const WORKERS = Math.max(1, Math.min(6, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
   const AT_ONCE = 2;        // asked of each worker at a time; the rest wait here, where they can be dropped
@@ -60,6 +64,9 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
   const queue = [];
   let workers = null;
   let seq = 0, bytes = 0, useClock = 0;
+  // How long a copy takes once begun (read, decoded and scaled, ms): the last few, so the reader can tell
+  // which pages it would have passed by the time theirs is made.
+  const took = [];
   const waiting = new Map();      // request id → job
   const decodedOriginal = new WeakMap();   // img → the src whose original was decoded
   const settling = new WeakSet();          // imgs whose copy waits for the original to be decoded
@@ -118,17 +125,32 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
     pump();
   }
 
+  // The job to begin next: the one rank puts first (those it lets go are let go here), else the oldest.
+  function next() {
+    let best = -1, bestRank = Infinity;
+    for (let i = 0; i < queue.length; i++) {
+      const job = queue[i];
+      if (jobs.get(job.url) !== job) { queue.splice(i--, 1); job.done(false); continue; }   // dropped or asked again at another size
+      if (!rank) return queue.shift();
+      const r = rank(job.url);
+      if (r < 0) { queue.splice(i--, 1); jobs.delete(job.url); job.done(null); continue; }
+      if (r < bestRank) { best = i; bestRank = r; }
+    }
+    return best < 0 ? null : queue.splice(best, 1)[0];
+  }
+
   function pump() {
     if (closed) return;
     const list = startWorkers();
     if (!list.length) { while (queue.length) finish(queue.shift(), { error: 'no workers' }); return; }
     while (queue.length) {
       const worker = list.reduce((a, b) => (b.busy < a.busy ? b : a));
-      if (worker.busy >= AT_ONCE) return;
-      const job = queue.shift();
-      if (jobs.get(job.url) !== job) { job.done(false); continue; }   // dropped or asked again at another size
+      if (worker.busy >= AT_ONCE || (room && waiting.size >= room())) return;
+      const job = next();
+      if (!job) return;
       worker.busy++;
       job.worker = worker;
+      job.began = performance.now();
       const id = ++seq;
       waiting.set(id, job);
       const fail = (error) => { if (waiting.delete(id)) { worker.busy--; finish(job, { error }); pump(); } };
@@ -141,6 +163,7 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
 
   function finish(job, { nw, nh, bitmap, error }) {
     if (nw && nh) naturals.set(job.url, { naturalWidth: nw, naturalHeight: nh });
+    if (bitmap && job.began) { took.push(performance.now() - job.began); if (took.length > 16) took.shift(); }
     const current = jobs.get(job.url) === job;
     if (current) jobs.delete(job.url);
     if (error || !bitmap || !current || closed || !on()) { bitmap?.close(); job.done(false); return; }
@@ -403,6 +426,11 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
   return {
     supported,
     on,
+    pump,
+    // How long a copy takes once begun (ms; 0 before the first): of the last 16, one in five took longer.
+    serviceMs: () => (took.length ? [...took].sort((a, b) => a - b)[Math.floor(took.length * 0.8)] : 0),
+    // How many are made at once.
+    atOnce: () => (workers?.length || WORKERS) * AT_ONCE,
     applies, held, making, make, release, letGo, show, render, watch, unwatch, revalidate, measure, predict, boxAt,
     natural: (url) => naturals.get(url) || null,
     noteNatural(url, nw, nh) { if (url && nw > 0 && nh > 0 && !naturals.has(url)) naturals.set(url, { naturalWidth: nw, naturalHeight: nh }); },
