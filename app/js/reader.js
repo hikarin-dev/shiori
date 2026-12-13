@@ -776,7 +776,7 @@ function _nearPages(n) {
   const { per, lead, behind, ahead } = _warmSpan();
   const near = [];
   for (let d = lead ? 0 : -behind; d <= ahead; d++) {
-    if (d && d < lead) continue;
+    if (d > 0 && d < lead) continue;   // (passed before they are made)
     const p = n + d * _pageDir;
     if (p >= 1 && p <= pages.length) near.push(p);
   }
@@ -790,7 +790,7 @@ function _warmSpan() {
   const per = mode === 'double' ? 2 : 1;
   const rate = _turnRate();   // (0 once the turns stop: the reach comes back in with them)
   const lead = _leadTurns() * per;
-  const behind = lead ? 0 : WARM_BEHIND * per;
+  const behind = lead || rate ? 0 : WARM_BEHIND * per;   // (behind only at rest: turning, the pages passed are let go)
   const reach = per * Math.max(WARM_AHEAD, Math.ceil(rate * WARM_LEAD_S) + 1) + per - 1;
   const ahead = lead ? Math.min(URL_EVICT_BEYOND - per, lead + Math.max(reach, _rend.atOnce() * per))
     : Math.min(DECODED_KEEP - behind - per, reach);
@@ -802,7 +802,8 @@ function _warmSpan() {
 // the pages read ahead behind (two turns at rest); the rest are let go as the reader moves on.
 function _keepCopiesNear(n) {
   if (!_displaySizeOn()) return;
-  const { behind, ahead } = _warmSpan();
+  // (behind: the pages read behind at rest, kept while turning too, so coming to rest asks none again)
+  const { per, ahead } = _warmSpan(), behind = WARM_BEHIND * per;
   const at = _shownAt[mode] || n;
   const shown = mode === 'double' ? Object.values(_spreadAt(at)) : [at];
   _rend.keepOnly((u) => {
