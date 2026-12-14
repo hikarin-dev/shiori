@@ -118,6 +118,9 @@ export async function openPage(browser, origin, { allow = [], reader = process.e
   if (!downloadSessions.has(browserOf)) downloadSessions.set(browserOf, browserOf.target().createCDPSession());
   await (await downloadSessions.get(browserOf)).send('Browser.setDownloadBehavior', { behavior: 'deny', ...(context ? { browserContextId: context } : {}) });
   await page.setViewport({ width: 1280, height: 900 });
+  // READER_ENGINE_X=1: every page starts with the experimental reader engine switched on, so the reader's suites
+  // can be run against it to find where it differs from the reader's own (a test may still set it itself)
+  if (process.env.READER_ENGINE_X === '1') await page.evaluateOnNewDocument(() => { if (localStorage.getItem('shiori:readerEngineX') === null) localStorage.setItem('shiori:readerEngineX', 'true'); });
   await page.setBypassServiceWorker(true);
   await page.setCacheEnabled(false);
   const problems = [];

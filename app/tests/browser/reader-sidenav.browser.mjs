@@ -77,7 +77,9 @@ async function reader(t, { gallery = SINGLE, at = 1, mode = 'strip', fit = 'heig
     localStorage.setItem('shiori:readerPageDirection', JSON.stringify(o.direction));
   }, { side, sidePinned, mode, fit, position, place, autoBar, pauseOnUp, direction });
   await page.goto(`${origin}/reader?g=${gallery}&page=${at}`, { waitUntil: 'load' });
-  await page.waitForFunction(() => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some(img => img.naturalWidth > 0));
+  // (or, under the experimental engine, its first frame shown)
+  await page.waitForFunction(() => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some(img => img.naturalWidth > 0)
+    || (document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none'));
   return page;
 }
 
@@ -94,7 +96,8 @@ async function framesUntilDrawn(page, look, settings) {
       ? getComputedStyle(document.getElementById('topbar')).display !== 'none'
       : getComputedStyle(document.getElementById('sideZoom')).opacity);
     window.__frames = [];
-    const drawn = () => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0);
+    const drawn = () => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0)
+      || (document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none');   // (the experimental engine's canvas)
     const tick = () => {
       if (document.getElementById('topbar')) window.__frames.push(read());
       if (!drawn()) requestAnimationFrame(tick);
@@ -102,7 +105,8 @@ async function framesUntilDrawn(page, look, settings) {
     requestAnimationFrame(tick);
   }, settings, look);
   await page.goto(`${origin}/reader?g=${SINGLE}&page=1`, { waitUntil: 'load' });
-  await until(page, () => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0), null, { what: 'a page drawn' });
+  await until(page, () => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0)
+    || (document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none'), null, { what: 'a page drawn' });
   return page.evaluate(() => window.__frames);
 }
 const opacity = (page, sel) => page.$eval(sel, el => Number(getComputedStyle(el).opacity));
@@ -447,7 +451,7 @@ test('a page taller than the screen scrolls down evenly, reaching its bottom a s
   await openSettings(page);
   await setRange(page, 'readerAutoScroll', 980);   // about 2 s a page
   await page.keyboard.press('Escape');
-  assert.ok((await pagesShown(page)).height > 1500, 'the page is taller than the screen');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight + 600), 'the page is taller than the screen');
   // Every frame from the press to the turn: where the page is, and how far it can go.
   const run = await page.evaluate(() => new Promise(resolve => {
     const frames = [], t0 = performance.now(), counter = () => document.getElementById('pageCounter').textContent.trim();

@@ -13,26 +13,32 @@ export type View = {
   mode: Mode; fit: Fit; zoom: number; gap: number; fitMax: number;   // fitMax: the widest a page fitted to the width is, of the window
   rtl: boolean; cover: boolean;                                       // a spread's pages right to left; the first page alone
   vw: number; vh: number; top: number; bottom: number;                // the window, and what the header and the bar take of it
+  left: number; right: number;                                        // what a progress bar down a side takes (page modes)
 };
 
 // What a page is drawn as before its size is known: the A4 shape the current engine falls back to.
 export const FALLBACK_RATIO = 1.414;
 const ratioOf = (d: Dim | undefined) => (d && d.w > 0 && d.h > 0 ? d.h / d.w : FALLBACK_RATIO);
 const roomH = (v: View) => Math.max(100, v.vh - v.top - v.bottom);
+// the width the pages have: the window's, less a side bar's line in single and double page (as reader.css pads them)
+const roomW = (v: View) => (v.mode === 'strip' ? v.vw : Math.max(100, v.vw - v.left - v.right));
 
 // A page's width in the strip and in single page.
 function pageWidth(v: View, d: Dim | undefined, double: boolean) {
-  const r = ratioOf(d);
-  if (v.fit === 'height') return Math.min(double ? v.vw / 2 : v.vw, v.vw * v.fitMax, roomH(v) / r);
-  if (v.fit === 'width') return Math.min(double ? v.vw / 2 : v.vw, v.vw * v.fitMax);
-  return (double ? Math.min(v.vw / 2, 900) : Math.min(1280, v.vw)) * v.zoom;
+  const r = ratioOf(d), aw = roomW(v), half = (aw - v.gap) / 2;   // (a spread's pages fitted: half the width less the gap between them)
+  if (v.fit === 'height') return Math.min(double ? half : aw, aw * v.fitMax, roomH(v) / r);
+  if (v.fit === 'width') return Math.min(double ? half : aw, aw * v.fitMax);
+  return (double ? Math.min(aw / 2, 900) : Math.min(1280, v.vw)) * v.zoom;
 }
 
-// A page's box (its width and height) in the view's mode.
+// A page's box (its width and height) in the view's mode. Not rounded: a page fitted to the room fills it exactly
+// (rounded in CSS px, at a pixel ratio or zoom other than 1 it ran past the room by a fraction, and the wheel
+// scrolled that instead of turning); the render worker rounds each edge to the device's pixels.
 export function pageBox(v: View, d: Dim | undefined): { w: number; h: number } {
-  const w = Math.round(pageWidth(v, d, v.mode === 'double'));
-  return { w, h: Math.round(w * ratioOf(d)) };
+  const w = pageWidth(v, d, v.mode === 'double');
+  return { w, h: w * ratioOf(d) };
 }
+const SLACK = 0.5;   // less than this past the room (a float's error) scrolls nothing
 
 // ── The strip: every page's top and height in the world, the world starting under the header ──
 export type Strip = { y: Float64Array; h: Float64Array; w: Float64Array; total: number };
@@ -40,8 +46,8 @@ export function strip(v: View, dims: (Dim | undefined)[]): Strip {
   const n = dims.length, y = new Float64Array(n), h = new Float64Array(n), w = new Float64Array(n);
   let at = 0;
   for (let i = 0; i < n; i++) {
-    const pw = Math.round(pageWidth(v, dims[i], false));
-    w[i] = pw; h[i] = Math.round(pw * ratioOf(dims[i])); y[i] = at;
+    const pw = pageWidth(v, dims[i], false);
+    w[i] = pw; h[i] = pw * ratioOf(dims[i]); y[i] = at;
     at += h[i] + (i < n - 1 ? v.gap : 0);
   }
   return { y, h, w, total: at };
@@ -53,9 +59,20 @@ export function rowAt(s: Strip, y: number) {
   return Math.max(0, lo);
 }
 // How far the strip scrolls: its last page's foot at the bottom of the room.
-export const stripMax = (v: View, s: Strip) => Math.max(0, s.total - roomH(v));
-// The page being read: the one under the reading line, a third of the way down the room.
-export const stripPage = (v: View, s: Strip, y: number) => rowAt(s, y + roomH(v) / 3);
+export const stripMax = (v: View, s: Strip) => (s.total - roomH(v) > SLACK ? s.total - roomH(v) : 0);
+// The page being read, as the current engine has it (_setCurrentPageFromProportion): the room's top line, in rows
+// (fractions of a page from one page's top to the next's), rounded; but the next page takes over only once it shows
+// at least as much of the screen as the one before it, so the current page is always one the screen shows.
+export function stripPage(v: View, s: Strip, y: number) {
+  const n = s.y.length;
+  if (!n) return 0;
+  const i = rowAt(s, y), next = i + 1 < n ? s.y[i + 1] : s.y[i] + s.h[i];
+  const at = i + Math.max(0, Math.min(1, (y - s.y[i]) / Math.max(1, next - s.y[i])));
+  let row = Math.min(n - 1, Math.round(at));
+  const shows = (k: number) => Math.max(0, Math.min(y + roomH(v), s.y[k] + s.h[k]) - Math.max(y, s.y[k]));
+  if (row > Math.floor(at) && shows(row) < shows(row - 1)) row--;
+  return row;
+}
 
 // ── Single and double page: spreads ──
 // Page indices (0-based) shown together: one each in single page; in double page pairs, the first alone with
@@ -74,17 +91,20 @@ export const spreadOf = (list: number[][], page: number) => {
   return lo;
 };
 // A spread's boxes: each page's x, y (from the top of the room) and size; the whole's height. A spread shorter
-// than the room stands in its middle; a taller one starts at the top and scrolls (`scroll` the most it can).
+// than the room stands in its middle; a taller one starts at the top and scrolls (`scroll` the most it can). One
+// wider than the window stands in its middle too, and pans `pan` px either way, half what runs off at most (`over`).
 export type Box = { i: number; x: number; y: number; w: number; h: number };
-export function spreadBoxes(v: View, pagesOf: number[], dims: (Dim | undefined)[]): { boxes: Box[]; height: number; scroll: number } {
+export function spreadBoxes(v: View, pagesOf: number[], dims: (Dim | undefined)[], pan = 0): { boxes: Box[]; height: number; scroll: number; over: number } {
   const double = v.mode === 'double';
-  const sized = pagesOf.map((i) => { const w = Math.round(pageWidth(v, dims[i], double)); return { i, w, h: Math.round(w * ratioOf(dims[i])) }; });
+  const sized = pagesOf.map((i) => { const w = pageWidth(v, dims[i], double); return { i, w, h: w * ratioOf(dims[i]) }; });
   const order = double && v.rtl ? [...sized].reverse() : sized;
-  const total = order.reduce((a, b) => a + b.w, 0), height = Math.max(...order.map((b) => b.h));
-  let x = Math.round((v.vw - total) / 2);
+  const gap = double && order.length > 1 ? v.gap : 0;
+  const total = order.reduce((a, b) => a + b.w, 0) + gap, height = Math.max(...order.map((b) => b.h));
+  const aw = roomW(v), over = total - aw > SLACK ? total - aw : 0;
+  let x = v.left + (aw - total) / 2 - Math.max(-over / 2, Math.min(over / 2, pan));
   const room = roomH(v);
-  const top = height < room ? Math.round((room - height) / 2) : 0;
-  const boxes = order.map((b) => { const box = { i: b.i, x, y: top + Math.round((height - b.h) / 2), w: b.w, h: b.h }; x += b.w; return box; });
-  return { boxes, height, scroll: Math.max(0, height - room) };
+  const top = height < room ? (room - height) / 2 : 0;
+  const boxes = order.map((b) => { const box = { i: b.i, x, y: top + (height - b.h) / 2, w: b.w, h: b.h }; x += b.w + gap; return box; });
+  return { boxes, height, scroll: height - room > SLACK ? height - room : 0, over };
 }
 export const room = roomH;

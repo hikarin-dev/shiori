@@ -20,7 +20,8 @@ import { takeOpening, readOpening, releaseOpening, pageSource } from '@lib/reade
 import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
 import type { KeysHost } from '@/routes/reader/keys-store';
 import { budget } from './budget';
-import { statsOpen, setStat } from './stats';
+import { statsOpen, setStat, graphSample } from './stats';
+import { wireSpeedDrag, speedLabel, autoPageSeconds } from '@lib/reader-speed-drag.js';
 import { openPageMenu, closePageMenu, pageStatus, clearPageStatus } from '@lib/reader-page-menu.js';
 import { openPageProperties, propertiesOpen, closePageProperties } from '@lib/reader-properties.js';
 import { openFeedback, feedbackOpen, closeFeedback } from '@lib/reader-feedback.js';
@@ -33,16 +34,23 @@ import { SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from '@lib/reader-icons.js';
 import { textLayers, NEAR } from './layers';
 import { notePictures } from '@lib/reader-study.js';
 import { t } from '@lib/i18n.js';
-import { strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, room, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
+import { strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, pageBox, room, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
 
 export type Hosts = { go: (path: string) => void; settings: SettingsHost; keys: KeysHost };
 // `replay`: what the person pressed, pressed again once the current engine has started.
 export type HandOff = (reason: string, replay?: () => void) => void;
 
 const ZOOM_MIN = 0.4, ZOOM_MAX = 3, ZOOM_STEP = 0.1, URL_SYNC_MS = 100;
+// the current engine's input figures: a click-held (or a page all on screen's) wheel travels CLICK_WHEEL_STEP px for
+// a page, a delta of CLICK_WHEEL_NOTCH_MIN or more being one notch; W/S scroll KEY_SCROLL px a frame with Shift,
+// half without; Page Up/Down a screen less an eighth, as the browser scrolls
+const CLICK_WHEEL_STEP = 60, CLICK_WHEEL_NOTCH_MIN = 30, KEY_SCROLL = 22, PAGE_KEY = 0.875;
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // What this engine writes on <html> and <body> is put back as it was by stop: the current engine's names
 // (READER_DOCUMENT, the navigation's among them) and the title.
+// what views the gallery last open has, kept for the engine started again in another view (setView)
+let viewsOf: { gid: string; translatable: boolean; studyable: boolean } | null = null;
 function keepDocument() {
   const at = ([[document.documentElement, READER_DOCUMENT.html], [document.body, READER_DOCUMENT.body]] as const).map(([el, names]) => ({
     el, names, classes: names.classes.filter((c) => el.classList.contains(c)),
@@ -68,8 +76,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const timers = new Set<number>();
   const later = (fn: () => void, ms: number) => { const id = window.setTimeout(() => { timers.delete(id); if (!stopped) fn(); }, ms); timers.add(id); return id; };
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-  const [loadingScreen, topbar, pageCounter, modeToggle, bottombar, scrubSegments, scrubView, scrubTip, viewport] =
-    ['loadingScreen', 'topbar', 'pageCounter', 'modeToggle', 'bottombar', 'scrubSegments', 'scrubView', 'scrubTip', 'viewport'].map((id) => $(id));
+  const [loadingScreen, pageCounter, modeToggle, bottombar, scrubSegments, scrubView, scrubTip, viewport] =
+    ['loadingScreen', 'pageCounter', 'modeToggle', 'bottombar', 'scrubSegments', 'scrubView', 'scrubTip', 'viewport'].map((id) => $(id));
   html.classList.add('reader-engine-x');   // which engine runs, seen in the debug view's colour
   const endPageNav = initPageNav((path: string) => { flushUrl(); go(path); });
 
@@ -80,10 +88,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // The side navigation, when it is the one chosen (side-nav.ts); the top bar otherwise.
   const sn = sideNav(signal, gid, {
     mode: (next) => setMode(next), settings: () => setSettingsOpen(!settingsOpen), keys: () => setKeysOpen(!keysOpen),
-    top: () => { camY = 0; sendCam(true); }, fit: () => actions.fit(fit === 'height' ? 'width' : 'height'),
-    other: (id) => (id === 'snAuto' && S ? setAuto(!autoRaf) : id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : handOff(`#${id}`, () => $(id)?.click())),
+    top: () => { camY = 0; sendCam(true); }, fit: () => actions.fit(fit === 'height' ? 'width' : 'height'), room: () => relaid(),
+    other: (id) => (id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : handOff(`#${id}`, () => $(id)?.click())),
   });
-  let translatable = false, studyable = false;
+  // (started again in another view, the gallery's views are known already: its buttons stay pressable throughout)
+  let translatable = viewsOf?.gid === gid && viewsOf.translatable, studyable = viewsOf?.gid === gid && viewsOf.studyable;
   function syncSide() {
     if (!count) return;
     // the top bar's view toggle, as the current engine shows it (_updateViewToggle, _syncStudyAvailability)
@@ -104,24 +113,78 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let debugLoaded = false, dimValue = 0;
   let saved: Record<string, any> = {};
   let S: Strip | null = null, SP: number[][] = [];
-  let camY = 0, spread = 0;               // the camera's target: strip y, or a spread and a y within it
+  let camY = 0, camX = 0, spread = 0;               // the camera's target: strip y, or a spread and a y within it
   let worker: Worker | null = null;
   const decoders: Worker[] = [];
   let firstBlob: { i: number; blob: Blob } | null = null;
   const B = budget(Number(localStorage.getItem('shiori:readerEngineXThreads')) || null);
 
   // ── The view ──
-  const top = () => Math.round(topbar.getBoundingClientRect().bottom);
-  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: innerWidth, vh: innerHeight, top: top(), bottom: 3 });
+  // the room the pages leave on the window's edges: a pinned top bar's, and the progress bar's line where it stands
+  // at the top (under no pinned top bar) or the bottom (the current engine's --reader-fit-page-height)
+  const line = () => 3 / (devicePixelRatio || 1);
+  const barAt = () => bottombar.dataset.position;
+  const top = () => sn.topRoom() || (barAt() === 'top' ? line() : 0);
+  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: html.clientWidth || innerWidth, vh: innerHeight, top: top(), bottom: barAt() === 'bottom' ? line() : 0,
+    left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0 });
   let V = viewOf();
-  const relayout = () => { V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count); };
+  const relayout = () => {
+    // what the reader's stylesheet reads off the document, as the current engine writes it: the document scrolls
+    // (the scroll standing for the camera), the fit, the page direction, a device pixel's size in CSS px
+    for (const el of [html, document.body]) el.classList.add('reader-scroll');
+    document.body.classList.toggle('reader-fit-width', fit === 'width');
+    document.body.classList.toggle('reader-fit-height', fit === 'height');
+    document.body.classList.toggle('reader-page-rtl', rtl);
+    html.style.setProperty('--zoom-inv', String(1 / (devicePixelRatio || 1)));
+    V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count);
+    canvas.style.width = `${V.vw}px`; canvas.style.height = `${V.vh}px`;
+  };
   const scrollMax = () => (S ? stripMax(V, S) : spreadBoxes(V, SP[spread] || [], dims).scroll);
   const pageAtCam = () => (S ? stripPage(V, S, camY) : (SP[spread]?.[0] ?? 0));
 
   function sendView() { worker?.postMessage({ type: 'view', view: V, dpr: devicePixelRatio || 1 }); }
-  function sendCam(smoothly = false) {
+  // (smoothly: a step or a jump, which glides where smooth page scrolling is on; 'wheel': the wheel's own
+  // scrolling, which the browser eases whatever that setting says, in the current engine)
+  // ── The window's own scroll, standing for the camera: the document is as tall (and, a spread zoomed past the
+  // window, as wide) as what the camera can travel, so the scrollbars, native or drawn (scrollbar.js), show where
+  // it is and move it when dragged, as in the current engine. The camera drives it (the position shown, from the
+  // render worker, as it glides); a scroll this engine didn't make (a scrollbar dragged) moves the camera there.
+  const scroller = document.createElement('div');
+  scroller.className = 'rx-scroll';
+  scroller.style.cssText = 'position:relative;pointer-events:none;visibility:hidden';
+  viewport.appendChild(scroller);
+  signal.addEventListener('abort', () => { scroller.remove(); });
+  let widthAt = 0;
+  let docW = -1, docH = -1, wantX = 0, wantY = 0;
+  const overAcross = () => (S ? 0 : spreadBoxes(V, SP[spread] || [], dims).over);
+  function sizeDoc() {
+    // (less what stands above it in the document: a pinned top bar keeps its place in the flow)
+    const above = scroller.getBoundingClientRect().top + scrollY;
+    const h = Math.round(innerHeight + scrollMax() - above), w = Math.round((html.clientWidth || innerWidth) + overAcross());
+    if (h !== docH) { docH = h; scroller.style.height = `${h}px`; }
+    if (w !== docW) { docW = w; scroller.style.width = `${w}px`; }
+    // a scrollbar came or went: the width the pages have (once in a while: a strip fitted to the width that a
+    // scrollbar makes too short to scroll would otherwise come and go for ever)
+    if ((html.clientWidth || innerWidth) !== V.vw && performance.now() - widthAt > 500) { widthAt = performance.now(); later(() => relaid(), 0); }
+  }
+  function shownAt(m: { y: number; x: number; s: number }) {
+    wantY = Math.round(m.y); wantX = Math.round(m.x + overAcross() / 2);
+    if (Math.abs(scrollY - wantY) >= 1 || Math.abs(scrollX - wantX) >= 1) window.scrollTo(wantX, wantY);
+    syncBand(m.y);
+  }
+  window.addEventListener('scroll', () => {
+    if (!worker || (Math.abs(scrollY - wantY) <= 1.5 && Math.abs(scrollX - wantX) <= 1.5)) return;
+    wantY = scrollY; wantX = scrollX;
+    camY = scrollY; camX = scrollX - overAcross() / 2;
+    sendCam();
+  }, { passive: true, signal });
+  let sentY = 0, sentS = 0;
+  function sendCam(smoothly: boolean | 'wheel' = false) {
     camY = Math.max(0, Math.min(scrollMax(), camY));
-    worker?.postMessage({ type: 'cam', ty: camY, s: spread, smooth: smoothly && smooth });
+    if (camY > sentY || spread !== sentS) sn.movedOn();   // (an unpinned top bar goes as the pages move on)
+    sentY = camY; sentS = spread;
+    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || (smoothly && smooth && !reducedMotion()) });
+    sizeDoc();
     const page = pageAtCam();
     if (page !== cur) { cur = page; pageChanged(); }
     syncSide();
@@ -132,21 +195,27 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     i = Math.max(0, Math.min(count - 1, i));
     if (S) { camY = S.y[i]; cur = i; sendCam(smoothly); pageChanged(); return; }
     const s = spreadOf(SP, i);
-    if (s !== spread) { spread = s; camY = 0; }
+    if (s !== spread) { spread = s; camY = 0; camX = 0; }
     cur = SP[spread][0];
     sendCam();
     pageChanged();
   }
   function turn(dir: number) {
-    if (S) { goTo(cur + dir); return; }
+    if (S) { goTo(cur + dir, true); return; }
     const s = Math.max(0, Math.min(SP.length - 1, spread + dir));
     if (s === spread) return;
-    spread = s; camY = dir < 0 ? 1e9 : 0;   // back: the foot of a tall spread
-    camY = Math.min(camY, scrollMax());
+    spread = s; camX = 0; camY = 0;   // (a turn lands on the spread's top, either way, as the current engine's does)
     cur = SP[spread][0];
     sendCam(); pageChanged();
   }
-  function scrollBy(dy: number, smoothly: boolean) {
+  // across: a spread wider than the window (zoomed in), either way from its middle
+  function panBy(dx: number) {
+    if (S) return;
+    const over = spreadBoxes(V, SP[spread] || [], dims).over;
+    const x = Math.max(-over / 2, Math.min(over / 2, camX + dx));
+    if (x !== camX) { camX = x; sendCam(); }
+  }
+  function scrollBy(dy: number, smoothly: boolean | 'wheel') {
     camY += dy;
     sendCam(smoothly);
   }
@@ -162,6 +231,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     bottombar.classList.toggle('hidden', edge === 'off');
     document.body.classList.toggle('bar-hidden', edge !== 'bottom');
     html.style.setProperty('--botbar-visual-h', edge === 'bottom' ? 'calc(var(--botbar-h) * var(--zoom-inv, 1))' : '0px');
+    for (const side of ['top', 'left', 'right']) html.style.setProperty(`--bar-${side}-room`, edge === side ? 'calc(var(--botbar-h) * var(--zoom-inv, 1))' : '0px');
     if (count) buildBar();
     shownRange = null;
   }
@@ -187,19 +257,24 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     for (let i = from; i <= to; i++) { segs[i]?.classList.toggle('visited', i < first); segs[i]?.classList.toggle('active', i >= first && i <= last); }
     shownRange = [first, last];
     bottombar.setAttribute('aria-valuenow', String(first + 1));
-    // the band: what the screen shows, fractions of a page included
-    let a = first, b = last + 1;
-    if (S) { const rm = room(V); a = frac(camY); b = frac(camY + rm); }
-    let band = scrubView.firstElementChild as HTMLElement | null;
-    if (!band) { band = document.createElement('div'); band.className = 'scrub-view'; scrubView.appendChild(band); }
-    const at = a / count * 100, size = Math.max(0, b - a) / count * 100;
-    band.style.cssText = vertical() ? `top:${at}%;height:${size}%` : `left:${at}%;width:${size}%`;
+    syncBand(camY);
+  }
+  // the band: what the screen shows, fractions of a page included (the strip: as the camera is shown, gliding)
+  function syncBand(y: number) {
+    // (page modes: one range a page, the line between a spread's two drawn by reader.css)
+    const ranges: [number, number][] = S ? [[frac(y), frac(y + room(V))]] : [...(SP[spread] || [cur])].sort((p, q) => p - q).map((i) => [i, i + 1]);
+    while (scrubView.children.length < ranges.length) { const band = document.createElement('div'); band.className = 'scrub-view'; scrubView.appendChild(band); }
+    [...scrubView.children].forEach((band, k) => {
+      const r = ranges[k];
+      const css = !r ? 'display:none' : vertical() ? `top:${r[0] / count * 100}%;height:${Math.max(0, r[1] - r[0]) / count * 100}%` : `left:${r[0] / count * 100}%;width:${Math.max(0, r[1] - r[0]) / count * 100}%`;
+      if ((band as HTMLElement).style.cssText !== css) (band as HTMLElement).style.cssText = css;
+    });
   }
   const frac = (y: number) => { if (!S || !count) return 0; const i = rowAt(S, y); return i + Math.max(0, Math.min(1, (y - S.y[i]) / (S.h[i] || 1))); };
   let barQueued = false;
   function pageChanged() {
     pageCounter.textContent = `${formatCount(cur + 1)} / ${formatCount(count)}`;
-    syncSide();
+    syncSide(); if (fit !== 'off') syncZoom();
     if (!barQueued) { barQueued = true; requestAnimationFrame(() => { barQueued = false; if (!stopped) syncBar(); }); }
     syncUrl(); noteProgress();
   }
@@ -247,7 +322,19 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       readFile(i).then((blob) => { reading.delete(i); if (blob) readLog.push([performance.now(), blob.size]); if (!stopped) { worker?.postMessage({ type: 'file', i, blob }); pumpFiles(); } });
     }
   }
-  let translated = false, studyOn = false, textOn = false, display: 'image' | 'text' = 'image';   // the translation view, its pictures (text over the page hands over still)
+  // (until the gallery is open, the view asked for last: a press on T, B or their buttons as the engine starts
+  // again counts from there, as the current engine's does at once)
+  const askedView = (() => { try { return JSON.parse(localStorage.getItem('shiori:readerView') || '"off"'); } catch { return 'off'; } })();
+  let opened = false;
+  const showView = (view: string) => {
+    for (const [id, seg, v, can] of [['snTranslate', 'translateSeg', view === 'translate', translatable], ['snStudy', 'studySeg', view === 'study', studyable]] as const) {
+      const b = $(id);
+      if (b) { b.classList.toggle('is-on', v); b.setAttribute('aria-pressed', String(v)); if (translatable || studyable) { b.hidden = false; (b as HTMLButtonElement).disabled = !can; } }
+      $(seg)?.classList.toggle('active', v);
+    }
+  };
+  showView(askedView);
+  let translated = askedView === 'translate', studyOn = askedView === 'study', textOn = false, display: 'image' | 'text' = 'image';   // the translation view, its pictures (text over the page hands over still)
   async function readFile(i: number): Promise<Blob | null> {
     if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
     try {
@@ -262,9 +349,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
 
   // ── Reader settings and the keys list ──
   let settingsOpen = false, keysOpen = false;
+  const speed = () => Number(saved.readerAutoScrollSpeed) || 150;   // auto-play's, px a second (Reader settings)
   const values = (): SettingsValues => ({
     mode, fit, zoom: { scale: zoom, min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
-    gap, dim: dimValue, dimMax: 0.8, speed: saved.readerAutoScrollSpeed ?? 150, speedLabel: String(saved.readerAutoScrollSpeed ?? 150),
+    gap, dim: dimValue, dimMax: 0.8, speed: speed(), speedLabel: speedLabel(speed(), mode),
     navDirection: navRtl ? 'rtl' : 'ltr', pageDirection: rtl ? 'rtl' : 'ltr', coverOffset: cover, smoothScroll: smooth,
     overview: !saved.readerSkipOverview, stripFlow: saved.readerStripMode !== 'chapter', transitions: saved.readerChapterDivider !== false, pauseOnUp: saved.readerAutoPauseOnUp !== false,
     nav: sn.side ? 'side' : 'top',
@@ -278,9 +366,15 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const update = () => { settings.update(values()); syncSide(); };
   const keep = (obj: Record<string, unknown>) => { platform.kv.set(obj); Object.assign(saved, obj); };
   const relaid = (anchor = cur) => { relayout(); sendView(); goTo(anchor); update(); syncZoom(); };
-  const syncZoom = () => { $('snZoomValue').textContent = fit === 'off' ? `${Math.round(zoom * 100)}%` : '—'; };
+  // the size the pages show at, as a zoom: fitted, the size the fit gives the current page (the current engine's _fitAsZoom)
+  const shownZoom = () => {
+    if (fit === 'off') return zoom;
+    const base = mode === 'double' ? Math.min((V.vw - V.left - V.right) / 2, 900) : Math.min(1280, V.vw);
+    return pageBox(V, dims[cur]).w / base;
+  };
+  const syncZoom = () => { $('snZoomValue').textContent = `${Math.round(shownZoom() * 100)}%`; };
   const actions: SettingsActions = {
-    close: () => setSettingsOpen(false), byKeys: () => false,
+    close: () => setSettingsOpen(false), byKeys: () => focusByKeys,
     mode: (next) => setMode(next as Mode),
     fit: (next) => { fit = next as Fit; if (fit === 'off') zoom = 1; keep({ readerFitMode: fit, readerPageZoom: zoom }); relaid(); },
     zoom: (dir) => zoomBy(dir),
@@ -308,15 +402,25 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     displaySize: (on) => { keep({ readerDisplaySize: on }); update(); },
     engineX: () => {},   // (src/reader-x/pick.ts: the switch changes engine)
   };
+  // The keyboard goes back to the button that opened a dialog; a mouse leaves the focus nowhere (as the current
+  // engine's setReaderSettingsOpen, setKeybindOpen). Its top-bar button is lit while it is open.
+  let focusByKeys = false;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') focusByKeys = true; }, { capture: true, signal });
+  document.addEventListener('pointerdown', () => { focusByKeys = false; }, { capture: true, signal });
+  const giveFocusBack = (host: { contains(el: Element | null): boolean }, side: string, top: string) => {
+    const focused = document.activeElement;
+    if (focused && host.contains(focused)) { if (focusByKeys) $(sn.side ? side : top)?.focus(); else (focused as HTMLElement).blur(); }
+  };
   function setSettingsOpen(open: boolean) {
     if (open === settingsOpen) return;
-    if (open) setKeysOpen(false);
+    if (open) setKeysOpen(false); else giveFocusBack(settings, 'snSettings', 'readerSettingsBtn');
     settingsOpen = open;
     if (open) settings.show(values(), actions); else settings.hide();
   }
   function setKeysOpen(open: boolean) {
     if (open === keysOpen) return;
-    if (open) setSettingsOpen(false);
+    if (open) setSettingsOpen(false); else giveFocusBack(keys, 'snKeys', 'keybindBtn');
+    $('keybindBtn').classList.toggle('active', open);
     keysOpen = open;
     if (open) keys.show({ close: () => setKeysOpen(false) }); else keys.hide();
   }
@@ -324,7 +428,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function setMode(next: Mode) {
     if (!['single', 'double', 'strip'].includes(next)) return;
     const at = cur;
-    if (next !== 'strip') setAuto(false);   // (it runs in the strip only here)
+    if (next !== mode) setAuto(false);   // (auto-play stops on another reading mode)
     mode = next;
     keep({ readerMode: mode, ...(mode !== 'strip' ? { readerLastPageMode: mode } : {}) });
     if (mode === 'strip' && zoom > 1) zoom = 1;
@@ -335,20 +439,35 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
   function zoomBy(dir: number) {
     const max = mode === 'strip' ? 1 : ZOOM_MAX;
-    zoom = Math.round(Math.max(ZOOM_MIN, Math.min(max, (fit === 'off' ? zoom : 1) + dir * ZOOM_STEP)) * 100) / 100;
+    // zooming turns a fit off, carrying on from the size the fit showed the page at (the current engine's _fitAsZoom)
+    const from = shownZoom();
+    zoom = Math.round(Math.max(ZOOM_MIN, Math.min(max, from + dir * ZOOM_STEP)) * 100) / 100;
     fit = 'off';
     keep({ readerFitMode: fit, readerPageZoom: zoom });
     relaid();
   }
 
-  // ── Input ──
+  // ── Input: as the current engine reads it (reader spec §2, §3, §12) ──
   const overDialog = (el: EventTarget | null) => el instanceof Element && (settings.contains(el) || keys.contains(el));
-  let wheelAcc = 0;
-  // The click-held wheel (the current engine's): with the left button held on the pages, each notch of the wheel
-  // is a page, in every mode (the strip lands on the next page's top). Finer input travels 60 px a page.
-  let held = false, heldAcc = 0, heldPage = 0;
+  const wheelOff = (e: Event) => overDialog(e.target) || propertiesOpen() || feedbackOpen() || keysOpen;
+  // A notch of the wheel in CSS pixels, and how far it travels for a page (finer input, a trackpad, goes
+  // CLICK_WHEEL_STEP for one)
+  const notchOf = (e: WheelEvent) => {
+    let d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (e.deltaMode === 1) d *= 16; else if (e.deltaMode === 2) d *= innerHeight || 800;
+    return d;
+  };
+  const stepOf = (d: number) => {
+    const r = devicePixelRatio || 1, notch = Math.abs(d);
+    return notch >= CLICK_WHEEL_NOTCH_MIN / r ? Math.min(notch, CLICK_WHEEL_STEP / r) : CLICK_WHEEL_STEP / r;
+  };
+  // The click-held wheel: with the left button held on the pages, each notch is a page, in every mode (the
+  // strip glides to the next page's top, or is there at once with smooth page scrolling off); the click that
+  // ends such a run turns nothing.
+  let held = false, heldUsed = false, heldAcc = 0, heldPage = 0;
   window.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || !e.isPrimary || !(e.target instanceof Element)) return;
+    heldUsed = false;
     if (e.target.closest('button, a, input, textarea, select, [contenteditable]') || bottombar.contains(e.target) || overDialog(e.target)) return;
     held = true; heldAcc = 0; heldPage = cur;
   }, { capture: true, signal });
@@ -356,58 +475,115 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   document.addEventListener('pointerup', unhold, { signal });
   document.addEventListener('pointercancel', unhold, { signal });
   window.addEventListener('blur', unhold, { signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) unhold(); }, { signal });
+  let fitAcc = 0;
   window.addEventListener('wheel', (e) => {
-    if (!worker || overDialog(e.target) || e.ctrlKey) return;
-    e.preventDefault();
-    let d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-    if (e.deltaMode === 1) d *= 16; else if (e.deltaMode === 2) d *= innerHeight;
-    if (!d) return;
+    if (!worker || e.ctrlKey || wheelOff(e)) return;   // (Ctrl: the browser's zoom)
     if (held && (e.buttons === 0 || (e.buttons & 1))) {
+      const d = notchOf(e);
+      if (!d) return;
+      e.preventDefault(); heldUsed = true;
       if (Math.sign(d) !== Math.sign(heldAcc)) heldAcc = 0;
       heldAcc += d;
-      if (Math.abs(heldAcc) < (Math.abs(d) >= 30 ? Math.min(Math.abs(d), 60) : 60)) return;
+      if (Math.abs(heldAcc) < stepOf(d)) return;
       heldAcc = 0;
-      if (S) { heldPage = Math.max(0, Math.min(count - 1, heldPage + Math.sign(d))); goTo(heldPage); } else turn(Math.sign(d));
+      if (S) { heldPage = Math.max(0, Math.min(count - 1, heldPage + Math.sign(d))); goTo(heldPage, true); } else turn(Math.sign(d));
       return;
     }
-    if (S) { scrollBy(d, true); return; }
-    // page modes: a tall spread scrolls; at its edge (or one that fits) each notch turns a page
-    const max = scrollMax();
-    if (max > 0 && ((d > 0 && camY < max) || (d < 0 && camY > 0))) { scrollBy(d, true); return; }
-    if (Math.sign(d) !== Math.sign(wheelAcc)) wheelAcc = 0;
-    wheelAcc += d;
-    const step = Math.abs(d) >= 50 ? Math.min(Math.abs(d), 100) : 100;
-    if (Math.abs(wheelAcc) < step) return;
-    wheelAcc = 0;
-    turn(d > 0 ? 1 : -1);
+    e.preventDefault();
+    let dy = e.deltaY, dx = e.deltaX;
+    if (e.deltaMode === 1) { dy *= 16; dx *= 16; } else if (e.deltaMode === 2) { dy *= innerHeight; dx *= innerWidth; }
+    if (e.shiftKey && !dx) { dx = dy; dy = 0; }   // (Shift: across, as the browser scrolls)
+    if (Math.abs(dx) > Math.abs(dy)) { panBy(dx); return; }
+    if (!dy) return;
+    if (S) { sn.wheel(dy); scrollBy(dy, 'wheel'); return; }
+    // single and double page: a page that runs off the screen scrolls, and only that; with the page all on
+    // screen each notch turns a page (a spread), down reading on and up going back, whatever the direction
+    if (scrollMax() > 0) { sn.wheel(dy); scrollBy(dy, 'wheel'); return; }   // (a turn's wheel shows no top bar)
+    if (Math.sign(dy) !== Math.sign(fitAcc)) fitAcc = 0;
+    fitAcc += dy;
+    if (Math.abs(fitAcc) < stepOf(dy)) return;
+    fitAcc = 0;
+    turn(dy > 0 ? 1 : -1);
   }, { passive: false, capture: true, signal });
 
-  const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  // W / S / ↑ / ↓: a continuous scroll while held (no key-repeat wait), toward the last one pressed; Shift
+  // doubles it. In every mode, turning nothing.
+  const scrollKeys: number[] = [];
+  let keyRaf = 0, fast = false;
+  function keyScroll() {
+    const dir = scrollKeys[scrollKeys.length - 1];
+    if (!dir || !worker) { keyRaf = 0; return; }
+    camY += dir * (fast ? KEY_SCROLL : KEY_SCROLL / 2);
+    sendCam();
+    keyRaf = requestAnimationFrame(keyScroll);
+  }
+  function pressScroll(dir: number) {
+    const i = scrollKeys.indexOf(dir);
+    if (i !== -1) scrollKeys.splice(i, 1);
+    scrollKeys.push(dir);
+    if (!keyRaf) keyRaf = requestAnimationFrame(keyScroll);
+  }
+  const releaseScroll = (dir: number) => { const i = scrollKeys.indexOf(dir); if (i !== -1) scrollKeys.splice(i, 1); };
+  document.addEventListener('keyup', (e) => {
+    fast = e.shiftKey;
+    _setStudyTextSelectable(e.ctrlKey);   // (Ctrl held: study text is selectable)
+    const k = e.key.toLowerCase();
+    if (k === 'w' || e.key === 'ArrowUp') releaseScroll(-1);
+    if (k === 's' || e.key === 'ArrowDown') releaseScroll(1);
+  }, { signal });
+  const stopKeys = () => { scrollKeys.length = 0; fast = false; _setStudyTextSelectable(false); };
+  window.addEventListener('blur', stopKeys, { signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopKeys(); }, { signal });
+
+  // (the reader settings have no text to type: their sliders and switches leave the reader's keys working)
+  const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !settings.contains(el);
   document.addEventListener('keydown', (e) => {
+    _setStudyTextSelectable(e.ctrlKey);   // (Ctrl held: study text is selectable)
     // page properties and feedback over the pages: their own keys (I closes properties)
     if (propertiesOpen()) { if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); closePageProperties(); } return; }
     if (feedbackOpen()) return;
     if (e.key === 'Escape') {
-      if (settingsOpen && !settings.escape(e)) { e.preventDefault(); setSettingsOpen(false); }
-      else if (keysOpen) { e.preventDefault(); setKeysOpen(false); }
+      if (settingsOpen) { if (!settings.escape(e)) { e.preventDefault(); setSettingsOpen(false); } }
+      else { e.preventDefault(); setKeysOpen(!keysOpen); }   // (with nothing open, Escape shows the keys)
       return;
     }
     if (settingsOpen && settings.ownsKey(e)) return;
+    // a control pressed with the pointer lets go of the focus at the next key, so Space reads on rather than pressing
+    // it again (the current engine's _dropPointerFocus)
+    if (!typing(e.target) && !focusByKeys && !['Shift', 'Control', 'Alt', 'Meta', 'Tab'].includes(e.key)) { const el = document.activeElement as HTMLElement | null; if (el && el !== document.body) el.blur(); }
+    if (keysOpen) {   // nothing in it scrolls by them: the pages behind stay put (Space on a button still presses it)
+      if (e.key === '?') { e.preventDefault(); setKeysOpen(false); }
+      else if (e.key === ' ' ? !(e.target as Element)?.closest?.('button') : ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) e.preventDefault();
+      return;
+    }
     if (!typing(e.target) && e.key.toLowerCase() === 'f') { if (feedbackKey(e)) hoveredFeedback(); return; }   // (Ctrl/Cmd+F: the browser's Find)
-    if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey || !worker) return;
+    if (typing(e.target) || !worker) return;
+    if (e.key === '0' && (e.ctrlKey || e.metaKey) && !e.altKey) {   // the pages' size back: fit width at its widest, or 100 %
+      e.preventDefault();
+      if (fit !== 'off') { if (mode === 'strip') actions.fit('width'); else { fitMax = 1; keep({ readerFitMaxWidth: 1 }); relaid(); } }
+      else { zoom = 1; keep({ readerPageZoom: 1 }); relaid(); }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, shift = e.shiftKey;
-    const side = (right: boolean) => (navRtl ? !right : right) ? 1 : -1;
-    const rm = room(V);
+    fast = shift;
+    // ←/A and →/D turn toward their side of the screen (the navigation direction), Space always reads on;
+    // with Shift, to the first or last page. In the strip a turn glides.
+    const side = k === 'ArrowLeft' || k === 'a' ? 'left' : k === 'ArrowRight' || k === 'd' ? 'right' : null;
+    const dir = k === ' ' ? 1 : side ? (navRtl === (side === 'left') ? 1 : -1) : 0;
+    if (dir) {
+      e.preventDefault();
+      if (shift) goTo(dir > 0 ? count - 1 : 0, !!S); else turn(dir);
+      return;
+    }
     const act: (() => void) | undefined = ({
-      ArrowRight: () => (shift ? goTo(count - 1) : turn(side(true))), d: () => (shift ? goTo(count - 1) : turn(side(true))),
-      ArrowLeft: () => (shift ? goTo(0) : turn(side(false))), a: () => (shift ? goTo(0) : turn(side(false))),
-      ' ': () => (S ? scrollBy((shift ? -1 : 1) * rm * 0.9, true) : turn(shift ? -1 : 1)),
-      PageDown: () => (S ? scrollBy(rm * 0.9, true) : turn(1)), PageUp: () => (S ? scrollBy(-rm * 0.9, true) : turn(-1)),
-      ArrowDown: () => scrollOrTurn(1), s: () => scrollOrTurn(1), ArrowUp: () => scrollOrTurn(-1), w: () => scrollOrTurn(-1),
+      ArrowDown: () => pressScroll(1), s: () => pressScroll(1), ArrowUp: () => pressScroll(-1), w: () => pressScroll(-1),
+      PageDown: () => scrollBy(innerHeight * PAGE_KEY, 'wheel'), PageUp: () => scrollBy(-innerHeight * PAGE_KEY, 'wheel'),
       Home: () => goTo(0), End: () => goTo(count - 1),
       '1': () => setMode('single'), '2': () => setMode('double'), '3': () => setMode('strip'),
-      c: () => actions.coverOffset(!cover),
-      '+': () => zoomBy(1), '=': () => zoomBy(1), '-': () => zoomBy(-1),
+      c: () => { if (mode === 'double') actions.coverOffset(!cover); },
+      '+': () => zoomBy(1), '=': () => zoomBy(1), '-': () => zoomBy(-1), _: () => zoomBy(-1),
       e: () => (shift ? actions.fit('width') : zoomBy(1)), q: () => (shift ? actions.fit('height') : zoomBy(-1)),
       '?': () => setKeysOpen(!keysOpen),
       x: () => sn.toggle(), n: () => sn.toggle(),
@@ -416,20 +592,41 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // keys of what this engine doesn't do yet: the current engine, the key pressed again there
     if (k === 't') { e.preventDefault(); setView(translated ? 'off' : 'translate'); return; }
     if (k === 'b') { e.preventDefault(); setView(studyOn ? 'off' : 'study'); return; }
-    if (k === 'k' && S) { e.preventDefault(); setAuto(!autoRaf); return; }
+    if (k === 'k') { e.preventDefault(); setAuto(!autoRaf); return; }
     if (k === 'i') { e.preventDefault(); openProperties(cur); return; }
-    if (['g', 'k'].includes(k)) {
+    if (k === 'g') {
       e.preventDefault();
       const again = new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: shift, bubbles: true });
       handOff(`key ${k}`, () => document.dispatchEvent(again));
     }
   }, { signal });
-  function scrollOrTurn(dir: number) {
-    const rm = room(V);
-    if (S) { scrollBy(dir * rm * 0.15, true); return; }
-    const max = scrollMax();
-    if (max > 0 && ((dir > 0 && camY < max) || (dir < 0 && camY > 0))) scrollBy(dir * rm * 0.15, true); else turn(dir);
+
+  // A click on the page turns it in single and double page: its left half toward the left, its right half
+  // toward the right (the navigation direction). Beside the page nothing, so a double-click there can hide
+  // the controls (counted in pairs of quick clicks: a dblclick fires once a run). A balloon's clicks are its own.
+  let pairOpen = false;
+  function flipSideAt(e: MouseEvent): 'left' | 'right' | null {
+    if (S || !SP[spread]) return null;
+    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+    for (const i of SP[spread]) {
+      const x = boxOf(i, camY, spread);
+      if (x) { l = Math.min(l, x.x); r = Math.max(r, x.x + x.w); t = Math.min(t, x.y); b = Math.max(b, x.y + x.h); }
+    }
+    if (!(e.clientX >= l && e.clientX <= r && e.clientY >= t && e.clientY <= b)) return null;
+    return e.clientX < (l + r) / 2 ? 'left' : 'right';
   }
+  viewport.addEventListener('click', (e) => {
+    if (heldUsed) { heldUsed = false; e.preventDefault(); e.stopImmediatePropagation(); return; }   // the end of a click-held wheel
+    const own = !!(e.target as Element).closest?.('button, a, input, .bubble-box, .chd');
+    const side = own ? null : flipSideAt(e);
+    if (side) turn(navRtl === (side === 'left') ? 1 : -1);
+    const open = pairOpen;
+    pairOpen = false;
+    if (side || !e.detail || own) return;
+    if (e.detail === 1 || !open) { pairOpen = true; return; }
+    getSelection()?.removeAllRanges();
+    sn.toggle();
+  }, { signal });
 
   // The progress bar: pressed or dragged, the page under the pointer; pointed at, its number.
   const barIdx = (e: PointerEvent) => {
@@ -438,19 +635,45 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     return Math.max(0, Math.min(count - 1, Math.floor(f * count)));
   };
   let barHeld = false;
-  bottombar.addEventListener('pointerdown', (e) => { if (e.button !== 0 || !count) return; barHeld = true; bottombar.setPointerCapture(e.pointerId); goTo(barIdx(e)); }, { signal });
+  // (the strip glides to the page pressed, as the current engine's does)
+  bottombar.addEventListener('pointerdown', (e) => { if (e.button !== 0 || !count) return; barHeld = true; bottombar.setPointerCapture(e.pointerId); goTo(barIdx(e), true); }, { signal });
   bottombar.addEventListener('pointermove', (e) => {
     const i = barIdx(e);
-    scrubTip.textContent = formatCount(i + 1);
-    scrubTip.style.setProperty('--tip-at', `${(i + 0.5) / count * 100}%`);
-    scrubTip.classList.add('show');
-    if (barHeld && i !== cur && !(SP[spread] || []).includes(i)) goTo(i);
+    setTip(i);
+    if (barHeld && i !== cur && !(SP[spread] || []).includes(i)) goTo(i, true);
   }, { signal });
   const barUp = () => { barHeld = false; };
   bottombar.addEventListener('pointerup', barUp, { signal });
   bottombar.addEventListener('pointercancel', barUp, { signal });
-  bottombar.addEventListener('pointerenter', () => bottombar.classList.add('grown'), { signal });
-  bottombar.addEventListener('pointerleave', () => { if (!barHeld) { bottombar.classList.remove('grown'); scrubTip.classList.remove('show'); } }, { signal });
+  const grow = (on: boolean) => { bottombar.classList.toggle('grown', on); document.body.classList.toggle('bar-grown', on); };
+  bottombar.addEventListener('pointerenter', () => grow(true), { signal });
+  bottombar.addEventListener('pointerleave', () => { if (!barHeld) { grow(false); setTip(-1); } }, { signal });
+  // The page-number pill (reader spec §6, the current engine's _setBarTip and _glideTip): it rises over the first
+  // page pointed at, then glides from page to page (TIP_GLIDE_MS), never more than a page behind, and sinks back.
+  const TIP_GLIDE_MS = 40;
+  let tip = -1, tipAt = 0, tipTime = 0, tipRaf = 0;
+  const placeTip = () => scrubTip.style.setProperty('--tip-at', `${(tipAt + 0.5) / count * 100}%`);
+  function setTip(i: number) {
+    if (i === tip) return;
+    const from = tip;
+    segs[from]?.classList.remove('tip');
+    tip = i;
+    scrubTip.classList.toggle('show', i >= 0);
+    if (i < 0) return;
+    segs[i]?.classList.add('tip');
+    scrubTip.textContent = formatCount(i + 1);
+    if (from < 0) { tipAt = i; placeTip(); }
+    else if (!tipRaf) { tipTime = performance.now(); tipRaf = requestAnimationFrame(glideTip); }
+  }
+  function glideTip(now: number) {
+    tipRaf = 0;
+    if (tip < 0 || stopped) return;
+    const left = (tip - tipAt) * Math.exp(-Math.max(0, now - tipTime) / TIP_GLIDE_MS);
+    tipTime = now;
+    tipAt = Math.abs(left) < 0.01 ? tip : tip - Math.max(-1, Math.min(1, left));
+    placeTip();
+    if (tipAt !== tip) tipRaf = requestAnimationFrame(glideTip);
+  }
 
   // The top bar's controls: its own, and those it hands over.
   for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']] as const) $(id).addEventListener('click', () => setMode(m), { signal });
@@ -458,21 +681,25 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   $('keybindBtn').addEventListener('click', () => setKeysOpen(!keysOpen), { signal });
   $('translateSeg').addEventListener('click', () => setView(translated ? 'off' : 'translate'), { signal });
   $('studySeg').addEventListener('click', () => setView(studyOn ? 'off' : 'study'), { signal });
-  $('autoBtn').addEventListener('click', (e) => { if (S) { e.stopImmediatePropagation(); setAuto(!autoRaf); } }, { signal, capture: true });
-  for (const id of ['thumbBtn', 'autoBtn']) {
+  // the play buttons: a press plays or pauses (single and double page: the current engine's still), a drag sets
+  // the speed (reader-speed-drag.js, as the current engine's)
+  let speedDragging = false;
+  for (const id of ['snAuto', 'autoBtn']) wireSpeedDrag($(id), {
+    speed, label: () => speedLabel(speed(), mode), signal,
+    set: (v: number, persist: boolean) => { const s = Math.max(20, Math.min(1000, Math.round(v / 10) * 10)); saved.readerAutoScrollSpeed = s; if (persist) keep({ readerAutoScrollSpeed: s }); syncAuto(); update(); },
+    toggle: () => setAuto(!autoRaf),
+    dragging: (on: boolean) => { speedDragging = on; syncAuto(); },
+  });
+  for (const id of ['thumbBtn']) {
     $(id)?.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); handOff(`#${id}`, () => $(id)?.click()); }, { signal, capture: true });
   }
-  // what has no part here yet: the pin (the top bar always shows), auto-scroll's button (K hands over)
-  $('readerPinBtn').style.display = 'none';
-  // a double-click on the pages hides the side controls, or brings them back (as X and N)
-  viewport.addEventListener('dblclick', (e) => { if (!(e.target as Element).closest?.('button, a, input')) sn.toggle(); }, { signal });
   $('snZoomOut').addEventListener('click', () => zoomBy(-1), { signal });
   $('snZoomIn').addEventListener('click', () => zoomBy(1), { signal });
   // ── A page on its own (right-click, I): its menu, properties, translating it; feedback on a balloon (F) ──
   // as the current engine offers them (reader.js _openPageMenu, _openProperties, _openHoveredFeedback)
   function pageAt(x: number, y: number) {
     if (S) { const i = rowAt(S, Math.max(0, camY + y - V.top)); return Math.abs(x - V.vw / 2) <= S.w[i] / 2 ? i : -1; }
-    const b = spreadBoxes(V, SP[spread] || [], dims).boxes.find((r) => x >= r.x && x < r.x + r.w && y >= V.top + r.y - camY && y < V.top + r.y - camY + r.h);
+    const b = spreadBoxes(V, SP[spread] || [], dims, camX).boxes.find((r) => x >= r.x && x < r.x + r.w && y >= V.top + r.y - camY && y < V.top + r.y - camY + r.h);
     return b ? b.i : -1;
   }
   const openProperties = (i: number) => openPageProperties({ gid, pageNum: i + 1, url: urls[i], number: i + 1, total: count, chapter: null });
@@ -537,36 +764,75 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   window.addEventListener('resize', () => {
     if (resizeQueued) return;
     resizeQueued = true;
-    requestAnimationFrame(() => { resizeQueued = false; if (stopped || !worker) return; canvas.style.width = `${innerWidth}px`; canvas.style.height = `${innerHeight}px`; relaid(); });
+    requestAnimationFrame(() => { resizeQueued = false; if (stopped || !worker) return; relaid(); });
   }, { signal });
 
   // ── Auto-scroll (K, its buttons): the strip moves on by itself at the speed set (Reader settings), as the current
   // engine's (_autoScrollFrame): it stops at the end, on the wheel turned up (where Reader settings says so), on
-  // leaving the strip, and waits while the keys list is open. (Single and double page: the current engine's still.)
-  let autoRaf = 0, autoAt = 0;
+  // leaving the strip, and waits while the keys list is open. Single and double page, as the current engine's
+  // _autoPagesFrame: the pages on screen get their time (autoPageSeconds), a bar along the edge fills as it runs out
+  // and they turn when it's up; a page taller than the window scrolls from its top to its bottom, reaching it
+  // AUTO_HOLD_S before the turn (a short time: in half of it), and holds there; turned back by hand, it stops.
+  let autoRaf = 0, autoAt = 0, autoShown = 0, autoSpread = -1, autoStarted = false;
+  const AUTO_HOLD_S = 1;
+  const autoBar = document.createElement('div');
+  autoBar.className = 'auto-bar';
+  autoBar.innerHTML = '<span class="auto-bar-fill"></span>';
+  const autoFill = autoBar.firstElementChild as HTMLElement;
+  document.body.appendChild(autoBar);
   function setAuto(on: boolean) {
     if (on === !!autoRaf) return;
     cancelAnimationFrame(autoRaf); autoRaf = 0; autoAt = 0;
-    if (on && S) autoRaf = requestAnimationFrame(autoFrame);
+    if (on) { autoSpread = -1; autoStarted = true; autoRaf = requestAnimationFrame(autoFrame); }
+    else autoBar.classList.remove('show');
     syncAuto();
   }
   function autoFrame(now: number) {
     autoRaf = 0;
-    if (stopped || !S) { syncAuto(); return; }
+    if (stopped) return;
     const dt = autoAt ? Math.min(100, Math.max(0, now - autoAt)) : 1000 / 60;
     autoAt = now;
-    if (!keysOpen && !document.hidden) {
+    if (!keysOpen && !document.hidden && !propertiesOpen() && !feedbackOpen()) {
       const max = scrollMax();
-      if (camY >= max - 1) { syncAuto(); return; }   // the end: it stops
-      camY = Math.min(max, camY + (Number(saved.readerAutoScrollSpeed) || 150) * dt / 1000);
-      sendCam(false);
+      if (S) {
+        autoBar.classList.remove('show');
+        if (camY >= max - 1) { syncAuto(); return; }   // the end: it stops
+        camY = Math.min(max, camY + speed() * dt / 1000);
+        sendCam(false);
+      } else if (!autoPages(dt, max)) { autoBar.classList.remove('show'); syncAuto(); return; }
+      autoStarted = false;
     }
     autoRaf = requestAnimationFrame(autoFrame);
   }
+  function autoPages(dt: number, max: number) {
+    if (autoSpread >= 0 && spread < autoSpread && saved.readerAutoPauseOnUp !== false) return false;   // turned back
+    const time = autoPageSeconds(speed(), mode), scrollFor = Math.max(time - AUTO_HOLD_S, time / 2);
+    if (spread !== autoSpread) {
+      autoSpread = spread;
+      // started partway down a tall page, its time as far along as the page
+      autoShown = autoStarted && max > 1 ? Math.max(0, Math.min(1, camY / max)) * scrollFor : 0;
+    } else autoShown += dt / 1000;
+    if (autoShown >= time) {
+      if (spread >= SP.length - 1) return false;   // the end
+      turn(1); return true;
+    }
+    autoBar.dataset.at = saved.readerAutoBarPosition === 'top' ? 'top' : 'bottom';
+    autoBar.classList.toggle('rtl', navRtl);
+    autoFill.style.transform = `scaleX(${autoShown / time})`;
+    autoBar.classList.add('show');
+    if (max > 1) {
+      const left = scrollFor - autoShown;
+      const y = left > 0 ? Math.min(max, camY + (max - camY) * Math.min(1, dt / 1000 / left)) : max;
+      if (Math.abs(y - camY) >= 1 / (devicePixelRatio || 1) / 4) { camY = y; sendCam(false); }
+    }
+    return true;
+  }
   function syncAuto() {
     const on = !!autoRaf, label = t(on ? 'rd.tip_autoscroll_stop' : 'rd.tip_autoscroll');
+    const tip = `${label} · ${speedLabel(speed(), mode)}\n${t('rd.tip_autoscroll_drag')}`;
     for (const [b, svg] of [[$('snAuto'), on ? SN_PAUSE : SN_PLAY], [$('autoBtn'), on ? TB_PAUSE : TB_PLAY]] as const) {
-      b.innerHTML = svg; b.dataset.tip = label; b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', String(on));
+      b.innerHTML = svg; b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', String(on));
+      if (speedDragging) delete b.dataset.tip; else b.dataset.tip = tip;   // (the speed readout speaks for it while dragged)
     }
     $('snAuto').classList.toggle('is-on', on); $('autoBtn').classList.toggle('active', on);
   }
@@ -579,12 +845,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   layerHost.style.cssText = 'position:fixed;inset:0;z-index:1;overflow:hidden;pointer-events:none';
   type Rect = { x: number; y: number; w: number; h: number };
   // where page i is drawn with the camera at y (and spread s): as the render worker places it (onScreen)
-  function boxOf(i: number, y: number, s: number): Rect | null {
+  function boxOf(i: number, y: number, s: number, pan = camX): Rect | null {
     if (S) return S.h[i] ? { x: (V.vw - S.w[i]) / 2, y: V.top + S.y[i] - y, w: S.w[i], h: S.h[i] } : null;
-    const b = SP[s] && spreadBoxes(V, SP[s], dims).boxes.find((x) => x.i === i);
+    const b = SP[s] && spreadBoxes(V, SP[s], dims, pan).boxes.find((x) => x.i === i);
     return b ? { x: b.x, y: V.top + b.y - y, w: b.w, h: b.h } : null;
   }
-  let last: { y: number; s: number; shown: number[] } = { y: 0, s: 0, shown: [] };
+  let last: { y: number; x: number; s: number; shown: number[] } = { y: 0, x: 0, s: 0, shown: [] };
   function nearPages(shownNow: number[]) {
     const out = new Set<number>();
     const around = (i: number) => { for (let k = i - NEAR; k <= i + NEAR; k++) if (k >= 0 && k < count) out.add(k); };
@@ -595,19 +861,19 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function placeLayers() {
     if (!layers) return;
     const rects = new Map<number, Rect>();
-    for (const i of last.shown) { const r = boxOf(i, last.y, last.s); if (r) rects.set(i, r); }
+    for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) rects.set(i, r); }
     layers.frame(rects, nearPages(last.shown));
   }
   // a frame drawn: shown in the same task as its text is placed for it (on a 2D canvas: a bitmaprenderer's
   // canvas showed nothing in headless Chrome)
-  function drawn(m: { bmp: ImageBitmap; y: number; s: number; shown: number[] }) {
+  function drawn(m: { bmp: ImageBitmap; y: number; x: number; s: number; shown: number[] }) {
     if (shown) {
       if (canvas.width !== m.bmp.width || canvas.height !== m.bmp.height) { canvas.width = m.bmp.width; canvas.height = m.bmp.height; }
       shown.drawImage(m.bmp, 0, 0);
     }
     m.bmp.close();
     worker?.postMessage({ type: 'shown' });
-    last = { y: m.y, s: m.s, shown: m.shown };
+    last = { y: m.y, x: m.x || 0, s: m.s, shown: m.shown };
     placeLayers();
     // the first page shown: the loading screen goes a frame later (the canvas's first picture showed a frame late)
     if (m.shown.length && loadingScreen.style.display !== 'none') requestAnimationFrame(() => requestAnimationFrame(() => { if (!stopped) loadingScreen.style.display = 'none'; }));
@@ -623,11 +889,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
   // Translate (T, its buttons) and study mode (B): the engine started again in the view
   function setView(target: 'off' | 'translate' | 'study') {
-    if (target === 'translate' && !translatable) target = 'off';
-    if (target === 'study' && !studyable) target = 'off';
+    if (opened && target === 'translate' && !translatable) target = 'off';
+    if (opened && target === 'study' && !studyable) target = 'off';
     if (target === (studyOn ? 'study' : translated ? 'translate' : 'off')) return;
-    flushUrl(); saveProgress();
+    if (opened) { flushUrl(); saveProgress(); }
     keep({ readerView: target });
+    translated = target === 'translate'; studyOn = target === 'study'; showView(target);   // (its buttons say so at once, as the engine starts again in it)
     restart();
   }
 
@@ -683,7 +950,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     setStat('frame', `${s.p50.toFixed(1)} / ${s.p95.toFixed(1)} ms`);
     setStat('slow', `${s.slow}`);
     setStat('painted', `${s.painted}/s`);
-    setStat('passed', `${Math.round(Math.abs(s.vel))}/s · ${t('stats.missed', { n: Math.max(0, Math.round(Math.abs(s.vel)) - s.painted) })}`);
+    setStat('passed', `${s.passed}/s · ${t('stats.missed', { n: s.missed })}`);
     setStat('grey', `${s.greyPct}%`);
     setStat('page', `${s.page} / ${s.count} · ${t('stats.resident', { n: s.resident })}`);
     setStat('gpu', `${mb(s.texMB)} / ${mb(s.texBudgetMB)} MB`);
@@ -695,6 +962,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     setStat('upload', `${s.uploadMs} ms`);
     setStat('reads', `${mb(readLog.reduce((a, r) => a + r[1], 0) / 2 ** 20)} MB/s · ${reading.size}`);
     setStat('camera', `${Math.round(s.vel)}/s → ${s.aim}`);
+    graphSample({ fps: s.fps, p95: s.p95, painted: s.painted, passed: s.passed, decodes: s.decodes, uploadMs: s.uploadMs, gpuMB: s.texMB, gpuBudgetMB: s.texBudgetMB });
   }
   function onWorker(e: MessageEvent) {
     const m = e.data;
@@ -710,6 +978,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'want': want = m.list; pumpFiles(); break;
       case 'loaded': showLoaded(m.list); break;
       case 'frame': drawn(m); break;
+      case 'at': shownAt(m); break;
       case 'stats': showNumbers(m.s); break;
       // Automatic decode threads: more while they make pages faster, one let go where it made them slower
       case 'more': { const ps = Array.from({ length: m.n }, decoder); worker!.postMessage({ type: 'ports', ports: ps }, ps); break; }
@@ -720,7 +989,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         dims[m.i] = { w: m.w, h: m.h };
         worker!.postMessage({ type: 'dims', i: m.i, w: m.w, h: m.h });
         relayout();
-        if (S) { camY = S.y[anchor] + off; sendCam(); }
+        if (S) camY = S.y[anchor] + off;
+        sendCam();   // (single and double page too: the document's scroll is the page's size)
         break;
       }
       case 'log': if (probing) probeLog.push(m.buf); break;
@@ -748,14 +1018,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     translated = o.view.view === 'translate'; studyOn = o.view.view === 'study'; textOn = translated || studyOn;
     display = o.view.display === 'text' ? 'text' : 'image';
     translatable = o.refs.some((_: unknown, k: number) => !!o.metas[k]?.translated);
-    studyable = Array.isArray(o.study) && o.study.some((l: unknown) => Array.isArray(l) ? l.length > 0 : !!l);
+    // (study layers listed later, below, where the opening had none: known already if the engine started again)
+    studyable = (Array.isArray(o.study) && o.study.some((l: unknown) => Array.isArray(l) ? l.length > 0 : !!l)) || (viewsOf?.gid === gid && viewsOf.studyable);
+    opened = true;
+    viewsOf = { gid, translatable, studyable };
     if (o.first?.record) {
       if (textOn) notePictures(urls[o.within - 1], o.first.record);
       const b = translated ? pageSource(o.first.record, true, display) : o.first.record.blob;
       if (b instanceof Blob) firstBlob = { i: o.within - 1, blob: b };
     }
     // study mode offered where the gallery has study layers (read here where the opening didn't)
-    if (!studyable) api.derived.studyList(gid).then((l: unknown[]) => { if (!stopped && l?.length) { studyable = true; syncSide(); } }).catch(() => {});
+    if (!studyable) api.derived.studyList(gid).then((l: unknown[]) => { if (!stopped && l?.length) { studyable = true; viewsOf = { gid, translatable, studyable }; syncSide(); } }).catch(() => {});
     releaseOpening(opening);
     $('tbTitle').textContent = pickTitle(meta, navigator.language) || '';
     document.title = `Shiori — #${gid}`;
@@ -804,6 +1077,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       textureBytes: textOn ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, ports, adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
       backend: localStorage.getItem('shiori:readerEngineXBackend') === '"webgl2"' ? 'webgl2' : 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true' }, [...(off ? [off] : []), ...ports]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue });
+    sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
     if (probing) (globalThis as any).__rx = { get cur() { return cur + 1; }, get count() { return count; }, get mode() { return mode; }, log: probeLog, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }) };
@@ -829,7 +1103,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       for (const d of decoders) d.terminate();
       canvas.remove();
       layers?.stop(); layerHost.remove();
-      cancelAnimationFrame(autoRaf);
+      cancelAnimationFrame(autoRaf); autoBar.remove();
       dropJobs(); closePageProperties(); closeFeedback(); clearPageStatus();
       delete (globalThis as any).__rx;
       was.doc();

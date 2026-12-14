@@ -145,10 +145,8 @@ test('stats for nerds: Y opens it with the engine\'s figures, its close button c
   // the page menu offers it
   await page.mouse.click(640, 450, { button: 'right' });
   await until(page, () => [...document.querySelectorAll('[role="menuitem"]')].some((m) => /Stats for nerds/.test(m.textContent)), null, { what: 'the menu item' });
-  // and the keys list names its key (only while the experimental engine is on)
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('?');
-  await until(page, () => [...document.querySelectorAll('[data-kb="row"]')].some((r) => /Stats for nerds/.test(r.textContent) && /\bY\b/.test(r.textContent)), null, { what: 'Y in the keys list' });
+  // with its key beside it (the keys list keeps to the current engine's rows: it fits a window 900px tall)
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].some((m) => /Stats for nerds/.test(m.textContent) && /\bY\b/.test(m.textContent))), 'Y beside it');
 });
 
 // The side navigation is the experimental engine's too (the owner reads with it): its rail, pill, fit and zoom,
@@ -257,3 +255,52 @@ test('the page menu, page properties and the I key under the experimental engine
   await until(page, () => !!document.querySelector('[data-reader-part="properties"]'), null, { what: 'opened by I' });
   assert.ok(await runsX(page), 'nothing handed over');
 });
+
+// ── Input as the reader's own engine reads it (the owner, 2026-12-14: "no feature regressions"): each test runs on
+// both engines and asks the same of each ──
+const ENGINES = [['the reader\'s own engine', 'false'], ['the experimental engine', 'true']];
+const counter = (page) => page.$eval('#pageCounter', (el) => el.textContent.trim());
+// scrollY, read each frame for `ms`
+const scrollTrace = (page, ms) => page.evaluate((ms) => new Promise((done) => {
+  const out = [], end = performance.now() + ms;
+  const step = () => { out.push(Math.round(scrollY)); if (performance.now() < end) requestAnimationFrame(step); else done(out); };
+  requestAnimationFrame(step);
+}), ms);
+
+for (const [name, x] of ENGINES) {
+  for (const smooth of [true, false]) {
+    test(`${name}, the strip: a wheel notch with the button held goes to the next page's top, ${smooth ? 'gliding there (smooth page scrolling on)' : 'at once (smooth page scrolling off)'}`, { skip: !chromePath() }, async (t) => {
+      const page = await reader(t, { extra: { 'shiori:readerEngineX': x, 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"width"', 'shiori:readerSmoothScroll': String(smooth) } });
+      assert.equal(await runsX(page), x === 'true');
+      const start = await page.evaluate(() => Math.round(scrollY));
+      await page.mouse.move(640, 450);
+      await page.mouse.down();
+      const trace = scrollTrace(page, 600);
+      await page.mouse.wheel({ deltaY: 100 });
+      const ys = await trace;
+      await page.mouse.up();
+      const end = ys[ys.length - 1], between = ys.filter((y) => y > start + 2 && y < end - 2);
+      assert.ok(end > start + 300, `the strip moved on a page (${start} → ${end})`);
+      if (smooth) assert.ok(between.length >= 3, `it glided: ${between.length} frames on the way (${ys.join(' ')})`);
+      else assert.ok(between.length <= 1, `it was there at once: ${between.length} frames on the way (${ys.join(' ')})`);
+    });
+  }
+
+  test(`${name}, single page: the wheel turns pages only with the page all on screen; zoomed in, it scrolls the page and turns none`, { skip: !chromePath() }, async (t) => {
+    const page = await reader(t, { extra: { 'shiori:readerEngineX': x } });
+    assert.equal(await runsX(page), x === 'true');
+    await page.mouse.move(640, 450);
+    const c0 = await counter(page);
+    await page.mouse.wheel({ deltaY: 100 });
+    await until(page, (c) => document.getElementById('pageCounter').textContent.trim() !== c, c0, { what: 'fitted to the height, a notch turns a page' });
+    // zoomed in: the page runs off the screen, and the wheel scrolls it, down to its foot and no further
+    await page.keyboard.press('e'); await page.keyboard.press('e'); await page.keyboard.press('e');
+    await sleep(400);
+    const c1 = await counter(page), y0 = await page.evaluate(() => scrollY);
+    for (let k = 0; k < 40; k++) { await page.mouse.wheel({ deltaY: 100 }); await sleep(30); }
+    await sleep(500);
+    const y1 = await page.evaluate(() => scrollY);
+    assert.ok(y1 > y0 + 200, `the page scrolled (${y0} → ${y1})`);
+    assert.equal(await counter(page), c1, 'no page turned by the wheel on a page that runs off the screen');
+  });
+}

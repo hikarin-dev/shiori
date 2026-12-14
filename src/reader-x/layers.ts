@@ -7,7 +7,7 @@
 // them, a few a frame, and let go beyond. A layout changing (a page's size learnt, a zoom, a resize) keeps them:
 // each wrap takes its page's new box on the next frame, and its text scales with it (_syncLayerScale).
 import { buildPageLayer } from '@lib/reader-layers.js';
-import { studyFor, loadStudyRecords, setStudyPrefs, startStudy, stopStudy, picturesMissing, facesReady, _removeWrapBubbleLayer, _setStudyTextSelectable, studyPrefs } from '@lib/reader-study.js';
+import { studyFor, loadStudyRecords, setStudyPrefs, startStudy, stopStudy, picturesMissing, facesReady, _removeWrapBubbleLayer, _setStudyTextSelectable } from '@lib/reader-study.js';
 import { translationView } from '@lib/page-image.js';
 import type { Mode } from './layout';
 
@@ -30,7 +30,9 @@ export function textLayers(o: {
     srcFont: o.prefs.readerStudySrcFont === 'kiwi' ? 'kiwi' : 'yasashisa', furigana: o.prefs.readerFurigana === 'on' });
   startStudy();
   if (view.study) document.body.classList.add('study-mode');
-  _setStudyTextSelectable(view.study && studyPrefs().display === 'text');
+  // study text is selectable only while Ctrl is held, as in the current engine (engine.ts's keys): at rest a
+  // balloon hovers as its outline alone, the text's own ring kept for Ctrl
+  _setStudyTextSelectable(false);
 
   const has = (i: number) => {
     const s = studyFor(urls[i]);

@@ -4,7 +4,7 @@
 // navigation chosen, body.reader-side-hidden and html.reader-controls-hidden while hidden (X, N, a double-click),
 // html.sn-settling while it moves to a new place, and the panels' sizes (--sn-pill-w …) for CSS to place by. The
 // route sets the first of them before the frame paints (src/routes/reader/names.ts), from the same settings.
-import { snSvg, SN_MODE_SVG, SN_PLAY } from '@lib/reader-icons.js';
+import { snSvg, SN_MODE_SVG, SN_PLAY, READER_PIN_SVG, READER_UNPIN_SVG } from '@lib/reader-icons.js';
 import { t } from '@lib/i18n.js';
 import type { Mode, Fit } from './layout';
 
@@ -16,6 +16,7 @@ export type SideState = {
 };
 export type SideActions = {
   mode(next: Mode): void; settings(): void; keys(): void; top(): void; fit(): void;
+  room(): void;   // the room the top bar takes changed (pinned or not, the navigation's layout)
   // what the engine doesn't do yet: the control pressed, pressed again where it is done
   other(id: string): void;
 };
@@ -33,6 +34,11 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
     ['snMode', 'snTranslate', 'snStudy', 'snThumbs', 'snAuto', 'snSettings', 'snKeys', 'snTop', 'snFit', 'snZoomOut', 'snZoomIn', 'snChPrev', 'snChNext', 'snChLabel', 'snChNum', 'snChTotal', 'snOverview'].map($);
   let side = localStorage.getItem('shiori-reader-nav') !== 'top';
   let pinned = localStorage.getItem('shiori-reader-side-pin') !== '0';
+  // the top bar: pinned, it takes its room over the pages; unpinned (the default), it shows while pointed at
+  // (its reveal strip along the top) or after the wheel is turned up a while, and goes as the pages move on
+  let topPinned = localStorage.getItem('shiori-reader-pin') === '1', wheelUps = 0;
+  const pinBtn = $('readerPinBtn'), topbar = $('topbar'), reveal = $('topbarReveal');
+  const REVEAL_UNITS = 10;   // (the current engine's READER_NAV_REVEAL_UNITS)
   const on = (b: HTMLElement, v: boolean) => { b.classList.toggle('is-on', v); b.setAttribute('aria-pressed', String(v)); };
   const tip = (b: HTMLElement, key: string) => { b.dataset.tip = t(key); b.setAttribute('aria-label', t(key)); };
 
@@ -40,11 +46,17 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
     html.classList.add('sn-settling');
     requestAnimationFrame(() => requestAnimationFrame(() => html.classList.remove('sn-settling')));
   }
+  const hideTop = () => { wheelUps = 0; body.classList.remove('reader-nav-auto'); };
   function apply() {
     html.classList.toggle('reader-side-nav', side);
     body.classList.toggle('reader-side-nav', side);
     body.classList.toggle('reader-side-hidden', side && !pinned);
-    html.classList.toggle('reader-controls-hidden', side && !pinned);
+    body.classList.toggle('reader-unpinned', side || !topPinned);
+    html.classList.toggle('reader-controls-hidden', side ? !pinned : !topPinned);
+    body.classList.remove('reader-nav-hover');
+    hideTop();
+    pinBtn.innerHTML = topPinned ? READER_PIN_SVG : READER_UNPIN_SVG;
+    pinBtn.dataset.tip = t(topPinned ? 'rd.tip_unpin' : 'rd.tip_pin');
     // hidden, they let go of the focus that would hold them up
     if (side && !pinned && (document.activeElement as Element | null)?.closest?.('#sideNav, #sideZoom')) (document.activeElement as HTMLElement).blur();
   }
@@ -80,7 +92,7 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
   snKeys.addEventListener('click', () => act.keys(), { signal });
   snTop.addEventListener('click', () => act.top(), { signal });
   snFit.addEventListener('click', () => act.fit(), { signal });
-  for (const b of [snTranslate, snStudy, snThumbs, snAuto]) {
+  for (const b of [snTranslate, snStudy, snThumbs]) {   // (the play button: engine.ts, with its speed drag)
     b.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); act.other(b.id); }, { signal, capture: true });
   }
 
@@ -105,15 +117,40 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
     tip(snFit, s.fit === 'width' ? 'kb.fit_width' : 'kb.fit_height');
   }
 
+  pinBtn.style.display = '';
+  pinBtn.addEventListener('click', () => { setTopPin(!topPinned); }, { signal });
+  function setTopPin(p: boolean) {
+    topPinned = p;
+    try { localStorage.setItem('shiori-reader-pin', p ? '1' : '0'); } catch {}
+    if (!p && (document.activeElement as Element | null)?.closest?.('#sideZoom')) (document.activeElement as HTMLElement).blur();
+    apply();
+    act.room();
+  }
+  reveal.addEventListener('pointerenter', () => { if (!topPinned) body.classList.add('reader-nav-hover'); }, { signal });
+  reveal.addEventListener('pointerleave', (e) => { if (!topbar.contains(e.relatedTarget as Node)) body.classList.remove('reader-nav-hover'); }, { signal });
+  topbar.addEventListener('pointerleave', (e) => { if (e.relatedTarget !== reveal) body.classList.remove('reader-nav-hover'); }, { signal });
+
   settle();
   apply();
   return {
     sync,
     get side() { return side; },
+    // the room the top bar takes over the pages (CSS px): pinned and in use, its height
+    topRoom() { return !side && topPinned ? (parseFloat(getComputedStyle(html).getPropertyValue('--topbar-h')) || 54) : 0; },
+    // the pages scrolled by the wheel (not a turn): up a while shows an unpinned top bar, down hides it
+    wheel(dy: number) {
+      if (side || topPinned || !dy) return;
+      if (dy < 0) { if (!body.classList.contains('reader-nav-auto') && ++wheelUps >= REVEAL_UNITS) { wheelUps = 0; body.classList.add('reader-nav-auto'); } }
+      else hideTop();
+    },
+    movedOn() { if (!side && !topPinned) hideTop(); },
     // Reader settings → Navigation, and its place
-    layout(next: string) { side = next !== 'top'; settle(); apply(); },
+    layout(next: string) { side = next !== 'top'; settle(); apply(); act.room(); },
     place() { settle(); },
     // X, N or a double-click: hide the side controls, or bring them back for good
-    toggle() { if (!side) return; pinned = !pinned; try { localStorage.setItem('shiori-reader-side-pin', pinned ? '1' : '0'); } catch {} apply(); },
+    toggle() {
+      if (!side) { setTopPin(!topPinned); return; }
+      pinned = !pinned; try { localStorage.setItem('shiori-reader-side-pin', pinned ? '1' : '0'); } catch {} apply();
+    },
   };
 }

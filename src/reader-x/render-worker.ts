@@ -46,9 +46,19 @@ const uploads: Done[] = [];
 let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1;
 let probe = false, stopped = false, hidden = false;
 // The camera: strip, a world y; page modes, a spread and a y within it. `t*`: where it is going.
-const cam = { y: 0, ty: 0, s: 0, smooth: false };
+const cam = { y: 0, ty: 0, s: 0, x: 0, smooth: false };   // (x: a spread wider than the window panned across)
 // How fast it moves (strip: px a second; page modes: spreads a second), signed, and when it last moved.
 let vel = 0, lastMove = 0;
+// A glide (a page step, a jump, the wheel): the current engine's _glideStripTo, a critically damped spring at
+// 22/s (some 0.2 s a step) that keeps its speed when the target moves on, so a run of presses gets going at once.
+const GLIDE_K = 22;
+let camV = 0, glideFirst = false;
+function glide(t: number) {
+  const x = cam.y - cam.ty, e = Math.exp(-GLIDE_K * t), a = camV + GLIDE_K * x;
+  const nx = (x + a * t) * e;
+  camV = (camV - GLIDE_K * a * t) * e;
+  if (Math.abs(nx) < 0.5 && Math.abs(camV) < 20) { cam.y = cam.ty; camV = 0; } else cam.y = cam.ty + nx;
+}
 const track: [number, number][] = [];   // [when, where] of the camera's recent moves
 // What a page takes from its decode beginning to its picture on the GPU (ms), as measured.
 let latency = 90;
@@ -95,7 +105,7 @@ function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
   }
   const sp = SP[Math.max(0, Math.min(SP.length - 1, s))];
   if (!sp) return out;
-  const { boxes } = spreadBoxes(view, sp, dims);
+  const { boxes } = spreadBoxes(view, sp, dims, cam.x);
   for (const b of boxes) {
     const x0 = px(b.x), y0 = px(top + b.y - y);
     out.push({ x: x0, y: y0, w: px(b.x + b.w) - x0, h: px(top + b.y - y + b.h) - y0, tex: shows(b.i) ? P[b.i].tex : null, i: b.i } as Quad & { i: number });
@@ -383,8 +393,9 @@ function frame(t: number) {
   last = t;
   frameMs = frameMs * 0.9 + Math.max(4, Math.min(50, dt)) * 0.1;
   if (cam.y !== cam.ty) {
-    if (cam.smooth) { cam.y += (cam.ty - cam.y) * (1 - Math.exp(-dt / 60)); if (Math.abs(cam.ty - cam.y) < 0.5) cam.y = cam.ty; }
-    else cam.y = cam.ty;
+    if (cam.smooth) glide(glideFirst ? 1 / 60 : dt / 1000);
+    else { cam.y = cam.ty; camV = 0; }
+    glideFirst = false;
     dirty = true;
   }
   if (performance.now() - lastMove > 200 && vel) { vel = 0; }
@@ -397,14 +408,17 @@ function frame(t: number) {
     be.draw(ground, card, quads, dim); dirty = false;
     if (statsOn) noteFrame(t, quads);
     if (synced && !S && spreadReady(ss)) heldOnce = true;
-    if (synced) { const bmp = canvas.transferToImageBitmap(); inFlight = true; post({ type: 'frame', bmp, y: cam.y, s: ss, shown: quads.filter((q) => q.tex).map(idxOf) }, [bmp]); }
+    if (synced) { const bmp = canvas.transferToImageBitmap(); inFlight = true; post({ type: 'frame', bmp, y: cam.y, x: cam.x, s: ss, shown: quads.filter((q) => q.tex).map(idxOf) }, [bmp]); }
   }
+  if (statsOn) notePassed(t);
   if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
   if (probe) {
     logBuf.push(performance.timeOrigin + performance.now(), quads.length);
     for (const q of quads) { const i = idxOf(q); logBuf.push(i, q.tex ? (sharp(i) ? 2 : 1) : 0); }
     if (t - lastLog > 250) { post({ type: 'log', buf: logBuf }); logBuf = []; lastLog = t; }
   }
+  // where the camera is shown (the main thread's scrollbar and the bar's band follow it as it glides)
+  if (cam.y !== toldY || cam.x !== toldX || cam.s !== toldS) { toldY = cam.y; toldX = cam.x; toldS = cam.s; post({ type: 'at', y: cam.y, x: cam.x, s: cam.s }); }
   // the pages that would show at once (for the bar's debug view)
   const busy = ports.some((p) => p.job) || uploads.length || uploading;
   const going = cam.y !== cam.ty || busy || dirty || vel || (probe && logBuf.length) || statsOn;
@@ -415,25 +429,46 @@ function frame(t: number) {
   }
   if (going) kick();
 }
-let lastLoadedAt = 0;
+let lastLoadedAt = 0, toldY = -1, toldX = 0, toldS = -1;
 
 // ── Stats for nerds (stats.ts): kept only while the panel is open, sent four times a second ──
 let statsOn = false, lastStats = 0, uploadMs = 0;
 const ST = {
   frames: [] as { t: number; dt: number; pages: number[]; grey: number; n: number }[],
+  passed: [] as [number, number][], at: null as null | { y: number; s: number },   // [time, page] for each page the view passed over
   decodes: [] as number[], drops: [] as number[], formats: {} as Record<string, { n: number; ms: number }>, lastDraw: 0,
 };
 function noteFrame(t: number, quads: Quad[]) {
   ST.frames.push({ t, dt: ST.lastDraw ? t - ST.lastDraw : 0, pages: quads.filter((q) => q.tex).map(idxOf), grey: quads.filter((q) => !q.tex).length, n: quads.length });
   ST.lastDraw = t;
 }
+// The pages the view passed over since the last tick: in the strip each row whose place crossed the screen (those
+// between two ticks' cameras too, a fast wheel passing rows no frame showed), in page modes every page of each
+// spread turned past or to (spreads skipped by a jump along the bar aren't passed).
+function notePassed(t: number) {
+  const was = ST.at ?? { y: cam.y, s: cam.s };
+  if (S) {
+    if (!count) return;
+    const a = Math.min(was.y, cam.y), b = Math.max(was.y, cam.y) + view.vh - view.top;
+    for (let i = rowAt(S, Math.max(0, a)); i < count && S.y[i] < b; i++) ST.passed.push([t, i]);
+  } else if (Math.abs(cam.s - was.s) <= 8 || !ST.at) {
+    const d = Math.sign(cam.s - was.s);
+    for (let k = was.s; ; k += d) { for (const i of SP[k] || []) ST.passed.push([t, i]); if (k === cam.s || !d) break; }
+  } else for (const i of SP[cam.s] || []) ST.passed.push([t, i]);
+  ST.at = { y: cam.y, s: cam.s };
+}
 function postStats() {
   const now = performance.now(), since = now - 1000;
-  ST.frames = ST.frames.filter((f) => f.t >= since); ST.decodes = ST.decodes.filter((x) => x >= since); ST.drops = ST.drops.filter((x) => x >= since);
+  ST.frames = ST.frames.filter((f) => f.t >= since);
+  ST.passed = ST.passed.filter(([t]) => t >= since); ST.decodes = ST.decodes.filter((x) => x >= since); ST.drops = ST.drops.filter((x) => x >= since);
   const dts = ST.frames.map((f) => f.dt).filter((d) => d > 0 && d < 1000).sort((a, b) => a - b);
   const q = (p: number) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(dts.length * p))] : 0);
   const painted = new Set<number>(); let grey = 0, all = 0;
   for (const f of ST.frames) { for (const i of f.pages) painted.add(i); grey += f.grey; all += f.n; }
+  // missed: passed over in the window and never painted in it (those on screen now aren't passed yet)
+  const passed = new Set(ST.passed.map(([, i]) => i)), onNow = new Set(onScreen(cam.y, shownS < 0 ? cam.s : shownS).map(idxOf));
+  let missed = 0;
+  for (const i of passed) if (!painted.has(i) && !onNow.has(i)) missed++;
   const resident = P.filter((p) => p.tex).length, files = P.filter((p) => p.blob).length;
   const queued = wanted().order.filter((k) => P[k].blob && !P[k].busy && !sharp(k)).length;
   const lead = Math.abs(vel) * (latency + fileLat) / 1000;
@@ -441,7 +476,7 @@ function postStats() {
   const aim = S ? stripPage(view, S, Math.max(0, cam.ty + vel * (latency + fileLat) / 1000)) : (SP[Math.max(0, Math.min(SP.length - 1, cam.s + Math.sign(vel) * Math.ceil(lead)))]?.[0] ?? page);
   post({ type: 'stats', s: {
     fps: ST.frames.length, p50: q(0.5), p95: q(0.95), slow: dts.filter((d) => d > 20).length,
-    painted: painted.size, greyPct: all ? Math.round(grey / all * 100) : 0, page: page + 1, count, resident, files,
+    painted: painted.size, passed: passed.size, missed, greyPct: all ? Math.round(grey / all * 100) : 0, page: page + 1, count, resident, files,
     texMB: texBytes / 2 ** 20, texBudgetMB: texBudget * budgetShare / 2 ** 20, fileMB: fileBytes / 2 ** 20, fileBudgetMB: fileBudget * budgetShare / 2 ** 20,
     busy: ports.filter((p) => p.job).length, threads: ports.length, queued, uploads: uploads.length,
     decodes: ST.decodes.length, formats: Object.fromEntries(Object.entries(ST.formats).map(([k, v]) => [k, Math.round(v.ms / v.n)])),
@@ -503,9 +538,10 @@ scope.onmessage = async (e: MessageEvent) => {
         vel = span >= 30 ? (pos - p0) / span * 1000 : Math.sign(step) * Math.max(Math.abs(vel), Math.abs(step) / 16 * 1000);
         lastMove = now;
       }
-      cam.ty = m.ty; cam.smooth = !!m.smooth;
+      if (m.smooth && cam.y === cam.ty) glideFirst = true;   // a glide from rest: its first frame counts as 1/60 s
+      cam.ty = m.ty; cam.smooth = !!m.smooth; cam.x = m.x || 0;
       if (m.s !== cam.s) { cam.s = m.s; cam.y = m.ty; }
-      if (!m.smooth) cam.y = m.ty;
+      if (!m.smooth || cam.y === cam.ty) { cam.y = m.ty; camV = 0; }
       dirty = true; kick();
       break;
     }
@@ -541,7 +577,7 @@ scope.onmessage = async (e: MessageEvent) => {
       dirty = true; kick();
       break;
     }
-    case 'stats': statsOn = !!m.on; ST.frames = []; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
+    case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
     case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
     case 'dump': post({ type: 'dump', state: { threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
       tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind } }); break;

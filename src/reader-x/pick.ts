@@ -53,7 +53,14 @@ export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } 
     const handOff = (reason: string, again?: () => void) => { if (!handed) { handed = true; why = reason; setTimeout(() => { if (!stopped) swap(false, again || null); }); } };
     if (x) why = '';
     // (a view turned on or off under engine X: it starts again in the view, on the same page)
-    const restart = () => setTimeout(() => { if (!stopped) swap(true, null); });
+    // (the frame's loading screen, new with it, lets presses through meanwhile: a second view pressed as the first
+    // comes is taken, as the current engine takes it at once)
+    const restart = () => setTimeout(() => {
+      if (stopped) return;
+      swap(true, null);
+      const ls = document.getElementById('loadingScreen');
+      if (ls) ls.style.pointerEvents = 'none';
+    });
     running = x ? startReaderX(own, handOff, restart) : startReader(own);
     labelEngine();
     if (replay && !x) {
