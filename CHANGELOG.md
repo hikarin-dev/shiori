@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.8 — 2026-12-14
+
+### Changed
+
+- Flipping through pages very fast in single or double page now shows far more of the pages you pass, and the scroll wheel no longer stutters or lags behind on large pages. When you stop, the page you land on appears first.
+- The reader uses less memory while you rest on a page.
+
+### Fixed
+
+- Galleries whose translation is kept in layers no longer fall behind when you flip through them quickly, and the page you stop on appears sooner.
+
 ## v1.4.7 — 2026-12-13
 
 ### Added
