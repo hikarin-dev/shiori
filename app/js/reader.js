@@ -687,6 +687,7 @@ let _landTimer = 0;
 // of their intervals).
 const TURN_RATE_N = 6;
 function _turnRate(t = performance.now()) {
+  if (mode === 'strip') return _stripRate(t);
   const k = _turnTimes.length;
   if (k < 2) return 0;
   const last = _turnTimes[k - 1];
@@ -696,14 +697,26 @@ function _turnRate(t = performance.now()) {
   const iv = Math.max(1, (last - _turnTimes[i]) / (k - 1 - i));
   return t - last > Math.max(LAND_MS, 3 * iv) ? 0 : 1000 / iv;
 }
+// The strip passes several pages in a frame at speed, each counted at the frame's time: its rate is the pages
+// passed in the last TURN_RATE_MS (over the time since the first, in a move just begun).
+function _stripRate(t) {
+  const k = _turnTimes.length;
+  if (!k) return 0;
+  let n = 0;
+  while (n < k && t - _turnTimes[k - 1 - n] <= TURN_RATE_MS) n++;
+  if (n < 2) return 0;
+  const rate = 1000 * n / Math.max(50, t - _turnTimes[k - n]);
+  return t - _turnTimes[k - 1] > Math.max(LAND_MS, 3000 / rate) ? 0 : rate;
+}
 // Turns the reader makes while a copy begun now is made: 0 at rest or turning slower than copies are made.
 function _leadTurns() {
-  if (!_displaySizeOn() || (mode !== 'single' && mode !== 'double')) return 0;
+  if (!_displaySizeOn()) return 0;
   const rate = _turnRate();
   // (none where the page lays pictures over itself: those are not copies, and show as they come ready, below)
   if (_overlayPictures(currentPage)) return 0;
   const turns = rate * (_rend.serviceMs() || 250) / 1000;
-  return turns >= 1 ? Math.ceil(turns * LEAD_MARGIN) + 1 : 0;
+  // (the strip's at most what its window reads ahead, URL_EVICT_BEYOND)
+  return turns >= 1 ? Math.min(mode === 'strip' ? URL_EVICT_BEYOND / 2 : Infinity, Math.ceil(turns * LEAD_MARGIN) + 1) : 0;
 }
 // Turns from what is shown to page p in the direction of travel (0: shown; below 0: passed).
 function _turnsTo(p) {
@@ -721,9 +734,19 @@ function _turnsTo(p) {
 // behind counting double, and none outside what is read ahead (or preloaded where the pointer rests).
 let _preloadPages = new Set();
 function _copyRank(u) {
-  if (mode !== 'single' && mode !== 'double') return 0;
   const idx = _blobPage.get(u);
   if (idx === undefined) return 0;
+  if (mode === 'strip') {
+    // The strip (step M): the row the reading line will be on when a copy begun now is made comes first, the
+    // nearest it next; one it would pass before its copy is made waits, and one passed is let go. (Aimed
+    // with LEAD_MARGIN, a row is still begun while it can be made in time, with none: at speed the line
+    // passes a row in a few milliseconds, and a row asked for at the aim is behind it by the time a
+    // worker is free.)
+    const k = (idx + 1 - currentPage) * _stripDir, lead = _leadTurns();
+    if (lead) return k < 0 ? -1 : k < _turnRate() * (_rend.serviceMs() || 250) / 1000 ? Infinity : Math.abs(k - lead);
+    return k >= 0 ? k : -2 * k;
+  }
+  if (mode !== 'single' && mode !== 'double') return 0;
   const p = idx + 1, k = _turnsTo(p), lead = _leadTurns();
   if (lead) return k < 0 ? -1 : k < lead ? Infinity : k - lead;
   // A page laying pictures over itself, turned past while turning fast: its copy is made while the page is
@@ -740,8 +763,12 @@ function _copyRank(u) {
 // the others, and that page is the one waited for now.
 function _onLanded() {
   _landTimer = 0;
-  if (mode !== 'single' && mode !== 'double') return;
   if (_turnRate()) { _landSoon(); return; }
+  if (mode === 'strip') {
+    for (const img of stripView.querySelectorAll('.page-img.rend-wait')) img.classList.remove('rend-wait');
+    _lastSyncCenter = Infinity; _syncStripWindow(); _rend.pump(); return;
+  }
+  if (mode !== 'single' && mode !== 'double') return;
   _warmNeighbors(currentPage);
   _rend.pump();
   const wake = _landWake; _landWake = null; wake?.();
@@ -760,6 +787,16 @@ function _landSoon() {
   _landTimer = setTimeout(_onLanded, Math.max(LAND_MS, 3 * iv) + 1);
 }
 
+// The strip moved its reading line from page `from` to `to`: each page passed counts as a turn (a scroll
+// passes several in a frame at speed); further than STRIP_JUMP pages at once is a jump.
+const STRIP_JUMP = 6;
+function _noteStripMove(from, to) {
+  if (Math.abs(to - from) > STRIP_JUMP) { _turnTimes.length = 0; return; }
+  const t = performance.now();
+  for (let i = Math.abs(to - from); i > 0; i--) _turnTimes.push(t);
+  while (t - _turnTimes[0] > WARM_RATE_MS) _turnTimes.shift();
+  _landSoon();
+}
 function _noteTurn(from, to) {
   if (to === from) return;
   _pageDir = Math.sign(to - from);
@@ -2347,6 +2384,7 @@ function _setCurrentPageFromProportion(p) {
   if (row > Math.floor(at) && _stripRowShows(row) < _stripRowShows(row - 1)) row--;
   const pg = _viewBase + row + 1;
   if (pg === currentPage) return;
+  _noteStripMove(currentPage, pg);
   currentPage = pg;
   updateCounter();
   highlightThumb(pg - 1);
@@ -3790,6 +3828,15 @@ function _measureStripReach(row) {   // row: local index at the reading line
 // How far row i is from the reading row c, rows behind counting double: loads and decodes go ahead
 // in the direction the window faces first (_winDir).
 const _stripCost = (i, c) => ((i - c) * _winDir >= 0 ? Math.abs(i - c) : 2 * Math.abs(i - c));
+// The same while the strip moves faster than copies at screen size are made (step M, `_winLead` rows: the
+// rows its reading line passes while one is made): rows it will pass first aren't read (Infinity), and
+// the rest count from the row it will be on when one begun now is made.
+let _winLead = 0;
+function _rowCost(i, c) {
+  if (!_winLead) return _stripCost(i, c);
+  const k = (i - c) * _winDir;
+  return k < _winLead ? Infinity : k - _winLead;
+}
 
 // ── Flying ──
 // Scrubbing (dragging the scrollbar, the progress bar or the thumbnails across hundreds of pages),
@@ -3946,7 +3993,7 @@ async function _mountOne(idx, gen, swap) {
     await _atMost(faces, FACE_WAIT_MS); if (_rsStopped) return;
     if (_stripGen !== gen || idx < _winLo || idx > _winHi) return;
   }
-  const near = _stripCost(idx, _winC) <= _decodeAhead;
+  const near = _rowCost(idx, _winC) <= _decodeAhead;
   if (swap && near && img.getAttribute('src')) {
     if (!await _readyInBox(url, img)) {   // the replacement made ready before swapping in
       const pre = new Image(); pre.src = url;
@@ -3954,6 +4001,10 @@ async function _mountOne(idx, gen, swap) {
     }
     if (_rsStopped || _stripGen !== gen) return;
   }
+  // Moving faster than copies are made, a row's original isn't painted until the strip comes to rest: the
+  // browser would decode it whole as the row went by (some 100 ms a 28 MP page, on the threads the copies
+  // need), and the row passes in a frame or two. Its copy shows over it once made.
+  img.classList.toggle('rend-wait', !!_winLead && _displaySizeOn());
   img.src = url;
   img.dataset.vk = vk;
   _mountedIdx.add(idx);
@@ -3961,7 +4012,9 @@ async function _mountOne(idx, gen, swap) {
   _rend.show(img);   // a copy held at its box shows at once
   const wrap = _stripWraps[idx];
   if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + idx + 1);
-  if (near) await _decodeRow(img);
+  // (moving faster than copies are made, a copy waits its turn in the workers' queue, which orders them:
+  // no load's place is held for it)
+  if (near) { const made = _decodeRow(img); if (!_winLead) await made; }
 }
 
 // Wait for a strip image to decode. Chrome never settles a decode() whose src is removed within a
@@ -3969,14 +4022,18 @@ async function _mountOne(idx, gen, swap) {
 // holds one of the shared slots until it ends, so a few of those would stop every page loading.
 // Releasing a row (_syncStripWindow) ends the wait on it.
 const _decodeWaits = new WeakMap();   // img → ends the wait on its decode
+const _rowDecoded = new WeakMap();    // img → the src its original was decoded for (it paints at once)
 function _decodeRow(img) {
   _decodeWaits.get(img)?.();
   return new Promise(done => {
     const end = () => { if (_decodeWaits.get(img) === end) _decodeWaits.delete(img); done(); };
     _decodeWaits.set(img, end);
     // At screen size: its copy, or (shown at or above its own size) the original.
-    if (_displaySizeOn()) _rend.render(img).then(ok => (ok ? end() : img.decode().then(end, end)), end);
-    else img.decode().then(end, end);
+    // (a copy let go, its row passed before it was begun: nothing else is asked for it)
+    const decoded = () => { _rowDecoded.set(img, src); _noteLoaded(); end(); };
+    const src = img.getAttribute('src');
+    if (_displaySizeOn()) _rend.render(img).then(ok => (ok || ok === null ? end() : (img.classList.remove('rend-wait'), img.decode().then(decoded, end))), end);
+    else img.decode().then(decoded, end);
   });
 }
 
@@ -3995,12 +4052,14 @@ function _syncStripWindow(swap = false, aim = currentPage) {
   const c = _winC = center - 1;
   _winDir = _glideEl?.isConnected && _glideBack ? _glideBack : _stripDir;
   _measureStripReach(c);
-  const lo = _winLo = Math.max(0, c - (_winDir > 0 ? _mountBehind : _mountAhead));
-  const hi = _winHi = Math.min(_viewCount - 1, c + (_winDir > 0 ? _mountAhead : _mountBehind));
+  _winLead = _leadTurns();
+  const ahead = Math.max(_mountAhead, _winLead + _decodeAhead);
+  const lo = _winLo = Math.max(0, c - (_winDir > 0 ? _mountBehind : ahead));
+  const hi = _winHi = Math.min(_viewCount - 1, c + (_winDir > 0 ? ahead : _mountBehind));
 
   // Missing pages show their spinner only this near the screen (reader.css).
   const near = new Set();
-  for (let i = lo; i <= hi; i++) if (_stripCost(i, c) <= _decodeAhead) near.add(_stripWraps[i]);
+  for (let i = lo; i <= hi; i++) if (_rowCost(i, c) <= _decodeAhead) near.add(_stripWraps[i]);
   for (const wrap of _nearRows) if (!near.has(wrap)) wrap.classList.remove('near');
   for (const wrap of near) wrap.classList.toggle('near', true);   // no write when it's already there
   _nearRows = near;
@@ -4019,8 +4078,8 @@ function _syncStripWindow(swap = false, aim = currentPage) {
   // Pages at screen size: a row's copy is kept while it is within twice the decode reach, then let go (as the
   // browser lets go of a decoded original it no longer draws); it is made again as the row comes back near.
   for (const idx of _mountedIdx) {
-    const img = _stripImgs[idx];
-    if (img?._rend && _stripCost(idx, c) > 2 * _decodeAhead) _rend.letGo(img);
+    const img = _stripImgs[idx], k = (idx - c) * _winDir;
+    if (img?._rend && (_winLead ? k < -2 * _decodeAhead || k > _winLead + 2 * _decodeAhead : _stripCost(idx, c) > 2 * _decodeAhead)) _rend.letGo(img);
   }
 
   const pending = [];
@@ -4028,14 +4087,14 @@ function _syncStripWindow(swap = false, aim = currentPage) {
     const img = _stripImgs[i];
     if (img.getAttribute('src') && img.dataset.vk === _variantKey(pages[_viewBase + i])) {
       // Already mounted: re-warm the decode cache near the viewport (no-op when still resident).
-      if (_stripCost(i, c) <= _decodeAhead) { if (_displaySizeOn()) _rend.render(img); else img.decode().catch(() => {}); }
+      if (_rowCost(i, c) <= _decodeAhead) { if (_displaySizeOn()) _rend.render(img); else img.decode().catch(() => {}); }
       const wrap = _stripWraps[i];
       if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + i + 1);
       continue;
     }
-    pending.push(i);
+    if (_rowCost(i, c) < Infinity) pending.push(i);
   }
-  pending.sort((a, b) => _stripCost(a, c) - _stripCost(b, c));
+  pending.sort((a, b) => _rowCost(a, c) - _rowCost(b, c));
   let at = 0;
   function next() {
     if (_stripGen !== gen) return;
@@ -4228,8 +4287,8 @@ function _applyReaderCoverOffset(on, persist = true) {
 }
 
 // ── Debug: loaded pages on the bar (Reader settings → Debug) ──
-// The pages whose image the reader holds, loaded and ready to show, turn blue on the bar: a strip
-// row's, or one decoded ahead for a flip or a jump (_decoded). Off, it costs a flag check; on, one
+// The pages whose picture would paint at once turn blue on the bar (step M: not those only read): a strip
+// row's, or one decoded or made at screen size ahead for a flip or a jump. Off, it costs a flag check; on, one
 // pass over the bar's segments in a frame where something loaded or was let go.
 let _loadedRaf = 0;
 function _applyReaderDebugLoaded(on, persist = true) {
@@ -4281,11 +4340,13 @@ function _paintLoaded() {
   const ch = _chapters[_curChIdx];
   const held = new Set();
   if (readerDebugLoaded) {
+    // (what would paint at once: a strip row showing its copy, or its original decoded; a page decoded, or
+    // its copy held for the box it is shown in. A file read but not decoded paints nothing for a while.)
     for (const idx of _mountedIdx) {
-      const img = _stripImgs[idx];
-      if (img?.complete && img.naturalWidth) held.add(_viewBase + idx);
+      const img = _stripImgs[idx], src = img?.getAttribute('src');
+      if (src && ((img._rend && img._rend.url === src) || _rowDecoded.get(img) === src)) held.add(_viewBase + idx);
     }
-    for (const [key, url] of _pageUrlCache) if (url && (_decoded.has(url) || _rend.holds(url))) held.add(_pageIdxByUrl.get(key.slice(2)));
+    if (mode !== 'strip') for (const [key, url] of _pageUrlCache) if (url && _isHeld(url)) held.add(_pageIdxByUrl.get(key.slice(2)));
   }
   const segs = scrubSegments.children;
   for (let i = 0; i < segs.length; i++) {
@@ -4586,6 +4647,7 @@ function _scrollStripToPage(n) {
   const t = stripView.querySelector(`[data-page="${n}"]`);
   if (!t) return false;
   _glideStripTo(t);
+  _noteStripMove(currentPage, n);
   currentPage = n;
   updateCounter();
   highlightThumb(n - 1);

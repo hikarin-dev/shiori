@@ -276,7 +276,8 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
     return false;
   }
 
-  // Show img's copy, making it first if it isn't held: true once it shows, false where the original shows.
+  // Show img's copy, making it first if it isn't held: true once it shows, false where the original shows,
+  // null where it was let go before it was begun.
   async function render(img, tries = 2) {
     if (show(img) || !on()) return !!img._rend && img._rend.url === img.getAttribute('src');
     const url = img.getAttribute('src') || '';
@@ -284,6 +285,7 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
     const box = measure(img);
     if (!box) return false;
     const ok = await make(url, box);
+    if (ok === null) return null;   // let go before it was begun (its page passed): nothing else is asked for it
     if (!ok || img.getAttribute('src') !== url) return false;
     if (show(img)) return true;
     return tries > 1 ? render(img, tries - 1) : false;   // the box moved while it was made

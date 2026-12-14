@@ -845,7 +845,7 @@ test('resting the pointer on a thumbnail readies its page', { skip: !chromePath(
   await page.waitForFunction(n => document.querySelector(`.scrub-segment:nth-child(${n})`).classList.contains('debug-loaded'), { timeout: 3000 }, n);
 });
 
-test('the debug view colours the pages the reader holds, and nothing when off', { skip: !chromePath() }, async t => {
+test('the debug view colours the pages that would paint at once, and nothing when off', { skip: !chromePath() }, async t => {
   const page = await reader(t, { at: 20 });
   const marked = () => page.evaluate(() => {
     const segs = [...document.querySelectorAll('.scrub-segment')];
@@ -858,15 +858,17 @@ test('the debug view colours the pages the reader holds, and nothing when off', 
   assert.deepEqual((await marked()).blue, [], 'off, the bar shows nothing extra');
   await setDebug(page, true);
   await scrollSettled(page);
-  // Every page the strip holds, and only those, turns blue (a frame after it loads).
+  // The pages that would paint at once turn blue: every row on screen once it settles, and only rows the strip
+  // holds (a row read but not decoded, or not made at screen size, paints nothing for a while: not blue).
   await until(page, () => {
     const segs = [...document.querySelectorAll('.scrub-segment')];
-    const blue = segs.flatMap((s, i) => s.classList.contains('debug-loaded') ? [i + 1] : []).join();
-    const held = [...document.querySelectorAll('#stripView .page-wrap')]
-      .filter(row => { const img = row.querySelector('img'); return img.getAttribute('src') && img.complete && img.naturalWidth; })
-      .map(row => Number(row.dataset.page)).join();
-    return held && blue === held ? held : null;
-  }, null, { what: 'the blue segments to match the pages held' });
+    const blue = segs.flatMap((s, i) => s.classList.contains('debug-loaded') ? [i + 1] : []);
+    const rows = [...document.querySelectorAll('#stripView .page-wrap')];
+    const held = rows.filter(row => { const img = row.querySelector('img'); return img.getAttribute('src') && img.complete && img.naturalWidth; })
+      .map(row => Number(row.dataset.page));
+    const shown = rows.filter(row => { const r = row.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }).map(row => Number(row.dataset.page));
+    return shown.length && shown.every(n => blue.includes(n)) && blue.every(n => held.includes(n)) ? blue.join() : null;
+  }, null, { what: 'the pages on screen blue, and only pages held' });
   const color = await page.$eval('.scrub-segment.debug-loaded:not(.active)', s => getComputedStyle(s).backgroundColor);
   assert.equal(color, 'rgb(47, 124, 246)');
   await setDebug(page, false);

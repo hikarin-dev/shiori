@@ -504,6 +504,8 @@ body.reader-fit-height #stripView > .page-wrap {
 /* The strip is virtualized: rows outside the mounted window hold an <img> with no src. Keep the
    reserved slot as a quiet surface (and never a broken-image glyph) until its page mounts. */
 #stripView .page-img:not([src]) { visibility: hidden; }
+/* Moving faster than copies at screen size are made: the original waits for the strip to rest (reader.js, rend-wait). */
+#stripView .page-img.rend-wait { visibility: hidden; }
 #stripView .page-wrap { background: var(--card); }
 
 /* Missing pages keep their normal geometry and show a quiet loading marker in every mode. */
