@@ -7,6 +7,8 @@
 const scope = self as unknown as { onmessage: ((e: MessageEvent) => void) | null };
 
 type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; ow?: number; oh?: number };
+// A JPEG still more than this many times its box's area after the DCT's scaling is made its box's size here (below)
+const FIT_OVER = 1.5;
 type Decoder = { decode(o?: { frameIndex?: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } }>; close(): void };
 const ImageDecoderC = (globalThis as unknown as { ImageDecoder?: { new(init: object): Decoder; isTypeSupported(t: string): Promise<boolean> } }).ImageDecoder;
 
@@ -56,7 +58,16 @@ async function decode(j: Job): Promise<{ image: unknown; w: number; h: number; h
     const dec = new ImageDecoderC({ data: j.blob.stream(), type, ...desired });
     try {
       const { image } = await dec.decode({ frameIndex: 0 });
-      if (image.displayWidth <= j.maxDim && image.displayHeight <= j.maxDim) return { image, w: image.displayWidth, h: image.displayHeight, how: 'id', ow: full?.w ?? image.displayWidth, oh: full?.h ?? image.displayHeight };
+      const iw = image.displayWidth, ih = image.displayHeight;
+      // Well over its box after the DCT's scaling, made its box's size here ('high', as the rest): handed to the GPU
+      // at its own size, Chrome holds a copy of the page so large on its way there (in the GPU process, a few dozen
+      // while the pages move: some 650 MB of 2.3 MP pages in the strip, measured), and the GPU's own pass between.
+      if (j.tw > 0 && j.th > 0 && iw * ih > FIT_OVER * j.tw * j.th && j.tw <= j.maxDim && j.th <= j.maxDim) {
+        const small = await createImageBitmap(image as unknown as ImageBitmapSource, { resizeWidth: j.tw, resizeHeight: j.th, resizeQuality: 'high' });
+        image.close();
+        return { image: small, w: j.tw, h: j.th, how: 'id-fit', ow: full?.w ?? iw, oh: full?.h ?? ih };
+      }
+      if (iw <= j.maxDim && ih <= j.maxDim) return { image, w: iw, h: ih, how: 'id', ow: full?.w ?? iw, oh: full?.h ?? ih };
       image.close();
     } finally { dec.close(); }
   }

@@ -75,6 +75,7 @@ let avgFile = 2e6;   // a page's file, bytes, as they come
 function relayout() {
   S = view.mode === 'strip' ? strip(view, dims) : null;
   SP = view.mode === 'strip' ? [] : spreads(view, count);
+  ST.at = null;   // (the pages moved under the camera: none passed by it)
 }
 // The size a page's picture is kept at: its box in device pixels, never more than the page itself.
 function target(i: number) {
@@ -449,7 +450,9 @@ function notePassed(t: number) {
   const was = ST.at ?? { y: cam.y, s: cam.s };
   if (S) {
     if (!count) return;
-    const a = Math.min(was.y, cam.y), b = Math.max(was.y, cam.y) + view.vh - view.top;
+    // (a jump, more than two screens in a frame, passes none of the rows between: only those it lands on)
+    const jump = Math.abs(cam.y - was.y) > 2 * view.vh;
+    const a = jump ? cam.y : Math.min(was.y, cam.y), b = (jump ? cam.y : Math.max(was.y, cam.y)) + view.vh - view.top;
     for (let i = rowAt(S, Math.max(0, a)); i < count && S.y[i] < b; i++) ST.passed.push([t, i]);
   } else if (Math.abs(cam.s - was.s) <= 8 || !ST.at) {
     const d = Math.sign(cam.s - was.s);
