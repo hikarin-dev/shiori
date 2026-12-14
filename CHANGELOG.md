@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.4.9 — 2026-12-14
+
+### Fixed
+
+- Scrolling the page strip very fast no longer leaves most pages grey while it catches up on pages you've already passed: far more of the pages you scroll past are drawn, and the pages where you stop appear sooner.
+- Dragging the progress bar quickly in single or double page now loads the pages around where you are and where you're heading, instead of pages you've left behind.
+- The loaded pages shown on the progress bar's debug view now match what's actually on screen.
+
+### Changed
+
+- Pages are prepared using more of your computer's processor cores (up to 8), so double page keeps up better when you flip fast.
+
 ## v1.4.8 — 2026-12-14
 
 ### Changed
