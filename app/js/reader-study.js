@@ -155,6 +155,14 @@ export function _layerUrls(pageUrl) {
   return u;
 }
 
+// A box in page fractions cut to the page: a backend may give a line or a bubble that runs past an edge, and
+// nothing of a translation is ever drawn outside its page (in fit height it would make the page scroll).
+export function _onPage(r) {
+  const x0 = Math.max(0, Math.min(1, r.x)), y0 = Math.max(0, Math.min(1, r.y));
+  const x1 = Math.max(x0, Math.min(1, r.x + r.w)), y1 = Math.max(y0, Math.min(1, r.y + r.h));
+  return x0 === r.x && y0 === r.y && x1 - x0 === r.w && y1 - y0 === r.h ? r : { ...r, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
 // CSS clip-path inset that exposes only region r of a full-page (100%) layer image.
 export function _clipInset(r) {
   const top = r.y * 100, left = r.x * 100;
@@ -379,7 +387,7 @@ function _lineRuns(node, range, vertical) {
 // missing falls back to a deterministic reader style (never inferred from the image).
 export function _buildStudyText(b, hasBg, pageW) {
   if (!b.tr) return null;
-  const r = b.tbox || b.rbox || b.region || b.box;
+  const r = _onPage(b.tbox || b.rbox || b.region || b.box);
   const el = document.createElement('div');
   el.className = 'study-text' + (hasBg ? '' : ' boxed') + (_hasShape(b) ? ' on-shape' : '');
   el.style.left   = (r.x * 100) + '%';
@@ -537,7 +545,7 @@ export function _buildStudySrc(b, hasBg, pg, srcOpts) {
     if (plain) appendText(target, plain);
   };
 
-  const r = b.box || b.region;
+  const r = _onPage(b.box || b.region);
   const el = document.createElement('div');
   el.className = 'study-text src' + (hasBg ? '' : ' boxed') + (studySrcFont === 'kiwi' ? ' font-kiwi' : '') +
     (_hasShape(b) ? ' on-shape' : '');
@@ -581,6 +589,7 @@ export function _studyTranslationRect(b) {
 
 export function _positionBubbleIndicator(box, r) {
   if (!box || !r) return;
+  r = _onPage(r);
   box.style.left   = (r.x * 100) + '%';
   box.style.top    = (r.y * 100) + '%';
   box.style.width  = (r.w * 100) + '%';
