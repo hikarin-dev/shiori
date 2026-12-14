@@ -7,7 +7,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
 
-const GID = '1790000000971', TR = '1790000000972', N = 8;
+const GID = '1790000000971', TR = '1790000000972', ST = '1790000000973', N = 8;
 let server, origin, browser;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -17,7 +17,7 @@ before(async () => {
   browser = await launch();
   const page = await openPage(browser, origin);
   await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
-  await page.evaluate(async ({ GID, TR, N }) => {
+  await page.evaluate(async ({ GID, TR, ST, N }) => {
     const api = await import('/app/js/api.js');
     const png = async (colour) => {
       const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
@@ -32,7 +32,17 @@ before(async () => {
         if (translated) await api.derived.putTranslation(gid, n, { image: tr, pipeline: { job: 'j1', lines: [], read: [], regions: [] } });
       }
     }
-  }, { GID, TR, N });
+    // text over the pages: a clean background (green) with one balloon a page, as a translation shown as text and
+    // as study mode shows it
+    const bg = await png('#4a4');
+    await api.meta.put({ galleryId: ST, title: { english: 'Engine X text fixture' }, numPages: N, translated: true });
+    for (let n = 1; n <= N; n++) {
+      await api.pages.put(ST, n, page);
+      await api.derived.putStudy(ST, n, { bg, page: { w: 800, h: 1150 }, bubbles: [
+        { box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Hello ${n}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } },
+      ] });
+    }
+  }, { GID, TR, ST, N });
   await page.close();
 });
 
@@ -70,11 +80,14 @@ async function middle(page) {
   }, shot);
 }
 
-// (with a translation shown as text, which the experimental engine still hands to the reader's own engine)
+// (handed over: the thumbnails, which the experimental engine still hands to the reader's own engine)
 for (const [nav, handed] of [['top', false], ['side', false], ['side', true]]) {
   test(`${nav === 'side' ? 'the side' : 'the top'} navigation${handed ? ', handed to the reader\'s own engine' : ''}: the reader's settings show the experimental engine on, as Settings has it`, { skip: !chromePath() }, async (t) => {
-    const page = await reader(t, handed ? { nav, gid: TR, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } } : { nav });
-    if (handed) assert.ok(!await runsX(page), 'handed over');
+    const page = await reader(t, { nav });
+    if (handed) {
+      await page.keyboard.press('g');
+      await until(page, () => !document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'handed over' });
+    }
     const button = await page.evaluate(() => (document.body.classList.contains('reader-side-nav') ? '#snSettings' : '#readerSettingsBtn'));
     await page.click(button);
     await until(page, () => !!document.getElementById('readerEngineX'), null, { what: 'the switch' });
@@ -174,4 +187,38 @@ test('the side navigation under the experimental engine: its buttons, hidden and
   await until(page, () => document.querySelectorAll('[data-kb="row"]').length > 0, null, { what: 'the keys list' });
   await page.keyboard.press('Escape');
   assert.ok(await runsX(page), 'nothing handed over');
+});
+
+// Text over the pages is the experimental engine's too: a translation shown as text, and study mode. A page with
+// text shows only with its text (reader spec §3), placed over the page as it is drawn.
+const layerAt = (page) => page.evaluate(() => {
+  const wraps = [...document.querySelectorAll('.rx-layers .page-wrap')].filter((w) => w.style.visibility !== 'hidden');
+  return wraps.map((w) => { const r = w.getBoundingClientRect(); return { page: w.dataset.feedbackPage, text: w.textContent.trim(), x: r.x, y: r.y, w: r.width, h: r.height }; });
+});
+test('a translation shown as text: the experimental engine draws the clean page and lays its text over it', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { gid: ST, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  await until(page, () => [...document.querySelectorAll('.rx-layers .page-wrap')].some((w) => w.style.visibility !== 'hidden' && /Hello 2/.test(w.textContent)), null, { what: 'page 2\'s text' });
+  const [c] = [await middle(page)];
+  assert.ok(c[1] > 140 && c[0] < 110, `the clean background drawn (${c})`);
+  const [l] = await layerAt(page);
+  // the page fitted under the top bar, centred: its text's page there too
+  const top = await page.$eval('#topbar', (el) => el.getBoundingClientRect().bottom);
+  assert.ok(Math.abs(l.y - top) <= 1 && l.h > 800 && Math.abs(l.x + l.w / 2 - 640) <= 1, `the text's page where the page is (${JSON.stringify(l)}, top bar ${top})`);
+  // turned: the next page's text, and only it
+  await page.keyboard.press('ArrowRight');
+  await until(page, () => { const w = [...document.querySelectorAll('.rx-layers .page-wrap')].filter((x) => x.style.visibility !== 'hidden'); return w.length === 1 && /Hello 3/.test(w[0].textContent); }, null, { what: 'page 3\'s text alone' });
+});
+
+test('study mode under the experimental engine: balloons over the page, revealed on a click; B leaves it', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { gid: ST, view: 'study' });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  await until(page, () => !!document.querySelector('.rx-layers .page-wrap:not([style*="hidden"]) .bubble-box'), null, { what: 'a balloon' });
+  assert.ok(await page.evaluate(() => document.body.classList.contains('study-mode')));
+  await page.click('.rx-layers .page-wrap:not([style*="hidden"]) .bubble-box');
+  await until(page, () => !!document.querySelector('.rx-layers .bubble-box.revealed'), null, { what: 'revealed' });
+  await page.keyboard.press('b');
+  await until(page, () => !document.querySelector('.rx-layers') && !document.body.classList.contains('study-mode'), null, { what: 'study mode left' });
+  await until(page, () => document.documentElement.classList.contains('reader-engine-x'), null, { what: 'the experimental engine again' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('shiori:readerView')), '"off"');
 });

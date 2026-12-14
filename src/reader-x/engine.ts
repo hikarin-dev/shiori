@@ -25,6 +25,8 @@ import { openPageMenu, closePageMenu } from '@lib/reader-page-menu.js';
 import { toggleStats } from '@lib/reader-stats.js';
 import { READER_DOCUMENT } from '@lib/reader.js';
 import { sideNav } from './side-nav';
+import { textLayers, NEAR } from './layers';
+import { notePictures } from '@lib/reader-study.js';
 import { t } from '@lib/i18n.js';
 import { strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, room, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
 
@@ -51,7 +53,8 @@ function keepDocument() {
   };
 }
 
-export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): { stop(): void } {
+// `restart`: this engine started again (a view turned on or off: its pages are read anew).
+export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, restart: () => void): { stop(): void } {
   const html = document.documentElement;
   const was = { title: document.title, doc: keepDocument() };
   const abort = new AbortController();
@@ -73,13 +76,18 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   const sn = sideNav(signal, gid, {
     mode: (next) => setMode(next), settings: () => setSettingsOpen(!settingsOpen), keys: () => setKeysOpen(!keysOpen),
     top: () => { camY = 0; sendCam(true); }, fit: () => actions.fit(fit === 'height' ? 'width' : 'height'),
-    other: (id) => handOff(`#${id}`, () => $(id)?.click()),
+    other: (id) => (id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : handOff(`#${id}`, () => $(id)?.click())),
   });
   let translatable = false, studyable = false;
   function syncSide() {
     if (!count) return;
+    // the top bar's view toggle, as the current engine shows it (_updateViewToggle, _syncStudyAvailability)
+    const vt = $('viewToggle'), state = studyOn ? 'study' : translated ? 'translate' : 'off';
+    vt.style.display = translatable || studyable ? '' : 'none';
+    if (vt.dataset.state !== state) { vt.classList.add('no-slide'); if (state !== 'off') vt.dataset.pos = state; vt.dataset.state = state; }
+    $('translateSeg').classList.toggle('active', translated); $('studySeg').classList.toggle('active', studyOn);
     sn.sync({ mode, fit, zoom, zoomMin: ZOOM_MIN, zoomMax: mode === 'strip' ? 1 : ZOOM_MAX, counter: pageCounter.textContent || '',
-      topUsable: !!S && camY > 400, translatable, studyable, translated, study: false });
+      topUsable: !!S && camY > 400, translatable, studyable, translated, study: studyOn });
   }
 
   // ── State ──
@@ -101,7 +109,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   const top = () => Math.round(topbar.getBoundingClientRect().bottom);
   const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: innerWidth, vh: innerHeight, top: top(), bottom: 3 });
   let V = viewOf();
-  const relayout = () => { V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count); };
+  const relayout = () => { V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count); layers?.relaid(); };
   const scrollMax = () => (S ? stripMax(V, S) : spreadBoxes(V, SP[spread] || [], dims).scroll);
   const pageAtCam = () => (S ? stripPage(V, S, camY) : (SP[spread]?.[0] ?? 0));
 
@@ -234,13 +242,15 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
       readFile(i).then((blob) => { reading.delete(i); if (blob) readLog.push([performance.now(), blob.size]); if (!stopped) { worker?.postMessage({ type: 'file', i, blob }); pumpFiles(); } });
     }
   }
-  let translated = false;   // the translation view, its pictures (text over the page hands over still)
+  let translated = false, studyOn = false, textOn = false, display: 'image' | 'text' = 'image';   // the translation view, its pictures (text over the page hands over still)
   async function readFile(i: number): Promise<Blob | null> {
     if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
     try {
-      // a translation shown as an image: the translated picture, where the page has one (pageSource)
-      const rec = await api.pages.get(gid, i + 1, urls[i], translated ? ['blob', 'translated'] : ['blob']);
-      const src = rec && (translated ? pageSource(rec, true, 'image') : rec.blob ?? rec.dataUrl);
+      // a translation: the picture the view shows (pageSource: the translated one, or the clean background its text
+      // goes over), with the study pictures its layer shows (notePictures); study mode: the original, and those
+      const rec = await api.pages.get(gid, i + 1, urls[i], textOn ? ['blob', 'translated', 'studyBg', 'texts'] : ['blob']);
+      if (rec && textOn) notePictures(urls[i], rec);
+      const src = rec && (translated ? pageSource(rec, true, display) : rec.blob ?? rec.dataUrl);
       return src ? await imageToBlob(src) : null;
     } catch { return null; }
   }
@@ -284,7 +294,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     navPlace: (edge, along) => { try { localStorage.setItem('shiori-reader-nav-place', `${edge}-${along || 'start'}`); } catch {} sn.place(); html.dataset.snPos = edge; if (along) html.dataset.snAlign = along; update(); },
     progress: (edge) => { keep({ readerProgressPosition: edge }); placeBar(edge); relaid(); },
     autoBar: (edge) => { keep({ readerAutoBarPosition: edge }); update(); },
-    translateDisplay: (next) => { keep({ readerTranslateDisplay: next }); update(); },
+    translateDisplay: (next) => { keep({ readerTranslateDisplay: next }); update(); if (translated) restart(); },
     study: (key, value) => {
       const k = { original: 'readerStudyOriginal', display: 'readerStudyDisplay', srcFont: 'readerStudySrcFont', furigana: 'readerFurigana' }[key];
       keep({ [k]: key === 'furigana' ? (value ? 'on' : 'off') : value }); update();
@@ -394,7 +404,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     } as Record<string, () => void>)[k];
     if (act) { e.preventDefault(); act(); return; }
     // keys of what this engine doesn't do yet: the current engine, the key pressed again there
-    if (['t', 'b', 'f', 'i', 'g', 'k'].includes(k)) {
+    if (k === 't') { e.preventDefault(); setView(translated ? 'off' : 'translate'); return; }
+    if (k === 'b') { e.preventDefault(); setView(studyOn ? 'off' : 'study'); return; }
+    if (['f', 'i', 'g', 'k'].includes(k)) {
       e.preventDefault();
       const again = new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: shift, bubbles: true });
       handOff(`key ${k}`, () => document.dispatchEvent(again));
@@ -432,7 +444,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']] as const) $(id).addEventListener('click', () => setMode(m), { signal });
   $('readerSettingsBtn').addEventListener('click', () => setSettingsOpen(!settingsOpen), { signal });
   $('keybindBtn').addEventListener('click', () => setKeysOpen(!keysOpen), { signal });
-  for (const id of ['thumbBtn', 'autoBtn', 'translateSeg', 'studySeg']) {
+  $('translateSeg').addEventListener('click', () => setView(translated ? 'off' : 'translate'), { signal });
+  $('studySeg').addEventListener('click', () => setView(studyOn ? 'off' : 'study'), { signal });
+  for (const id of ['thumbBtn', 'autoBtn']) {
     $(id)?.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); handOff(`#${id}`, () => $(id)?.click()); }, { signal, capture: true });
   }
   // what has no part here yet: the pin (the top bar always shows), auto-scroll's button (K hands over)
@@ -458,6 +472,62 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     resizeQueued = true;
     requestAnimationFrame(() => { resizeQueued = false; if (stopped || !worker) return; canvas.style.width = `${innerWidth}px`; canvas.style.height = `${innerHeight}px`; relaid(); });
   }, { signal });
+
+  // ── Text over the pages (layers.ts): a translation or study mode ──
+  let layers: ReturnType<typeof textLayers> | null = null, shown: CanvasRenderingContext2D | null = null;
+  const layerHost = document.createElement('div');
+  layerHost.className = 'rx-layers';
+  layerHost.style.cssText = 'position:fixed;inset:0;z-index:1;overflow:hidden;pointer-events:none';
+  type Rect = { x: number; y: number; w: number; h: number };
+  // where page i is drawn with the camera at y (and spread s): as the render worker places it (onScreen)
+  function boxOf(i: number, y: number, s: number): Rect | null {
+    if (S) return S.h[i] ? { x: (V.vw - S.w[i]) / 2, y: V.top + S.y[i] - y, w: S.w[i], h: S.h[i] } : null;
+    const b = SP[s] && spreadBoxes(V, SP[s], dims).boxes.find((x) => x.i === i);
+    return b ? { x: b.x, y: V.top + b.y - y, w: b.w, h: b.h } : null;
+  }
+  let last: { y: number; s: number; shown: number[] } = { y: 0, s: 0, shown: [] };
+  function nearPages(shownNow: number[]) {
+    const out = new Set<number>();
+    const around = (i: number) => { for (let k = i - NEAR; k <= i + NEAR; k++) if (k >= 0 && k < count) out.add(k); };
+    for (const i of shownNow) around(i);
+    if (S) around(cur); else for (let k = spread - 1; k <= spread + 1; k++) for (const i of SP[k] || []) around(i);
+    return [...out];
+  }
+  function placeLayers() {
+    if (!layers) return;
+    const rects = new Map<number, Rect>();
+    for (const i of last.shown) { const r = boxOf(i, last.y, last.s); if (r) rects.set(i, r); }
+    layers.frame(rects, nearPages(last.shown));
+  }
+  // a frame drawn: shown in the same task as its text is placed for it (on a 2D canvas: a bitmaprenderer's
+  // canvas showed nothing in headless Chrome)
+  function drawn(m: { bmp: ImageBitmap; y: number; s: number; shown: number[] }) {
+    if (shown) {
+      if (canvas.width !== m.bmp.width || canvas.height !== m.bmp.height) { canvas.width = m.bmp.width; canvas.height = m.bmp.height; }
+      shown.drawImage(m.bmp, 0, 0);
+    }
+    m.bmp.close();
+    last = { y: m.y, s: m.s, shown: m.shown };
+    placeLayers();
+  }
+  function startLayers(o: any) {
+    viewport.appendChild(layerHost);
+    layers = textLayers({
+      host: layerHost, gid, urls, view: { study: studyOn, display }, mode: () => mode, srcMeta: meta, prefs: saved,
+      pageW: (i) => dims[i]?.w || 0, box: (i) => boxOf(i, 0, S ? 0 : spreadOf(SP, i)),
+      tell: (need, ready) => worker?.postMessage({ type: 'text', need, ready }), again: placeLayers,
+    });
+    layers.load(o.study || null);
+  }
+  // Translate (T, its buttons) and study mode (B): the engine started again in the view
+  function setView(target: 'off' | 'translate' | 'study') {
+    if (target === 'translate' && !translatable) target = 'off';
+    if (target === 'study' && !studyable) target = 'off';
+    if (target === (studyOn ? 'study' : translated ? 'translate' : 'off')) return;
+    flushUrl(); saveProgress();
+    keep({ readerView: target });
+    restart();
+  }
 
   // ── The canvas and its threads ──
   const canvas = document.createElement('canvas');
@@ -537,6 +607,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
       case 'fail': case 'lost': handOff(m.type === 'fail' ? 'no GPU in a worker' : 'GPU lost'); break;
       case 'want': want = m.list; pumpFiles(); break;
       case 'loaded': showLoaded(m.list); break;
+      case 'frame': drawn(m); break;
       case 'stats': showNumbers(m.s); break;
       // Automatic decode threads: more while they make pages faster, one let go where it made them slower
       case 'more': { const ps = Array.from({ length: m.n }, decoder); worker!.postMessage({ type: 'ports', ports: ps }, ps); break; }
@@ -564,7 +635,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     const o = await opening.ready;
     if (stopped) { releaseOpening(opening); return; }
     const why = !o ? 'not in the library' : o.refs.length !== 1 ? 'a series' : o.start < 0 ? 'nothing to show'
-      : o.view.view !== 'off' && !(o.view.view === 'translate' && o.view.display === 'image') ? `the ${o.view.view} view` : o.pages[0].held.size < o.pages[0].count ? 'pages still to come' : '';
+      : o.pages[0].held.size < o.pages[0].count ? 'pages still to come' : '';
     if (why) { releaseOpening(opening); handOff(why); return; }
     const pg = o.pages[0];
     count = pg.count;
@@ -572,10 +643,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     dims = Array.from({ length: count }, (_, i) => { const d = o.dims?.[i + 1]; return d?.w > 0 && d?.h > 0 ? { w: d.w, h: d.h } : undefined; });
     meta = o.metas[0];
     saved = { ...(o.saved || {}) };
-    translated = o.view.view === 'translate';
+    translated = o.view.view === 'translate'; studyOn = o.view.view === 'study'; textOn = translated || studyOn;
+    display = o.view.display === 'text' ? 'text' : 'image';
     translatable = o.refs.some((_: unknown, k: number) => !!o.metas[k]?.translated);
     studyable = Array.isArray(o.study) && o.study.some((l: unknown) => Array.isArray(l) ? l.length > 0 : !!l);
-    if (o.first?.record) { const b = translated ? pageSource(o.first.record, true, 'image') : o.first.record.blob; if (b instanceof Blob) firstBlob = { i: o.within - 1, blob: b }; }
+    if (o.first?.record) {
+      if (textOn) notePictures(urls[o.within - 1], o.first.record);
+      const b = translated ? pageSource(o.first.record, true, display) : o.first.record.blob;
+      if (b instanceof Blob) firstBlob = { i: o.within - 1, blob: b };
+    }
+    // study mode offered where the gallery has study layers (read here where the opening didn't)
+    if (!studyable) api.derived.studyList(gid).then((l: unknown[]) => { if (!stopped && l?.length) { studyable = true; syncSide(); } }).catch(() => {});
     releaseOpening(opening);
     $('tbTitle').textContent = pickTitle(meta, navigator.language) || '';
     document.title = `Shiori — #${gid}`;
@@ -609,10 +687,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     if (S) camY = S.y[start]; else { spread = spreadOf(SP, start); camY = 0; }
     cur = S ? stripPage(V, S, camY) : SP[spread][0];
     if (S && cur !== start) { camY = Math.max(0, S.y[start]); cur = start; }
-    const off = canvas.transferControlToOffscreen();
-    worker.postMessage({ type: 'init', canvas: off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
+    // text over the pages: frames come here as pictures, drawn as the layers are placed for them (layers.ts)
+    const off = textOn ? null : canvas.transferControlToOffscreen();
+    if (textOn) { shown = canvas.getContext('2d', { alpha: false, desynchronized: false }); startLayers(o); }
+    worker.postMessage({ type: 'init', synced: textOn, canvas: off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
       textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
-      backend: localStorage.getItem('shiori:readerEngineXBackend') === '"webgl2"' ? 'webgl2' : 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true' }, [off, ...ports]);
+      backend: localStorage.getItem('shiori:readerEngineXBackend') === '"webgl2"' ? 'webgl2' : 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true' }, [...(off ? [off] : []), ...ports]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue });
     pageChanged();
     // what the benches read (where one is recording)
@@ -638,6 +718,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
       setTimeout(() => w?.terminate(), 200);   // (after it has let its GPU pictures go)
       for (const d of decoders) d.terminate();
       canvas.remove();
+      layers?.stop(); layerHost.remove();
       delete (globalThis as any).__rx;
       was.doc();
       html.classList.remove('reader-engine-x');

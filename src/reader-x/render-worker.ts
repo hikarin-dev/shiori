@@ -21,7 +21,7 @@ const scope = self as unknown as {
   onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown, t?: Transferable[]): void;
   requestAnimationFrame(fn: (t: number) => void): number;
 };
-const post = (m: unknown) => scope.postMessage(m);
+const post = (m: unknown, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
 type Page = { tex: Tex | null; busy: boolean; blob: Blob | null; asked: boolean; used: number };
 type Port = { port: MessagePort; job: { id: number; i: number; tw: number; th: number; at: number; blobMs: number; bytes: number } | null };
@@ -29,6 +29,13 @@ type Done = { i: number; image: { close(): void }; w: number; h: number; tw: num
 
 let be: Backend | null = null;
 let canvas: OffscreenCanvas;
+// Text over the pages (a translation as text, study mode: reader-x/layers.ts): each frame goes to the main thread
+// as a picture, shown there with the text layers placed for that very frame (synced), and a page that has text
+// shows only once its text is built (spec §3): `needText` the pages with text (null: not known yet, all of them),
+// `textReady` those whose text is built.
+let synced = false, needText: Set<number> | null = null;
+const textReady = new Set<number>();
+const shows = (i: number) => !!P[i]?.tex && (!synced || !(needText ? needText.has(i) : true) || textReady.has(i));
 let view: View;
 let dpr = 1, count = 0, dims: (Dim | undefined)[] = [];
 let ground = [0, 0, 0], card = [0.2, 0.2, 0.2], dim = 0;
@@ -82,7 +89,7 @@ function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
       if (sy >= H) break;
       if (sy + S.h[i] <= 0) continue;
       const x0 = px((view.vw - S.w[i]) / 2), y0 = px(sy);
-      out.push({ x: x0, y: y0, w: px((view.vw + S.w[i]) / 2) - x0, h: px(sy + S.h[i]) - y0, tex: P[i].tex, i } as Quad & { i: number });
+      out.push({ x: x0, y: y0, w: px((view.vw + S.w[i]) / 2) - x0, h: px(sy + S.h[i]) - y0, tex: shows(i) ? P[i].tex : null, i } as Quad & { i: number });
     }
     return out;
   }
@@ -91,7 +98,7 @@ function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
   const { boxes } = spreadBoxes(view, sp, dims);
   for (const b of boxes) {
     const x0 = px(b.x), y0 = px(top + b.y - y);
-    out.push({ x: x0, y: y0, w: px(b.x + b.w) - x0, h: px(top + b.y - y + b.h) - y0, tex: P[b.i].tex, i: b.i } as Quad & { i: number });
+    out.push({ x: x0, y: y0, w: px(b.x + b.w) - x0, h: px(top + b.y - y + b.h) - y0, tex: shows(b.i) ? P[b.i].tex : null, i: b.i } as Quad & { i: number });
   }
   return out;
 }
@@ -180,7 +187,7 @@ const HOLD_LOOK = 256;   // spreads looked back along the way for one ready
 let shownS = -1;
 function shownSpread(): number {
   if (S) return cam.s;
-  const ready = (k: number) => !!SP[k] && SP[k].every((i) => P[i].tex);
+  const ready = (k: number) => !!SP[k] && SP[k].every(shows);
   if (ready(cam.s) || shownS < 0 || !ready(shownS)) return cam.s;
   const dir = Math.sign(cam.s - shownS);
   for (let k = cam.s, n = 0; k !== shownS && n < HOLD_LOOK; k -= dir, n++) if (ready(k)) return k;
@@ -266,7 +273,7 @@ async function uploadSome() {
     const dir = Math.sign(cam.s - shownS);
     // up to the nearest spread already ready: those past it would never show
     for (let k = cam.s, n = 0; k !== shownS && n < HOLD_LOOK; k -= dir, n++) {
-      if (k !== cam.s && SP[k]?.every((i) => P[i].tex)) break;
+      if (k !== cam.s && SP[k]?.every(shows)) break;
       for (const i of SP[k] || []) between.push(i);
     }
   }
@@ -379,7 +386,11 @@ function frame(t: number) {
   const ss = shownSpread();
   if (ss !== shownS) { shownS = ss; dirty = true; }
   const quads = onScreen(cam.y, ss);
-  if (dirty) { be.draw(ground, card, quads, dim); dirty = false; if (statsOn) noteFrame(t, quads); }
+  if (dirty) {
+    be.draw(ground, card, quads, dim); dirty = false;
+    if (statsOn) noteFrame(t, quads);
+    if (synced) { const bmp = canvas.transferToImageBitmap(); post({ type: 'frame', bmp, y: cam.y, s: ss, shown: quads.filter((q) => q.tex).map(idxOf) }, [bmp]); }
+  }
   if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
   if (probe) {
     logBuf.push(performance.timeOrigin + performance.now(), quads.length);
@@ -450,7 +461,9 @@ scope.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   switch (m.type) {
     case 'init': {
-      canvas = m.canvas; view = m.view; dpr = m.dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
+      synced = !!m.synced;
+      canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
+      view = m.view; dpr = m.dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
       ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
       P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
       addPorts(m.ports);
@@ -513,6 +526,12 @@ scope.onmessage = async (e: MessageEvent) => {
       break;
     }
     case 'probe': probe = !!m.on; break;
+    case 'text': {   // the pages with text, and those whose text is built (layers.ts)
+      if (m.need) needText = new Set(m.need);
+      textReady.clear(); for (const i of m.ready) textReady.add(i);
+      dirty = true; kick();
+      break;
+    }
     case 'stats': statsOn = !!m.on; ST.frames = []; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
     case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
     case 'dump': post({ type: 'dump', state: { threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),

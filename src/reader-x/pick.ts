@@ -52,7 +52,9 @@ export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } 
     // (later, never within the start: the engine handing over is the one running by then)
     const handOff = (reason: string, again?: () => void) => { if (!handed) { handed = true; why = reason; setTimeout(() => { if (!stopped) swap(false, again || null); }); } };
     if (x) why = '';
-    running = x ? startReaderX(own, handOff) : startReader(own);
+    // (a view turned on or off under engine X: it starts again in the view, on the same page)
+    const restart = () => setTimeout(() => { if (!stopped) swap(true, null); });
+    running = x ? startReaderX(own, handOff, restart) : startReader(own);
     labelEngine();
     if (replay && !x) {
       const again = replay;
