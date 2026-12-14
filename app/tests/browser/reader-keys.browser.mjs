@@ -27,7 +27,7 @@ const S = {
 const LIST = [
   ['kb.navigation', [
     ['kb.next', ['→', 'Space', 'D']],
-    ['kb.prev', ['←', 'A']],
+    ['kb.prev', ['←', 'A', 'Shift+Space']],
     ['kb.scroll', ['W', 'S', '↑', '↓']],
     ['kb.first', ['Home', 'Shift+←', 'Shift+A']],
     ['kb.last', ['End', 'Shift+→', 'Shift+D']],
@@ -142,6 +142,35 @@ test('the keys list says what 1.3\'s said: its sections, rows and key caps in th
   }, S);
   assert.deepEqual(shown, words);
 });
+
+// Space reads on, Shift+Space goes back a page (the owner, 2026-12-15: it went to the last page); Shift with the
+// arrows still goes to the ends.
+for (const mode of ['single', 'double', 'strip']) {
+  test(`Space reads on and Shift+Space goes back a page, in every mode (${mode})`, { skip: !chromePath() }, async (t) => {
+    const page = await reader(t, { mode, at: 6 });
+    const at = async () => Number((await state(page)).page.match(/\d+/)[0]);
+    const press = async (shift) => {
+      if (shift) await page.keyboard.down('Shift');
+      await page.keyboard.press('Space');
+      if (shift) await page.keyboard.up('Shift');
+      await sleep(mode === 'strip' ? 900 : 300);
+    };
+    const start = await at();
+    await press(false);
+    const on = await at();
+    assert.ok(on > start, `Space read on from ${start} (${on})`);
+    await press(true);
+    assert.equal(await at(), start, 'Shift+Space went back to where it was');
+    await press(true);
+    const back = await at();
+    assert.ok(back < start && back > 1, `Shift+Space went back a page, not to an end (${back})`);
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.up('Shift');
+    await sleep(mode === 'strip' ? 1200 : 300);
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('#scrubSegments .scrub-segment')].at(-1).classList.contains('active')), 'Shift+→ still goes to the last page');
+  });
+}
 
 test('keys with the keys list open: none of the reader\'s keys acts behind it, the pages stay where they are; Escape and ? close it', { skip: !chromePath() }, async (t) => {
   const KEYS = [['2'], ['3'], ['ArrowRight'], ['d'], ['ArrowLeft'], ['a'], [' '], ['End'], ['Home'], ['PageDown'], ['ArrowDown'], ['s'], ['w'],

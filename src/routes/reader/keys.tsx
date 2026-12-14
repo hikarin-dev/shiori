@@ -19,7 +19,7 @@ type Cap = string | { t: string };
 const LIST: [string, [string, Cap[]][]][] = [
   ['kb.navigation', [
     ['kb.next', ['→', 'Space', 'D']],
-    ['kb.prev', ['←', 'A']],
+    ['kb.prev', ['←', 'A', 'Shift+Space']],
     ['kb.scroll', ['W', 'S', '↑', '↓']],
     ['kb.first', ['Home', 'Shift+←', 'Shift+A']],
     ['kb.last', ['End', 'Shift+→', 'Shift+D']],

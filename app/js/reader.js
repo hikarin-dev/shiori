@@ -5677,9 +5677,11 @@ document.addEventListener('keydown', (e) => {
   }
 
   // ↑/↓ are scroll (handled above); page-flip stays on ←/→, A/D and Space. ←/A and →/D turn
-  // toward their side of the screen (the navigation direction); Space always reads on.
+  // toward their side of the screen (the navigation direction); Space always reads on, and Shift+Space
+  // goes back a page (the owner, 2026-12-15). With Shift the others go to the chapter's ends.
   const side = ['ArrowLeft', 'a', 'A'].includes(e.key) ? 'left' : ['ArrowRight', 'd', 'D'].includes(e.key) ? 'right' : null;
-  const dir  = e.key === ' ' ? 1 : side ? _sideDir(side) : 0;
+  const dir  = e.key === ' ' ? (e.shiftKey ? -1 : 1) : side ? _sideDir(side) : 0;
+  const ends = e.shiftKey && e.key !== ' ';
   const fwd  = dir > 0;
   const bck  = dir < 0;
 
@@ -5695,7 +5697,7 @@ document.addEventListener('keydown', (e) => {
   if (mode === 'strip') {
     if (fwd || bck) {
       e.preventDefault();
-      if (e.shiftKey) {
+      if (ends) {
         _scrollStripToPage(fwd ? chLast : chFirst);
       } else {
         const next = currentPage + (fwd ? 1 : -1);
@@ -5713,7 +5715,7 @@ document.addEventListener('keydown', (e) => {
       const rawN = _flipTarget(dir);
       // No transition page to park on (transitions off) → held nav stops at the chapter edge.
       if (held && (rawN > chLast || rawN < chFirst) && !(_chapterDividersOn && _series)) return;
-      if (e.shiftKey) goTo(fwd ? chLast : chFirst);
+      if (ends) goTo(fwd ? chLast : chFirst);
       else goTo(rawN);
     }
     if (e.key === 'Home') goTo(chFirst);

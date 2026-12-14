@@ -568,13 +568,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, shift = e.shiftKey;
     fast = shift;
-    // ←/A and →/D turn toward their side of the screen (the navigation direction), Space always reads on;
-    // with Shift, to the first or last page. In the strip a turn glides.
+    // ←/A and →/D turn toward their side of the screen (the navigation direction), Space always reads on and
+    // Shift+Space goes back; the others with Shift, to the first or last page. In the strip a turn glides.
     const side = k === 'ArrowLeft' || k === 'a' ? 'left' : k === 'ArrowRight' || k === 'd' ? 'right' : null;
-    const dir = k === ' ' ? 1 : side ? (navRtl === (side === 'left') ? 1 : -1) : 0;
+    const dir = k === ' ' ? (shift ? -1 : 1) : side ? (navRtl === (side === 'left') ? 1 : -1) : 0;
     if (dir) {
       e.preventDefault();
-      if (shift) goTo(dir > 0 ? count - 1 : 0, !!S); else turn(dir);
+      if (shift && k !== ' ') goTo(dir > 0 ? count - 1 : 0, !!S); else turn(dir);
       return;
     }
     const act: (() => void) | undefined = ({
