@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': '실험적 리더 엔진의 작동 상태',
   'kb.stats': '전문가용 통계 (실험적 리더 엔진)',
   'stats.close': '닫기',
-  'stats.more': '더 보기…',
-  'stats.more_detail': '이 페이지의 다른 작업',
   'stats.engine_x': '실험적',
   'stats.engine_own': '리더 기본',
   'stats.engine_own_why': '리더 기본 ({why})',

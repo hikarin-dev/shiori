@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': 'Was die experimentelle Lese-Engine gerade tut',
   'kb.stats': 'Statistiken für Nerds (experimentelle Lese-Engine)',
   'stats.close': 'Schließen',
-  'stats.more': 'Mehr…',
-  'stats.more_detail': 'Weitere Aktionen für diese Seite',
   'stats.engine_x': 'Experimentell',
   'stats.engine_own': 'Eigene des Readers',
   'stats.engine_own_why': 'Eigene des Readers ({why})',

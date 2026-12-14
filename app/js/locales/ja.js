@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': '試験的な読み込みエンジンの動作状況',
   'kb.stats': '詳細統計情報（試験的な読み込みエンジン）',
   'stats.close': '閉じる',
-  'stats.more': 'その他…',
-  'stats.more_detail': 'このページのその他の操作',
   'stats.engine_x': '試験的',
   'stats.engine_own': 'リーダー標準',
   'stats.engine_own_why': 'リーダー標準（{why}）',

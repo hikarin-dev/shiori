@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': 'O que o mecanismo de leitura experimental está fazendo',
   'kb.stats': 'Estatísticas para nerds (mecanismo de leitura experimental)',
   'stats.close': 'Fechar',
-  'stats.more': 'Mais…',
-  'stats.more_detail': 'Outras ações desta página',
   'stats.engine_x': 'Experimental',
   'stats.engine_own': 'O do leitor',
   'stats.engine_own_why': 'O do leitor ({why})',

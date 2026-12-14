@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': '實驗性閱讀引擎的運作情況',
   'kb.stats': '詳細統計資料（實驗性閱讀引擎）',
   'stats.close': '關閉',
-  'stats.more': '更多…',
-  'stats.more_detail': '此頁的其他操作',
   'stats.engine_x': '實驗性',
   'stats.engine_own': '閱讀器內建',
   'stats.engine_own_why': '閱讀器內建（{why}）',

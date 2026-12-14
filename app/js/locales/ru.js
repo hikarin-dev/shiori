@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': 'Что делает экспериментальный движок чтения',
   'kb.stats': 'Статистика для гиков (экспериментальный движок чтения)',
   'stats.close': 'Закрыть',
-  'stats.more': 'Ещё…',
-  'stats.more_detail': 'Другие действия для этой страницы',
   'stats.engine_x': 'Экспериментальный',
   'stats.engine_own': 'Встроенный',
   'stats.engine_own_why': 'Встроенный ({why})',

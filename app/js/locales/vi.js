@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': 'Công cụ đọc thử nghiệm đang làm gì',
   'kb.stats': 'Thống kê chi tiết (công cụ đọc thử nghiệm)',
   'stats.close': 'Đóng',
-  'stats.more': 'Thêm…',
-  'stats.more_detail': 'Các thao tác khác cho trang này',
   'stats.engine_x': 'Thử nghiệm',
   'stats.engine_own': 'Mặc định của trình đọc',
   'stats.engine_own_why': 'Mặc định của trình đọc ({why})',

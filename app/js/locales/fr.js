@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': 'Ce que fait le moteur de lecture expérimental',
   'kb.stats': 'Statistiques pour les geeks (moteur de lecture expérimental)',
   'stats.close': 'Fermer',
-  'stats.more': 'Plus…',
-  'stats.more_detail': 'Autres actions pour cette page',
   'stats.engine_x': 'Expérimental',
   'stats.engine_own': 'Celui du lecteur',
   'stats.engine_own_why': 'Celui du lecteur ({why})',

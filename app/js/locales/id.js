@@ -540,8 +540,6 @@ export default {
   'page.stats_detail': 'Apa yang sedang dilakukan mesin pembaca eksperimental',
   'kb.stats': 'Statistik untuk nerd (mesin pembaca eksperimental)',
   'stats.close': 'Tutup',
-  'stats.more': 'Lainnya…',
-  'stats.more_detail': 'Tindakan lain untuk halaman ini',
   'stats.engine_x': 'Eksperimental',
   'stats.engine_own': 'Bawaan pembaca',
   'stats.engine_own_why': 'Bawaan pembaca ({why})',

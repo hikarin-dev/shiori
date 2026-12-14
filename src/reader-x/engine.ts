@@ -21,7 +21,11 @@ import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/rea
 import type { KeysHost } from '@/routes/reader/keys-store';
 import { budget } from './budget';
 import { statsOpen, setStat } from './stats';
-import { openPageMenu, closePageMenu } from '@lib/reader-page-menu.js';
+import { openPageMenu, closePageMenu, pageStatus, clearPageStatus } from '@lib/reader-page-menu.js';
+import { openPageProperties, propertiesOpen, closePageProperties } from '@lib/reader-properties.js';
+import { openFeedback, feedbackOpen, closeFeedback } from '@lib/reader-feedback.js';
+import { feedbackKey, feedbackTarget } from '@lib/feedback.js';
+import { studyFor, studyPrefs, _setStudyTextSelectable } from '@lib/reader-study.js';
 import { toggleStats } from '@lib/reader-stats.js';
 import { READER_DOCUMENT } from '@lib/reader.js';
 import { sideNav } from './side-nav';
@@ -380,12 +384,16 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
 
   const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   document.addEventListener('keydown', (e) => {
+    // page properties and feedback over the pages: their own keys (I closes properties)
+    if (propertiesOpen()) { if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); closePageProperties(); } return; }
+    if (feedbackOpen()) return;
     if (e.key === 'Escape') {
       if (settingsOpen && !settings.escape(e)) { e.preventDefault(); setSettingsOpen(false); }
       else if (keysOpen) { e.preventDefault(); setKeysOpen(false); }
       return;
     }
     if (settingsOpen && settings.ownsKey(e)) return;
+    if (!typing(e.target) && e.key.toLowerCase() === 'f') { if (feedbackKey(e)) hoveredFeedback(); return; }   // (Ctrl/Cmd+F: the browser's Find)
     if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey || !worker) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, shift = e.shiftKey;
     const side = (right: boolean) => (navRtl ? !right : right) ? 1 : -1;
@@ -409,7 +417,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (k === 't') { e.preventDefault(); setView(translated ? 'off' : 'translate'); return; }
     if (k === 'b') { e.preventDefault(); setView(studyOn ? 'off' : 'study'); return; }
     if (k === 'k' && S) { e.preventDefault(); setAuto(!autoRaf); return; }
-    if (['f', 'i', 'g', 'k'].includes(k)) {
+    if (k === 'i') { e.preventDefault(); openProperties(cur); return; }
+    if (['g', 'k'].includes(k)) {
       e.preventDefault();
       const again = new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: shift, bubbles: true });
       handOff(`key ${k}`, () => document.dispatchEvent(again));
@@ -459,15 +468,69 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   viewport.addEventListener('dblclick', (e) => { if (!(e.target as Element).closest?.('button, a, input')) sn.toggle(); }, { signal });
   $('snZoomOut').addEventListener('click', () => zoomBy(-1), { signal });
   $('snZoomIn').addEventListener('click', () => zoomBy(1), { signal });
+  // ── A page on its own (right-click, I): its menu, properties, translating it; feedback on a balloon (F) ──
+  // as the current engine offers them (reader.js _openPageMenu, _openProperties, _openHoveredFeedback)
+  function pageAt(x: number, y: number) {
+    if (S) { const i = rowAt(S, Math.max(0, camY + y - V.top)); return Math.abs(x - V.vw / 2) <= S.w[i] / 2 ? i : -1; }
+    const b = spreadBoxes(V, SP[spread] || [], dims).boxes.find((r) => x >= r.x && x < r.x + r.w && y >= V.top + r.y - camY && y < V.top + r.y - camY + r.h);
+    return b ? b.i : -1;
+  }
+  const openProperties = (i: number) => openPageProperties({ gid, pageNum: i + 1, url: urls[i], number: i + 1, total: count, chapter: null });
   viewport.addEventListener('contextmenu', (e) => {
+    if (e.shiftKey) return;   // Shift+right-click: the browser's own menu
+    const i = pageAt(e.clientX, e.clientY);
+    if (i < 0) return;
     e.preventDefault();
-    const { clientX, clientY } = e;
-    // its own items: stats for nerds; the page's own (translate, properties, …) are the reader's own engine's
-    openPageMenu(clientX, clientY, t('page.menu_title', { n: formatCount(cur + 1) }), [
-      { label: t('stats.more'), detail: t('stats.more_detail'), onPick: () => handOff('page menu', () => document.elementFromPoint(clientX, clientY)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX, clientY }))) },
+    void pageMenu(i, e.clientX, e.clientY);
+  }, { signal });
+  async function pageMenu(i: number, x: number, y: number) {
+    const [record, busy] = await Promise.all([api.pages.get(gid, i + 1, undefined, []).catch(() => null), translating()]);
+    if (stopped) return;
+    const own = !!record?.own;
+    openPageMenu(x, y, [t('page.menu_title', { n: formatCount(i + 1) }), own ? t('page.keeps_own') : ''].filter(Boolean).join(' · '), [
+      { label: t('page.translate'), detail: t(busy ? 'page.translate_busy' : 'page.translate_detail'), disabled: busy, onPick: () => translatePage(i) },
+      ...(own ? [{ label: t('page.follow'), detail: t('page.follow_detail'), onPick: async () => {
+        await platform.rpc({ type: 'FOLLOW_GALLERY_SETTINGS', galleryId: gid, urls: [urls[i]] }); if (stopped) return;
+        pageStatus(t('page.now_follows', { n: formatCount(i + 1) }));
+      } }] : []),
+      { label: t('page.properties'), detail: t('page.properties_detail'), kbd: 'I', onPick: () => openProperties(i) },
       { label: t('page.stats'), detail: t('page.stats_detail'), kbd: 'Y', onPick: toggleStats },
     ]);
-  }, { signal });
+  }
+  async function translating() {
+    if (await platform.translateResume.get(gid)) return true;
+    return (await platform.jobsPending.all()).some((entry: { key: string }) => entry.key === `${gid}:translate`);
+  }
+  let pageJob = -1;   // the page being translated on its own
+  async function translatePage(i: number) {
+    const resp = await platform.rpc({ type: 'TRANSLATE_PAGES', galleryId: gid, urls: [urls[i]] }).catch(() => null); if (stopped) return;
+    if (resp?.busy) { pageStatus(t('page.busy'), { error: true }); return; }
+    if (!resp?.started) { pageStatus(t('page.failed', { n: formatCount(i + 1), error: t('page.not_started') }), { error: true }); return; }
+    pageJob = i;
+    pageStatus(t('page.translating', { n: formatCount(i + 1) }), { busy: true });
+  }
+  // a translation of this gallery finished (a page's, or the whole gallery's): the engine starts again with it
+  const dropJobs = platform.jobs.subscribe((event: any) => {
+    if (event?.kind !== 'translate' || String(event.gid) !== gid) return;
+    const n = pageJob + 1;
+    if (event.status === 'done') { if (pageJob >= 0) pageStatus(t('page.done', { n: formatCount(n) })); flushUrl(); saveProgress(); restart(); }
+    else if (event.status === 'error' && pageJob >= 0) pageStatus(t('page.failed', { n: formatCount(n), error: event.errorKey ? t(event.errorKey) : event.error || '' }), { error: true });
+    else if (event.status === 'cancelled' && pageJob >= 0) pageStatus(t('page.cancelled', { n: formatCount(n) }));
+    else return;
+    pageJob = -1;
+  });
+  let pointer: { x: number; y: number } | null = null;
+  window.addEventListener('pointermove', (e) => { pointer = { x: e.clientX, y: e.clientY }; }, { passive: true, signal });
+  function hoveredFeedback() {
+    if (!studyOn || !pointer) return;
+    const hit = feedbackTarget(document.elementFromPoint(pointer.x, pointer.y));
+    if (!hit) return;
+    const i = Number(hit.wrap.dataset.feedbackPage) - 1, study = studyFor(urls[i]);
+    if (!study?.bubbles[hit.index]) return;
+    _setStudyTextSelectable(false);
+    openFeedback({ pageUrl: urls[i], page: { gid, pageNum: i + 1, url: urls[i] }, study, index: hit.index, wrap: hit.wrap,
+      context: { pageNumber: i + 1, pageWidth: study.page?.w || dims[i]?.w, readerMode: mode, view: 'study', study: studyPrefs(), surface: hit.surface, zoom, fit, direction: navRtl ? 'rtl' : 'ltr' } });
+  }
 
   // The window resized: the same page stays.
   let resizeQueued = false;
@@ -757,6 +820,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       canvas.remove();
       layers?.stop(); layerHost.remove();
       cancelAnimationFrame(autoRaf);
+      dropJobs(); closePageProperties(); closeFeedback(); clearPageStatus();
       delete (globalThis as any).__rx;
       was.doc();
       html.classList.remove('reader-engine-x');

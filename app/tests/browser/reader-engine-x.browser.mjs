@@ -235,3 +235,19 @@ test('auto-scroll in the strip under the experimental engine: K runs it, the whe
   await until(page, () => !document.getElementById('snAuto').classList.contains('is-on'), null, { what: 'stopped by the wheel' });
   assert.ok(await runsX(page), 'nothing handed over');
 });
+
+test('the page menu, page properties and the I key under the experimental engine', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { nav: 'side' });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  await page.mouse.click(640, 450, { button: 'right' });
+  await until(page, () => [...document.querySelectorAll('[role="menuitem"]')].some((m) => /Page properties/.test(m.textContent)), null, { what: 'the page menu' });
+  const items = await page.$$eval('[role="menuitem"]', (ms) => ms.map((m) => m.textContent));
+  assert.ok(items.some((x) => /Translate/.test(x)) && items.some((x) => /Stats for nerds/.test(x)), `its items (${items})`);
+  await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].find((m) => /Page properties/.test(m.textContent)).click());
+  await until(page, () => !!document.querySelector('[data-reader-part="properties"]'), null, { what: 'page properties' });
+  await page.keyboard.press('i');
+  await until(page, () => !document.querySelector('[data-reader-part="properties"]'), null, { what: 'closed by I' });
+  await page.keyboard.press('i');
+  await until(page, () => !!document.querySelector('[data-reader-part="properties"]'), null, { what: 'opened by I' });
+  assert.ok(await runsX(page), 'nothing handed over');
+});
