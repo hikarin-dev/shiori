@@ -5,10 +5,8 @@
 // (wheel, keys, the progress bar), where the camera goes, the page counter, the bar, reader settings and the
 // keys list, the place saved, and the library's files read for the render worker as it asks for them.
 //
-// Phase 1 draws plain pages of one gallery with the top bar. What it doesn't do yet it hands to the current
-// engine (`handOff`): a series, a translation or study view, a gallery with pages still to come, no GPU in
-// a worker, and the controls it has no part of yet (thumbnails, auto-scroll, translate, study, the page menu,
-// properties, feedback), pressed again there.
+// What it doesn't do yet it hands to the current engine (`handOff`): a series, no GPU in a worker, a browser
+// without OffscreenCanvas or with touch, and the controls it has no part of yet, pressed again there.
 import * as api from '@lib/api.js';
 import { send as extSend } from '@lib/ext-bridge.js';
 import { formatCount } from '@lib/format.js';
@@ -32,6 +30,7 @@ import { READER_DOCUMENT } from '@lib/reader.js';
 import { sideNav } from './side-nav';
 import { SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from '@lib/reader-icons.js';
 import { textLayers, NEAR } from './layers';
+import { thumbStrip, type BarPress } from './thumbs';
 import { notePictures } from '@lib/reader-study.js';
 import { t } from '@lib/i18n.js';
 import { strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, pageBox, room, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
@@ -40,6 +39,9 @@ export type Hosts = { go: (path: string) => void; settings: SettingsHost; keys: 
 // `replay`: what the person pressed, pressed again once the current engine has started.
 export type HandOff = (reason: string, replay?: () => void) => void;
 
+// dim pages: a percentage, never past 80 (a page dimmed further reads as one not loaded: the current engine's)
+const DIM_MAX = 80;
+const dimOf = (v: unknown) => Math.max(0, Math.min(DIM_MAX, Math.round(Number(v) || 0)));
 const ZOOM_MIN = 0.4, ZOOM_MAX = 3, ZOOM_STEP = 0.1, URL_SYNC_MS = 100;
 // the current engine's input figures: a click-held (or a page all on screen's) wheel travels CLICK_WHEEL_STEP px for
 // a page, a delta of CLICK_WHEEL_NOTCH_MIN or more being one notch; W/S scroll KEY_SCROLL px a frame with Shift,
@@ -88,8 +90,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // The side navigation, when it is the one chosen (side-nav.ts); the top bar otherwise.
   const sn = sideNav(signal, gid, {
     mode: (next) => setMode(next), settings: () => setSettingsOpen(!settingsOpen), keys: () => setKeysOpen(!keysOpen),
-    top: () => { camY = 0; sendCam(true); }, fit: () => actions.fit(fit === 'height' ? 'width' : 'height'), room: () => relaid(),
-    other: (id) => (id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : handOff(`#${id}`, () => $(id)?.click())),
+    top: () => backToTop(), fit: () => actions.fit(fit === 'height' ? 'width' : 'height'), room: () => relaid(),
+    other: (id) => (id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : id === 'snThumbs' ? th?.setOpen(!th.isOpen()) : handOff(`#${id}`, () => $(id)?.click())),
   });
   // (started again in another view, the gallery's views are known already: its buttons stay pressable throughout)
   let translatable = viewsOf?.gid === gid && viewsOf.translatable, studyable = viewsOf?.gid === gid && viewsOf.studyable;
@@ -100,8 +102,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     vt.style.display = translatable || studyable ? '' : 'none';
     if (vt.dataset.state !== state) { vt.classList.add('no-slide'); if (state !== 'off') vt.dataset.pos = state; vt.dataset.state = state; }
     $('translateSeg').classList.toggle('active', translated); $('studySeg').classList.toggle('active', studyOn);
+    $('scrollTopBtn').classList.toggle('visible', !!S && camY > 400);   // (the top bar's go-to-top, over the strip)
     sn.sync({ mode, fit, zoom, zoomMin: ZOOM_MIN, zoomMax: mode === 'strip' ? 1 : ZOOM_MAX, counter: pageCounter.textContent || '',
-      topUsable: !!S && camY > 400, translatable, studyable, translated, study: studyOn });
+      topUsable: !!S && camY > 400, translatable, studyable, translated, study: studyOn, thumbs: !!th?.isOpen() });
   }
 
   // ── State ──
@@ -111,12 +114,18 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let meta: { title?: unknown; source?: string; sourceId?: string } | null = null;
   let mode: Mode = 'strip', fit: Fit = 'off', zoom = 1, gap = 4, fitMax = 1, rtl = false, navRtl = false, cover = false, smooth = true;
   let debugLoaded = false, dimValue = 0;
+  let medRatio = 0, growing = false, missing = 0;   // a page still to come's shape (the median page's); a gallery of no declared length
   let saved: Record<string, any> = {};
   let S: Strip | null = null, SP: number[][] = [];
   let camY = 0, camX = 0, spread = 0;               // the camera's target: strip y, or a spread and a y within it
   let worker: Worker | null = null;
   const decoders: Worker[] = [];
   let firstBlob: { i: number; blob: Blob } | null = null;
+  // the thumbnail strip (thumbs.ts), once the gallery is open; a clicked thumb's row, while the pages glide to it;
+  // when the pages last moved fast or turned (no thumbnails made meanwhile)
+  let th: ReturnType<typeof thumbStrip> | null = null;
+  let pickY: number | null = null, busyAt = 0, lastShown = { y: 0, t: 0 };
+  let drawnNow = '';   // the pages the last frame showed sharp (render worker: drawn), for tests and benches
   const B = budget(Number(localStorage.getItem('shiori:readerEngineXThreads')) || null);
 
   // ── The view ──
@@ -126,7 +135,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const barAt = () => bottombar.dataset.position;
   const top = () => sn.topRoom() || (barAt() === 'top' ? line() : 0);
   const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: html.clientWidth || innerWidth, vh: innerHeight, top: top(), bottom: barAt() === 'bottom' ? line() : 0,
-    left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0 });
+    left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio });
   let V = viewOf();
   const relayout = () => {
     // what the reader's stylesheet reads off the document, as the current engine writes it: the document scrolls
@@ -171,6 +180,30 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     wantY = Math.round(m.y); wantX = Math.round(m.x + overAcross() / 2);
     if (Math.abs(scrollY - wantY) >= 1 || Math.abs(scrollX - wantX) >= 1) window.scrollTo(wantX, wantY);
     syncBand(m.y);
+    // the strip flying (some 25 screens a second, as the current engine's _stripFlying): no thumbnails made
+    const now = performance.now();
+    if (Math.abs(m.y - lastShown.y) > 25 * V.vh * Math.max(1, now - lastShown.t) / 1000) busyAt = now;
+    lastShown = { y: m.y, t: now };
+    if (S && th) { th.moved(propOf(m.y)); if (pickY !== null && Math.abs(m.y - pickY) < 1) pickY = null; }
+    if (Math.abs(m.y - camY) < 1 && html.classList.contains('reader-strip-gliding')) html.classList.remove('reader-strip-gliding');
+    if (missing) placeSpinners();
+  }
+  // the pointer rests where a press would show page i (the bar, a thumbnail): it is read and decoded ahead
+  const rest = (i: number) => worker?.postMessage({ type: 'rest', i });
+  // the strip's place as the thumbnails read it (the current engine's _scrollYToProportion): page i's top at
+  // the reading line is i / (count - 1), and past the last page's top it goes on through that page
+  function propOf(y: number) {
+    if (!S || count < 2) return 0;
+    const i = rowAt(S, y);
+    if (i >= count - 1) return (count - 1 + Math.max(0, Math.min(1, (y - S.y[count - 1]) / Math.max(1, S.h[count - 1])))) / (count - 1);
+    return (i + Math.max(0, Math.min(1, (y - S.y[i]) / Math.max(1, S.y[i + 1] - S.y[i])))) / (count - 1);
+  }
+  function yOfProp(p: number) {
+    if (!S || count < 2) return 0;
+    const at = Math.max(0, Math.min(count, p * (count - 1)));
+    if (at > count - 1) return S.y[count - 1] + (at - (count - 1)) * S.h[count - 1];
+    const i = Math.min(count - 2, Math.floor(at));
+    return S.y[i] + (at - i) * (S.y[i + 1] - S.y[i]);
   }
   window.addEventListener('scroll', () => {
     if (!worker || (Math.abs(scrollY - wantY) <= 1.5 && Math.abs(scrollX - wantX) <= 1.5)) return;
@@ -180,18 +213,22 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }, { passive: true, signal });
   let sentY = 0, sentS = 0;
   function sendCam(smoothly: boolean | 'wheel' = false) {
+    pickY = null;   // (another move: the pages no longer glide to a clicked thumb)
     camY = Math.max(0, Math.min(scrollMax(), camY));
     if (camY > sentY || spread !== sentS) sn.movedOn();   // (an unpinned top bar goes as the pages move on)
     sentY = camY; sentS = spread;
-    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || (smoothly && smooth && !reducedMotion()) });
+    const glide = smoothly === true && smooth && !reducedMotion();
+    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide });
+    html.classList.toggle('reader-strip-gliding', !!S && glide);   // (the strip gliding to a page, as the current engine marks it)
     sizeDoc();
     const page = pageAtCam();
-    if (page !== cur) { cur = page; pageChanged(); }
+    if (page !== cur && !th?.scrubbing()) { cur = page; pageChanged(); }   // (mid-scrub the counter is the scrub's: aim)
     syncSide();
   }
 
   // ── Turning and scrolling ──
   function goTo(i: number, smoothly = false) {
+    th?.stopEase();   // (a let-go scrub still easing gives way to a glide or a jump)
     i = Math.max(0, Math.min(count - 1, i));
     if (S) { camY = S.y[i]; cur = i; sendCam(smoothly); pageChanged(); return; }
     const s = spreadOf(SP, i);
@@ -201,6 +238,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     pageChanged();
   }
   function turn(dir: number) {
+    th?.stopEase();
     if (S) { goTo(cur + dir, true); return; }
     const s = Math.max(0, Math.min(SP.length - 1, spread + dir));
     if (s === spread) return;
@@ -216,6 +254,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (x !== camX) { camX = x; sendCam(); }
   }
   function scrollBy(dy: number, smoothly: boolean | 'wheel') {
+    // (a glide under way stops where it is shown: the wheel or a key takes over from there, as a scroll stops a
+    // smooth scroll in the current engine)
+    if (html.classList.contains('reader-strip-gliding')) camY = lastShown.y;
     camY += dy;
     sendCam(smoothly);
   }
@@ -240,12 +281,16 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     segs = [];
     for (let i = 0; i < count; i++) {
       const s = document.createElement('span');
-      s.className = 'scrub-segment cached';
+      s.className = urls[i] ? 'scrub-segment cached' : 'scrub-segment';
       s.dataset.n = formatCount(i + 1);
       frag.appendChild(s); segs.push(s);
     }
     scrubSegments.replaceChildren(frag);
     bottombar.setAttribute('aria-valuemax', String(count));
+    syncDense();
+  }
+  // too many pages for the bar's length: below 5 device pixels a page it drops the gaps (the current engine's _syncBarDensity)
+  function syncDense() {
     const r = scrubSegments.getBoundingClientRect();
     bottombar.classList.toggle('dense', count > 0 && (vertical() ? r.height : r.width) * (devicePixelRatio || 1) / count < 5);
   }
@@ -275,6 +320,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function pageChanged() {
     pageCounter.textContent = `${formatCount(cur + 1)} / ${formatCount(count)}`;
     syncSide(); if (fit !== 'off') syncZoom();
+    if (!S) { busyAt = performance.now(); th?.moved(null); }   // (page modes: turning pages, no thumbnails made meanwhile)
+    th?.warm();   // (the pages nearest the new one get their thumbnails next)
     if (!barQueued) { barQueued = true; requestAnimationFrame(() => { barQueued = false; if (!stopped) syncBar(); }); }
     syncUrl(); noteProgress();
   }
@@ -315,7 +362,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const readLog: [number, number][] = [];   // files read: when, bytes (stats for nerds' library read speed)
   function pumpFiles() {
     while (reading.size < READS) {
-      const i = want.find((k) => !reading.has(k));
+      const i = want.find((k) => !reading.has(k) && urls[k]);   // (a page still to come is read once it comes: stored())
       if (i === undefined) return;
       want = want.filter((k) => k !== i);
       reading.add(i);
@@ -335,6 +382,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   };
   showView(askedView);
   let translated = askedView === 'translate', studyOn = askedView === 'study', textOn = false, display: 'image' | 'text' = 'image';   // the translation view, its pictures (text over the page hands over still)
+  // a page's own picture, for its thumbnail
+  async function readOriginal(i: number): Promise<Blob | null> {
+    try { const rec = await api.pages.get(gid, i + 1, urls[i], ['blob']); return rec ? await imageToBlob(rec.blob ?? rec.dataUrl) : null; } catch { return null; }
+  }
   async function readFile(i: number): Promise<Blob | null> {
     if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
     try {
@@ -352,7 +403,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const speed = () => Number(saved.readerAutoScrollSpeed) || 150;   // auto-play's, px a second (Reader settings)
   const values = (): SettingsValues => ({
     mode, fit, zoom: { scale: zoom, min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
-    gap, dim: dimValue, dimMax: 0.8, speed: speed(), speedLabel: speedLabel(speed(), mode),
+    gap, dim: dimValue, dimMax: DIM_MAX, speed: speed(), speedLabel: speedLabel(speed(), mode),
     navDirection: navRtl ? 'rtl' : 'ltr', pageDirection: rtl ? 'rtl' : 'ltr', coverOffset: cover, smoothScroll: smooth,
     overview: !saved.readerSkipOverview, stripFlow: saved.readerStripMode !== 'chapter', transitions: saved.readerChapterDivider !== false, pauseOnUp: saved.readerAutoPauseOnUp !== false,
     nav: sn.side ? 'side' : 'top',
@@ -365,7 +416,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   });
   const update = () => { settings.update(values()); syncSide(); };
   const keep = (obj: Record<string, unknown>) => { platform.kv.set(obj); Object.assign(saved, obj); };
-  const relaid = (anchor = cur) => { relayout(); sendView(); goTo(anchor); update(); syncZoom(); };
+  // laid out again (zoom, fit, the window's size): the same point of the page stays on the reading line in the strip
+  // (the current engine's _stripLine), the same page elsewhere
+  const relaid = (anchor = cur) => {
+    const i = S ? rowAt(S, camY) : -1, f = S && anchor === cur ? (camY - S.y[i]) / Math.max(1, S.h[i]) : null;
+    relayout(); sendView();
+    if (S && f !== null) { camY = S.y[i] + f * S.h[i]; sendCam(); } else goTo(anchor);
+    update(); syncZoom();
+  };
   // the size the pages show at, as a zoom: fitted, the size the fit gives the current page (the current engine's _fitAsZoom)
   const shownZoom = () => {
     if (fit === 'off') return zoom;
@@ -379,7 +437,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     fit: (next) => { fit = next as Fit; if (fit === 'off') zoom = 1; keep({ readerFitMode: fit, readerPageZoom: zoom }); relaid(); },
     zoom: (dir) => zoomBy(dir),
     gap: (value) => { gap = value; keep({ readerPageGap: gap }); relaid(); },
-    dim: (value) => { dimValue = value; keep({ readerDim: value }); worker?.postMessage({ type: 'dim', value }); update(); },
+    dim: (value) => { dimValue = dimOf(value); keep({ readerDim: dimValue }); worker?.postMessage({ type: 'dim', value: dimValue / 100 }); update(); },
     speed: (value) => { keep({ readerAutoScrollSpeed: value }); update(); },
     navDirection: (next) => { navRtl = next === 'rtl'; keep({ readerNavDirection: next }); update(); },
     pageDirection: (next) => { rtl = next === 'rtl'; keep({ readerPageDirection: next }); relaid(); },
@@ -436,6 +494,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']]) $(id).classList.toggle('active', m === mode);
     spread = -1;
     relaid(at);
+    th?.scope();
   }
   function zoomBy(dir: number) {
     const max = mode === 'strip' ? 1 : ZOOM_MAX;
@@ -479,6 +538,18 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let fitAcc = 0;
   window.addEventListener('wheel', (e) => {
     if (!worker || e.ctrlKey || wheelOff(e)) return;   // (Ctrl: the browser's zoom)
+    // over the thumbnails, theirs (they pan) while they can scroll and aren't dragged; mid-scrub the pages scroll,
+    // a sideways (Shift) turn as the page scroll it means, and the scrub carries on from where they went
+    const ts = th?.isOpen() ? $('thumbStrip') : null;
+    if (ts && (e.target as Element).closest?.('#thumbStrip') && !ts.classList.contains('dragging') && ts.scrollWidth > ts.clientWidth) return;
+    if (th?.scrubbing()) {
+      e.preventDefault();
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      scrollBy(d * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1), false);
+      th.scrolledUnder();
+      return;
+    }
+    th?.scrolledUnder();   // (a let-go scrub still easing gives way to the wheel)
     if (held && (e.buttons === 0 || (e.buttons & 1))) {
       const d = notchOf(e);
       if (!d) return;
@@ -589,16 +660,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       x: () => sn.toggle(), n: () => sn.toggle(),
     } as Record<string, () => void>)[k];
     if (act) { e.preventDefault(); act(); return; }
-    // keys of what this engine doesn't do yet: the current engine, the key pressed again there
+    // the views, auto-play, a page's properties, the thumbnails
     if (k === 't') { e.preventDefault(); setView(translated ? 'off' : 'translate'); return; }
     if (k === 'b') { e.preventDefault(); setView(studyOn ? 'off' : 'study'); return; }
     if (k === 'k') { e.preventDefault(); setAuto(!autoRaf); return; }
     if (k === 'i') { e.preventDefault(); openProperties(cur); return; }
-    if (k === 'g') {
-      e.preventDefault();
-      const again = new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: shift, bubbles: true });
-      handOff(`key ${k}`, () => document.dispatchEvent(again));
-    }
+    if (k === 'g') { e.preventDefault(); th?.setOpen(!th.isOpen()); }
   }, { signal });
 
   // A click on the page turns it in single and double page: its left half toward the left, its right half
@@ -634,20 +701,71 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const f = vertical() ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
     return Math.max(0, Math.min(count - 1, Math.floor(f * count)));
   };
-  let barHeld = false;
-  // (the strip glides to the page pressed, as the current engine's does)
-  bottombar.addEventListener('pointerdown', (e) => { if (e.button !== 0 || !count) return; barHeld = true; bottombar.setPointerCapture(e.pointerId); goTo(barIdx(e), true); }, { signal });
-  bottombar.addEventListener('pointermove', (e) => {
+  let barHover = false, restTimer = 0;
+  // pressed (held until let go: the cursor stays the bar's wherever the drag goes), the page under the pointer
+  // (the strip glides to it, as the current engine's does); dragged away from the bar, into the pages, the
+  // thumbnails come out of it as far as the drag has gone and take the scrub (thumbs.ts: reader spec §7)
+  let press: (BarPress & { idx: number }) | null = null;
+  const barPos = (e: PointerEvent) => {
+    const r = scrubSegments.getBoundingClientRect();
+    return Math.max(0, Math.min(count, (vertical() ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width) * count));
+  };
+  const dragOut = (e: PointerEvent) => {
+    const r = bottombar.getBoundingClientRect();
+    switch (barAt()) {
+      case 'top': return { past: e.clientY - r.bottom, zone: r.height };
+      case 'left': return { past: e.clientX - r.right, zone: r.width };
+      case 'right': return { past: r.left - e.clientX, zone: r.width };
+      default: return { past: r.top - e.clientY, zone: r.height };
+    }
+  };
+  const syncGrown = () => grow(press ? !press.out : barHover);
+  function along(e: PointerEvent) {
     const i = barIdx(e);
     setTip(i);
-    if (barHeld && i !== cur && !(SP[spread] || []).includes(i)) goTo(i, true);
+    if (i === press!.idx) return;
+    press!.idx = i;
+    if (i !== cur && !(SP[spread] || []).includes(i)) goTo(i, true);
+  }
+  bottombar.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !count) return;
+    e.preventDefault();
+    try { bottombar.setPointerCapture(e.pointerId); } catch {}
+    clearTimeout(restTimer);
+    press = { idx: -1, out: false, opened: false, revealed: false, pos: null, clientX: null, anchor: null };
+    syncGrown();
+    along(e);
   }, { signal });
-  const barUp = () => { barHeld = false; };
+  bottombar.addEventListener('pointermove', (e) => {
+    if (!press) {
+      const i = barIdx(e);
+      setTip(i);
+      // resting on the bar: the thumbnails a drag out of it would show first are made ahead
+      clearTimeout(restTimer); restTimer = window.setTimeout(() => { if (!stopped && !press) { th?.warmAround(i); rest(i); } }, 40);
+      return;
+    }
+    if (!th) { along(e); return; }
+    const { past, zone } = dragOut(e);
+    if (!press.out && past > (th.isOpen() ? zone : 0)) { th.bar.start(press); setTip(-1); bottombar.classList.add('out'); syncGrown(); }
+    else if (press.opened && past <= 0) { th.bar.back(press); bottombar.classList.remove('out'); press.idx = -1; syncGrown(); }
+    if (press.opened) th.bar.reveal(press, past);
+    if (press.out) th.bar.scrub(press, barPos(e), vertical() ? null : e.clientX); else along(e);
+  }, { signal });
+  const barUp = (e: PointerEvent) => {
+    if (!press) return;
+    if (press.out) { th?.bar.end(press); bottombar.classList.remove('out'); }
+    press = null;
+    // held, the bar heard no pointerleave while the drag was away: is it still over the bar?
+    barHover = bottombar.contains(document.elementFromPoint(e.clientX, e.clientY));
+    setTip(barHover ? barIdx(e) : -1);
+    syncGrown();
+  };
   bottombar.addEventListener('pointerup', barUp, { signal });
   bottombar.addEventListener('pointercancel', barUp, { signal });
+  document.addEventListener('selectstart', (e) => { if (press) e.preventDefault(); }, { signal });
   const grow = (on: boolean) => { bottombar.classList.toggle('grown', on); document.body.classList.toggle('bar-grown', on); };
-  bottombar.addEventListener('pointerenter', () => grow(true), { signal });
-  bottombar.addEventListener('pointerleave', () => { if (!barHeld) { grow(false); setTip(-1); } }, { signal });
+  bottombar.addEventListener('pointerenter', () => { barHover = true; syncGrown(); }, { signal });
+  bottombar.addEventListener('pointerleave', () => { barHover = false; clearTimeout(restTimer); if (!press) setTip(-1); syncGrown(); }, { signal });
   // The page-number pill (reader spec §6, the current engine's _setBarTip and _glideTip): it rises over the first
   // page pointed at, then glides from page to page (TIP_GLIDE_MS), never more than a page behind, and sinks back.
   const TIP_GLIDE_MS = 40;
@@ -690,9 +808,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     toggle: () => setAuto(!autoRaf),
     dragging: (on: boolean) => { speedDragging = on; syncAuto(); },
   });
-  for (const id of ['thumbBtn']) {
-    $(id)?.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); handOff(`#${id}`, () => $(id)?.click()); }, { signal, capture: true });
-  }
+  $('thumbBtn').addEventListener('click', () => th?.setOpen(!th.isOpen()), { signal });
+  // a click on the pages with the thumbnails open closes them, and only that
+  viewport.addEventListener('click', (e) => { if (th?.isOpen()) { e.stopPropagation(); e.stopImmediatePropagation(); th.setOpen(false); } }, { capture: true, signal });
   $('snZoomOut').addEventListener('click', () => zoomBy(-1), { signal });
   $('snZoomIn').addEventListener('click', () => zoomBy(1), { signal });
   // ── A page on its own (right-click, I): its menu, properties, translating it; feedback on a balloon (F) ──
@@ -736,6 +854,52 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     pageJob = i;
     pageStatus(t('page.translating', { n: formatCount(i + 1) }), { busy: true });
   }
+  // ── Pages still to come (reader spec §5): each shows a spinner where it will be, near the screen, until it is
+  // stored; a gallery of no declared length grows as pages past its end come (the current engine's _handlePageStored,
+  // _growChapters) ──
+  function stored(e: { pageNum: unknown; url: unknown }) {
+    const n = Number(e.pageNum), url = typeof e.url === 'string' ? e.url : '';
+    if (!url || !Number.isSafeInteger(n) || n < 1 || !worker) return;
+    if (n > count) { if (growing) growTo(n); else return; }
+    if (urls[n - 1]) return;
+    urls[n - 1] = url; missing--;
+    segs[n - 1]?.classList.add('cached');
+    th?.stored(n - 1);
+    worker.postMessage({ type: 'present', i: n - 1 });
+    placeSpinners();
+  }
+  function growTo(to: number) {
+    const anchor = cur, off = S ? camY - S.y[anchor] : 0;
+    missing += to - count;
+    count = to;
+    while (urls.length < count) urls.push(undefined as unknown as string);
+    while (dims.length < count) dims.push(undefined);
+    worker!.postMessage({ type: 'count', count, present: urls.map((u, i) => (u ? i : -1)).filter((i) => i >= 0) });
+    relayout(); buildBar();
+    if (S) camY = S.y[anchor] + off;
+    sendCam(); pageChanged(); th?.scope();
+  }
+  const dropStored = platform.jobs.subscribe((event: any) => { if (event?.type === 'PAGE_STORED' && String(event.galleryId) === gid) stored(event); });
+  // (a total arriving in the gallery's metadata before its pages)
+  const dropWatch = api.events.watch((g: string) => {
+    if (!growing || (g !== '*' && g !== gid)) return;
+    api.meta.get(gid).then((m: any) => { const n = Number(m?.numPages); if (stopped || !(n > 0)) return; growing = false; if (n > count) growTo(n); }).catch(() => {});
+  });
+  signal.addEventListener('abort', () => { dropStored(); dropWatch(); });
+  // the spinners: over the pages still to come on screen, as the camera is shown
+  const spinHost = document.createElement('div');
+  spinHost.className = 'rx-spinners';
+  signal.addEventListener('abort', () => spinHost.remove());
+  function placeSpinners() {
+    const y = lastShown.y, at: Rect[] = [];
+    if (S) { for (let i = rowAt(S, y); i < count && S.y[i] < y + room(V); i++) if (!urls[i]) { const b = boxOf(i, y, spread); if (b) at.push(b); } }
+    else for (const i of SP[spread] || []) if (!urls[i]) { const b = boxOf(i, camY, spread); if (b) at.push(b); }
+    while (spinHost.children.length < at.length) spinHost.appendChild(Object.assign(document.createElement('div'), { className: 'rx-spin' }));
+    [...spinHost.children].forEach((el, k) => {
+      const b = at[k], css = b ? `left:${b.x + b.w / 2}px;top:${(Math.max(0, b.y) + Math.min(b.y + b.h, innerHeight)) / 2}px` : 'display:none';
+      if ((el as HTMLElement).style.cssText !== css) (el as HTMLElement).style.cssText = css;
+    });
+  }
   // a translation of this gallery finished (a page's, or the whole gallery's): the engine starts again with it
   const dropJobs = platform.jobs.subscribe((event: any) => {
     if (event?.kind !== 'translate' || String(event.gid) !== gid) return;
@@ -764,7 +928,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   window.addEventListener('resize', () => {
     if (resizeQueued) return;
     resizeQueued = true;
-    requestAnimationFrame(() => { resizeQueued = false; if (stopped || !worker) return; relaid(); });
+    requestAnimationFrame(() => { resizeQueued = false; if (stopped || !worker) return; relaid(); syncDense(); });
   }, { signal });
 
   // ── Auto-scroll (K, its buttons): the strip moves on by itself at the speed set (Reader settings), as the current
@@ -780,6 +944,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   autoBar.innerHTML = '<span class="auto-bar-fill"></span>';
   const autoFill = autoBar.firstElementChild as HTMLElement;
   document.body.appendChild(autoBar);
+  // back to the strip's top, gliding (the go-to-top buttons); auto-play pauses, where it pauses going up
+  function backToTop() {
+    if (!S) return;
+    if (autoRaf && saved.readerAutoPauseOnUp !== false) setAuto(false);
+    camY = 0; sendCam(true);
+  }
+  $('scrollTopBtn').addEventListener('click', backToTop, { signal });
   function setAuto(on: boolean) {
     if (on === !!autoRaf) return;
     cancelAnimationFrame(autoRaf); autoRaf = 0; autoAt = 0;
@@ -979,6 +1150,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'loaded': showLoaded(m.list); break;
       case 'frame': drawn(m); break;
       case 'at': shownAt(m); break;
+      case 'drawn': drawnNow = m.list; break;
       case 'stats': showNumbers(m.s); break;
       // Automatic decode threads: more while they make pages faster, one let go where it made them slower
       case 'more': { const ps = Array.from({ length: m.n }, decoder); worker!.postMessage({ type: 'ports', ports: ps }, ps); break; }
@@ -1006,13 +1178,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!await opening.opened) { releaseOpening(opening); if (!stopped) handOff('not in the library'); return; }
     const o = await opening.ready;
     if (stopped) { releaseOpening(opening); return; }
-    const why = !o ? 'not in the library' : o.refs.length !== 1 ? 'a series' : o.start < 0 ? 'nothing to show'
-      : o.pages[0].held.size < o.pages[0].count ? 'pages still to come' : '';
+    const why = !o ? 'not in the library' : o.refs.length !== 1 ? 'a series' : o.start < 0 ? 'nothing to show' : '';
     if (why) { releaseOpening(opening); handOff(why); return; }
     const pg = o.pages[0];
     count = pg.count;
     urls = Array.from({ length: count }, (_, i) => pg.held.get(i + 1));
     dims = Array.from({ length: count }, (_, i) => { const d = o.dims?.[i + 1]; return d?.w > 0 && d?.h > 0 ? { w: d.w, h: d.h } : undefined; });
+    // pages still to come keep the gallery's median page's shape until they come (reader spec §5)
+    const ratios = dims.filter(Boolean).map((d) => d!.h / d!.w).sort((a, b) => a - b);
+    medRatio = ratios.length ? ratios[ratios.length >> 1] : 0;
+    growing = !(Number(o.metas[0]?.numPages) > 0);
+    missing = urls.filter((u) => !u).length;
     meta = o.metas[0];
     saved = { ...(o.saved || {}) };
     translated = o.view.view === 'translate'; studyOn = o.view.view === 'study'; textOn = translated || studyOn;
@@ -1038,13 +1214,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     gap = saved.readerPageGap ?? 4; fitMax = Number(saved.readerFitMaxWidth) || 1;
     navRtl = (saved.readerNavDirection || saved.readerDirection) === 'rtl'; rtl = (saved.readerPageDirection || saved.readerDirection) === 'rtl';
     cover = saved.readerCoverOffset === true; smooth = saved.readerSmoothScroll !== false; debugLoaded = saved.readerDebugLoaded === true;
-    dimValue = Number(saved.readerDim) || 0;
+    dimValue = dimOf(saved.readerDim);
     if (mode === 'strip' && zoom > 1) zoom = 1;
     api.galleries.reading(gid).catch(() => {});
     // the frame: the current engine's views give way to the canvas
     for (const id of ['singleView', 'doubleView', 'stripView', 'dividerPage']) { const el = $(id); el.classList.remove('active'); el.style.display = 'none'; }
     const { ground, card } = colours();
     viewport.prepend(canvas);
+    canvas.after(spinHost);
     modeToggle.dataset.state = mode;
     for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']]) $(id).classList.toggle('active', m === mode);
     placeBar(saved.readerProgressPosition || 'bottom');
@@ -1053,6 +1230,26 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     syncZoom();
     syncSide();
     syncAuto();
+    // the thumbnail strip (thumbs.ts), open again where it was left open once the first pages have come, as the
+    // current engine's (its reads would otherwise come before theirs)
+    th = thumbStrip({
+      signal, scope: () => ({ base: 0, count }), key: (i) => urls[i], ref: (i) => ({ gid, n: i + 1 }), read: readOriginal,
+      strip: () => !!S, cur: () => cur,
+      prop: () => (S ? propOf(camY) : count > 1 ? cur / (count - 1) : 0), endP: () => (S ? propOf(scrollMax()) : 1),
+      scrubTo: (p) => {
+        if (S) { camY = yOfProp(p); sendCam(); return; }
+        const i = Math.round(p * (count - 1));
+        if (i !== cur && !(SP[spread] || []).includes(i)) goTo(i, true);
+      },
+      pick: (i) => { goTo(i, true); if (S) pickY = camY; },
+      aim: (p) => { const i = S ? stripPage(V, S, yOfProp(p)) : cur; if (i !== cur) { cur = i; pageChanged(); } },
+      rest,
+      picking: () => pickY !== null,
+      busy: () => performance.now() - busyAt < 250,
+      opened: () => syncSide(),
+    });
+    th.applyHeight(Number(saved.readerThumbHeight) || 88);
+    if (saved.readerThumbsOpen) later(() => th?.setOpen(true), 1500);
     // the threads
     const ports: MessagePort[] = [];
     for (let k = 0; k < B.threads; k++) ports.push(decoder());
@@ -1074,13 +1271,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     }
     worker.postMessage({ type: 'init', synced: textOn, canvas: off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
       // (text on: a screen's worth less, for the frame shown here: measured over the GPU cap without)
-      textureBytes: textOn ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, ports, adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
-      backend: localStorage.getItem('shiori:readerEngineXBackend') === '"webgl2"' ? 'webgl2' : 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true' }, [...(off ? [off] : []), ...ports]);
-    if (dimValue) worker.postMessage({ type: 'dim', value: dimValue });
+      textureBytes: textOn ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
+      backend: ({ '"webgl2"': 'webgl2', '"none"': 'none' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true' }, [...(off ? [off] : []), ...ports]);
+    if (dimValue) worker.postMessage({ type: 'dim', value: dimValue / 100 });
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
-    if (probing) (globalThis as any).__rx = { get cur() { return cur + 1; }, get count() { return count; }, get mode() { return mode; }, log: probeLog, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }) };
+    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get mode() { return mode; }, log: probeLog, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }) };
   }
   open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
 

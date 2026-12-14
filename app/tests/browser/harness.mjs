@@ -121,6 +121,21 @@ export async function openPage(browser, origin, { allow = [], reader = process.e
   // READER_ENGINE_X=1: every page starts with the experimental reader engine switched on, so the reader's suites
   // can be run against it to find where it differs from the reader's own (a test may still set it itself)
   if (process.env.READER_ENGINE_X === '1') await page.evaluateOnNewDocument(() => { if (localStorage.getItem('shiori:readerEngineX') === null) localStorage.setItem('shiori:readerEngineX', 'true'); });
+  // __rowRect(n): page n's box on screen in the reader, in either engine (the current engine's strip row, or the
+  // experimental engine's page as it is drawn)
+  await page.evaluateOnNewDocument(() => {
+    globalThis.__rxTest = true;
+    globalThis.__rowRect = (n) => {
+      const row = document.querySelector(`#stripView [data-page="${n}"]`);
+      if (row) return row.getBoundingClientRect();
+      const b = globalThis.__rx?.box(n);
+      return b && { top: b.y, bottom: b.y + b.h, left: b.x, right: b.x + b.w, width: b.w, height: b.h };
+    };
+    // __pageRects(): the boxes of the pages single or double page shows, in either engine
+    globalThis.__pageRects = () => (globalThis.__rx
+      ? __rx.pages().map((b) => ({ top: b.y, bottom: b.y + b.h, left: b.x, right: b.x + b.w, width: b.w, height: b.h }))
+      : [...document.querySelectorAll('#mainImg, .dImg:not(.page-blank)')].filter((i) => i.offsetParent).map((i) => i.getBoundingClientRect()));
+  });
   await page.setBypassServiceWorker(true);
   await page.setCacheEnabled(false);
   const problems = [];
@@ -211,6 +226,15 @@ export async function until(page, fn, arg, { timeout = 15000, what = 'condition'
   const reported = page.problems?.length ? ` — the page reported: ${page.problems.join(' | ')}` : '';
   throw new Error(`timed out waiting for ${what} (last: ${JSON.stringify(last)})${reported}`);
 }
+
+// The reader shows a page, in either engine: one of the current engine's pictures drawn, or the experimental
+// engine's canvas with its loading screen gone (it goes once a page has been drawn). With READER_ENGINE_X=1 the
+// reader's suites run against the experimental engine.
+export const pageShown = (page, { timeout = 15000 } = {}) => until(page, () =>
+  [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0)
+  || (document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none'),
+null, { timeout, what: 'a page shown' });
+export const underX = () => process.env.READER_ENGINE_X === '1';
 
 // Waits until the page has stopped scrolling (still for a few frames): scrubs and glides ease the
 // page toward where they point.

@@ -518,7 +518,8 @@ body.reader-fit-height #stripView > .page-wrap {
 #singleInner.page-placeholder::after,
 #doubleInner.left-placeholder::before,
 #doubleInner.right-placeholder::after,
-#stripView .page-wrap.page-placeholder::after {
+#stripView .page-wrap.page-placeholder::after,
+.rx-spin {
   content: ''; position: absolute; top: 50%; z-index: 1;
   width: 26px; height: 26px; margin-top: -16px; margin-left: -16px;
   border: 3px solid var(--border); border-top-color: var(--primary); border-radius: 50%;
@@ -531,6 +532,8 @@ body.reader-fit-height #stripView > .page-wrap {
 /* A series can hold thousands of missing pages, and every running spinner costs each frame's
    rendering whether it's on screen or not: only those near the screen show one (_syncStripWindow). */
 #stripView .page-wrap.page-placeholder:not(.near)::after { content: none; }
+/* The experimental engine's: over its canvas, one for each page still to come on screen (reader-x/engine.ts). */
+.rx-spinners { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
 
 /* Inline transition card after a chapter's last page (see .chd above). */
 #stripView .chapter-divider {

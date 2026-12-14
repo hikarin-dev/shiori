@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { startServer, chromePath, launch, openPage, until, pageShown } from './harness.mjs';
 
 // The thumbnails follow the reader lazily. Moving the strip yourself (a thumb clicked, the wheel over
 // it) leaves it where you put it: as the reader moves, only the highlight moves. Once the reader
@@ -41,7 +41,7 @@ async function reader(t, mode, at) {
     localStorage.setItem('shiori-reader-pin', '0');
   }, mode);
   await page.goto(`${origin}/reader?g=${GALLERY}&page=${at}`, { waitUntil: 'load' });
-  await page.waitForFunction(() => [...document.querySelectorAll('#stripView img[src], #mainImg')].some(img => img.naturalWidth > 0));
+  await pageShown(page);
   await until(page, () => document.querySelectorAll('#thumbStrip .thumb-item').length > 0 && document.querySelector('#thumbStrip .thumb-item.active'), null, { what: 'the thumbnails' });
   await settle(600);
   return page;
@@ -57,7 +57,7 @@ const strip = page => page.evaluate(() => {
   const active = el.querySelector('.thumb-item.active');
   const a = active.getBoundingClientRect();
   const centre = el.scrollLeft + el.clientWidth / 2;
-  const followed = document.getElementById('stripView').classList.contains('active')
+  const followed = document.getElementById('modeToggle').dataset.state === 'strip'
     ? parseFloat(document.getElementById('thumbViewport').style.left) + active.offsetWidth / 2
     : active.offsetLeft + active.offsetParent.offsetLeft + active.offsetWidth / 2;   // (thumbs stand in a track)
   return {

@@ -13,6 +13,7 @@ export type SideState = {
   counter: string;        // the pill: a gallery's page, as the counter
   topUsable: boolean;     // back to top: in the strip once it is scrolled down
   translatable: boolean; studyable: boolean; translated: boolean; study: boolean;
+  thumbs: boolean;        // the thumbnails open
 };
 export type SideActions = {
   mode(next: Mode): void; settings(): void; keys(): void; top(): void; fit(): void;
@@ -105,7 +106,7 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
     snTranslate.hidden = snStudy.hidden = !(s.translatable || s.studyable);
     snTranslate.disabled = !s.translatable;
     snStudy.disabled = !s.studyable;
-    on(snTranslate, s.translated); on(snStudy, s.study);
+    on(snTranslate, s.translated); on(snStudy, s.study); on(snThumbs, s.thumbs);
     tip(snTranslate, s.translated ? 'rd.tip_translate_on' : 'rd.tip_translate');
     tip(snStudy, s.study ? 'rd.tip_study_on' : 'rd.tip_study');
     if (snTop.disabled === s.topUsable) snTop.disabled = !s.topUsable;

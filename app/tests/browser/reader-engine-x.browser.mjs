@@ -63,6 +63,8 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {} } = 
     // (as each test starts: one test's bar place or pinned top bar stays in the browser for the next)
     localStorage.setItem('shiori:readerProgressPosition', '"bottom"');
     localStorage.setItem('shiori-reader-pin', '0');
+    localStorage.setItem('shiori:readerDim', '0');
+    localStorage.removeItem('shiori:readerEngineXBackend');
     for (const [k, v] of Object.entries(o.extra)) localStorage.setItem(k, v);
   }, { nav, view, extra });
   await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
@@ -83,12 +85,11 @@ async function middle(page) {
   }, shot);
 }
 
-// (handed over: the thumbnails, which the experimental engine still hands to the reader's own engine)
+// (handed over: no GPU in a worker, which hands the gallery to the reader's own engine)
 for (const [nav, handed] of [['top', false], ['side', false], ['side', true]]) {
   test(`${nav === 'side' ? 'the side' : 'the top'} navigation${handed ? ', handed to the reader\'s own engine' : ''}: the reader's settings show the experimental engine on, as Settings has it`, { skip: !chromePath() }, async (t) => {
-    const page = await reader(t, { nav, extra: { 'shiori-reader-pin': '1' } });   // (the top bar pinned: its button on screen)
+    const page = await reader(t, { nav, extra: { 'shiori-reader-pin': '1', ...(handed ? { 'shiori:readerEngineXBackend': '"none"' } : {}) } });   // (the top bar pinned: its button on screen)
     if (handed) {
-      await page.keyboard.press('g');
       await until(page, () => !document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'handed over' });
     }
     const button = await page.evaluate(() => (document.body.classList.contains('reader-side-nav') ? '#snSettings' : '#readerSettingsBtn'));
@@ -110,6 +111,87 @@ test('while the experimental engine draws, the debug view\'s loaded pages are pu
   });
   assert.equal(seg, x);
 });
+
+// Dim pages is a percentage, as the current engine keeps it, and stops at 80 % (a page darker reads as one not
+// loaded): one kept at 100 from before the cap draws at 80 %, and the slider goes no further.
+test('dim pages under the experimental engine: the page darkened by the amount kept, never past 80 %', { skip: !chromePath() }, async (t) => {
+  for (const [kept, brightness] of [['40', 0.6], ['100', 0.2]]) {
+    const page = await reader(t, { extra: { 'shiori:readerDim': kept } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    const px = await middle(page);
+    const want = [0xcc, 0x88, 0x44].map((v) => v * brightness);
+    assert.ok(px.every((v, k) => Math.abs(v - want[k]) < 12), `dim ${kept}: the page's colour ${px}, not ${want.map(Math.round)}`);
+    await page.evaluate(() => document.getElementById('readerSettingsBtn').click());
+    await page.waitForSelector('[data-reader-part="settings"]');
+    await page.$eval('[role="tab"][data-rs-tab="display"]', (tab) => tab.click());
+    assert.deepEqual(await page.$eval('#readerDim input[type="range"]', (el) => [el.max, el.value]), ['80', kept === '100' ? '80' : kept]);
+  }
+});
+
+// A gallery still downloading (reader spec §5): the experimental engine reads it, its pages still to come shaped as
+// its median page with a spinner where they will be, each drawn as it is stored; one of no declared length grows as
+// pages past its end come. (Stored here as a download stores them: the page put, then PAGE_STORED.)
+for (const declared of [true, false]) {
+  test(`a gallery still downloading${declared ? '' : ', of no declared length'}: drawn by the experimental engine, its pages as they come`, { skip: !chromePath() }, async (t) => {
+    const gid = declared ? '1790000000981' : '1790000000982';
+    const setup = await openPage(browser, origin);
+    await setup.goto(`${origin}/tasks`, { waitUntil: 'load' });
+    await setup.evaluate(async ({ gid, declared }) => {
+      const api = await import('/app/js/api.js');
+      await api.meta.put({ galleryId: gid, title: { english: 'Downloading' }, ...(declared ? { numPages: 6 } : {}) });
+      const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+      g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 1150);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      for (const n of [1, 2]) await api.pages.put(gid, n, blob, { key: `local://${gid}/${n}.png`, mediaId: gid });
+    }, { gid, declared });
+    await setup.close();
+    const page = await openPage(browser, origin);
+    t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
+    await page.evaluateOnNewDocument(() => {
+      localStorage.setItem('shiori:readerEngineX', 'true');
+      localStorage.setItem('shiori:readerMode', '"single"');
+      localStorage.setItem('shiori:readerFitMode', '"height"');
+      localStorage.setItem('shiori:readerThumbsOpen', 'false');
+      localStorage.setItem('shiori:readerView', '"off"');
+      localStorage.setItem('shiori:readerDim', '0');
+    });
+    await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
+    await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'the reader' });
+    assert.ok(await runsX(page), 'the experimental engine reads it');
+    const bar = () => page.evaluate(() => [...document.querySelectorAll('.scrub-segment')].map((s) => (s.classList.contains('cached') ? 1 : 0)).join(''));
+    assert.equal(await bar(), declared ? '110000' : '11', 'the bar marks the pages stored');
+    if (!declared) {   // a page past its end grows it
+      await page.evaluate(async (gid) => {
+        const api = await import('/app/js/api.js'), platform = await import('/app/js/platform.js');
+        const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = '#48c'; g.fillRect(0, 0, 800, 1150);
+        const url = `local://${gid}/4.png`;
+        await api.pages.put(gid, 4, await c.convertToBlob({ type: 'image/png' }), { key: url, mediaId: gid });
+        platform.jobs.signal({ type: 'PAGE_STORED', galleryId: gid, pageNum: 4, url });
+      }, gid);
+      await until(page, () => document.querySelectorAll('.scrub-segment').length === 4, null, { what: 'the gallery grown to 4 pages' });
+      assert.equal(await bar(), '1101');
+    }
+    await page.keyboard.press('ArrowRight');   // page 3, still to come
+    await until(page, () => document.getElementById('pageCounter').textContent.trim().startsWith('3'), null, { what: 'page 3' });
+    await until(page, () => [...document.querySelectorAll('.rx-spin')].filter((s) => s.style.display !== 'none' && getComputedStyle(s).animationName === 'spin').length === 1, null, { what: 'a spinner over page 3' });
+    const spin = await page.evaluate(() => { const s = [...document.querySelectorAll('.rx-spin')].find((x) => x.style.display !== 'none').getBoundingClientRect(); return [s.left + s.width / 2, s.top + s.height / 2]; });
+    assert.ok(Math.abs(spin[0] - 640) < 20 && Math.abs(spin[1] - 450) < 40, `the spinner in the page's middle: ${spin}`);
+    const before = await middle(page);
+    assert.ok(Math.abs(before[0] - 0xcc) > 30 || Math.abs(before[2] - 0x44) > 30, `nothing of a page drawn yet: ${before}`);
+    await page.evaluate(async (gid) => {   // page 3 comes
+      const api = await import('/app/js/api.js'), platform = await import('/app/js/platform.js');
+      const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 1150);
+      const url = `local://${gid}/3.png`;
+      await api.pages.put(gid, 3, await c.convertToBlob({ type: 'image/png' }), { key: url, mediaId: gid });
+      platform.jobs.signal({ type: 'PAGE_STORED', galleryId: gid, pageNum: 3, url });
+    }, gid);
+    await until(page, () => [...document.querySelectorAll('.rx-spin')].every((s) => s.style.display === 'none'), null, { what: 'the spinner gone' });
+    await until(page, () => document.querySelector('.scrub-segment:nth-child(3)').classList.contains('cached'), null, { what: 'page 3 marked stored' });
+    let px;
+    for (let k = 0; k < 20; k++) { px = await middle(page); if (Math.abs(px[0] - 0xcc) < 12 && Math.abs(px[2] - 0x44) < 12) break; await sleep(150); }
+    assert.ok(Math.abs(px[0] - 0xcc) < 12 && Math.abs(px[1] - 0x88) < 12 && Math.abs(px[2] - 0x44) < 12, `page 3 drawn once stored: ${px}`);
+  });
+}
 
 test('with WebGL2 alone (no WebGPU), the experimental engine draws the page', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { extra: { 'shiori:readerEngineXBackend': '"webgl2"' } });

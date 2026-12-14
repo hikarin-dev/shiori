@@ -35,7 +35,9 @@ let canvas: OffscreenCanvas;
 // `textReady` those whose text is built.
 let synced = false, needText: Set<number> | null = null, inFlight = false;   // (one frame on its way at a time: GPU memory)
 const textReady = new Set<number>();
-const shows = (i: number) => !!P[i]?.tex && (!synced || !(needText ? needText.has(i) : true) || textReady.has(i));
+// pages still to come (a gallery downloading): their placeholder is what shows of them, at once, never held back for
+const absent = new Set<number>();
+const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (!synced || !(needText ? needText.has(i) : true) || textReady.has(i));
 let view: View;
 let dpr = 1, count = 0, dims: (Dim | undefined)[] = [];
 let ground = [0, 0, 0], card = [0.2, 0.2, 0.2], dim = 0;
@@ -68,7 +70,7 @@ const askedAt = new Map<number, number>();
 let jobId = 0, losses = 0;
 // greyOn: grey pages kept as one channel (shiori:readerEngineXGrey true). Off: measured 2026-12-14 slower and over
 // the memory caps (a check and a copy for every page, and their textures made and let go), plans/reader-engine-x.md.
-let onlyGl = false, greyOn = false;   // WebGL2 even where WebGPU is had (shiori:readerEngineXBackend = "webgl2": testing the fallback)
+let onlyGl = false, noGpu = false, greyOn = false;   // WebGL2 even where WebGPU is had, or neither (shiori:readerEngineXBackend = "webgl2" / "none": testing the fallbacks)
 let avgFile = 2e6;   // a page's file, bytes, as they come
 
 // ── The world ──
@@ -119,6 +121,7 @@ const idxOf = (q: Quad) => (q as Quad & { i: number }).i;
 // Strip: the rows on screen where the camera will be once a decode begun now is done, then on ahead; at rest,
 // those on screen, four ahead, two behind. Page modes: the same in spreads.
 const AHEAD = 6, BEHIND = 2, FILES_AHEAD = 24, FILES_BEHIND = 4;
+let restAt = -1;   // the page a press where the pointer rests would show (main thread: rest), till the camera moves
 function wanted(): { order: number[]; files: number[] } {
   const order: number[] = [], files: number[] = [];
   const seen = new Set<number>();
@@ -182,8 +185,15 @@ function wanted(): { order: number[]; files: number[] } {
       for (let k = 1; k <= Math.ceil(FILES_BEHIND / n); k++) for (const i of spread(s - dir * k)) add(i, files);
     }
   }
+  // where the pointer rests (the bar, a thumbnail): what a press there shows, after what the camera needs
+  if (restAt >= 0 && restAt < count && !moving) {
+    const s = SP.findIndex((sp) => sp.includes(restAt));
+    // (its files near the front, as the budget cuts the list's end)
+    for (const i of S ? [restAt, restAt + 1] : SP[s] || []) if (i < count) { if (!order.includes(i)) order.push(i); if (!files.includes(i)) files.splice(Math.min(files.length, 4), 0, i); }
+  }
   // no more files asked for than their budget holds (a file asked, kept, let go and asked again is a read wasted)
   const fit = Math.max(8, Math.floor(fileBudget * budgetShare * 0.85 / avgFile));
+  if (absent.size) return { order: order.filter((i) => !absent.has(i)), files: files.filter((i) => !absent.has(i)).slice(0, fit) };
   return { order, files: files.slice(0, fit) };
 }
 
@@ -408,6 +418,9 @@ function frame(t: number) {
   if (dirty && !inFlight && !heldBack(ss)) {
     be.draw(ground, card, quads, dim); dirty = false;
     if (statsOn) noteFrame(t, quads);
+    // the pages this frame shows sharp (what a test or a bench reads as "shown")
+    const drawn = quads.filter((q) => q.tex && sharp(idxOf(q))).map(idxOf).join(',');
+    if (drawn !== lastDrawn) { lastDrawn = drawn; post({ type: 'drawn', list: drawn }); }
     if (synced && !S && spreadReady(ss)) heldOnce = true;
     if (synced) { const bmp = canvas.transferToImageBitmap(); inFlight = true; post({ type: 'frame', bmp, y: cam.y, x: cam.x, s: ss, shown: quads.filter((q) => q.tex).map(idxOf) }, [bmp]); }
   }
@@ -430,7 +443,7 @@ function frame(t: number) {
   }
   if (going) kick();
 }
-let lastLoadedAt = 0, toldY = -1, toldX = 0, toldS = -1;
+let lastLoadedAt = 0, toldY = -1, toldX = 0, toldS = -1, lastDrawn = '';
 
 // ── Stats for nerds (stats.ts): kept only while the panel is open, sent four times a second ──
 let statsOn = false, lastStats = 0, uploadMs = 0;
@@ -489,7 +502,7 @@ function postStats() {
 
 // ── Device loss: a new device, every picture decoded again; three losses in a row and the reader hands over ──
 async function start(): Promise<boolean> {
-  be = (onlyGl ? null : await webgpu(canvas, { grey: greyOn }).catch(() => null)) || (() => { try { return webgl2(canvas); } catch { return null; } })();
+  be = noGpu ? null : (onlyGl ? null : await webgpu(canvas, { grey: greyOn }).catch(() => null)) || (() => { try { return webgl2(canvas); } catch { return null; } })();
   if (!be) return false;
   be.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
   be.onSaved?.((_t, bytes) => { texBytes -= bytes; kick(); });   // a grey page kept in a quarter: room for more
@@ -510,8 +523,9 @@ scope.onmessage = async (e: MessageEvent) => {
       synced = !!m.synced;
       canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
       view = m.view; dpr = m.dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
-      ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
+      ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
       P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
+      for (const i of m.absent || []) absent.add(i);
       addPorts(m.ports);
       tune.max = m.adapt || 0;
       cam.y = cam.ty = m.cam.y; cam.s = m.cam.s;
@@ -534,6 +548,7 @@ scope.onmessage = async (e: MessageEvent) => {
       // arriving in bursts (several events a frame) reads as the pace it keeps, not as the burst's
       const pos = S ? m.ty : m.s, step = pos - (S ? cam.ty : cam.s);
       if (step) {
+        restAt = -1;
         if (now - lastMove > 200) track.length = 0;
         track.push([now, S ? cam.ty : cam.s]);
         while (track.length > 1 && now - track[0][0] > 250) track.shift();
@@ -564,6 +579,15 @@ scope.onmessage = async (e: MessageEvent) => {
       break;
     }
     case 'dim': dim = m.value; dirty = true; kick(); break;
+    case 'rest': restAt = m.i; dirty = true; kick(); break;
+    case 'present': absent.delete(m.i); dirty = true; kick(); break;   // a page still to come came
+    case 'count': {   // a gallery of no declared length grew (pages past its end came)
+      while (P.length < m.count) P.push({ tex: null, busy: false, blob: null, asked: false, used: 0 });
+      while (dims.length < m.count) dims.push(undefined);
+      for (let i = count; i < m.count; i++) if (!(m.present || []).includes(i)) absent.add(i);
+      count = m.count; relayout(); dirty = true; kick();
+      break;
+    }
     case 'hidden': {
       hidden = m.hidden;
       // hidden: only what is on screen kept, on the GPU and in memory

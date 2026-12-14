@@ -14,17 +14,23 @@ export type View = {
   rtl: boolean; cover: boolean;                                       // a spread's pages right to left; the first page alone
   vw: number; vh: number; top: number; bottom: number;                // the window, and what the header and the bar take of it
   left: number; right: number;                                        // what a progress bar down a side takes (page modes)
+  ratio?: number;                                                     // a page of unknown size's height a unit of width:
+                                                                      //   the gallery's median page (a page still to come)
 };
 
-// What a page is drawn as before its size is known: the A4 shape the current engine falls back to.
+// What a page is drawn as before its size is known: the gallery's median page where it has pages, else the A4 shape
+// the current engine falls back to.
 export const FALLBACK_RATIO = 1.414;
-const ratioOf = (d: Dim | undefined) => (d && d.w > 0 && d.h > 0 ? d.h / d.w : FALLBACK_RATIO);
+let unknownRatio = FALLBACK_RATIO;
+const ratioOf = (d: Dim | undefined) => (d && d.w > 0 && d.h > 0 ? d.h / d.w : unknownRatio);
+const known = (v: View) => { unknownRatio = v.ratio && v.ratio > 0 ? v.ratio : FALLBACK_RATIO; };
 const roomH = (v: View) => Math.max(100, v.vh - v.top - v.bottom);
 // the width the pages have: the window's, less a side bar's line in single and double page (as reader.css pads them)
 const roomW = (v: View) => (v.mode === 'strip' ? v.vw : Math.max(100, v.vw - v.left - v.right));
 
 // A page's width in the strip and in single page.
 function pageWidth(v: View, d: Dim | undefined, double: boolean) {
+  known(v);
   const r = ratioOf(d), aw = roomW(v), half = (aw - v.gap) / 2;   // (a spread's pages fitted: half the width less the gap between them)
   if (v.fit === 'height') return Math.min(double ? half : aw, aw * v.fitMax, roomH(v) / r);
   if (v.fit === 'width') return Math.min(double ? half : aw, aw * v.fitMax);
