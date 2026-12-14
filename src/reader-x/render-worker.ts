@@ -262,7 +262,9 @@ function drop(i: number) {
 }
 
 // ── Decoded pages, put on the GPU a few at a time ──
-const UPLOAD_MS = 6;
+// A batch runs up to UPLOAD_MS, yielding to the frame loop at each upload. 6 ms held the strip's pages back: at 8 MP,
+// 45k px/s, the screen was grey 37-44 % with every decode thread busy; 12 ms 25 %, 20 ms 10-14 % (2026-12-14).
+const UPLOAD_MS = 20;
 async function uploadSome() {
   if (!be || !uploads.length) return;
   const t0 = performance.now();
