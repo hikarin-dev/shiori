@@ -846,20 +846,24 @@ function _warmSpan() {
 // rests), no more (step K, 2026-12-13): a copy costs 4 bytes a pixel of its box, more than the browser's own
 // decoded original of a page near the screen's size, and up to 32 were kept whatever the reach. Kept behind:
 // the pages read ahead behind (two turns at rest); the rest are let go as the reader moves on.
+// Pages decoded in full are kept the same way (step N, 2026-12-14): up to DECODED_KEEP of the most recently
+// asked for, they stayed wherever they were decoded, far from the page after a drag along the bar.
 function _keepCopiesNear(n) {
-  if (!_displaySizeOn()) return;
   // (behind: the pages read behind at rest, kept while turning too, so coming to rest asks none again)
   const { per, ahead } = _warmSpan(), behind = WARM_BEHIND * per;
   const at = _shownAt[mode] || n;
   const shown = mode === 'double' ? Object.values(_spreadAt(at)) : [at];
-  _rend.keepOnly((u) => {
+  const keep = (u) => {
     const idx = _blobPage.get(u);
     if (idx === undefined) return true;
     const p = idx + 1, d = (p - n) * _pageDir;
     // (and those on the way from what is shown to page n, which show as they come ready: only while what is
     // shown is behind n in the direction of travel; turned back, what lies between is left behind)
     return (d >= -behind && d <= ahead) || shown.includes(p) || (!_barPress && (p - at) * (n - p) > 0 && (n - at) * _pageDir > 0) || _preloadPages.has(p);
-  });
+  };
+  for (const u of [..._decoded.keys()]) if (!keep(u)) _decoded.delete(u);
+  if (_displaySizeOn()) _rend.keepOnly(keep);
+  _noteLoaded();
 }
 
 // Aim what is read and decoded ahead at page n.

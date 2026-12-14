@@ -55,7 +55,9 @@ export function renditionsSupported() {
 // `room()`: how many copies may be under way at once now (all the workers take, without it).
 export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTimeout, ensureWrap, onSettle, onChange, rank, room }) {
   const supported = renditionsSupported();
-  const WORKERS = Math.max(1, Math.min(6, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+  // Half the cores, at most 8 (step N, 2026-12-14): sized for an average computer, never more memory while moving
+  // than 6 took; 12 and 16 were measured and left (the owner: use the hardware, not over the top).
+  const WORKERS = Math.max(1, Math.min(8, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
   const AT_ONCE = 2;        // asked of each worker at a time; the rest wait here, where they can be dropped
   let enabled = true, suspended = false, closed = false;
   const byUrl = new Map();        // url → { url, bw, bh, dpr, nw, nh, el, canvas, bytes, img, used }
