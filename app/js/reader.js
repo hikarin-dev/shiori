@@ -29,6 +29,7 @@ import { readOpening, takeOpening, releaseOpening, pageSource, pageVariant } fro
 import { READER_PIN_SVG, READER_UNPIN_SVG, snSvg, SN_MODE_SVG, SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from './reader-icons.js';
 import { initPageNav } from './page-nav.js';
 import { createRenditions } from './reader-renditions.js';
+import { wireSpeedDrag, autoPageSeconds, speedLabel } from './reader-speed-drag.js';
 
 // What the reader writes on <html> and <body>, by name: the classes, data attributes and inline
 // style properties it sets, toggles or removes (reader-study.js writes study-sel-lock and
@@ -42,7 +43,7 @@ export const READER_DOCUMENT = {
     classes: ['reader-scroll', 'reader-side-nav', 'reader-controls-hidden', 'sn-settling', 'reader-strip-gliding'],
     data: ['snPos', 'snAlign'],
     style: ['--page-zoom', '--thumb-h', '--thumb-shown', 'scroll-padding-top', '--sn-pill-w', '--sn-pill-h', '--sn-zoom-w', '--sn-zoom-h',
-      '--sn-rail-w', '--sn-rail-h', '--reader-dim', '--reader-page-gap', '--botbar-visual-h', '--reader-fit-max-width', '--zoom-inv'],
+      '--sn-rail-w', '--sn-rail-h', '--reader-dim', '--reader-page-gap', '--botbar-visual-h', '--bar-top-room', '--bar-left-room', '--bar-right-room', '--reader-fit-max-width', '--zoom-inv'],
   },
   body: {
     classes: ['study-mode', 'page-divider', 'study-bubbles-active', 'thumbs-open', 'thumb-dragging', 'thumb-resizing', 'thumb-revealing',
@@ -3513,106 +3514,14 @@ snFit.addEventListener('click', () => (readerFitMode === 'height' ? fitPageWidth
 snZoomOut.addEventListener('click', () => adjustPageZoom(-1), { signal: _rsSignal });
 snZoomIn.addEventListener('click', () => adjustPageZoom(1), { signal: _rsSignal });
 
-// A play button plays or pauses on a press, and sets the speed when dragged, the way a number is
-// scrubbed in an image editor: up or right faster, down or left slower, 2 px/s a pixel (10 with
-// Shift), saved when the drag ends. While it's dragged, its tip gives way to a readout of its own
-// (speedTip): a bar for where the speed sits in its range, the value beside it, staying where it
-// opened as the drag began. A drag that reaches the screen's edge goes on by itself: while the cursor
-// rests against the edge, the speed keeps moving the way that edge pushes it (right or top faster,
-// left or bottom slower) until the cursor leaves it. A page can't move the cursor back, and locking the
-// pointer to keep counting its movement makes the browser show a note on getting the cursor back.
-const SPEED_DRAG_PX = 4;      // how far a press moves before it's a drag
-const SPEED_EDGE_RATE = 300;  // px/s each second while held against the screen's edge (×3 with Shift)
+// The play buttons: a press plays or pauses, a drag sets the speed (reader-speed-drag.js, shared with the
+// experimental engine).
 let _speedDragging = false;
-const speedTip = document.createElement('div');
-speedTip.className = 'speed-tip';
-speedTip.innerHTML = '<span class="speed-tip-bar"><span class="speed-tip-fill"></span></span><span class="speed-tip-value"></span>';
-_rsOwn(document.body.appendChild(speedTip));
-const speedTipFill = speedTip.querySelector('.speed-tip-fill');
-const speedTipValue = speedTip.querySelector('.speed-tip-value');
-
-function _syncSpeedTip() {
-  speedTipFill.style.width = `${(readerAutoScrollSpeed - 20) / 980 * 100}%`;
-  speedTipValue.textContent = _speedLabel();
-}
-
-// Beside the cursor and inside the window, as the tooltip sits (tooltip.js).
-function _placeSpeedTip(x, y) {
-  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
-  const w = speedTip.offsetWidth, h = speedTip.offsetHeight;
-  const left = Math.max(10, Math.min(vw - w - 10, x + 14));
-  let top = y + 16;
-  if (top + h > vh - 10) top = y - h - 8;
-  speedTip.style.left = `${left}px`;
-  speedTip.style.top = `${Math.max(10, top)}px`;
-}
-
-// Which way the screen's edge under the cursor pushes the speed: 1 at the right or top edge, −1 at the
-// left or bottom, 0 off them. Only on the edge itself: a cursor gone on to another screen keeps moving
-// and needs no push.
-function _edgePush(e) {
-  const s = window.screen, left = s.availLeft ?? 0, top = s.availTop ?? 0;
-  const on = (v, edge) => Math.abs(v - edge) <= 1;
-  return (on(e.screenX, left + s.width - 1) ? 1 : 0) + (on(e.screenY, top) ? 1 : 0)
-    - (on(e.screenX, left) ? 1 : 0) - (on(e.screenY, top + s.height - 1) ? 1 : 0);
-}
-
 function _wireSpeedDrag(btn) {
-  let drag = null, dragged = false;
-  btn.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || btn.disabled) return;
-    drag = { id: e.pointerId, value: readerAutoScrollSpeed, travel: 0, moved: false, push: 0, shift: false, pushRaf: 0, pushAt: 0 };
-    dragged = false;
-    btn.setPointerCapture(e.pointerId);
-  }, { signal: _rsSignal });
-  // Held against the edge, no more moves arrive: the speed goes on a frame at a time.
-  const pushFrame = (now) => {
-    drag.pushRaf = 0;
-    if (!drag.push) return;
-    const dt = drag.pushAt ? Math.min(100, Math.max(0, now - drag.pushAt)) : 1000 / 60;
-    drag.pushAt = now;
-    drag.value = Math.max(20, Math.min(1000, drag.value + drag.push * SPEED_EDGE_RATE * (drag.shift ? 3 : 1) * dt / 1000));
-    _applyReaderAutoScrollSpeed(drag.value, false);
-    _syncSpeedTip();
-    drag.pushRaf = requestAnimationFrame(pushFrame);
-  };
-  btn.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    drag.value = Math.max(20, Math.min(1000, drag.value + (e.movementX - e.movementY) * (e.shiftKey ? 10 : 2)));
-    drag.travel += Math.abs(e.movementX) + Math.abs(e.movementY);
-    if (!drag.moved && drag.travel < SPEED_DRAG_PX) return;
-    _applyReaderAutoScrollSpeed(drag.value, false);   // also takes the tip off the play buttons meanwhile
-    _syncSpeedTip();
-    if (!drag.moved) {   // the readout opens where the cursor is now, and stays there
-      drag.moved = true;
-      _speedDragging = true;
-      btn.classList.add('speed-dragging');
-      speedTip.classList.add('show');
-      _placeSpeedTip(e.clientX, e.clientY);
-    }
-    drag.push = _edgePush(e);
-    drag.shift = e.shiftKey;
-    if (drag.push && !drag.pushRaf) { drag.pushAt = 0; drag.pushRaf = requestAnimationFrame(pushFrame); }
-  }, { signal: _rsSignal });
-  const end = (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    cancelAnimationFrame(drag.pushRaf);
-    if (drag.moved) {
-      dragged = true;
-      _speedDragging = false;
-      platform.kv.set({ readerAutoScrollSpeed });
-      speedTip.classList.remove('show');
-      btn.classList.remove('speed-dragging');
-      _syncSideNav();   // the tips come back
-    }
-    drag = null;
-  };
-  btn.addEventListener('pointerup', end, { signal: _rsSignal });
-  btn.addEventListener('pointercancel', end, { signal: _rsSignal });
-  btn.addEventListener('click', () => {
-    if (dragged) { dragged = false; return; }   // that press set the speed
-    setAutoScroll(!_autoRaf);
-  }, { signal: _rsSignal });
+  wireSpeedDrag(btn, {
+    speed: () => readerAutoScrollSpeed, set: (v, persist) => _applyReaderAutoScrollSpeed(v, persist), label: () => _speedLabel(),
+    toggle: () => setAutoScroll(!_autoRaf), dragging: (on) => { _speedDragging = on; if (!on) _syncSideNav(); }, own: _rsOwn, signal: _rsSignal,
+  });
 }
 
 // ── Auto-play ──
@@ -3776,20 +3685,9 @@ function _autoPagesFrame(dt) {
   return true;
 }
 
-// Auto-play has one speed (readerAutoScrollSpeed, 20–1000 px/s). The strip scrolls at it; single and
-// double take it as seconds a page, converted from its range to theirs, so it never falls outside
-// them: 60 s to 1 s a page, 120 s to 2 s a spread (a spread has its two pages' time). The conversion
-// is straight, so the slider moves the seconds evenly: the default 150 px/s is about 52 s a page.
-const AUTO_PX = [20, 1000];
-const AUTO_PAGE_SECONDS = { single: [60, 1], double: [120, 2] };   // slowest, fastest
-function _autoPageSeconds() {
-  const [slow, fast] = AUTO_PAGE_SECONDS[mode] || AUTO_PAGE_SECONDS.single;
-  const at = (readerAutoScrollSpeed - AUTO_PX[0]) / (AUTO_PX[1] - AUTO_PX[0]);
-  return slow + at * (fast - slow);
-}
-
-// The speed as the reader shows it: px/s in the strip, seconds a page in single/double.
-const _speedLabel = () => (mode === 'strip' ? `${readerAutoScrollSpeed} px/s` : `${_autoPageSeconds().toFixed(1)} s/page`);
+// Auto-play's one speed as seconds a page, and as the reader shows it (reader-speed-drag.js)
+const _autoPageSeconds = () => autoPageSeconds(readerAutoScrollSpeed, mode);
+const _speedLabel = () => speedLabel(readerAutoScrollSpeed, mode);
 
 // Across the window at its top or bottom (Reader settings), filling the way the pages read; where it
 // stands is reader.css's, from the page bar's and the thumbnails' state.
@@ -4405,6 +4303,7 @@ function _applyReaderProgressPosition(next, persist = true) {
     '--botbar-visual-h',
     next === 'bottom' ? 'calc(var(--botbar-h) * var(--zoom-inv, 1))' : '0px'
   );
+  for (const edge of ['top', 'left', 'right']) document.documentElement.style.setProperty(`--bar-${edge}-room`, next === edge ? 'calc(var(--botbar-h) * var(--zoom-inv, 1))' : '0px');
   if (persist) platform.kv.set({ readerProgressPosition });
   _syncReaderSettingsUI();
 }

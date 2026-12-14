@@ -106,6 +106,7 @@
   --reader-page-gap: 4px;
   --reader-fit-max-width: 100%;
   --botbar-visual-h: calc(var(--botbar-h) * var(--zoom-inv, 1));
+  --bar-top-room: 0px; --bar-left-room: 0px; --bar-right-room: 0px;   /* the progress bar's line at the top edge, under no pinned top bar (reader.js _applyReaderProgressPosition) */
   --reader-fit-page-height: calc(100vh - var(--topbar-h) - var(--botbar-visual-h));
 }
 @media (pointer: coarse) {
@@ -419,8 +420,10 @@ body[data-bar="top"] .auto-bar[data-at="top"] { top: var(--line); }
   min-height: var(--reader-fit-page-height);
 }
 
+/* (a progress bar down a side takes its line's room from the page's width: the owner, 2026-12-14, fit must fit exactly) */
 #singleInner {
   position: relative; display: flex; justify-content: center;
+  padding: 0 var(--bar-right-room) 0 var(--bar-left-room);
 }
 
 #mainImg {
@@ -431,13 +434,13 @@ body[data-bar="top"] .auto-bar[data-at="top"] { top: var(--line); }
 
 body.reader-fit-width #singleInner > #mainImg,
 body.reader-fit-width #singleInner > .page-wrap {
-  width: min(calc(100% - 0.5px), var(--reader-fit-max-width));
+  width: min(100%, var(--reader-fit-max-width));
 }
 body.reader-fit-width #singleInner > .page-wrap > #mainImg { width: 100%; }
 
 body.reader-fit-height #singleInner > #mainImg,
 body.reader-fit-height #singleInner > .page-wrap {
-  width: min(calc(100% - 0.5px), var(--reader-fit-max-width), calc(var(--reader-fit-page-height) * var(--page-ratio, 0.681)));
+  width: min(100%, var(--reader-fit-max-width), calc(var(--reader-fit-page-height) * var(--page-ratio, 0.681)));
 }
 body.reader-fit-height #singleInner > .page-wrap > #mainImg { width: 100%; }
 
@@ -446,7 +449,8 @@ body.reader-fit-height #singleInner > .page-wrap > #mainImg { width: 100%; }
 
 #doubleInner {
   position: relative; display: flex; justify-content: center; gap: var(--reader-page-gap);
-  --reader-fit-double-page-width: calc((100% - var(--reader-page-gap) - 0.5px) / 2);
+  padding: 0 var(--bar-right-room) 0 var(--bar-left-room);
+  --reader-fit-double-page-width: calc((100% - var(--reader-page-gap)) / 2);
 }
 body.reader-page-rtl #doubleInner { flex-direction: row-reverse; }
 body.reader-page-rtl #doubleInner.left-placeholder::before { left: 75%; }
@@ -876,6 +880,7 @@ html.reader-engine-x .scrub-segment.debug-loaded { --debug: var(--debug-x); }   
 .rx-stats dl { display: grid; grid-template-columns: max-content 1fr; gap: 0 10px; margin: 0; }
 .rx-stats dt { color: var(--muted-foreground); }
 .rx-stats dd { margin: 0; white-space: nowrap; }
+.rx-stats-graphs { display: block; width: 100%; margin-top: 8px; }
 .scrub-segment.debug-loaded:is(.active, .tip) { background: color-mix(in srgb, var(--debug) 55%, #000); }
 /* The number of the page pointed at: one pill for the whole bar. It rises out of the bar at the first
    page pointed at, glides along it from page to page (_glideTip), and sinks back where it is. */
@@ -968,9 +973,12 @@ body.reader-unpinned.reader-nav-auto #topbar { top: 0; }
 @media (hover: hover) {
   body.reader-unpinned #topbarReveal { pointer-events: auto; }
 }
-body.reader-unpinned { --reader-fit-page-height: calc(100vh - var(--botbar-visual-h)); }
+/* Unpinned, the pages have the whole window's height less the progress bar's line where it stands on the top or
+   bottom edge (fit height fills that room, and a shorter page stands in its middle): the owner, 2026-12-14, a gap
+   showed by a page fitted to the height, centred in the whole window while sized for the room above the bar. */
+body.reader-unpinned { --reader-fit-page-height: calc(100vh - var(--bar-top-room) - var(--botbar-visual-h)); }
 body.reader-unpinned #singleView.active,
-body.reader-unpinned #doubleView.active { min-height: 100vh; }
+body.reader-unpinned #doubleView.active { box-sizing: border-box; min-height: calc(var(--reader-fit-page-height) + var(--bar-top-room)); padding-top: var(--bar-top-room); }
 /* ── All modes use document scroll ── */
 html.reader-scroll, body.reader-scroll { height: auto; }
 
