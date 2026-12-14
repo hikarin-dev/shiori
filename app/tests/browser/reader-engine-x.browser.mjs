@@ -469,3 +469,15 @@ test('a series under the experimental engine, in single page: the transition pag
   await page.keyboard.press('ArrowRight');
   await until(page, (g) => new URLSearchParams(location.search).get('g') === g, SER[1], { what: 'chapter 2 on a fresh press' });
 });
+
+// A small machine (simulated: shiori:readerEngineXMemory 2 GB, a quarter of the budgets) with WebGL2 alone: the strip
+// run through to its end and back draws its pages, with no error, inside the smaller budget.
+test('a small machine\'s budget with WebGL2 alone: the strip run through and back draws its pages, within the budget', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { extra: { 'shiori:readerEngineXMemory': '2', 'shiori:readerEngineXBackend': '"webgl2"', 'shiori:readerMode': '"strip"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  assert.equal(await page.evaluate(() => __rx.budget.textureBytes), 24 * 2 ** 20, 'a quarter of the budget');
+  for (const k of [N, 1, N]) {
+    await page.evaluate((k) => __rx.goTo(k), k);
+    await until(page, (k) => __rx.cur === k && __rx.drawn(k), k, { what: `page ${k} drawn` });
+  }
+});
