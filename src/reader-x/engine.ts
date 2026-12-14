@@ -23,6 +23,8 @@ import { budget } from './budget';
 import { statsOpen, setStat } from './stats';
 import { openPageMenu, closePageMenu } from '@lib/reader-page-menu.js';
 import { toggleStats } from '@lib/reader-stats.js';
+import { READER_DOCUMENT } from '@lib/reader.js';
+import { sideNav } from './side-nav';
 import { t } from '@lib/i18n.js';
 import { strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, room, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
 
@@ -32,13 +34,26 @@ export type HandOff = (reason: string, replay?: () => void) => void;
 
 const ZOOM_MIN = 0.4, ZOOM_MAX = 3, ZOOM_STEP = 0.1, URL_SYNC_MS = 100;
 
-// What this engine writes on <html> and <body>: put back as it was by stop (the current engine's READER_DOCUMENT
-// rule): the route's navigation names it takes off while it shows its own top bar, and the title.
-const OWN = { html: ['reader-side-nav', 'reader-controls-hidden'] };
+// What this engine writes on <html> and <body> is put back as it was by stop: the current engine's names
+// (READER_DOCUMENT, the navigation's among them) and the title.
+function keepDocument() {
+  const at = ([[document.documentElement, READER_DOCUMENT.html], [document.body, READER_DOCUMENT.body]] as const).map(([el, names]) => ({
+    el, names, classes: names.classes.filter((c) => el.classList.contains(c)),
+    data: Object.fromEntries(names.data.map((k) => [k, el.dataset[k]])),
+    style: Object.fromEntries(names.style.map((p) => [p, el.style.getPropertyValue(p)])),
+  }));
+  return () => {
+    for (const { el, names, classes, data, style } of at) {
+      for (const c of names.classes) el.classList.toggle(c, classes.includes(c));
+      for (const k of names.data) { if (data[k] === undefined) delete el.dataset[k]; else el.dataset[k] = data[k]; }
+      for (const p of names.style) { if (style[p]) el.style.setProperty(p, style[p]); else el.style.removeProperty(p); }
+    }
+  };
+}
 
 export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): { stop(): void } {
   const html = document.documentElement;
-  const was = { title: document.title, html: OWN.html.filter((c) => html.classList.contains(c)) };
+  const was = { title: document.title, doc: keepDocument() };
   const abort = new AbortController();
   const signal = abort.signal;
   let stopped = false;
@@ -47,13 +62,25 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const [loadingScreen, topbar, pageCounter, modeToggle, bottombar, scrubSegments, scrubView, scrubTip, viewport] =
     ['loadingScreen', 'topbar', 'pageCounter', 'modeToggle', 'bottombar', 'scrubSegments', 'scrubView', 'scrubTip', 'viewport'].map((id) => $(id));
-  html.classList.remove(...OWN.html);
   html.classList.add('reader-engine-x');   // which engine runs, seen in the debug view's colour
   const endPageNav = initPageNav((path: string) => { flushUrl(); go(path); });
 
   const params = new URLSearchParams(location.search);
   const gid = params.get('g') || '';
   const pageParam = params.get('page') || params.get('p') || '';
+
+  // The side navigation, when it is the one chosen (side-nav.ts); the top bar otherwise.
+  const sn = sideNav(signal, gid, {
+    mode: (next) => setMode(next), settings: () => setSettingsOpen(!settingsOpen), keys: () => setKeysOpen(!keysOpen),
+    top: () => { camY = 0; sendCam(true); }, fit: () => actions.fit(fit === 'height' ? 'width' : 'height'),
+    other: (id) => handOff(`#${id}`, () => $(id)?.click()),
+  });
+  let translatable = false, studyable = false;
+  function syncSide() {
+    if (!count) return;
+    sn.sync({ mode, fit, zoom, zoomMin: ZOOM_MIN, zoomMax: mode === 'strip' ? 1 : ZOOM_MAX, counter: pageCounter.textContent || '',
+      topUsable: !!S && camY > 400, translatable, studyable, translated, study: false });
+  }
 
   // ── State ──
   let count = 0, cur = 0;                 // pages, and the page being read (0-based)
@@ -84,6 +111,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     worker?.postMessage({ type: 'cam', ty: camY, s: spread, smooth: smoothly && smooth });
     const page = pageAtCam();
     if (page !== cur) { cur = page; pageChanged(); }
+    syncSide();
   }
 
   // ── Turning and scrolling ──
@@ -112,6 +140,18 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
 
   // ── The counter, the bar, the address, the place ──
   let segs: HTMLElement[] = [];
+  // Where the bar stands (Reader settings → Progress bar), as the current engine places it (_applyReaderProgressPosition)
+  const vertical = () => bottombar.dataset.position === 'left' || bottombar.dataset.position === 'right';
+  function placeBar(edge: string) {
+    if (!['top', 'bottom', 'left', 'right', 'off'].includes(edge)) edge = 'bottom';
+    bottombar.dataset.position = edge;
+    document.body.dataset.bar = edge;
+    bottombar.classList.toggle('hidden', edge === 'off');
+    document.body.classList.toggle('bar-hidden', edge !== 'bottom');
+    html.style.setProperty('--botbar-visual-h', edge === 'bottom' ? 'calc(var(--botbar-h) * var(--zoom-inv, 1))' : '0px');
+    if (count) buildBar();
+    shownRange = null;
+  }
   function buildBar() {
     const frag = document.createDocumentFragment();
     segs = [];
@@ -123,7 +163,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     }
     scrubSegments.replaceChildren(frag);
     bottombar.setAttribute('aria-valuemax', String(count));
-    bottombar.classList.toggle('dense', count > 0 && scrubSegments.getBoundingClientRect().width * (devicePixelRatio || 1) / count < 5);
+    const r = scrubSegments.getBoundingClientRect();
+    bottombar.classList.toggle('dense', count > 0 && (vertical() ? r.height : r.width) * (devicePixelRatio || 1) / count < 5);
   }
   let shownRange: [number, number] | null = null;
   function syncBar() {
@@ -138,12 +179,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     if (S) { const rm = room(V); a = frac(camY); b = frac(camY + rm); }
     let band = scrubView.firstElementChild as HTMLElement | null;
     if (!band) { band = document.createElement('div'); band.className = 'scrub-view'; scrubView.appendChild(band); }
-    band.style.cssText = `left:${a / count * 100}%;width:${Math.max(0, b - a) / count * 100}%`;
+    const at = a / count * 100, size = Math.max(0, b - a) / count * 100;
+    band.style.cssText = vertical() ? `top:${at}%;height:${size}%` : `left:${at}%;width:${size}%`;
   }
   const frac = (y: number) => { if (!S || !count) return 0; const i = rowAt(S, y); return i + Math.max(0, Math.min(1, (y - S.y[i]) / (S.h[i] || 1))); };
   let barQueued = false;
   function pageChanged() {
     pageCounter.textContent = `${formatCount(cur + 1)} / ${formatCount(count)}`;
+    syncSide();
     if (!barQueued) { barQueued = true; requestAnimationFrame(() => { barQueued = false; if (!stopped) syncBar(); }); }
     syncUrl(); noteProgress();
   }
@@ -209,15 +252,15 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     gap, dim: dimValue, dimMax: 0.8, speed: saved.readerAutoScrollSpeed ?? 150, speedLabel: String(saved.readerAutoScrollSpeed ?? 150),
     navDirection: navRtl ? 'rtl' : 'ltr', pageDirection: rtl ? 'rtl' : 'ltr', coverOffset: cover, smoothScroll: smooth,
     overview: !saved.readerSkipOverview, stripFlow: saved.readerStripMode !== 'chapter', transitions: saved.readerChapterDivider !== false, pauseOnUp: saved.readerAutoPauseOnUp !== false,
-    nav: (localStorage.getItem('shiori-reader-nav') === 'side' ? 'side' : 'top'),
+    nav: sn.side ? 'side' : 'top',
     navPlace: { edge: (html.dataset.snPos || 'right') as SettingsValues['navPlace']['edge'], along: (html.dataset.snAlign || 'start') as SettingsValues['navPlace']['along'] },
     progress: saved.readerProgressPosition || 'bottom', autoBar: saved.readerAutoBarPosition === 'top' ? 'top' : 'bottom',
     translateDisplay: saved.readerTranslateDisplay === 'text' ? 'text' : 'image',
     study: { original: saved.readerStudyOriginal === 'text' ? 'text' : 'image', display: saved.readerStudyDisplay === 'text' ? 'text' : 'hardcoded_images', srcFont: saved.readerStudySrcFont === 'kiwi' ? 'kiwi' : 'yasashisa', furigana: saved.readerFurigana === 'on' },
     debugLoaded, displaySize: localStorage.getItem('shiori:readerDisplaySize') !== 'false', engineX: true,
-    off: { navPlace: localStorage.getItem('shiori-reader-nav') !== 'side', studyText: saved.readerStudyOriginal !== 'text' },
+    off: { navPlace: !sn.side, studyText: saved.readerStudyOriginal !== 'text' },
   });
-  const update = () => settings.update(values());
+  const update = () => { settings.update(values()); syncSide(); };
   const keep = (obj: Record<string, unknown>) => { platform.kv.set(obj); Object.assign(saved, obj); };
   const relaid = (anchor = cur) => { relayout(); sendView(); goTo(anchor); update(); syncZoom(); };
   const syncZoom = () => { $('snZoomValue').textContent = fit === 'off' ? `${Math.round(zoom * 100)}%` : '—'; };
@@ -237,9 +280,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     stripFlow: (on) => { keep({ readerStripMode: on ? 'series' : 'chapter' }); update(); },
     transitions: (on) => { keep({ readerChapterDivider: on }); update(); },
     pauseOnUp: (on) => { keep({ readerAutoPauseOnUp: on }); update(); },
-    nav: (layout) => { try { localStorage.setItem('shiori-reader-nav', layout); } catch {} update(); },
-    navPlace: (edge, along) => { try { localStorage.setItem('shiori-reader-nav-place', `${edge}-${along || 'start'}`); } catch {} html.dataset.snPos = edge; if (along) html.dataset.snAlign = along; update(); },
-    progress: (edge) => { keep({ readerProgressPosition: edge }); update(); },
+    nav: (layout) => { try { localStorage.setItem('shiori-reader-nav', layout); } catch {} sn.layout(layout); relaid(); },
+    navPlace: (edge, along) => { try { localStorage.setItem('shiori-reader-nav-place', `${edge}-${along || 'start'}`); } catch {} sn.place(); html.dataset.snPos = edge; if (along) html.dataset.snAlign = along; update(); },
+    progress: (edge) => { keep({ readerProgressPosition: edge }); placeBar(edge); relaid(); },
     autoBar: (edge) => { keep({ readerAutoBarPosition: edge }); update(); },
     translateDisplay: (next) => { keep({ readerTranslateDisplay: next }); update(); },
     study: (key, value) => {
@@ -347,6 +390,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
       '+': () => zoomBy(1), '=': () => zoomBy(1), '-': () => zoomBy(-1),
       e: () => (shift ? actions.fit('width') : zoomBy(1)), q: () => (shift ? actions.fit('height') : zoomBy(-1)),
       '?': () => setKeysOpen(!keysOpen),
+      x: () => sn.toggle(), n: () => sn.toggle(),
     } as Record<string, () => void>)[k];
     if (act) { e.preventDefault(); act(); return; }
     // keys of what this engine doesn't do yet: the current engine, the key pressed again there
@@ -364,7 +408,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   }
 
   // The progress bar: pressed or dragged, the page under the pointer; pointed at, its number.
-  const barIdx = (e: PointerEvent) => { const r = scrubSegments.getBoundingClientRect(); return Math.max(0, Math.min(count - 1, Math.floor((e.clientX - r.left) / r.width * count))); };
+  const barIdx = (e: PointerEvent) => {
+    const r = scrubSegments.getBoundingClientRect();
+    const f = vertical() ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
+    return Math.max(0, Math.min(count - 1, Math.floor(f * count)));
+  };
   let barHeld = false;
   bottombar.addEventListener('pointerdown', (e) => { if (e.button !== 0 || !count) return; barHeld = true; bottombar.setPointerCapture(e.pointerId); goTo(barIdx(e)); }, { signal });
   bottombar.addEventListener('pointermove', (e) => {
@@ -387,8 +435,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   for (const id of ['thumbBtn', 'autoBtn', 'translateSeg', 'studySeg']) {
     $(id)?.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); handOff(`#${id}`, () => $(id)?.click()); }, { signal, capture: true });
   }
-  // what has no part here yet: the pin (the top bar always shows), auto-scroll's button (K hands over), the fit button
-  for (const el of [$('readerPinBtn'), $('autoBtn'), $('snFit').parentElement!]) el.style.display = 'none';
+  // what has no part here yet: the pin (the top bar always shows), auto-scroll's button (K hands over)
+  for (const el of [$('readerPinBtn'), $('autoBtn')]) el.style.display = 'none';
+  // a double-click on the pages hides the side controls, or brings them back (as X and N)
+  viewport.addEventListener('dblclick', (e) => { if (!(e.target as Element).closest?.('button, a, input')) sn.toggle(); }, { signal });
   $('snZoomOut').addEventListener('click', () => zoomBy(-1), { signal });
   $('snZoomIn').addEventListener('click', () => zoomBy(1), { signal });
   viewport.addEventListener('contextmenu', (e) => {
@@ -523,6 +573,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     meta = o.metas[0];
     saved = { ...(o.saved || {}) };
     translated = o.view.view === 'translate';
+    translatable = o.refs.some((_: unknown, k: number) => !!o.metas[k]?.translated);
+    studyable = Array.isArray(o.study) && o.study.some((l: unknown) => Array.isArray(l) ? l.length > 0 : !!l);
     if (o.first?.record) { const b = translated ? pageSource(o.first.record, true, 'image') : o.first.record.blob; if (b instanceof Blob) firstBlob = { i: o.within - 1, blob: b }; }
     releaseOpening(opening);
     $('tbTitle').textContent = pickTitle(meta, navigator.language) || '';
@@ -542,9 +594,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     viewport.prepend(canvas);
     modeToggle.dataset.state = mode;
     for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']]) $(id).classList.toggle('active', m === mode);
+    placeBar(saved.readerProgressPosition || 'bottom');
     relayout();
     buildBar();
     syncZoom();
+    syncSide();
     // the threads
     const ports: MessagePort[] = [];
     for (let k = 0; k < B.threads; k++) ports.push(decoder());
@@ -585,7 +639,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
       for (const d of decoders) d.terminate();
       canvas.remove();
       delete (globalThis as any).__rx;
-      for (const c of OWN.html) html.classList.toggle(c, was.html.includes(c));
+      was.doc();
       html.classList.remove('reader-engine-x');
       document.title = was.title;
     },

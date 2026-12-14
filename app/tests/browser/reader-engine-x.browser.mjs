@@ -137,3 +137,41 @@ test('stats for nerds: Y opens it with the engine\'s figures, its close button c
   await page.keyboard.press('?');
   await until(page, () => [...document.querySelectorAll('[data-kb="row"]')].some((r) => /Stats for nerds/.test(r.textContent) && /\bY\b/.test(r.textContent)), null, { what: 'Y in the keys list' });
 });
+
+// The side navigation is the experimental engine's too (the owner reads with it): its rail, pill, fit and zoom,
+// hidden and shown again (X, N, a double-click), wherever it stands; and the progress bar on any edge.
+test('the side navigation under the experimental engine: its buttons, hidden and shown, wherever it stands', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { nav: 'side', extra: { 'shiori-reader-nav-place': 'left-center', 'shiori:readerProgressPosition': '"left"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  const seen = await page.evaluate(() => {
+    const r = document.getElementById('snRail').getBoundingClientRect();
+    return { nav: getComputedStyle(document.getElementById('sideNav')).display, top: getComputedStyle(document.getElementById('topbar')).display,
+      pill: document.getElementById('snChNum').textContent, railLeft: r.left, railMid: (r.top + r.bottom) / 2, bar: document.body.dataset.bar };
+  });
+  assert.equal(seen.nav, 'block'); assert.equal(seen.top, 'none');
+  assert.match(seen.pill, /^2 \/ 8$/, 'the pill shows the page');
+  assert.ok(seen.railLeft < 120 && Math.abs(seen.railMid - 450) < 60, `the rail at the left, centred (${seen.railLeft}, ${seen.railMid})`);
+  assert.equal(seen.bar, 'left');
+  // the mode button steps single → double
+  await page.click('#snMode');
+  await until(page, () => localStorage.getItem('shiori:readerMode') === '"double"', null, { what: 'double page' });
+  assert.ok(await runsX(page), 'still the experimental engine');
+  // X hides them, X brings them back; so does a double-click on the pages
+  await page.keyboard.press('x');
+  await until(page, () => document.body.classList.contains('reader-side-hidden'), null, { what: 'hidden by X' });
+  await page.keyboard.press('x');
+  await until(page, () => !document.body.classList.contains('reader-side-hidden'), null, { what: 'shown by X' });
+  await page.mouse.click(640, 450, { count: 2 });
+  await until(page, () => document.body.classList.contains('reader-side-hidden'), null, { what: 'hidden by a double-click' });
+  await page.keyboard.press('n');
+  await until(page, () => !document.body.classList.contains('reader-side-hidden'), null, { what: 'shown by N' });
+  // the bar on the left runs down: a press near its foot goes to the last pages
+  const at = await page.$eval('#scrubSegments', (el) => { const r = el.getBoundingClientRect(); return { x: (r.left + r.right) / 2, y: r.top + r.height * 0.95 }; });
+  await page.mouse.click(at.x, at.y);
+  await until(page, () => /^[78](-8)? \/ 8$|^7 \/ 8$/.test(document.getElementById('snChNum').textContent) || document.getElementById('snChNum').textContent.startsWith('7'), null, { what: 'the last pages' });
+  // settings and keys from the rail
+  await page.click('#snKeys');
+  await until(page, () => document.querySelectorAll('[data-kb="row"]').length > 0, null, { what: 'the keys list' });
+  await page.keyboard.press('Escape');
+  assert.ok(await runsX(page), 'nothing handed over');
+});
