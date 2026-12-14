@@ -33,7 +33,7 @@ let canvas: OffscreenCanvas;
 // as a picture, shown there with the text layers placed for that very frame (synced), and a page that has text
 // shows only once its text is built (spec §3): `needText` the pages with text (null: not known yet, all of them),
 // `textReady` those whose text is built.
-let synced = false, needText: Set<number> | null = null;
+let synced = false, needText: Set<number> | null = null, inFlight = false;   // (one frame on its way at a time: GPU memory)
 const textReady = new Set<number>();
 const shows = (i: number) => !!P[i]?.tex && (!synced || !(needText ? needText.has(i) : true) || textReady.has(i));
 let view: View;
@@ -386,10 +386,10 @@ function frame(t: number) {
   const ss = shownSpread();
   if (ss !== shownS) { shownS = ss; dirty = true; }
   const quads = onScreen(cam.y, ss);
-  if (dirty) {
+  if (dirty && !inFlight) {
     be.draw(ground, card, quads, dim); dirty = false;
     if (statsOn) noteFrame(t, quads);
-    if (synced) { const bmp = canvas.transferToImageBitmap(); post({ type: 'frame', bmp, y: cam.y, s: ss, shown: quads.filter((q) => q.tex).map(idxOf) }, [bmp]); }
+    if (synced) { const bmp = canvas.transferToImageBitmap(); inFlight = true; post({ type: 'frame', bmp, y: cam.y, s: ss, shown: quads.filter((q) => q.tex).map(idxOf) }, [bmp]); }
   }
   if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
   if (probe) {
@@ -526,6 +526,7 @@ scope.onmessage = async (e: MessageEvent) => {
       break;
     }
     case 'probe': probe = !!m.on; break;
+    case 'shown': inFlight = false; if (dirty) kick(); break;   // the main thread drew the frame sent
     case 'text': {   // the pages with text, and those whose text is built (layers.ts)
       if (m.need) needText = new Set(m.need);
       textReady.clear(); for (const i of m.ready) textReady.add(i);

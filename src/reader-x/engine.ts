@@ -606,6 +606,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       shown.drawImage(m.bmp, 0, 0);
     }
     m.bmp.close();
+    worker?.postMessage({ type: 'shown' });
     last = { y: m.y, s: m.s, shown: m.shown };
     placeLayers();
   }
@@ -791,7 +792,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const off = textOn ? null : canvas.transferControlToOffscreen();
     if (textOn) { shown = canvas.getContext('2d', { alpha: false, desynchronized: false }); startLayers(o); }
     worker.postMessage({ type: 'init', synced: textOn, canvas: off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
-      textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
+      // (text on: a screen's worth less, for the frame shown here: measured over the GPU cap without)
+      textureBytes: textOn ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, ports, adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
       backend: localStorage.getItem('shiori:readerEngineXBackend') === '"webgl2"' ? 'webgl2' : 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true' }, [...(off ? [off] : []), ...ports]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue });
     pageChanged();
