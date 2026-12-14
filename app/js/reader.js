@@ -687,7 +687,7 @@ let _landTimer = 0;
 // of their intervals).
 const TURN_RATE_N = 6;
 function _turnRate(t = performance.now()) {
-  if (mode === 'strip') return _stripRate(t);
+  if (mode === 'strip' || _barPress) return _stripRate(t);
   const k = _turnTimes.length;
   if (k < 2) return 0;
   const last = _turnTimes[k - 1];
@@ -697,8 +697,9 @@ function _turnRate(t = performance.now()) {
   const iv = Math.max(1, (last - _turnTimes[i]) / (k - 1 - i));
   return t - last > Math.max(LAND_MS, 3 * iv) ? 0 : 1000 / iv;
 }
-// The strip passes several pages in a frame at speed, each counted at the frame's time: its rate is the pages
-// passed in the last TURN_RATE_MS (over the time since the first, in a move just begun).
+// The strip (and a drag along the bar) passes several pages in a frame at speed, each counted at the frame's
+// time: its rate is the pages passed in the last TURN_RATE_MS (over the time since the first, in a move
+// just begun).
 function _stripRate(t) {
   const k = _turnTimes.length;
   if (!k) return 0;
@@ -790,6 +791,7 @@ function _landSoon() {
 // The strip moved its reading line from page `from` to `to`: each page passed counts as a turn (a scroll
 // passes several in a frame at speed); further than STRIP_JUMP pages at once is a jump.
 const STRIP_JUMP = 6;
+const BAR_DRAG_JUMP = 40;   // pages a move of a drag along the bar may pass and still be the drag going on
 function _noteStripMove(from, to) {
   if (Math.abs(to - from) > STRIP_JUMP) { _turnTimes.length = 0; return; }
   const t = performance.now();
@@ -800,6 +802,13 @@ function _noteStripMove(from, to) {
 function _noteTurn(from, to) {
   if (to === from) return;
   _pageDir = Math.sign(to - from);
+  // A drag along the progress bar passes several pages a move: each counts, as the strip's do (step M).
+  if (_barPress && Math.abs(to - from) <= BAR_DRAG_JUMP) {
+    const t = performance.now();
+    for (let i = Math.abs(to - from); i > 0; i--) _turnTimes.push(t);
+    while (t - _turnTimes[0] > WARM_RATE_MS) _turnTimes.shift();
+    return;
+  }
   if (Math.abs(to - from) > 2) { _turnTimes.length = 0; return; }   // a jump, not a turn
   const t = performance.now();
   _turnTimes.push(t);
@@ -847,8 +856,9 @@ function _keepCopiesNear(n) {
     const idx = _blobPage.get(u);
     if (idx === undefined) return true;
     const p = idx + 1, d = (p - n) * _pageDir;
-    // (and those on the way from what is shown to page n, which show as they come ready)
-    return (d >= -behind && d <= ahead) || shown.includes(p) || (p - at) * (n - p) > 0 || _preloadPages.has(p);
+    // (and those on the way from what is shown to page n, which show as they come ready: only while what is
+    // shown is behind n in the direction of travel; turned back, what lies between is left behind)
+    return (d >= -behind && d <= ahead) || shown.includes(p) || (!_barPress && (p - at) * (n - p) > 0 && (n - at) * _pageDir > 0) || _preloadPages.has(p);
   });
 }
 
