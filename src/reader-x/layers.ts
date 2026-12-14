@@ -6,6 +6,12 @@
 // spec §3: a page with text shows only with its text). Layers are built for the pages on screen and those next to
 // them, a few a frame, and let go beyond. A layout changing (a page's size learnt, a zoom, a resize) keeps them:
 // each wrap takes its page's new box on the next frame, and its text scales with it (_syncLayerScale).
+// Where the browser draws HTML into a canvas (drawable: HTML-in-canvas), the wraps are the engine canvas's own
+// drawable children instead: never placed per frame, only sized to their page's box; the browser paints each once
+// (and again when it changes: a balloon revealed, hovered, selected, a new size), engine.ts hands that picture to
+// the render worker, which draws it over its page in the same pass. At rest they are placed where their pages are
+// drawn (a transform and updateElementGeometry), so the pointer, selection and feedback find them; moving, they
+// take no pointer.
 import { buildPageLayer } from '@lib/reader-layers.js';
 import { studyFor, loadStudyRecords, setStudyPrefs, startStudy, stopStudy, picturesMissing, facesReady, _removeWrapBubbleLayer, _setStudyTextSelectable } from '@lib/reader-study.js';
 import { translationView } from '@lib/page-image.js';
@@ -21,6 +27,9 @@ export function textLayers(o: {
   pageW: (i: number) => number; box: (i: number) => Rect | null;
   tell: (need: number[] | null, ready: number[]) => void;   // to the render worker
   again: () => void;                                       // a page's faces are in: build what waited on them
+  drawable?: HTMLCanvasElement;                            // HTML-in-canvas: the wraps are this canvas's children
+  dropped?: (list: number[]) => void;                      // (drawable) those let go: their textures too
+  pictures?: (i: number) => Promise<void>;                 // its study pictures read (a view switched in place: its file was read before)
 }) {
   const { host, urls, view } = o;
   const wraps = new Map<number, HTMLDivElement>();
@@ -47,13 +56,15 @@ export function textLayers(o: {
     if (stopped) return;
     need = new Set(urls.map((_, i) => i).filter(has));
     tell();
+    o.again();   // (the layers near built now, not at the next move)
   }
 
   function build(i: number, r: Rect) {
     const wrap = document.createElement('div');
     wrap.className = 'page-wrap';
     wrap.dataset.feedbackPage = String(i + 1);
-    wrap.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;visibility:hidden`;
+    if (o.drawable) { wrap.setAttribute('drawable', ''); wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px;pointer-events:none`; }
+    else wrap.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;visibility:hidden`;
     buildPageLayer(wrap, urls[i], { study: view.study, translateDisplay: view.display, mode: o.mode(), srcMeta: o.srcMeta, zones: null, pageW: o.pageW(i) });
     host.appendChild(wrap);
     wraps.set(i, wrap);
@@ -62,7 +73,10 @@ export function textLayers(o: {
   // A frame drawn: its pages' wraps placed and shown, the others hidden; layers built for the pages near, and let
   // go beyond them (`rects`: where each page with a picture on screen is, `near`: the pages wanted built).
   function frame(rects: Map<number, Rect>, near: number[]) {
-    for (const [i, wrap] of wraps) {
+    if (o.drawable) for (const [i, wrap] of wraps) {   // (sized only: their pictures are drawn by the render worker)
+      const r = rects.get(i) || o.box(i), s = wrap.style;
+      if (r && s.width !== `${r.w}px`) { s.width = `${r.w}px`; s.height = `${r.h}px`; }
+    } else for (const [i, wrap] of wraps) {
       const r = rects.get(i);
       if (r) {
         const s = wrap.style;
@@ -75,10 +89,15 @@ export function textLayers(o: {
     if (!need) return;
     let changed = false, built = 0;
     const keep = new Set(near);
-    for (const [i, wrap] of wraps) if (!keep.has(i)) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); wraps.delete(i); changed = true; }
+    const gone: number[] = [];
+    for (const [i, wrap] of wraps) if (!keep.has(i)) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); wraps.delete(i); changed = true; gone.push(i); }
+    if (gone.length) o.dropped?.(gone);
     for (const i of near) {
       if (built >= BUILDS_A_FRAME || wraps.has(i) || waiting.has(i) || !need.has(i)) continue;
-      if (picturesMissing(urls[i])) continue;   // its pictures come with its file (engine.ts readFile)
+      if (picturesMissing(urls[i])) {   // its pictures come with its file (engine.ts readFile), or are read for it
+        if (o.pictures) { waiting.add(i); o.pictures(i).finally(() => { waiting.delete(i); if (!stopped) o.again(); }); }
+        continue;
+      }
       const faces = facesReady(urls[i]);
       if (faces) { waiting.add(i); faces.then(() => { waiting.delete(i); if (!stopped) o.again(); }); continue; }
       const r = o.box(i);
@@ -88,8 +107,19 @@ export function textLayers(o: {
     if (changed) tell();
   }
 
+  // (drawable) at rest: each wrap placed where its page is drawn, for the pointer; moving (null): none takes it
+  function place(rects: Map<number, Rect> | null) {
+    if (!o.drawable) return;
+    for (const [i, wrap] of wraps) {
+      const r = rects?.get(i), s = wrap.style;
+      if (r) { s.transform = `translate(${r.x}px, ${r.y}px)`; s.pointerEvents = ''; } else s.pointerEvents = 'none';
+      try { (o.drawable as unknown as { updateElementGeometry(e: Element): void }).updateElementGeometry(wrap); } catch {}
+    }
+  }
+  // the wrap of page i (drawable: its picture asked for by the canvas's paint event)
+  const pageOf = (el: Element) => (wraps.get(Number((el as HTMLElement).dataset?.feedbackPage) - 1) === el ? Number((el as HTMLElement).dataset.feedbackPage) - 1 : -1);
   return {
-    load, frame,
+    load, frame, place, pageOf, wraps: () => wraps,
     stop() {
       stopped = true;
       for (const [i, wrap] of wraps) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); }

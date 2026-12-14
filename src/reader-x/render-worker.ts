@@ -35,9 +35,67 @@ let canvas: OffscreenCanvas;
 // `textReady` those whose text is built.
 let synced = false, needText: Set<number> | null = null, inFlight = false;   // (one frame on its way at a time: GPU memory)
 const textReady = new Set<number>();
+// Or (gtext, where the browser draws HTML into a canvas): each page's text layer comes here once as the browser
+// painted it (an ElementImage of the canvas's own child), kept as a texture (TX) and drawn over its page in the same
+// pass, so it moves with its page in every frame; a page with text shows once its text texture is in (textReady).
+let gtext = false;
+const TX = new Map<number, Tex>();
+function dropText(i: number) { const t = TX.get(i); if (t) { TX.delete(i); texBytes -= t.bytes; be?.free(t); } textReady.delete(i); }
+// Views switched in place (gtext): the pictures and text of the views left are kept for the pages near the screen
+// (kept: by picture, original 'o', translated 't', clean 'c'; keptText: by view), so a switch back is a swap in the
+// next frame; and after a switch the screen goes on showing the view before, whole, until every page on it is
+// ready in the new one (flip), never a page blank or half the screen in each view.
+let picKey = 'o', viewKey = 'off';
+const kept = new Map<string, Map<number, Tex>>(), keptText = new Map<string, Map<number, Tex>>();
+let flip: { pic: string; key: string; until: number } | null = null;
+const FLIP_MS = 1500, KEEP_NEAR = 3;
+function freeKept(m: Map<number, Tex>, i: number) { const t = m.get(i); if (t) { m.delete(i); texBytes -= t.bytes; be?.free(t); } }
+function setView(m: { pic: string; key: string; text: boolean }) {
+  if (m.key === viewKey) return;
+  const near = (i: number) => distance(i) <= KEEP_NEAR;
+  // what this view showed, kept for the pages near; the new view's own, kept from before, taken back
+  if (picKey !== m.pic) {
+    const k = kept.get(picKey) || new Map<number, Tex>(); kept.set(picKey, k);
+    for (let i = 0; i < P.length; i++) {
+      const t = P[i].tex; P[i].tex = null;
+      if (t) { if (near(i)) k.set(i, t); else { texBytes -= t.bytes; be?.free(t); } }
+      if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; }
+      P[i].asked = false; P[i].busy = false;
+    }
+    const back = kept.get(m.pic);
+    if (back) { for (const [i, t] of back) P[i].tex = t; kept.delete(m.pic); }
+    for (const p of ports) if (p.job) p.job.id = -1;   // (decodes of the view left: let go as they come)
+    uploads.splice(0).forEach((u) => u.image.close());
+    askedAt.clear(); lastWant = '';
+  }
+  const kt = keptText.get(viewKey) || new Map<number, Tex>(); keptText.set(viewKey, kt);
+  for (const [i, t] of TX) { if (near(i)) kt.set(i, t); else { texBytes -= t.bytes; be?.free(t); } }
+  TX.clear(); textReady.clear();
+  const tb = keptText.get(m.key);
+  if (tb) { for (const [i, t] of tb) { TX.set(i, t); textReady.add(i); } keptText.delete(m.key); }
+  flip = { pic: picKey, key: viewKey, until: performance.now() + FLIP_MS };
+  picKey = m.pic; viewKey = m.key;
+  needText = m.text ? null : new Set();   // (text: which pages have it is told once the new layers know)
+  dirty = true; kick();
+}
+// The view before, on screen until the new one is ready on every page there (flip)
+function flipped(quads: Quad[]) {
+  if (!flip) return quads;
+  const ready = quads.every((q) => shows(idxOf(q)));
+  if (ready || performance.now() > flip.until) { flip = null; return quads; }
+  const op = kept.get(flip.pic), ot = keptText.get(flip.key);
+  return quads.map((q) => {
+    const i = idxOf(q), t = flip!.pic === picKey ? P[i].tex : op?.get(i);
+    return t ? { ...q, tex: t, text: ot?.get(i) ?? null } : q;
+  });
+}
+// kept views' textures: only for the pages near, and the first let go when over the budget
+function pruneKept(over: boolean) {
+  for (const m of [...kept.values(), ...keptText.values()]) for (const i of [...m.keys()]) if (over || distance(i) > KEEP_NEAR) freeKept(m, i);
+}
 // pages still to come (a gallery downloading): their placeholder is what shows of them, at once, never held back for
 const absent = new Set<number>();
-const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (!synced || !(needText ? needText.has(i) : true) || textReady.has(i));
+const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (!(synced || gtext) || !(needText ? needText.has(i) : true) || textReady.has(i));
 let view: View;
 let dpr = 1, count = 0, dims: (Dim | undefined)[] = [];
 let ground = [0, 0, 0], card = [0.2, 0.2, 0.2], dim = 0;
@@ -102,7 +160,7 @@ function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
       if (sy >= H) break;
       if (sy + S.h[i] <= 0) continue;
       const x0 = px((view.vw - S.w[i]) / 2), y0 = px(sy);
-      out.push({ x: x0, y: y0, w: px((view.vw + S.w[i]) / 2) - x0, h: px(sy + S.h[i]) - y0, tex: shows(i) ? P[i].tex : null, i } as Quad & { i: number });
+      out.push({ x: x0, y: y0, w: px((view.vw + S.w[i]) / 2) - x0, h: px(sy + S.h[i]) - y0, tex: shows(i) ? P[i].tex : null, text: TX.get(i), i } as Quad & { i: number });
     }
     return out;
   }
@@ -111,7 +169,7 @@ function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
   const { boxes } = spreadBoxes(view, sp, dims, cam.x);
   for (const b of boxes) {
     const x0 = px(b.x), y0 = px(top + b.y - y);
-    out.push({ x: x0, y: y0, w: px(b.x + b.w) - x0, h: px(top + b.y - y + b.h) - y0, tex: shows(b.i) ? P[b.i].tex : null, i: b.i } as Quad & { i: number });
+    out.push({ x: x0, y: y0, w: px(b.x + b.w) - x0, h: px(top + b.y - y + b.h) - y0, tex: shows(b.i) ? P[b.i].tex : null, text: TX.get(b.i), i: b.i } as Quad & { i: number });
   }
   return out;
 }
@@ -269,6 +327,7 @@ function distance(i: number) {
 }
 function keepWithin(order: number[], files: number[]) {
   const shown = new Set([...onScreen(cam.y, cam.s), ...(shownS >= 0 ? onScreen(cam.y, shownS) : [])].map(idxOf));
+  if (!flip) pruneKept(texBytes > texBudget * budgetShare);
   if (texBytes > texBudget * budgetShare) {
     const keep = new Set([...shown, ...order.slice(0, 4)]);
     const held = P.map((_, i) => i).filter((i) => P[i].tex && !keep.has(i)).sort((a, b) => distance(b) - distance(a));
@@ -415,8 +474,9 @@ function frame(t: number) {
   const ss = shownSpread();
   if (ss !== shownS) { shownS = ss; dirty = true; }
   const quads = onScreen(cam.y, ss);
+  if (flip) dirty = true;
   if (dirty && !inFlight && !heldBack(ss)) {
-    be.draw(ground, card, quads, dim); dirty = false;
+    be.draw(ground, card, flipped(quads), dim); dirty = false;
     if (statsOn) noteFrame(t, quads);
     // the pages this frame shows sharp (what a test or a bench reads as "shown")
     const drawn = quads.filter((q) => q.tex && sharp(idxOf(q))).map(idxOf).join(',');
@@ -508,6 +568,7 @@ async function start(): Promise<boolean> {
   be.onSaved?.((_t, bytes) => { texBytes -= bytes; kick(); });   // a grey page kept in a quarter: room for more
   be.onLost(() => {
     for (const p of P) p.tex = null;
+    if (gtext) { TX.clear(); textReady.clear(); kept.clear(); keptText.clear(); flip = null; post({ type: 'textLost' }); }   // (the main thread paints them again)
     texBytes = 0; uploads.splice(0).forEach((u) => u.image.close());
     be = null;
     if (++losses > 3) { post({ type: 'lost' }); return; }
@@ -520,7 +581,7 @@ scope.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   switch (m.type) {
     case 'init': {
-      synced = !!m.synced;
+      synced = !!m.synced; gtext = !!m.gtext; picKey = m.pic || 'o'; viewKey = m.key || 'off'; if (gtext && !m.text) needText = new Set();
       canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
       view = m.view; dpr = m.dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
       ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
@@ -569,6 +630,7 @@ scope.onmessage = async (e: MessageEvent) => {
       p.asked = false;
       const at = askedAt.get(m.i);
       if (at !== undefined) { askedAt.delete(m.i); if (m.blob) fileLat = fileLat * 0.8 + (performance.now() - at) * 0.2; }
+      if (m.pic && m.pic !== picKey) break;   // (read for a view left)
       if (m.blob && !p.blob) { p.blob = m.blob; fileBytes += m.blob.size; avgFile = avgFile * 0.9 + m.blob.size * 0.1; }
       kick();
       break;
@@ -600,10 +662,27 @@ scope.onmessage = async (e: MessageEvent) => {
     case 'shown': inFlight = false; if (dirty) kick(); break;   // the main thread drew the frame sent
     case 'text': {   // the pages with text, and those whose text is built (layers.ts)
       if (m.need) needText = new Set(m.need);
-      textReady.clear(); for (const i of m.ready) textReady.add(i);
+      if (!gtext) { textReady.clear(); for (const i of m.ready) textReady.add(i); }
       dirty = true; kick();
       break;
     }
+    case 'textImage': {   // a page's text layer as the browser painted it (gtext): its texture, in place of the one before
+      const im = m.im as { close?(): void };
+      // (an ElementImage tells no size: the browser's own, at the canvas's pixels a CSS px)
+      const k = canvas.width / view.vw, tw = Math.round(m.ds?.width ?? m.cw * k), th = Math.round(m.ds?.height ?? m.ch * k);
+      if (be?.uploadElement && tw > 0 && th > 0) {
+        try {
+          const t = be.uploadElement(im, tw, th);
+          const old = TX.get(m.i); if (old) { texBytes -= old.bytes; be.free(old); }
+          TX.set(m.i, t); texBytes += t.bytes; textReady.add(m.i);
+        } catch { /* (no room: the page waits, its text asked again as it is let go and built again) */ }
+      }
+      im.close?.();
+      dirty = true; kick();
+      break;
+    }
+    case 'showView': setView(m); break;
+    case 'untext': for (const i of m.list) dropText(i); dirty = true; kick(); break;
     case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
     case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
     case 'dump': post({ type: 'dump', state: { threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),

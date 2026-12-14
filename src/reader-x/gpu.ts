@@ -5,7 +5,8 @@
 // the render worker (an OffscreenCanvas).
 
 export type Tex = { w: number; h: number; bytes: number; handle: unknown };
-export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null };
+// text: the page's text layer, drawn over it in the same pass (a picture of the page's own size, transparent but for its text)
+export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; text?: Tex | null };
 export interface Backend {
   kind: 'webgpu' | 'webgl2';
   maxDim: number;
@@ -13,6 +14,9 @@ export interface Backend {
   resize(w: number, h: number): void;
   // `src` decoded at sw×sh, kept at dw×dh. Throws when the GPU has no room (the caller shrinks its budget).
   upload(src: unknown, sw: number, sh: number, dw: number, dh: number): Promise<Tex> | Tex;
+  // A page's text layer as the browser painted it (an ElementImage of the canvas's own drawable child, HTML-in-canvas):
+  // WebGL2 only (WebGPU's drawElementImageToTexture drew nothing, Chrome 159).
+  uploadElement?(im: unknown, w: number, h: number): Tex;
   free(t: Tex): void;
   draw(ground: number[], card: number[], quads: Quad[], dim: number): void;
   // Called once if the device is lost; the backend is dead after it.
@@ -270,8 +274,12 @@ void main() {
 }`;
 const GL_FS = `#version 300 es
 precision highp float;
-uniform sampler2D u_t; uniform vec4 u_color; uniform vec2 u_mode; in vec2 v_uv; out vec4 o;
-void main() { vec4 c = u_mode.x > 0.5 ? u_color : texture(u_t, v_uv); o = vec4(c.rgb * u_mode.y, 1.0); }`;
+uniform sampler2D u_t; uniform vec4 u_color; uniform vec3 u_mode; in vec2 v_uv; out vec4 o;
+void main() {
+  vec4 c = u_mode.x > 0.5 ? u_color : texture(u_t, v_uv);
+  // (u_mode.z: a text layer, as the browser painted it (not premultiplied), blended over its page; dimmed with it)
+  o = u_mode.z > 0.5 ? vec4(c.rgb * c.a * u_mode.y, c.a) : vec4(c.rgb * u_mode.y, 1.0);
+}`;
 const GL_LZ_VS = `#version 300 es
 void main() { vec2 p[3] = vec2[3](vec2(-1,-1), vec2(3,-1), vec2(-1,3)); gl_Position = vec4(p[gl_VertexID], 0.0, 1.0); }`;
 const GL_LZ_FS = `#version 300 es
@@ -354,6 +362,14 @@ export function webgl2(canvas: OffscreenCanvas): Backend | null {
       if (gl.getError() === gl.OUT_OF_MEMORY) { gl.deleteTexture(out); throw new Error('out-of-memory'); }
       return { w: dw, h: dh, bytes: dw * dh * 4, handle: out };
     },
+    uploadElement(im, w, h) {
+      gl.getError();
+      const t = tex(w, h, gl.RGBA8);
+      (gl as unknown as { texElementSubImage2D(t: number, l: number, x: number, y: number, s: unknown): void }).texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, im);
+      const err = gl.getError();
+      if (err) { gl.deleteTexture(t); throw new Error(err === gl.OUT_OF_MEMORY ? 'out-of-memory' : `upload ${err}`); }
+      return { w, h, bytes: w * h * 4, handle: t };
+    },
     free(t) { gl.deleteTexture(t.handle as WebGLTexture); },
     draw(ground, card, quads, dim) {
       if (dead) return;
@@ -367,9 +383,16 @@ export function webgl2(canvas: OffscreenCanvas): Backend | null {
       for (const q of quads) {
         // (a texture's first row is the page's top, drawn at the quad's top: v 0)
         gl.uniform4f(d.rect, q.x / W * 2 - 1, 1 - q.y / H * 2, (q.x + q.w) / W * 2 - 1, 1 - (q.y + q.h) / H * 2);
-        gl.uniform2f(d.mode, q.tex ? 0 : 1, 1 - dim);
+        gl.uniform3f(d.mode, q.tex ? 0 : 1, 1 - dim, 0);
         gl.bindTexture(gl.TEXTURE_2D, q.tex ? q.tex.handle as WebGLTexture : null);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
+        if (!q.tex || !q.text) continue;
+        // its text, on the same rectangle in the same pass: it can't drift from its page
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.uniform3f(d.mode, 0, 1 - dim, 1);
+        gl.bindTexture(gl.TEXTURE_2D, q.text.handle as WebGLTexture);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.disable(gl.BLEND);
       }
     },
     onLost(fn) { lostFn = fn; },

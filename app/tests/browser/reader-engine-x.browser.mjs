@@ -66,6 +66,10 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {} } = 
     localStorage.setItem('shiori:readerDim', '0');
     localStorage.removeItem('shiori:readerEngineXBackend');
     for (const [k, v] of Object.entries(o.extra)) localStorage.setItem(k, v);
+    // the text layers over the pages shown: synced (.rx-layers, hidden off screen) or painted into the canvas (gtext:
+    // the canvas's own children, placed for the pointer at rest)
+    window.__shownWraps = () => [...document.querySelectorAll('.rx-layers .page-wrap, .rx-canvas > .page-wrap')]
+      .filter((w) => (w.parentElement.classList.contains('rx-layers') ? w.style.visibility !== 'hidden' : !!w.style.transform && w.style.pointerEvents !== 'none'));
   }, { nav, view, extra });
   await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
   await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none'
@@ -276,13 +280,13 @@ test('the side navigation under the experimental engine: its buttons, hidden and
 // Text over the pages is the experimental engine's too: a translation shown as text, and study mode. A page with
 // text shows only with its text (reader spec §3), placed over the page as it is drawn.
 const layerAt = (page) => page.evaluate(() => {
-  const wraps = [...document.querySelectorAll('.rx-layers .page-wrap')].filter((w) => w.style.visibility !== 'hidden');
+  const wraps = window.__shownWraps();
   return wraps.map((w) => { const r = w.getBoundingClientRect(); return { page: w.dataset.feedbackPage, text: w.textContent.trim(), x: r.x, y: r.y, w: r.width, h: r.height }; });
 });
 test('a translation shown as text: the experimental engine draws the clean page and lays its text over it', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { gid: ST, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
   assert.ok(await runsX(page), 'the experimental engine draws');
-  await until(page, () => [...document.querySelectorAll('.rx-layers .page-wrap')].some((w) => w.style.visibility !== 'hidden' && /Hello 2/.test(w.textContent)), null, { what: 'page 2\'s text' });
+  await until(page, () => window.__shownWraps().some((w) => /Hello 2/.test(w.textContent)), null, { what: 'page 2\'s text' });
   // drawn (a headless screenshot may show the canvas's first picture a moment late, though the canvas holds it),
   // and then it stays drawn: nothing takes the page off again while its text shows (its size learnt, layers built near)
   for (let k = 0; k < 10 && (await middle(page))[1] < 140; k++) await sleep(100);
@@ -297,20 +301,38 @@ test('a translation shown as text: the experimental engine draws the clean page 
   assert.ok(Math.abs(l.y - top) <= 1 && l.h > 800 && Math.abs(l.x + l.w / 2 - 640) <= 1, `the text's page where the page is (${JSON.stringify(l)}, top bar ${top})`);
   // turned: the next page's text, and only it
   await page.keyboard.press('ArrowRight');
-  await until(page, () => { const w = [...document.querySelectorAll('.rx-layers .page-wrap')].filter((x) => x.style.visibility !== 'hidden'); return w.length === 1 && /Hello 3/.test(w[0].textContent); }, null, { what: 'page 3\'s text alone' });
+  await until(page, () => { const w = window.__shownWraps(); return w.length === 1 && /Hello 3/.test(w[0].textContent); }, null, { what: 'page 3\'s text alone' });
 });
 
 test('study mode under the experimental engine: balloons over the page, revealed on a click; B leaves it', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { gid: ST, view: 'study' });
   assert.ok(await runsX(page), 'the experimental engine draws');
-  await until(page, () => !!document.querySelector('.rx-layers .page-wrap:not([style*="hidden"]) .bubble-box'), null, { what: 'a balloon' });
+  await until(page, () => window.__shownWraps().some((w) => w.querySelector('.bubble-box')), null, { what: 'a balloon' });
   assert.ok(await page.evaluate(() => document.body.classList.contains('study-mode')));
-  await page.click('.rx-layers .page-wrap:not([style*="hidden"]) .bubble-box');
-  await until(page, () => !!document.querySelector('.rx-layers .bubble-box.revealed'), null, { what: 'revealed' });
+  await (await page.evaluateHandle(() => window.__shownWraps().map((w) => w.querySelector('.bubble-box')).find(Boolean))).click();
+  await until(page, () => !!document.querySelector('.page-wrap .bubble-box.revealed'), null, { what: 'revealed' });
   await page.keyboard.press('b');
   await until(page, () => !document.querySelector('.rx-layers') && !document.body.classList.contains('study-mode'), null, { what: 'study mode left' });
   await until(page, () => document.documentElement.classList.contains('reader-engine-x'), null, { what: 'the experimental engine again' });
   assert.equal(await page.evaluate(() => localStorage.getItem('shiori:readerView')), '"off"');
+});
+
+// (round 6) original, translation and study switched in place, where the browser draws HTML into a canvas: the
+// engine isn't started again (its canvas stays), and no look at the page while switching finds it blank
+test('views switch in place under the experimental engine: original, translation and study, never a blank page', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { gid: ST, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
+  await until(page, () => window.__shownWraps().some((w) => /Hello 2/.test(w.textContent)), null, { what: 'page 2\'s text' });
+  await page.evaluate(() => { window.__canvasBefore = document.querySelector('.rx-canvas'); });
+  const blank = (c) => c[0] < 40 && c[1] < 40 && c[2] < 45;   // (the ground or a page's card: no picture)
+  for (const [key, view] of [['t', 'off'], ['b', 'study'], ['b', 'off'], ['t', 'translate']]) {
+    await page.keyboard.press(key);
+    for (let k = 0; k < 8; k++) { const c = await middle(page); assert.ok(!blank(c), `switched to ${view}, look ${k + 1}: a picture (${c})`); }
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('shiori:readerView'))), view);
+  }
+  assert.ok(await page.evaluate(() => document.querySelector('.rx-canvas') === window.__canvasBefore), 'the same canvas: not started again');
+  await until(page, () => window.__shownWraps().some((w) => /Hello 2/.test(w.textContent)), null, { what: 'the translation\'s text again' });
 });
 
 test('auto-scroll in the strip under the experimental engine: K runs it, the wheel turned up stops it', { skip: !chromePath() }, async (t) => {
