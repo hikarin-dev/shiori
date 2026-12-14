@@ -25,6 +25,7 @@ import { openPageMenu, closePageMenu } from '@lib/reader-page-menu.js';
 import { toggleStats } from '@lib/reader-stats.js';
 import { READER_DOCUMENT } from '@lib/reader.js';
 import { sideNav } from './side-nav';
+import { SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from '@lib/reader-icons.js';
 import { textLayers, NEAR } from './layers';
 import { notePictures } from '@lib/reader-study.js';
 import { t } from '@lib/i18n.js';
@@ -76,7 +77,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const sn = sideNav(signal, gid, {
     mode: (next) => setMode(next), settings: () => setSettingsOpen(!settingsOpen), keys: () => setKeysOpen(!keysOpen),
     top: () => { camY = 0; sendCam(true); }, fit: () => actions.fit(fit === 'height' ? 'width' : 'height'),
-    other: (id) => (id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : handOff(`#${id}`, () => $(id)?.click())),
+    other: (id) => (id === 'snAuto' && S ? setAuto(!autoRaf) : id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : handOff(`#${id}`, () => $(id)?.click())),
   });
   let translatable = false, studyable = false;
   function syncSide() {
@@ -319,6 +320,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function setMode(next: Mode) {
     if (!['single', 'double', 'strip'].includes(next)) return;
     const at = cur;
+    if (next !== 'strip') setAuto(false);   // (it runs in the strip only here)
     mode = next;
     keep({ readerMode: mode, ...(mode !== 'strip' ? { readerLastPageMode: mode } : {}) });
     if (mode === 'strip' && zoom > 1) zoom = 1;
@@ -406,6 +408,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // keys of what this engine doesn't do yet: the current engine, the key pressed again there
     if (k === 't') { e.preventDefault(); setView(translated ? 'off' : 'translate'); return; }
     if (k === 'b') { e.preventDefault(); setView(studyOn ? 'off' : 'study'); return; }
+    if (k === 'k' && S) { e.preventDefault(); setAuto(!autoRaf); return; }
     if (['f', 'i', 'g', 'k'].includes(k)) {
       e.preventDefault();
       const again = new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: shift, bubbles: true });
@@ -446,11 +449,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   $('keybindBtn').addEventListener('click', () => setKeysOpen(!keysOpen), { signal });
   $('translateSeg').addEventListener('click', () => setView(translated ? 'off' : 'translate'), { signal });
   $('studySeg').addEventListener('click', () => setView(studyOn ? 'off' : 'study'), { signal });
+  $('autoBtn').addEventListener('click', (e) => { if (S) { e.stopImmediatePropagation(); setAuto(!autoRaf); } }, { signal, capture: true });
   for (const id of ['thumbBtn', 'autoBtn']) {
     $(id)?.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); handOff(`#${id}`, () => $(id)?.click()); }, { signal, capture: true });
   }
   // what has no part here yet: the pin (the top bar always shows), auto-scroll's button (K hands over)
-  for (const el of [$('readerPinBtn'), $('autoBtn')]) el.style.display = 'none';
+  $('readerPinBtn').style.display = 'none';
   // a double-click on the pages hides the side controls, or brings them back (as X and N)
   viewport.addEventListener('dblclick', (e) => { if (!(e.target as Element).closest?.('button, a, input')) sn.toggle(); }, { signal });
   $('snZoomOut').addEventListener('click', () => zoomBy(-1), { signal });
@@ -472,6 +476,38 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     resizeQueued = true;
     requestAnimationFrame(() => { resizeQueued = false; if (stopped || !worker) return; canvas.style.width = `${innerWidth}px`; canvas.style.height = `${innerHeight}px`; relaid(); });
   }, { signal });
+
+  // ── Auto-scroll (K, its buttons): the strip moves on by itself at the speed set (Reader settings), as the current
+  // engine's (_autoScrollFrame): it stops at the end, on the wheel turned up (where Reader settings says so), on
+  // leaving the strip, and waits while the keys list is open. (Single and double page: the current engine's still.)
+  let autoRaf = 0, autoAt = 0;
+  function setAuto(on: boolean) {
+    if (on === !!autoRaf) return;
+    cancelAnimationFrame(autoRaf); autoRaf = 0; autoAt = 0;
+    if (on && S) autoRaf = requestAnimationFrame(autoFrame);
+    syncAuto();
+  }
+  function autoFrame(now: number) {
+    autoRaf = 0;
+    if (stopped || !S) { syncAuto(); return; }
+    const dt = autoAt ? Math.min(100, Math.max(0, now - autoAt)) : 1000 / 60;
+    autoAt = now;
+    if (!keysOpen && !document.hidden) {
+      const max = scrollMax();
+      if (camY >= max - 1) { syncAuto(); return; }   // the end: it stops
+      camY = Math.min(max, camY + (Number(saved.readerAutoScrollSpeed) || 150) * dt / 1000);
+      sendCam(false);
+    }
+    autoRaf = requestAnimationFrame(autoFrame);
+  }
+  function syncAuto() {
+    const on = !!autoRaf, label = t(on ? 'rd.tip_autoscroll_stop' : 'rd.tip_autoscroll');
+    for (const [b, svg] of [[$('snAuto'), on ? SN_PAUSE : SN_PLAY], [$('autoBtn'), on ? TB_PAUSE : TB_PLAY]] as const) {
+      b.innerHTML = svg; b.dataset.tip = label; b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', String(on));
+    }
+    $('snAuto').classList.toggle('is-on', on); $('autoBtn').classList.toggle('active', on);
+  }
+  window.addEventListener('wheel', (e) => { if (autoRaf && saved.readerAutoPauseOnUp !== false && e.deltaY < 0 && !e.ctrlKey && !overDialog(e.target)) setAuto(false); }, { capture: true, passive: true, signal });
 
   // ── Text over the pages (layers.ts): a translation or study mode ──
   let layers: ReturnType<typeof textLayers> | null = null, shown: CanvasRenderingContext2D | null = null;
@@ -677,6 +713,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     buildBar();
     syncZoom();
     syncSide();
+    syncAuto();
     // the threads
     const ports: MessagePort[] = [];
     for (let k = 0; k < B.threads; k++) ports.push(decoder());
@@ -719,6 +756,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       for (const d of decoders) d.terminate();
       canvas.remove();
       layers?.stop(); layerHost.remove();
+      cancelAnimationFrame(autoRaf);
       delete (globalThis as any).__rx;
       was.doc();
       html.classList.remove('reader-engine-x');

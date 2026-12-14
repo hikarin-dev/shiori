@@ -222,3 +222,16 @@ test('study mode under the experimental engine: balloons over the page, revealed
   await until(page, () => document.documentElement.classList.contains('reader-engine-x'), null, { what: 'the experimental engine again' });
   assert.equal(await page.evaluate(() => localStorage.getItem('shiori:readerView')), '"off"');
 });
+
+test('auto-scroll in the strip under the experimental engine: K runs it, the wheel turned up stops it', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { nav: 'side', extra: { 'shiori:readerMode': '"strip"', 'shiori:readerAutoScrollSpeed': '3000' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  const before = await page.$eval('#snChNum', (el) => el.textContent);
+  await page.keyboard.press('k');
+  await until(page, () => document.getElementById('snAuto').classList.contains('is-on'), null, { what: 'running' });
+  await until(page, (b) => document.getElementById('snChNum').textContent !== b, before, { what: 'the strip moving on' });
+  await page.mouse.move(640, 450);
+  await page.mouse.wheel({ deltaY: -100 });
+  await until(page, () => !document.getElementById('snAuto').classList.contains('is-on'), null, { what: 'stopped by the wheel' });
+  assert.ok(await runsX(page), 'nothing handed over');
+});
