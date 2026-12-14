@@ -114,7 +114,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const top = () => Math.round(topbar.getBoundingClientRect().bottom);
   const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: innerWidth, vh: innerHeight, top: top(), bottom: 3 });
   let V = viewOf();
-  const relayout = () => { V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count); layers?.relaid(); };
+  const relayout = () => { V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count); };
   const scrollMax = () => (S ? stripMax(V, S) : spreadBoxes(V, SP[spread] || [], dims).scroll);
   const pageAtCam = () => (S ? stripPage(V, S, camY) : (SP[spread]?.[0] ?? 0));
 
@@ -609,6 +609,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     worker?.postMessage({ type: 'shown' });
     last = { y: m.y, s: m.s, shown: m.shown };
     placeLayers();
+    // the first page shown: the loading screen goes a frame later (the canvas's first picture showed a frame late)
+    if (m.shown.length && loadingScreen.style.display !== 'none') requestAnimationFrame(() => requestAnimationFrame(() => { if (!stopped) loadingScreen.style.display = 'none'; }));
   }
   function startLayers(o: any) {
     viewport.appendChild(layerHost);
@@ -699,7 +701,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (stopped) return;
     switch (m.type) {
       case 'ready':
-        loadingScreen.style.display = 'none';
+        if (!textOn) loadingScreen.style.display = 'none';   // (text on: once a page has shown, drawn)
         renderer = `${m.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}${m.adapter ? ` · ${m.adapter}` : ''}`;
         syncStats();
         (globalThis as any).__rbCount?.('shown', cur + 1);
@@ -790,7 +792,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (S && cur !== start) { camY = Math.max(0, S.y[start]); cur = start; }
     // text over the pages: frames come here as pictures, drawn as the layers are placed for them (layers.ts)
     const off = textOn ? null : canvas.transferControlToOffscreen();
-    if (textOn) { shown = canvas.getContext('2d', { alpha: false, desynchronized: false }); startLayers(o); }
+    if (textOn) {
+      // sized as the frames will come before the first: a canvas resized as a frame is drawn showed it a frame late
+      canvas.width = Math.max(1, Math.round(V.vw * (devicePixelRatio || 1))); canvas.height = Math.max(1, Math.round(V.vh * (devicePixelRatio || 1)));
+      shown = canvas.getContext('2d', { alpha: false, desynchronized: false });
+      shown!.fillStyle = `rgb(${ground.map((v) => Math.round(v * 255)).join(',')})`; shown!.fillRect(0, 0, canvas.width, canvas.height);
+      startLayers(o);
+    }
     worker.postMessage({ type: 'init', synced: textOn, canvas: off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
       // (text on: a screen's worth less, for the frame shown here: measured over the GPU cap without)
       textureBytes: textOn ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, ports, adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,

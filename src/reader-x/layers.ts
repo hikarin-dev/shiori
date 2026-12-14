@@ -4,7 +4,8 @@
 // each frame here as a picture (render-worker.ts `synced`), drawn in the same task as the wraps are placed for it,
 // so text never trails its page; and it draws a page that has text only once that page's layer is built (reader
 // spec §3: a page with text shows only with its text). Layers are built for the pages on screen and those next to
-// them, a few a frame, and let go beyond.
+// them, a few a frame, and let go beyond. A layout changing (a page's size learnt, a zoom, a resize) keeps them:
+// each wrap takes its page's new box on the next frame, and its text scales with it (_syncLayerScale).
 import { buildPageLayer } from '@lib/reader-layers.js';
 import { studyFor, loadStudyRecords, setStudyPrefs, startStudy, stopStudy, picturesMissing, facesReady, _removeWrapBubbleLayer, _setStudyTextSelectable, studyPrefs } from '@lib/reader-study.js';
 import { translationView } from '@lib/page-image.js';
@@ -87,8 +88,6 @@ export function textLayers(o: {
 
   return {
     load, frame,
-    // the view laid out again (a resize, a mode, a zoom): the layers are built again at their new sizes
-    relaid() { for (const [i, wrap] of wraps) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); } wraps.clear(); tell(); },
     stop() {
       stopped = true;
       for (const [i, wrap] of wraps) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); }

@@ -199,8 +199,14 @@ test('a translation shown as text: the experimental engine draws the clean page 
   const page = await reader(t, { gid: ST, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
   assert.ok(await runsX(page), 'the experimental engine draws');
   await until(page, () => [...document.querySelectorAll('.rx-layers .page-wrap')].some((w) => w.style.visibility !== 'hidden' && /Hello 2/.test(w.textContent)), null, { what: 'page 2\'s text' });
-  const [c] = [await middle(page)];
-  assert.ok(c[1] > 140 && c[0] < 110, `the clean background drawn (${c})`);
+  // drawn (a headless screenshot may show the canvas's first picture a moment late, though the canvas holds it),
+  // and then it stays drawn: nothing takes the page off again while its text shows (its size learnt, layers built near)
+  for (let k = 0; k < 10 && (await middle(page))[1] < 140; k++) await sleep(100);
+  for (let k = 0; k < 10; k++) {
+    const c = await middle(page);
+    assert.ok(c[1] > 140 && c[0] < 110, `the clean background drawn, look ${k + 1} (${c})`);
+    await sleep(100);
+  }
   const [l] = await layerAt(page);
   // the page fitted under the top bar, centred: its text's page there too
   const top = await page.$eval('#topbar', (el) => el.getBoundingClientRect().bottom);
