@@ -121,6 +121,8 @@ const DEVICE_SETTINGS = new Set([
   'readerDebugLoaded',                                                                     // a debug view of this device's reader
   'readerDisplaySize',                                                                     // a debug switch of this device's reader (pages at screen size)
   'readerEngineX', 'readerEngineXThreads',                                                 // the experimental reader engine on this device, and its decode threads
+  'readerEngineXMemory', 'readerEngineXBackend', 'readerEngineXGrey',                      // its testing overrides: this machine's memory, WebGL2 only, grey pages
+  'readerStats',                                                                           // its stats panel open on this device
 ]);
 const DEVICE_DASH = new Set(['shiori-ext-status', 'shiori-font', 'shiori-covers', 'shiori-sw-retry',
   'shiori-route']);   // an address on its way from 404.html to the one page, within one tab

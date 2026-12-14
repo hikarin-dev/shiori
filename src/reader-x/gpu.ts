@@ -9,6 +9,7 @@ export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null
 export interface Backend {
   kind: 'webgpu' | 'webgl2';
   maxDim: number;
+  adapter?: string;   // the GPU's maker and family, where the browser tells (stats for nerds)
   resize(w: number, h: number): void;
   // `src` decoded at sw×sh, kept at dw×dh. Throws when the GPU has no room (the caller shrinks its budget).
   upload(src: unknown, sw: number, sh: number, dw: number, dh: number): Promise<Tex> | Tex;
@@ -16,6 +17,8 @@ export interface Backend {
   draw(ground: number[], card: number[], quads: Quad[], dim: number): void;
   // Called once if the device is lost; the backend is dead after it.
   onLost(fn: () => void): void;
+  // Called when a page kept turns out grey and is kept in a quarter of the memory: the bytes given back.
+  onSaved?(fn: (t: Tex, bytes: number) => void): void;
   destroy(): void;
 }
 
@@ -71,14 +74,33 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 }
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   let c = textureSample(t, s, v.uv);
-  let pic = vec4f(c.rgb * q.mode.y, 1.0);
+  let pic = vec4f(select(c.rgb, c.rrr, q.mode.z > 0.5) * q.mode.y, 1.0);
   return select(pic, vec4f(q.color.rgb * q.mode.y, 1.0), q.mode.x > 0.5);
 }`;
 
 const STRIDE = 256, MAX_QUADS = 64;
 
+// Whether a page is grey: one flag set by any pixel whose channels differ (more than a step of rounding).
+const GREY_WGSL = /* wgsl */ `
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> flag: atomic<u32>;
+@compute @workgroup_size(16, 16) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let d = textureDimensions(t);
+  if (id.x >= d.x || id.y >= d.y) { return; }
+  let c = textureLoad(t, vec2i(id.xy), 0);
+  if (max(abs(c.r - c.g), abs(c.g - c.b)) > 1.5 / 255.0) { atomicOr(&flag, 1u); }
+}`;
+// A grey page's one channel, copied from its colour texture.
+const PACK_WGSL = /* wgsl */ `
+@group(0) @binding(0) var t: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+  return vec4f(p[i], 0, 1);
+}
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(textureLoad(t, vec2i(p.xy), 0).g, 0, 0, 1); }`;
+
 // ── WebGPU ──
-export async function webgpu(canvas: OffscreenCanvas): Promise<Backend | null> {
+export async function webgpu(canvas: OffscreenCanvas, { grey = true } = {}): Promise<Backend | null> {
   const gpu = (navigator as unknown as { gpu?: any }).gpu;
   if (!gpu) return null;
   const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
@@ -116,6 +138,43 @@ export async function webgpu(canvas: OffscreenCanvas): Promise<Backend | null> {
   const groupFor = (view: any) => device.createBindGroup({ layout: drawLayout, entries: [
     { binding: 0, resource: { buffer: quadU, size: 64 } }, { binding: 1, resource: view }, { binding: 2, resource: sampler }] });
   const blankGroup = groupFor(blank.createView());
+  // grey pages: found by GREY_WGSL after a page is kept, then kept as one channel (r8unorm: a quarter)
+  const greyMod = device.createShaderModule({ code: GREY_WGSL }), packMod = device.createShaderModule({ code: PACK_WGSL });
+  const greyPipe = device.createComputePipeline({ layout: 'auto', compute: { module: greyMod, entryPoint: 'main' } });
+  const packPipe = device.createRenderPipeline({ layout: 'auto', vertex: { module: packMod, entryPoint: 'vs' },
+    fragment: { module: packMod, entryPoint: 'fs', targets: [{ format: 'r8unorm' }] }, primitive: { topology: 'triangle-list' } });
+  let savedFn: ((t: Tex, bytes: number) => void) | null = null;
+  async function greyen(t: Tex) {
+    const h = t.handle as any, tex = h.tex;
+    const flag = device.createBuffer({ size: 4, usage: U.STORAGE | U.COPY_SRC });
+    const read = device.createBuffer({ size: 4, usage: U.MAP_READ | U.COPY_DST });
+    const enc = device.createCommandEncoder();
+    const c = enc.beginComputePass();
+    c.setPipeline(greyPipe);
+    c.setBindGroup(0, device.createBindGroup({ layout: greyPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: { buffer: flag } }] }));
+    c.dispatchWorkgroups(Math.ceil(t.w / 16), Math.ceil(t.h / 16));
+    c.end();
+    enc.copyBufferToBuffer(flag, 0, read, 0, 4);
+    device.queue.submit([enc.finish()]);
+    try {
+      await read.mapAsync(1);
+      const colour = new Uint32Array(read.getMappedRange())[0];
+      read.unmap();
+      if (colour || dead || h.tex !== tex || h.gone) return;
+      const r8 = device.createTexture({ size: [t.w, t.h], format: 'r8unorm', usage: T.TEXTURE_BINDING | T.RENDER_ATTACHMENT });
+      const e2 = device.createCommandEncoder();
+      const p = e2.beginRenderPass({ colorAttachments: [{ view: r8.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+      p.setPipeline(packPipe);
+      p.setBindGroup(0, device.createBindGroup({ layout: packPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: tex.createView() }] }));
+      p.draw(3); p.end();
+      device.queue.submit([e2.finish()]);
+      h.tex = r8; h.group = groupFor(r8.createView()); h.grey = true;
+      tex.destroy();
+      const before = t.bytes;
+      t.bytes = t.w * t.h;
+      savedFn?.(t, before - t.bytes);
+    } catch { /* lost or let go: nothing to keep */ } finally { flag.destroy(); read.destroy(); }
+  }
   let lostFn: (() => void) | null = null, dead = false;
   device.lost.then(() => { if (!dead) { dead = true; lostFn?.(); } });
   const quadData = new Float32Array(STRIDE / 4 * MAX_QUADS);
@@ -141,7 +200,7 @@ export async function webgpu(canvas: OffscreenCanvas): Promise<Backend | null> {
   };
 
   return {
-    kind: 'webgpu', maxDim,
+    kind: 'webgpu', maxDim, adapter: [adapter.info?.vendor, adapter.info?.architecture].filter(Boolean).join(' '),
     resize(w, h) { canvas.width = w; canvas.height = h; },
     async upload(src, sw, sh, dw, dh) {
       device.pushErrorScope('out-of-memory');
@@ -165,11 +224,14 @@ export async function webgpu(canvas: OffscreenCanvas): Promise<Backend | null> {
       }
       const bad = await device.popErrorScope(), oom = await device.popErrorScope();
       if (oom || bad) { out.destroy(); throw new Error(oom ? 'out-of-memory' : `gpu: ${bad.message}`); }
-      return { w: dw, h: dh, bytes: dw * dh * 4, handle: { tex: out, group: groupFor(out.createView()) } };
+      const t: Tex = { w: dw, h: dh, bytes: dw * dh * 4, handle: { tex: out, group: groupFor(out.createView()), grey: false } };
+      if (grey) greyen(t);
+      return t;
     },
     free(t) {
       const h = t.handle as any;
-      if (pool.length < POOL) pool.push({ w: t.w, h: t.h, tex: h.tex }); else h.tex.destroy();
+      h.gone = true;
+      if (!h.grey && pool.length < POOL) pool.push({ w: t.w, h: t.h, tex: h.tex }); else h.tex.destroy();
     },
     draw(ground, card, quads, dim) {
       if (dead) return;
@@ -178,7 +240,7 @@ export async function webgpu(canvas: OffscreenCanvas): Promise<Backend | null> {
         const q = quads[k], o = k * STRIDE / 4;
         quadData[o] = q.x / W * 2 - 1; quadData[o + 1] = 1 - q.y / H * 2; quadData[o + 2] = (q.x + q.w) / W * 2 - 1; quadData[o + 3] = 1 - (q.y + q.h) / H * 2;
         quadData[o + 4] = card[0]; quadData[o + 5] = card[1]; quadData[o + 6] = card[2]; quadData[o + 7] = 1;
-        quadData[o + 8] = q.tex ? 0 : 1; quadData[o + 9] = 1 - dim;
+        quadData[o + 8] = q.tex ? 0 : 1; quadData[o + 9] = 1 - dim; quadData[o + 10] = q.tex && (q.tex.handle as any).grey ? 1 : 0;
       }
       if (n) device.queue.writeBuffer(quadU, 0, quadData, 0, n * STRIDE / 4);
       const enc = device.createCommandEncoder();
@@ -192,6 +254,7 @@ export async function webgpu(canvas: OffscreenCanvas): Promise<Backend | null> {
       device.queue.submit([enc.finish()]);
     },
     onLost(fn) { lostFn = fn; },
+    onSaved(fn) { savedFn = fn; },
     destroy() { dead = true; try { ctx.unconfigure(); } catch {} device.destroy(); },
   };
 }

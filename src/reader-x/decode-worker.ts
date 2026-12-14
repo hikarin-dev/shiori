@@ -6,7 +6,7 @@
 // pixels. A page larger than the GPU takes is made smaller here instead.
 const scope = self as unknown as { onmessage: ((e: MessageEvent) => void) | null };
 
-type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number };
+type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; ow?: number; oh?: number };
 type Decoder = { decode(o?: { frameIndex?: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } }>; close(): void };
 const ImageDecoderC = (globalThis as unknown as { ImageDecoder?: { new(init: object): Decoder; isTypeSupported(t: string): Promise<boolean> } }).ImageDecoder;
 
@@ -36,6 +36,13 @@ async function jpegSize(blob: Blob): Promise<{ w: number; h: number } | null> {
 async function decode(j: Job): Promise<{ image: unknown; w: number; h: number; how: string; ow?: number; oh?: number }> {
   const type = await sniff(j.blob);
   let full: { w: number; h: number } | null = null;
+  // A page of a kind decoded whole (WebP, PNG, AVIF: no DCT scaling) and well over its box: decoded straight to the
+  // box's size here ('high', as the reader's own copies at screen size are made), so it is held, sent and put on the
+  // GPU at that size and not at its own (32 MB an 8 MP page).
+  if (type !== 'image/jpeg' && j.ow && j.oh && j.tw > 0 && j.th > 0 && j.ow * j.oh > 2.25 * j.tw * j.th && j.tw <= j.maxDim && j.th <= j.maxDim) {
+    const image = await createImageBitmap(j.blob, { resizeWidth: j.tw, resizeHeight: j.th, resizeQuality: 'high' });
+    return { image, w: j.tw, h: j.th, how: 'cib-fit', ow: j.ow, oh: j.oh };
+  }
   if (ImageDecoderC && type && await ImageDecoderC.isTypeSupported(type).catch(() => false)) {
     let desired: object = {};
     if (type === 'image/jpeg' && j.th > 0) {
@@ -73,7 +80,7 @@ scope.onmessage = (e: MessageEvent) => {
     const t0 = performance.now();
     try {
       const r = await decode(j);
-      port!.postMessage({ id: j.id, ok: true, image: r.image, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, ms: performance.now() - t0 }, [r.image as Transferable]);
+      port!.postMessage({ id: j.id, ok: true, image: r.image, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, type: await sniff(j.blob), ms: performance.now() - t0 }, [r.image as Transferable]);
     } catch (err) {
       port!.postMessage({ id: j.id, ok: false, error: String((err as Error)?.message || err), ms: performance.now() - t0 });
     }

@@ -12,6 +12,7 @@ import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@
 import { Kbd } from '@/components/ui/kbd';
 import { Eyebrow } from '@/components/ui/text';
 import { useT } from '@/lib/i18n';
+import { engineXOn } from '@/reader-x/pick';
 import { getShown, registerBox, subscribe } from './keys-store';
 
 // A key cap that is a word is a locale key ({ t }).
@@ -44,6 +45,7 @@ const LIST: [string, [string, Cap[]][]][] = [
     ['kb.autoscroll', ['K']],
     ['kb.swipe_thumbs', [{ t: 'kb.drag' }]],
     ['kb.scrub', [{ t: 'kb.shift_drag' }]],
+    ['kb.stats', ['Y']],
     ['kb.help', ['?', 'Esc']],
   ]],
 ];
@@ -86,7 +88,7 @@ export default function ReaderKeys() {
           {LIST.map(([section, rows], i) => (
             <Fragment key={section}>
               <Eyebrow as="h3" data-kb="section" className={i ? 'mt-[12px] mb-[5px]' : 'mb-[5px]'}>{t(section)}</Eyebrow>
-              {rows.map(([desc, caps]) => (
+              {rows.filter(([desc]) => desc !== 'kb.stats' || engineXOn()).map(([desc, caps]) => (  /* Y works under the experimental engine only */
                 <div key={desc} data-kb="row" className="flex items-center justify-between gap-[8px] border-0 border-b border-solid border-border py-[4.5px] text-11 last:border-b-0">
                   <span data-kb="desc" className="text-muted-foreground">{t(desc)}</span>
                   <span className="flex flex-wrap justify-end gap-[4px]">

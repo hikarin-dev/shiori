@@ -10,13 +10,30 @@ import * as platform from '@lib/platform.js';
 import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
 import { FRAME } from '@/routes/reader/frame';
 import { startReaderX, type Hosts } from './engine';
+import { setStatsHost } from '@lib/reader-stats.js';
+import { showStats, statsOpen, statsShown, setStat, clearStats } from './stats';
+import { t } from '@lib/i18n.js';
 
 export const ENGINE_X_KEY = 'readerEngineX';
 export const engineXOn = () => { try { return localStorage.getItem(`shiori:${ENGINE_X_KEY}`) === 'true'; } catch { return false; } };
 
 export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } {
   let running: { stop(): void } | null = null;
-  let x = false, stopped = false, replay: (() => void) | null = null;
+  let x = false, stopped = false, replay: (() => void) | null = null, why = '';
+
+  // Stats for nerds: the page menu's item and the Y key, while the experimental engine is turned on.
+  const statsChanged = () => window.dispatchEvent(new Event('rx-stats'));
+  const toggleStats = () => { showStats(!statsOpen(), () => { showStats(false, () => {}); statsChanged(); }); labelEngine(); statsChanged(); };
+  const labelEngine = () => { if (!x) clearStats(); setStat('engine', x ? t('stats.engine_x') : why ? t('stats.engine_own_why', { why }) : t('stats.engine_own')); };
+  const dropHost = setStatsHost({ offered: engineXOn, toggle: toggleStats });
+  const onKey = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || (e.key !== 'y' && e.key !== 'Y') || !engineXOn()) return;
+    const el = e.target as HTMLElement | null;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    e.preventDefault();
+    toggleStats();
+  };
+  document.addEventListener('keydown', onKey);
 
   // Reader settings as either engine hands them, with the switch added.
   const settings: SettingsHost = {
@@ -24,7 +41,8 @@ export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } 
     show(values, actions) { hosts.settings.show(withSwitch(values), withAction(actions)); },
     update(values) { hosts.settings.update(withSwitch(values)); },
   };
-  const withSwitch = (v: SettingsValues): SettingsValues => ({ ...v, engineX: x });
+  // (the setting, not the engine running: one handed over to the current engine is still turned on)
+  const withSwitch = (v: SettingsValues): SettingsValues => ({ ...v, engineX: engineXOn() });
   const withAction = (a: SettingsActions): SettingsActions => ({ ...a, engineX: (on: boolean) => { platform.kv.set({ [ENGINE_X_KEY]: on }); if (on !== x) swap(on, null); } });
 
   function begin(useX: boolean) {
@@ -32,8 +50,10 @@ export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } 
     const own = { ...hosts, settings };
     let handed = false;
     // (later, never within the start: the engine handing over is the one running by then)
-    const handOff = (_why: string, again?: () => void) => { if (!handed) { handed = true; setTimeout(() => { if (!stopped) swap(false, again || null); }); } };
+    const handOff = (reason: string, again?: () => void) => { if (!handed) { handed = true; why = reason; setTimeout(() => { if (!stopped) swap(false, again || null); }); } };
+    if (x) why = '';
     running = x ? startReaderX(own, handOff) : startReader(own);
+    labelEngine();
     if (replay && !x) {
       const again = replay;
       replay = null;
@@ -55,6 +75,11 @@ export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } 
     replay = again;
     begin(useX);
   }
+  if (engineXOn() && statsShown()) showStats(true, () => { showStats(false, () => {}); statsChanged(); });
   begin(engineXOn());
-  return { stop() { stopped = true; running?.stop(); running = null; } };
+  return { stop() {
+    stopped = true; running?.stop(); running = null;
+    document.removeEventListener('keydown', onKey); dropHost();
+    if (statsOpen()) { showStats(false, () => {}); try { localStorage.setItem('shiori:readerStats', 'true'); } catch {} }
+  } };
 }

@@ -57,6 +57,7 @@
     --tag-foreground: var(--muted-faint);   /* and its words (each theme gives its own: themes/) */
     --success: #06d6a0;
     --debug: #2f7cf6;                 /* debug views */
+    --debug-x: #9b5cf6;               /* debug views while the experimental reader engine draws */
     --backdrop: rgba(0, 0, 0, .65);   /* behind a dialog */
     --shadow-color: rgba(0, 0, 0, .5);   /* a shadow's colour (each theme gives its own: themes/) */
     --overlay-ground: rgba(13, 13, 15, .82);   /* badges over a cover */

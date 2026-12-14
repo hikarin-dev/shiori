@@ -15,7 +15,7 @@
 // Running out of budget, a failed allocation or a lost device shrinks what is kept, never stops the pages:
 // a page without its picture shows the reader's card colour, as the current engine's does.
 import { webgpu, webgl2, type Backend, type Tex, type Quad } from './gpu';
-import { strip, rowAt, spreads, spreadBoxes, pageBox, room, type View, type Dim, type Strip } from './layout';
+import { strip, rowAt, spreads, spreadBoxes, pageBox, room, stripPage, type View, type Dim, type Strip } from './layout';
 
 const scope = self as unknown as {
   onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown, t?: Transferable[]): void;
@@ -24,7 +24,7 @@ const scope = self as unknown as {
 const post = (m: unknown) => scope.postMessage(m);
 
 type Page = { tex: Tex | null; busy: boolean; blob: Blob | null; asked: boolean; used: number };
-type Port = { port: MessagePort; job: { id: number; i: number; tw: number; th: number; at: number; blobMs: number } | null };
+type Port = { port: MessagePort; job: { id: number; i: number; tw: number; th: number; at: number; blobMs: number; bytes: number } | null };
 type Done = { i: number; image: { close(): void }; w: number; h: number; tw: number; th: number };
 
 let be: Backend | null = null;
@@ -49,6 +49,9 @@ let latency = 90;
 let fileLat = 60;
 const askedAt = new Map<number, number>();
 let jobId = 0, losses = 0;
+// greyOn: grey pages kept as one channel (shiori:readerEngineXGrey true). Off: measured 2026-12-14 slower and over
+// the memory caps (a check and a copy for every page, and their textures made and let go), plans/reader-engine-x.md.
+let onlyGl = false, greyOn = false;   // WebGL2 even where WebGPU is had (shiori:readerEngineXBackend = "webgl2": testing the fallback)
 let avgFile = 2e6;   // a page's file, bytes, as they come
 
 // ── The world ──
@@ -169,20 +172,30 @@ function wanted(): { order: number[]; files: number[] } {
 // Spreads passed a frame, turning (1 at rest or slower than a spread a frame).
 let frameMs = 16.7;
 const perFrame = () => Math.max(1, Math.floor(Math.abs(vel) * frameMs / 1000));
-// The spread a frame shows (the current engine's rule, reader-spec §3): a cold spread keeps the one before it on
-// screen while turning, and each spread that comes ready on the way to the camera's shows; the counter keeps the
-// camera's. At rest (HOLD_MS after the last turn) or after a long jump the camera's own shows, its placeholders
-// until its pages are in.
-const HOLD_MS = 300, HOLD_SPREADS = 64;
+// The spread a frame shows: never an empty page (the owner, 2026-12-14). A cold spread keeps the picture shown
+// before it on screen, turning, scrubbing or jumping, at rest too, until its pages are in, and each spread that
+// comes ready on the way to the camera's shows (the current engine's rule, reader-spec §3); the counter keeps the
+// camera's. Only with nothing shown yet (the first page) do placeholders show.
+const HOLD_LOOK = 256;   // spreads looked back along the way for one ready
 let shownS = -1;
 function shownSpread(): number {
   if (S) return cam.s;
   const ready = (k: number) => !!SP[k] && SP[k].every((i) => P[i].tex);
-  if (ready(cam.s) || shownS < 0 || !ready(shownS) || Math.abs(cam.s - shownS) > HOLD_SPREADS
-    || performance.now() - lastMove > HOLD_MS) return cam.s;
+  if (ready(cam.s) || shownS < 0 || !ready(shownS)) return cam.s;
   const dir = Math.sign(cam.s - shownS);
-  for (let k = cam.s; k !== shownS; k -= dir) if (ready(k)) return k;
+  for (let k = cam.s, n = 0; k !== shownS && n < HOLD_LOOK; k -= dir, n++) if (ready(k)) return k;
   return shownS;
+}
+
+// What a page's decode holds until it is on the GPU, at most: a JPEG decoded at the largest DCT scale still at
+// least its box; anything else is made its box's size in the decode thread (decode-worker.ts), smaller still.
+const DECODE_BYTES = 160 * 2 ** 20;
+function decodedBytes(i: number, tw: number, th: number) {
+  const d = dims[i];
+  if (!d) return tw * th * 4 * 4;
+  let k = 1;
+  while (k < 8 && d.w / (k * 2) >= tw && d.h / (k * 2) >= th) k *= 2;
+  return Math.ceil(d.w / k) * Math.ceil(d.h / k) * 4;
 }
 
 let lastWant = '';
@@ -196,16 +209,22 @@ function schedule() {
   const now = performance.now();
   for (const i of askedAt.keys()) if (!ask.includes(i)) askedAt.delete(i);   // let go by the main thread
   for (const i of ask) { if (!askedAt.has(i)) askedAt.set(i, now); P[i].asked = true; }
-  // decodes: each free thread takes the nearest page that needs one and whose file is in
+  // decodes: each free thread takes the nearest page that needs one and whose file is in, while the pictures
+  // being decoded and waiting for the GPU stay within DECODE_BYTES (a WebP page is decoded whole: 32 MB at 8 MP)
+  let held = uploads.reduce((a, u) => a + u.w * u.h * 4, 0) + ports.reduce((a, p) => a + (p.job ? p.job.bytes : 0), 0);
   for (const port of ports) {
     if (port.job) continue;
     const i = order.find((k) => !P[k].busy && P[k].blob && !sharp(k) && !uploads.some((u) => u.i === k));
     if (i === undefined) break;
     const { tw, th } = target(i);
+    const bytes = decodedBytes(i, tw, th);
+    if (held && held + bytes > DECODE_BYTES * budgetShare) break;
+    held += bytes;
     P[i].busy = true;
-    port.job = { id: ++jobId, i, tw, th, at: performance.now(), blobMs: 0 };
-    port.port.postMessage({ id: jobId, blob: P[i].blob, tw, th, maxDim: be.maxDim });
+    port.job = { id: ++jobId, i, tw, th, at: performance.now(), blobMs: 0, bytes };
+    port.port.postMessage({ id: jobId, blob: P[i].blob, tw, th, maxDim: be.maxDim, ow: dims[i]?.w || 0, oh: dims[i]?.h || 0 });
   }
+  tuneBusy();
   keepWithin(order, files);
 }
 
@@ -241,14 +260,24 @@ async function uploadSome() {
   if (!be || !uploads.length) return;
   const t0 = performance.now();
   // on screen now first (a page decoded for where the camera was going may be on screen by now), then as wanted
+  // (page modes: then the spreads between the one shown and the camera's, which show as they come, shownSpread)
+  const between: number[] = [];
+  if (!S && shownS >= 0 && shownS !== cam.s) {
+    const dir = Math.sign(cam.s - shownS);
+    // up to the nearest spread already ready: those past it would never show
+    for (let k = cam.s, n = 0; k !== shownS && n < HOLD_LOOK; k -= dir, n++) {
+      if (k !== cam.s && SP[k]?.every((i) => P[i].tex)) break;
+      for (const i of SP[k] || []) between.push(i);
+    }
+  }
   const rank = new Map<number, number>();
-  for (const i of [...onScreen(cam.y, cam.s).map(idxOf), ...wanted().order]) if (!rank.has(i)) rank.set(i, rank.size);
+  for (const i of [...onScreen(cam.y, cam.s).map(idxOf), ...between, ...wanted().order]) if (!rank.has(i)) rank.set(i, rank.size);
   uploads.sort((a, b) => (rank.get(a.i) ?? 1e9) - (rank.get(b.i) ?? 1e9));
   while (uploads.length && (performance.now() - t0 < UPLOAD_MS || performance.now() === t0)) {
     const u = uploads.shift()!;
     const g = target(u.i);
     // passed, or no longer wanted at this size: not worth the upload
-    if (!rank.has(u.i) || g.tw !== u.tw || g.th !== u.th) { u.image.close(); continue; }
+    if (!rank.has(u.i) || g.tw !== u.tw || g.th !== u.th) { u.image.close(); if (statsOn) ST.drops.push(performance.now()); continue; }
     let tex: Tex;
     try {
       const pr = be.upload(u.image, u.w, u.h, u.tw, u.th);
@@ -264,6 +293,7 @@ async function uploadSome() {
     P[u.i].tex = tex; texBytes += tex.bytes; P[u.i].used = performance.now();
     dirty = true;
   }
+  uploadMs = uploadMs * 0.8 + (performance.now() - t0) * 0.2;
 }
 // Out of memory: keep three quarters of what was kept, at once.
 function shrink() {
@@ -273,6 +303,45 @@ function shrink() {
 }
 
 // ── Decode threads ──
+function addPorts(list: MessagePort[]) {
+  for (const port of list) {
+    const p: Port = { port, job: null };
+    port.onmessage = (ev) => onDecoded(p, ev.data);
+    ports.push(p);
+  }
+}
+// Automatic thread count: while every thread is busy (more pages wanted than made) for a window, the pixels
+// made a second are measured; threads are added while that rises by TUNE_GAIN or more, and the last added let
+// go where it fell (memory bandwidth, or cores shared with the page): the most a machine gives, found as it reads.
+const TUNE_MS = 300, TUNE_BUSY = 0.85, TUNE_GAIN = 1.08;
+const tune = { max: 0, done: false, t0: 0, px: 0, busyMs: 0, allSince: 0, prev: 0, waiting: false, added: 0 };
+function tuneBusy() {
+  if (!tune.max || tune.done) return;
+  const now = performance.now(), all = ports.length > 0 && ports.every((p) => p.job);
+  if (all && !tune.allSince) tune.allSince = now;
+  else if (!all && tune.allSince) { tune.busyMs += now - tune.allSince; tune.allSince = 0; }
+  if (!tune.t0) { tune.t0 = now; return; }
+  const span = now - tune.t0;
+  if (span < TUNE_MS) return;
+  const busy = tune.busyMs + (tune.allSince ? now - tune.allSince : 0);
+  const rate = tune.px / span;
+  const saturated = busy / span >= TUNE_BUSY && !tune.waiting;
+  tune.t0 = now; tune.px = 0; tune.busyMs = 0; tune.allSince = all ? now : 0;
+  if (!saturated) return;
+  if (tune.prev && rate < tune.prev * TUNE_GAIN) {
+    tune.done = true;
+    if (tune.added && rate < tune.prev * 0.97) {   // the last added made it slower: let them go
+      for (const p of ports.splice(ports.length - tune.added)) { if (p.job) P[p.job.i].busy = false; p.port.close(); }
+      post({ type: 'fewer', n: tune.added });
+    }
+    return;
+  }
+  tune.prev = Math.max(tune.prev, rate);
+  if (ports.length >= tune.max) { tune.done = true; return; }
+  tune.added = Math.min(tune.max - ports.length, Math.max(1, Math.ceil(ports.length / 4)));
+  tune.waiting = true;
+  post({ type: 'more', n: tune.added });
+}
 function onDecoded(port: Port, m: { id: number; ok: boolean; image?: { close(): void }; w: number; h: number; ow?: number; oh?: number; ms: number }) {
   const job = port.job;
   port.job = null;
@@ -280,6 +349,8 @@ function onDecoded(port: Port, m: { id: number; ok: boolean; image?: { close(): 
   P[job.i].busy = false;
   if (!m.ok || !m.image) { kick(); return; }
   if (stopped) { m.image.close(); return; }
+  tune.px += m.w * m.h; tuneBusy();
+  if (statsOn) { const f = String((m as { type?: string }).type || 'image/?').replace('image/', ''); const s = ST.formats[f] ||= { n: 0, ms: 0 }; s.n++; s.ms += m.ms; ST.decodes.push(performance.now()); }
   // what a page takes, decode to picture: an average leaning on the latest
   latency = latency * 0.8 + (performance.now() - job.at + 8) * 0.2;
   if (!dims[job.i] && m.ow && m.oh) post({ type: 'dims', i: job.i, w: m.ow, h: m.oh });
@@ -308,28 +379,63 @@ function frame(t: number) {
   const ss = shownSpread();
   if (ss !== shownS) { shownS = ss; dirty = true; }
   const quads = onScreen(cam.y, ss);
-  if (dirty) { be.draw(ground, card, quads, dim); dirty = false; }
+  if (dirty) { be.draw(ground, card, quads, dim); dirty = false; if (statsOn) noteFrame(t, quads); }
+  if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
   if (probe) {
     logBuf.push(performance.timeOrigin + performance.now(), quads.length);
     for (const q of quads) { const i = idxOf(q); logBuf.push(i, q.tex ? (sharp(i) ? 2 : 1) : 0); }
     if (t - lastLog > 250) { post({ type: 'log', buf: logBuf }); logBuf = []; lastLog = t; }
   }
   // the pages that would show at once (for the bar's debug view)
-  if (t - lastLoadedAt > 120) {
+  const busy = ports.some((p) => p.job) || uploads.length || uploading;
+  const going = cam.y !== cam.ty || busy || dirty || vel || (probe && logBuf.length) || statsOn;
+  if (t - lastLoadedAt > 120 || !going) {   // (and before the loop sleeps: the last change is told)
     lastLoadedAt = t;
     const loaded = P.map((p, i) => (p.tex && sharp(i) ? i : -1)).filter((i) => i >= 0).join(',');
     if (loaded !== lastLoaded) { lastLoaded = loaded; post({ type: 'loaded', list: loaded }); }
   }
-  const busy = ports.some((p) => p.job) || uploads.length || uploading;
-  if (cam.y !== cam.ty || busy || dirty || vel || (!S && shownS !== cam.s) || (probe && logBuf.length)) kick();
+  if (going) kick();
 }
 let lastLoadedAt = 0;
 
+// ── Stats for nerds (stats.ts): kept only while the panel is open, sent four times a second ──
+let statsOn = false, lastStats = 0, uploadMs = 0;
+const ST = {
+  frames: [] as { t: number; dt: number; pages: number[]; grey: number; n: number }[],
+  decodes: [] as number[], drops: [] as number[], formats: {} as Record<string, { n: number; ms: number }>, lastDraw: 0,
+};
+function noteFrame(t: number, quads: Quad[]) {
+  ST.frames.push({ t, dt: ST.lastDraw ? t - ST.lastDraw : 0, pages: quads.filter((q) => q.tex).map(idxOf), grey: quads.filter((q) => !q.tex).length, n: quads.length });
+  ST.lastDraw = t;
+}
+function postStats() {
+  const now = performance.now(), since = now - 1000;
+  ST.frames = ST.frames.filter((f) => f.t >= since); ST.decodes = ST.decodes.filter((x) => x >= since); ST.drops = ST.drops.filter((x) => x >= since);
+  const dts = ST.frames.map((f) => f.dt).filter((d) => d > 0 && d < 1000).sort((a, b) => a - b);
+  const q = (p: number) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(dts.length * p))] : 0);
+  const painted = new Set<number>(); let grey = 0, all = 0;
+  for (const f of ST.frames) { for (const i of f.pages) painted.add(i); grey += f.grey; all += f.n; }
+  const resident = P.filter((p) => p.tex).length, files = P.filter((p) => p.blob).length;
+  const queued = wanted().order.filter((k) => P[k].blob && !P[k].busy && !sharp(k)).length;
+  const lead = Math.abs(vel) * (latency + fileLat) / 1000;
+  const page = S ? stripPage(view, S, cam.y) : (SP[cam.s]?.[0] ?? 0);
+  const aim = S ? stripPage(view, S, Math.max(0, cam.ty + vel * (latency + fileLat) / 1000)) : (SP[Math.max(0, Math.min(SP.length - 1, cam.s + Math.sign(vel) * Math.ceil(lead)))]?.[0] ?? page);
+  post({ type: 'stats', s: {
+    fps: ST.frames.length, p50: q(0.5), p95: q(0.95), slow: dts.filter((d) => d > 20).length,
+    painted: painted.size, greyPct: all ? Math.round(grey / all * 100) : 0, page: page + 1, count, resident, files,
+    texMB: texBytes / 2 ** 20, texBudgetMB: texBudget * budgetShare / 2 ** 20, fileMB: fileBytes / 2 ** 20, fileBudgetMB: fileBudget * budgetShare / 2 ** 20,
+    busy: ports.filter((p) => p.job).length, threads: ports.length, queued, uploads: uploads.length,
+    decodes: ST.decodes.length, formats: Object.fromEntries(Object.entries(ST.formats).map(([k, v]) => [k, Math.round(v.ms / v.n)])),
+    drops: ST.drops.length, uploadMs: Math.round(uploadMs * 10) / 10, vel: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel, aim: aim + 1,
+  } });
+}
+
 // ── Device loss: a new device, every picture decoded again; three losses in a row and the reader hands over ──
 async function start(): Promise<boolean> {
-  be = (await webgpu(canvas).catch(() => null)) || (() => { try { return webgl2(canvas); } catch { return null; } })();
+  be = (onlyGl ? null : await webgpu(canvas, { grey: greyOn }).catch(() => null)) || (() => { try { return webgl2(canvas); } catch { return null; } })();
   if (!be) return false;
   be.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
+  be.onSaved?.((_t, bytes) => { texBytes -= bytes; kick(); });   // a grey page kept in a quarter: room for more
   be.onLost(() => {
     for (const p of P) p.tex = null;
     texBytes = 0; uploads.splice(0).forEach((u) => u.image.close());
@@ -345,17 +451,14 @@ scope.onmessage = async (e: MessageEvent) => {
   switch (m.type) {
     case 'init': {
       canvas = m.canvas; view = m.view; dpr = m.dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
-      ground = m.ground; card = m.card; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
+      ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
       P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
-      for (const port of m.ports as MessagePort[]) {
-        const p: Port = { port, job: null };
-        port.onmessage = (ev) => onDecoded(p, ev.data);
-        ports.push(p);
-      }
+      addPorts(m.ports);
+      tune.max = m.adapt || 0;
       cam.y = cam.ty = m.cam.y; cam.s = m.cam.s;
       relayout();
       const ok = await start();
-      post(ok ? { type: 'ready', backend: be!.kind, maxDim: be!.maxDim } : { type: 'fail' });
+      post(ok ? { type: 'ready', backend: be!.kind, maxDim: be!.maxDim, adapter: be!.adapter || '' } : { type: 'fail' });
       if (ok) kick();
       break;
     }
@@ -410,7 +513,9 @@ scope.onmessage = async (e: MessageEvent) => {
       break;
     }
     case 'probe': probe = !!m.on; break;
-    case 'dump': post({ type: 'dump', state: { cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+    case 'stats': statsOn = !!m.on; ST.frames = []; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
+    case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
+    case 'dump': post({ type: 'dump', state: { threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
       tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind } }); break;
     case 'stop': {
       stopped = true;

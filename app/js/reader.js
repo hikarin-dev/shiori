@@ -24,6 +24,7 @@ import { feedbackKey, editingTarget, feedbackTarget, tagFeedback } from './feedb
 import { openFeedback, feedbackOpen, closeFeedback } from './reader-feedback.js';
 import { openPageProperties, propertiesOpen, closePageProperties } from './reader-properties.js';
 import { openPageMenu, pageStatus, closePageMenu, clearPageStatus } from './reader-page-menu.js';
+import { statsOffered, toggleStats } from './reader-stats.js';
 import { translationView } from './page-image.js';
 import { readOpening, takeOpening, releaseOpening, pageSource, pageVariant } from './reader-opening.js';
 import { READER_PIN_SVG, READER_UNPIN_SVG, snSvg, SN_MODE_SVG, SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from './reader-icons.js';
@@ -1793,6 +1794,7 @@ async function _openPageMenu(n, x, y) {
       pageStatus(t('page.now_follows', { n: formatCount(number) }));
     } }] : []),
     { label: t('page.properties'), detail: t('page.properties_detail'), kbd: 'I', onPick: () => _openProperties(n) },
+    ...(statsOffered() ? [{ label: t('page.stats'), detail: t('page.stats_detail'), kbd: 'Y', onPick: toggleStats }] : []),
   ]);
 }
 

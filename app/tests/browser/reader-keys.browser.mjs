@@ -52,6 +52,7 @@ const LIST = [
     ['kb.autoscroll', ['K']],
     ['kb.swipe_thumbs', [{ t: 'kb.drag' }]],
     ['kb.scrub', [{ t: 'kb.shift_drag' }]],
+    // (kb.stats, Y, is listed only while the experimental engine is on: reader-engine-x.browser.mjs)
     ['kb.help', ['?', 'Esc']],
   ]],
 ];

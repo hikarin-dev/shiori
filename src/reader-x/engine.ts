@@ -16,10 +16,14 @@ import { pickTitle } from '@lib/titles.js';
 import * as platform from '@lib/platform.js';
 import { imageToBlob } from '@lib/image-util.js';
 import { initPageNav } from '@lib/page-nav.js';
-import { takeOpening, readOpening, releaseOpening } from '@lib/reader-opening.js';
+import { takeOpening, readOpening, releaseOpening, pageSource } from '@lib/reader-opening.js';
 import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
 import type { KeysHost } from '@/routes/reader/keys-store';
 import { budget } from './budget';
+import { statsOpen, setStat } from './stats';
+import { openPageMenu, closePageMenu } from '@lib/reader-page-menu.js';
+import { toggleStats } from '@lib/reader-stats.js';
+import { t } from '@lib/i18n.js';
 import { strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, room, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
 
 export type Hosts = { go: (path: string) => void; settings: SettingsHost; keys: KeysHost };
@@ -44,6 +48,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   const [loadingScreen, topbar, pageCounter, modeToggle, bottombar, scrubSegments, scrubView, scrubTip, viewport] =
     ['loadingScreen', 'topbar', 'pageCounter', 'modeToggle', 'bottombar', 'scrubSegments', 'scrubView', 'scrubTip', 'viewport'].map((id) => $(id));
   html.classList.remove(...OWN.html);
+  html.classList.add('reader-engine-x');   // which engine runs, seen in the debug view's colour
   const endPageNav = initPageNav((path: string) => { flushUrl(); go(path); });
 
   const params = new URLSearchParams(location.search);
@@ -176,20 +181,23 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   let want: number[] = [];
   const reading = new Set<number>();
   const READS = 4;
+  const readLog: [number, number][] = [];   // files read: when, bytes (stats for nerds' library read speed)
   function pumpFiles() {
     while (reading.size < READS) {
       const i = want.find((k) => !reading.has(k));
       if (i === undefined) return;
       want = want.filter((k) => k !== i);
       reading.add(i);
-      readFile(i).then((blob) => { reading.delete(i); if (!stopped) { worker?.postMessage({ type: 'file', i, blob }); pumpFiles(); } });
+      readFile(i).then((blob) => { reading.delete(i); if (blob) readLog.push([performance.now(), blob.size]); if (!stopped) { worker?.postMessage({ type: 'file', i, blob }); pumpFiles(); } });
     }
   }
+  let translated = false;   // the translation view, its pictures (text over the page hands over still)
   async function readFile(i: number): Promise<Blob | null> {
     if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
     try {
-      const rec = await api.pages.get(gid, i + 1, urls[i], ['blob']);
-      const src = rec?.blob ?? rec?.dataUrl;
+      // a translation shown as an image: the translated picture, where the page has one (pageSource)
+      const rec = await api.pages.get(gid, i + 1, urls[i], translated ? ['blob', 'translated'] : ['blob']);
+      const src = rec && (translated ? pageSource(rec, true, 'image') : rec.blob ?? rec.dataUrl);
       return src ? await imageToBlob(src) : null;
     } catch { return null; }
   }
@@ -386,7 +394,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   viewport.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const { clientX, clientY } = e;
-    handOff('page menu', () => document.elementFromPoint(clientX, clientY)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX, clientY })));
+    // its own items: stats for nerds; the page's own (translate, properties, …) are the reader's own engine's
+    openPageMenu(clientX, clientY, t('page.menu_title', { n: formatCount(cur + 1) }), [
+      { label: t('stats.more'), detail: t('stats.more_detail'), onPick: () => handOff('page menu', () => document.elementFromPoint(clientX, clientY)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX, clientY }))) },
+      { label: t('page.stats'), detail: t('page.stats_detail'), kbd: 'Y', onPick: toggleStats },
+    ]);
   }, { signal });
 
   // The window resized: the same page stays.
@@ -428,17 +440,57 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
   const probing = typeof (globalThis as any).__rbCount === 'function';
   const probeLog: number[][] = [];
 
+  // A decode thread, joined to the render worker by the port returned.
+  function decoder(): MessagePort {
+    const w = new Worker(new URL('./decode-worker.ts', import.meta.url), { type: 'module' });
+    const ch = new MessageChannel();
+    w.postMessage({ port: ch.port1 }, [ch.port1]);
+    decoders.push(w);
+    return ch.port2;
+  }
+  // ── Stats for nerds (stats.ts): what the render thread reports, with the library's reads made here ──
+  let renderer = '';
+  const syncStats = () => { worker?.postMessage({ type: 'stats', on: statsOpen() }); if (statsOpen()) setStat('renderer', renderer); };
+  window.addEventListener('rx-stats', syncStats, { signal });
+  const mb = (n: number) => n.toFixed(n < 10 ? 1 : 0);
+  function showNumbers(s: any) {
+    const now = performance.now();
+    while (readLog.length && now - readLog[0][0] > 1000) readLog.shift();
+    setStat('renderer', renderer);
+    setStat('fps', `${s.fps}`);
+    setStat('frame', `${s.p50.toFixed(1)} / ${s.p95.toFixed(1)} ms`);
+    setStat('slow', `${s.slow}`);
+    setStat('painted', `${s.painted}/s`);
+    setStat('passed', `${Math.round(Math.abs(s.vel))}/s · ${t('stats.missed', { n: Math.max(0, Math.round(Math.abs(s.vel)) - s.painted) })}`);
+    setStat('grey', `${s.greyPct}%`);
+    setStat('page', `${s.page} / ${s.count} · ${t('stats.resident', { n: s.resident })}`);
+    setStat('gpu', `${mb(s.texMB)} / ${mb(s.texBudgetMB)} MB`);
+    setStat('ram', `${mb(s.fileMB)} / ${mb(s.fileBudgetMB)} MB · ${s.files}`);
+    setStat('decoders', `${s.busy} / ${s.threads}`);
+    setStat('queue', `${s.queued} · ${s.uploads}`);
+    setStat('decodes', `${s.decodes}/s · ${Object.entries(s.formats).map(([f, ms]) => `${f} ${ms} ms`).join(', ') || '–'}`);
+    setStat('drops', `${s.drops}/s`);
+    setStat('upload', `${s.uploadMs} ms`);
+    setStat('reads', `${mb(readLog.reduce((a, r) => a + r[1], 0) / 2 ** 20)} MB/s · ${reading.size}`);
+    setStat('camera', `${Math.round(s.vel)}/s → ${s.aim}`);
+  }
   function onWorker(e: MessageEvent) {
     const m = e.data;
     if (stopped) return;
     switch (m.type) {
       case 'ready':
         loadingScreen.style.display = 'none';
+        renderer = `${m.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}${m.adapter ? ` · ${m.adapter}` : ''}`;
+        syncStats();
         (globalThis as any).__rbCount?.('shown', cur + 1);
         break;
       case 'fail': case 'lost': handOff(m.type === 'fail' ? 'no GPU in a worker' : 'GPU lost'); break;
       case 'want': want = m.list; pumpFiles(); break;
       case 'loaded': showLoaded(m.list); break;
+      case 'stats': showNumbers(m.s); break;
+      // Automatic decode threads: more while they make pages faster, one let go where it made them slower
+      case 'more': { const ps = Array.from({ length: m.n }, decoder); worker!.postMessage({ type: 'ports', ports: ps }, ps); break; }
+      case 'fewer': for (const d of decoders.splice(decoders.length - m.n)) d.terminate(); break;
       case 'dims': {
         if (dims[m.i]) break;
         const anchor = cur, off = S ? camY - S.y[anchor] : 0;
@@ -462,7 +514,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     const o = await opening.ready;
     if (stopped) { releaseOpening(opening); return; }
     const why = !o ? 'not in the library' : o.refs.length !== 1 ? 'a series' : o.start < 0 ? 'nothing to show'
-      : o.view.view !== 'off' ? `the ${o.view.view} view` : o.pages[0].held.size < o.pages[0].count ? 'pages still to come' : '';
+      : o.view.view !== 'off' && !(o.view.view === 'translate' && o.view.display === 'image') ? `the ${o.view.view} view` : o.pages[0].held.size < o.pages[0].count ? 'pages still to come' : '';
     if (why) { releaseOpening(opening); handOff(why); return; }
     const pg = o.pages[0];
     count = pg.count;
@@ -470,7 +522,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     dims = Array.from({ length: count }, (_, i) => { const d = o.dims?.[i + 1]; return d?.w > 0 && d?.h > 0 ? { w: d.w, h: d.h } : undefined; });
     meta = o.metas[0];
     saved = { ...(o.saved || {}) };
-    if (o.first?.record) { const b = o.first.record.blob; if (b instanceof Blob) firstBlob = { i: o.within - 1, blob: b }; }
+    translated = o.view.view === 'translate';
+    if (o.first?.record) { const b = translated ? pageSource(o.first.record, true, 'image') : o.first.record.blob; if (b instanceof Blob) firstBlob = { i: o.within - 1, blob: b }; }
     releaseOpening(opening);
     $('tbTitle').textContent = pickTitle(meta, navigator.language) || '';
     document.title = `Shiori — #${gid}`;
@@ -494,12 +547,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     syncZoom();
     // the threads
     const ports: MessagePort[] = [];
-    for (let k = 0; k < B.threads; k++) {
-      const w = new Worker(new URL('./decode-worker.ts', import.meta.url), { type: 'module' });
-      const ch = new MessageChannel();
-      w.postMessage({ port: ch.port1 }, [ch.port1]);
-      ports.push(ch.port2); decoders.push(w);
-    }
+    for (let k = 0; k < B.threads; k++) ports.push(decoder());
     worker = new Worker(new URL('./render-worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = onWorker;
     worker.onerror = () => { if (!stopped) handOff('render worker failed'); };
@@ -509,7 +557,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
     if (S && cur !== start) { camY = Math.max(0, S.y[start]); cur = start; }
     const off = canvas.transferControlToOffscreen();
     worker.postMessage({ type: 'init', canvas: off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
-      textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, cam: { y: camY, s: spread }, probe: probing }, [off, ...ports]);
+      textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
+      backend: localStorage.getItem('shiori:readerEngineXBackend') === '"webgl2"' ? 'webgl2' : 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true' }, [off, ...ports]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue });
     pageChanged();
     // what the benches read (where one is recording)
@@ -524,6 +573,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
       flushUrl();
       stopped = true;
       abort.abort();
+      closePageMenu();
       for (const id of timers) clearTimeout(id);
       timers.clear();
       setSettingsOpen(false); setKeysOpen(false);
@@ -536,6 +586,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): {
       canvas.remove();
       delete (globalThis as any).__rx;
       for (const c of OWN.html) html.classList.toggle(c, was.html.includes(c));
+      html.classList.remove('reader-engine-x');
       document.title = was.title;
     },
   };
