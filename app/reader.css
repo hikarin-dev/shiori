@@ -553,7 +553,10 @@ img.page-rendered { opacity: 0; }
 #singleInner > .page-size-probe,
 #doubleInner > .page-size-probe { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
 .page-size-probe > img { display: block; width: 100%; height: auto; }
-.bubble-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+/* Nothing of a translation is drawn past its page, text overflowing a box cut to the page included (boxes
+   are cut to it by reader-study.js's _onPage): in fit height it would make the page scroll, the scrollbar
+   flashing and the page moving for it. */
+.bubble-layer { position: absolute; inset: 0; overflow: clip; pointer-events: none; z-index: 5; }
 /* Two stacked layers: every revealed bubble's inpaint background sits in .bubble-bg (below)
    and its translated text in .bubble-fg (above), so overlapping bubbles never let one's
    background cover another's text. Region boxes sit between them, allowing selectable DOM text
