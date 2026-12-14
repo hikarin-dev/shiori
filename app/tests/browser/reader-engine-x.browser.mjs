@@ -60,6 +60,9 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {} } = 
     localStorage.setItem('shiori:readerThumbsOpen', 'false');
     localStorage.setItem('shiori:readerView', JSON.stringify(o.view));
     localStorage.setItem('shiori:readerTranslateDisplay', '"image"');
+    // (as each test starts: one test's bar place or pinned top bar stays in the browser for the next)
+    localStorage.setItem('shiori:readerProgressPosition', '"bottom"');
+    localStorage.setItem('shiori-reader-pin', '0');
     for (const [k, v] of Object.entries(o.extra)) localStorage.setItem(k, v);
   }, { nav, view, extra });
   await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
@@ -71,7 +74,7 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {} } = 
 const runsX = (page) => page.evaluate(() => document.documentElement.classList.contains('reader-engine-x'));
 // The colour on screen at the window's middle (the page: drawn there in single page, fit height).
 async function middle(page) {
-  const shot = await page.screenshot({ encoding: 'base64', clip: { x: 630, y: 440, width: 20, height: 20 } });
+  const shot = await page.screenshot({ encoding: 'base64', clip: { x: 630, y: 440, width: 20, height: 20 }, captureBeyondViewport: false });   // (beyond the viewport, the page is resized for the shot)
   return page.evaluate(async (b64) => {
     const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
     const o = new OffscreenCanvas(1, 1).getContext('2d');
@@ -83,7 +86,7 @@ async function middle(page) {
 // (handed over: the thumbnails, which the experimental engine still hands to the reader's own engine)
 for (const [nav, handed] of [['top', false], ['side', false], ['side', true]]) {
   test(`${nav === 'side' ? 'the side' : 'the top'} navigation${handed ? ', handed to the reader\'s own engine' : ''}: the reader's settings show the experimental engine on, as Settings has it`, { skip: !chromePath() }, async (t) => {
-    const page = await reader(t, { nav });
+    const page = await reader(t, { nav, extra: { 'shiori-reader-pin': '1' } });   // (the top bar pinned: its button on screen)
     if (handed) {
       await page.keyboard.press('g');
       await until(page, () => !document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'handed over' });
@@ -146,7 +149,7 @@ test('stats for nerds: Y opens it with the engine\'s figures, its close button c
   await page.mouse.click(640, 450, { button: 'right' });
   await until(page, () => [...document.querySelectorAll('[role="menuitem"]')].some((m) => /Stats for nerds/.test(m.textContent)), null, { what: 'the menu item' });
   // with its key beside it (the keys list keeps to the current engine's rows: it fits a window 900px tall)
-  assert.ok(await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].some((m) => /Stats for nerds/.test(m.textContent) && /\bY\b/.test(m.textContent))), 'Y beside it');
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].some((m) => /Stats for nerds/.test(m.textContent) && m.querySelector('kbd')?.textContent.trim() === 'Y')), 'Y beside it');
 });
 
 // The side navigation is the experimental engine's too (the owner reads with it): its rail, pill, fit and zoom,
@@ -167,12 +170,13 @@ test('the side navigation under the experimental engine: its buttons, hidden and
   await page.click('#snMode');
   await until(page, () => localStorage.getItem('shiori:readerMode') === '"double"', null, { what: 'double page' });
   assert.ok(await runsX(page), 'still the experimental engine');
-  // X hides them, X brings them back; so does a double-click on the pages
+  // X hides them, X brings them back; so does a double-click beside the pages (on them, clicks turn them, as in the
+  // current engine)
   await page.keyboard.press('x');
   await until(page, () => document.body.classList.contains('reader-side-hidden'), null, { what: 'hidden by X' });
   await page.keyboard.press('x');
   await until(page, () => !document.body.classList.contains('reader-side-hidden'), null, { what: 'shown by X' });
-  await page.mouse.click(640, 450, { count: 2 });
+  await page.mouse.click(1274, 450, { count: 2 });
   await until(page, () => document.body.classList.contains('reader-side-hidden'), null, { what: 'hidden by a double-click' });
   await page.keyboard.press('n');
   await until(page, () => !document.body.classList.contains('reader-side-hidden'), null, { what: 'shown by N' });
