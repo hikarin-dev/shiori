@@ -279,9 +279,9 @@ const ROW_INLINE = 'flex min-w-0 items-center justify-between gap-[16px] [[data-
 const LABEL = 'text-11.5 font-semibold text-foreground';
 const VALUE = 'text-11 text-muted-foreground tabular-nums';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, className, children }: { title: string; className?: string; children: ReactNode }) {
   return (
-    <section data-rs="section" className={SECTION}>
+    <section data-rs="section" className={className ? `${SECTION} ${className}` : SECTION}>
       <Eyebrow as="h3" tone="dim" data-rs="heading" className="mt-0 mb-[10px]">{title}</Eyebrow>
       {children}
     </section>
@@ -513,6 +513,10 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
       <Section title={t('rd.sec_debug')}>
         <BoundSwitch pick={(v) => v.debugLoaded} id="readerDebugLoaded" label={t('rd.debug_loaded')} tip={t('rd.debug_loaded_desc')} onChange={act.debugLoaded} />
         <BoundSwitch pick={(v) => v.displaySize} id="readerDisplaySize" label={t('rd.debug_display_size')} tip={t('rd.debug_display_size_desc')} onChange={act.displaySize} />
+      </Section>
+      {/* not on a touch screen, where the experimental engine always hands over to the reader's own */}
+      <Section title={t('set.experimental')} className="pointer-coarse:hidden">
+        <BoundSwitch pick={(v) => v.engineX} id="readerEngineX" label={t('set.engine_x')} tip={t('set.engine_x_desc')} onChange={act.engineX} />
       </Section>
     </>
   );

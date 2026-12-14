@@ -50,6 +50,10 @@ export const SETTINGS_PREFS = Object.freeze({
   readerStudySrcFont: { read: (value) => (value === 'kiwi' ? 'kiwi' : 'yasashisa'), write: same },
   readerFurigana: { read: (value) => value === 'on', write: (on) => (on ? 'on' : 'off') },
   readerStudyDisplay: { read: (value) => (value === 'text' ? 'text' : 'hardcoded_images'), write: same },
+  // The experimental reader engine (src/reader-x), off unless turned on, and its decode threads: 'auto' (stored as
+  // nothing: the engine's own default from its budget) or a number of them.
+  readerEngineX: { read: (value) => value === true, write: Boolean },
+  readerEngineXThreads: { read: (value) => (Number.isInteger(value) && value > 0 ? String(value) : 'auto'), write: (v) => (v === 'auto' ? null : Number(v)) },
 });
 
 // The keys a preference is read from: its own, then any older ones.

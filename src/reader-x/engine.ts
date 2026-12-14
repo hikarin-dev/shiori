@@ -1,0 +1,542 @@
+// reader-x/engine.ts — engine X's main thread (plans/reader-engine-x.md): the current engine's contract
+// (startReader({ go, settings, keys }) → { stop }, in the same frame, putting back what it wrote on <html> and
+// <body>), drawing the pages in one canvas run by a render worker (render-worker.ts) with decode threads of its
+// own (decode-worker.ts). Here: the gallery opened (reader-opening.js, as the current engine does), the input
+// (wheel, keys, the progress bar), where the camera goes, the page counter, the bar, reader settings and the
+// keys list, the place saved, and the library's files read for the render worker as it asks for them.
+//
+// Phase 1 draws plain pages of one gallery with the top bar. What it doesn't do yet it hands to the current
+// engine (`handOff`): a series, a translation or study view, a gallery with pages still to come, no GPU in
+// a worker, and the controls it has no part of yet (thumbnails, auto-scroll, translate, study, the page menu,
+// properties, feedback), pressed again there.
+import * as api from '@lib/api.js';
+import { send as extSend } from '@lib/ext-bridge.js';
+import { formatCount } from '@lib/format.js';
+import { pickTitle } from '@lib/titles.js';
+import * as platform from '@lib/platform.js';
+import { imageToBlob } from '@lib/image-util.js';
+import { initPageNav } from '@lib/page-nav.js';
+import { takeOpening, readOpening, releaseOpening } from '@lib/reader-opening.js';
+import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
+import type { KeysHost } from '@/routes/reader/keys-store';
+import { budget } from './budget';
+import { strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, room, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
+
+export type Hosts = { go: (path: string) => void; settings: SettingsHost; keys: KeysHost };
+// `replay`: what the person pressed, pressed again once the current engine has started.
+export type HandOff = (reason: string, replay?: () => void) => void;
+
+const ZOOM_MIN = 0.4, ZOOM_MAX = 3, ZOOM_STEP = 0.1, URL_SYNC_MS = 100;
+
+// What this engine writes on <html> and <body>: put back as it was by stop (the current engine's READER_DOCUMENT
+// rule): the route's navigation names it takes off while it shows its own top bar, and the title.
+const OWN = { html: ['reader-side-nav', 'reader-controls-hidden'] };
+
+export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff): { stop(): void } {
+  const html = document.documentElement;
+  const was = { title: document.title, html: OWN.html.filter((c) => html.classList.contains(c)) };
+  const abort = new AbortController();
+  const signal = abort.signal;
+  let stopped = false;
+  const timers = new Set<number>();
+  const later = (fn: () => void, ms: number) => { const id = window.setTimeout(() => { timers.delete(id); if (!stopped) fn(); }, ms); timers.add(id); return id; };
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const [loadingScreen, topbar, pageCounter, modeToggle, bottombar, scrubSegments, scrubView, scrubTip, viewport] =
+    ['loadingScreen', 'topbar', 'pageCounter', 'modeToggle', 'bottombar', 'scrubSegments', 'scrubView', 'scrubTip', 'viewport'].map((id) => $(id));
+  html.classList.remove(...OWN.html);
+  const endPageNav = initPageNav((path: string) => { flushUrl(); go(path); });
+
+  const params = new URLSearchParams(location.search);
+  const gid = params.get('g') || '';
+  const pageParam = params.get('page') || params.get('p') || '';
+
+  // ── State ──
+  let count = 0, cur = 0;                 // pages, and the page being read (0-based)
+  let dims: (Dim | undefined)[] = [];
+  let urls: string[] = [];
+  let meta: { title?: unknown; source?: string; sourceId?: string } | null = null;
+  let mode: Mode = 'strip', fit: Fit = 'off', zoom = 1, gap = 4, fitMax = 1, rtl = false, navRtl = false, cover = false, smooth = true;
+  let debugLoaded = false, dimValue = 0;
+  let saved: Record<string, any> = {};
+  let S: Strip | null = null, SP: number[][] = [];
+  let camY = 0, spread = 0;               // the camera's target: strip y, or a spread and a y within it
+  let worker: Worker | null = null;
+  const decoders: Worker[] = [];
+  let firstBlob: { i: number; blob: Blob } | null = null;
+  const B = budget(Number(localStorage.getItem('shiori:readerEngineXThreads')) || null);
+
+  // ── The view ──
+  const top = () => Math.round(topbar.getBoundingClientRect().bottom);
+  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: innerWidth, vh: innerHeight, top: top(), bottom: 3 });
+  let V = viewOf();
+  const relayout = () => { V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count); };
+  const scrollMax = () => (S ? stripMax(V, S) : spreadBoxes(V, SP[spread] || [], dims).scroll);
+  const pageAtCam = () => (S ? stripPage(V, S, camY) : (SP[spread]?.[0] ?? 0));
+
+  function sendView() { worker?.postMessage({ type: 'view', view: V, dpr: devicePixelRatio || 1 }); }
+  function sendCam(smoothly = false) {
+    camY = Math.max(0, Math.min(scrollMax(), camY));
+    worker?.postMessage({ type: 'cam', ty: camY, s: spread, smooth: smoothly && smooth });
+    const page = pageAtCam();
+    if (page !== cur) { cur = page; pageChanged(); }
+  }
+
+  // ── Turning and scrolling ──
+  function goTo(i: number, smoothly = false) {
+    i = Math.max(0, Math.min(count - 1, i));
+    if (S) { camY = S.y[i]; cur = i; sendCam(smoothly); pageChanged(); return; }
+    const s = spreadOf(SP, i);
+    if (s !== spread) { spread = s; camY = 0; }
+    cur = SP[spread][0];
+    sendCam();
+    pageChanged();
+  }
+  function turn(dir: number) {
+    if (S) { goTo(cur + dir); return; }
+    const s = Math.max(0, Math.min(SP.length - 1, spread + dir));
+    if (s === spread) return;
+    spread = s; camY = dir < 0 ? 1e9 : 0;   // back: the foot of a tall spread
+    camY = Math.min(camY, scrollMax());
+    cur = SP[spread][0];
+    sendCam(); pageChanged();
+  }
+  function scrollBy(dy: number, smoothly: boolean) {
+    camY += dy;
+    sendCam(smoothly);
+  }
+
+  // ── The counter, the bar, the address, the place ──
+  let segs: HTMLElement[] = [];
+  function buildBar() {
+    const frag = document.createDocumentFragment();
+    segs = [];
+    for (let i = 0; i < count; i++) {
+      const s = document.createElement('span');
+      s.className = 'scrub-segment cached';
+      s.dataset.n = formatCount(i + 1);
+      frag.appendChild(s); segs.push(s);
+    }
+    scrubSegments.replaceChildren(frag);
+    bottombar.setAttribute('aria-valuemax', String(count));
+    bottombar.classList.toggle('dense', count > 0 && scrubSegments.getBoundingClientRect().width * (devicePixelRatio || 1) / count < 5);
+  }
+  let shownRange: [number, number] | null = null;
+  function syncBar() {
+    const shown = S ? [cur] : (SP[spread] || [cur]);
+    const first = Math.min(...shown), last = Math.max(...shown);
+    const from = shownRange ? Math.max(0, Math.min(first, shownRange[0])) : 0, to = shownRange ? Math.min(count - 1, Math.max(last, shownRange[1])) : count - 1;
+    for (let i = from; i <= to; i++) { segs[i]?.classList.toggle('visited', i < first); segs[i]?.classList.toggle('active', i >= first && i <= last); }
+    shownRange = [first, last];
+    bottombar.setAttribute('aria-valuenow', String(first + 1));
+    // the band: what the screen shows, fractions of a page included
+    let a = first, b = last + 1;
+    if (S) { const rm = room(V); a = frac(camY); b = frac(camY + rm); }
+    let band = scrubView.firstElementChild as HTMLElement | null;
+    if (!band) { band = document.createElement('div'); band.className = 'scrub-view'; scrubView.appendChild(band); }
+    band.style.cssText = `left:${a / count * 100}%;width:${Math.max(0, b - a) / count * 100}%`;
+  }
+  const frac = (y: number) => { if (!S || !count) return 0; const i = rowAt(S, y); return i + Math.max(0, Math.min(1, (y - S.y[i]) / (S.h[i] || 1))); };
+  let barQueued = false;
+  function pageChanged() {
+    pageCounter.textContent = `${formatCount(cur + 1)} / ${formatCount(count)}`;
+    if (!barQueued) { barQueued = true; requestAnimationFrame(() => { barQueued = false; if (!stopped) syncBar(); }); }
+    syncUrl(); noteProgress();
+  }
+  let urlTimer = 0, urlAt = 0;
+  function syncUrl() { if (!urlTimer) urlTimer = later(writeUrl, Math.max(0, urlAt + URL_SYNC_MS - performance.now())); }
+  function writeUrl() {
+    urlTimer = 0; urlAt = performance.now();
+    try {
+      const u = new URL(location.href);
+      u.searchParams.set('g', gid); u.searchParams.set('page', String(cur + 1)); u.searchParams.delete('p');
+      if (u.href !== location.href) history.replaceState(history.state, '', u);
+    } catch {}
+  }
+  function flushUrl() { if (urlTimer) { clearTimeout(urlTimer); timers.delete(urlTimer); writeUrl(); } }
+  let progressTimer = 0, progressDue = false, toldPos = -1;
+  function noteProgress() {
+    progressDue = true;
+    clearTimeout(progressTimer);
+    progressTimer = later(saveProgress, 1000);
+    if (meta?.source && toldPos !== cur) { toldPos = cur; extSend({ type: 'EXT_READER_POSITION', galleryId: gid, source: meta.source, sourceRef: meta.sourceId || gid, page: cur + 1 }); }
+  }
+  function saveProgress() {
+    clearTimeout(progressTimer);
+    if (!progressDue || !count) return;
+    progressDue = false;
+    api.personal.read(gid, cur + 1, count).catch(() => {});
+  }
+  window.addEventListener('pagehide', saveProgress, { signal });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) saveProgress();
+    worker?.postMessage({ type: 'hidden', hidden: document.hidden });
+  }, { signal });
+
+  // ── Files for the render worker: read from the library in the order it asks, a few at a time ──
+  let want: number[] = [];
+  const reading = new Set<number>();
+  const READS = 4;
+  function pumpFiles() {
+    while (reading.size < READS) {
+      const i = want.find((k) => !reading.has(k));
+      if (i === undefined) return;
+      want = want.filter((k) => k !== i);
+      reading.add(i);
+      readFile(i).then((blob) => { reading.delete(i); if (!stopped) { worker?.postMessage({ type: 'file', i, blob }); pumpFiles(); } });
+    }
+  }
+  async function readFile(i: number): Promise<Blob | null> {
+    if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
+    try {
+      const rec = await api.pages.get(gid, i + 1, urls[i], ['blob']);
+      const src = rec?.blob ?? rec?.dataUrl;
+      return src ? await imageToBlob(src) : null;
+    } catch { return null; }
+  }
+
+  // ── Reader settings and the keys list ──
+  let settingsOpen = false, keysOpen = false;
+  const values = (): SettingsValues => ({
+    mode, fit, zoom: { scale: zoom, min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
+    gap, dim: dimValue, dimMax: 0.8, speed: saved.readerAutoScrollSpeed ?? 150, speedLabel: String(saved.readerAutoScrollSpeed ?? 150),
+    navDirection: navRtl ? 'rtl' : 'ltr', pageDirection: rtl ? 'rtl' : 'ltr', coverOffset: cover, smoothScroll: smooth,
+    overview: !saved.readerSkipOverview, stripFlow: saved.readerStripMode !== 'chapter', transitions: saved.readerChapterDivider !== false, pauseOnUp: saved.readerAutoPauseOnUp !== false,
+    nav: (localStorage.getItem('shiori-reader-nav') === 'side' ? 'side' : 'top'),
+    navPlace: { edge: (html.dataset.snPos || 'right') as SettingsValues['navPlace']['edge'], along: (html.dataset.snAlign || 'start') as SettingsValues['navPlace']['along'] },
+    progress: saved.readerProgressPosition || 'bottom', autoBar: saved.readerAutoBarPosition === 'top' ? 'top' : 'bottom',
+    translateDisplay: saved.readerTranslateDisplay === 'text' ? 'text' : 'image',
+    study: { original: saved.readerStudyOriginal === 'text' ? 'text' : 'image', display: saved.readerStudyDisplay === 'text' ? 'text' : 'hardcoded_images', srcFont: saved.readerStudySrcFont === 'kiwi' ? 'kiwi' : 'yasashisa', furigana: saved.readerFurigana === 'on' },
+    debugLoaded, displaySize: localStorage.getItem('shiori:readerDisplaySize') !== 'false', engineX: true,
+    off: { navPlace: localStorage.getItem('shiori-reader-nav') !== 'side', studyText: saved.readerStudyOriginal !== 'text' },
+  });
+  const update = () => settings.update(values());
+  const keep = (obj: Record<string, unknown>) => { platform.kv.set(obj); Object.assign(saved, obj); };
+  const relaid = (anchor = cur) => { relayout(); sendView(); goTo(anchor); update(); syncZoom(); };
+  const syncZoom = () => { $('snZoomValue').textContent = fit === 'off' ? `${Math.round(zoom * 100)}%` : '—'; };
+  const actions: SettingsActions = {
+    close: () => setSettingsOpen(false), byKeys: () => false,
+    mode: (next) => setMode(next as Mode),
+    fit: (next) => { fit = next as Fit; if (fit === 'off') zoom = 1; keep({ readerFitMode: fit, readerPageZoom: zoom }); relaid(); },
+    zoom: (dir) => zoomBy(dir),
+    gap: (value) => { gap = value; keep({ readerPageGap: gap }); relaid(); },
+    dim: (value) => { dimValue = value; keep({ readerDim: value }); worker?.postMessage({ type: 'dim', value }); update(); },
+    speed: (value) => { keep({ readerAutoScrollSpeed: value }); update(); },
+    navDirection: (next) => { navRtl = next === 'rtl'; keep({ readerNavDirection: next }); update(); },
+    pageDirection: (next) => { rtl = next === 'rtl'; keep({ readerPageDirection: next }); relaid(); },
+    coverOffset: (on) => { cover = on; keep({ readerCoverOffset: on }); relaid(); },
+    smoothScroll: (on) => { smooth = on; keep({ readerSmoothScroll: on }); update(); },
+    overview: (on) => { keep({ readerSkipOverview: !on }); update(); },
+    stripFlow: (on) => { keep({ readerStripMode: on ? 'series' : 'chapter' }); update(); },
+    transitions: (on) => { keep({ readerChapterDivider: on }); update(); },
+    pauseOnUp: (on) => { keep({ readerAutoPauseOnUp: on }); update(); },
+    nav: (layout) => { try { localStorage.setItem('shiori-reader-nav', layout); } catch {} update(); },
+    navPlace: (edge, along) => { try { localStorage.setItem('shiori-reader-nav-place', `${edge}-${along || 'start'}`); } catch {} html.dataset.snPos = edge; if (along) html.dataset.snAlign = along; update(); },
+    progress: (edge) => { keep({ readerProgressPosition: edge }); update(); },
+    autoBar: (edge) => { keep({ readerAutoBarPosition: edge }); update(); },
+    translateDisplay: (next) => { keep({ readerTranslateDisplay: next }); update(); },
+    study: (key, value) => {
+      const k = { original: 'readerStudyOriginal', display: 'readerStudyDisplay', srcFont: 'readerStudySrcFont', furigana: 'readerFurigana' }[key];
+      keep({ [k]: key === 'furigana' ? (value ? 'on' : 'off') : value }); update();
+    },
+    debugLoaded: (on) => { debugLoaded = on; keep({ readerDebugLoaded: on }); if (!on) segs.forEach((s) => s.classList.remove('debug-loaded')); else showLoaded(lastLoaded); update(); },
+    displaySize: (on) => { keep({ readerDisplaySize: on }); update(); },
+    engineX: () => {},   // (src/reader-x/pick.ts: the switch changes engine)
+  };
+  function setSettingsOpen(open: boolean) {
+    if (open === settingsOpen) return;
+    if (open) setKeysOpen(false);
+    settingsOpen = open;
+    if (open) settings.show(values(), actions); else settings.hide();
+  }
+  function setKeysOpen(open: boolean) {
+    if (open === keysOpen) return;
+    if (open) setSettingsOpen(false);
+    keysOpen = open;
+    if (open) keys.show({ close: () => setKeysOpen(false) }); else keys.hide();
+  }
+
+  function setMode(next: Mode) {
+    if (!['single', 'double', 'strip'].includes(next)) return;
+    const at = cur;
+    mode = next;
+    keep({ readerMode: mode, ...(mode !== 'strip' ? { readerLastPageMode: mode } : {}) });
+    if (mode === 'strip' && zoom > 1) zoom = 1;
+    modeToggle.dataset.state = mode;
+    for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']]) $(id).classList.toggle('active', m === mode);
+    spread = -1;
+    relaid(at);
+  }
+  function zoomBy(dir: number) {
+    const max = mode === 'strip' ? 1 : ZOOM_MAX;
+    zoom = Math.round(Math.max(ZOOM_MIN, Math.min(max, (fit === 'off' ? zoom : 1) + dir * ZOOM_STEP)) * 100) / 100;
+    fit = 'off';
+    keep({ readerFitMode: fit, readerPageZoom: zoom });
+    relaid();
+  }
+
+  // ── Input ──
+  const overDialog = (el: EventTarget | null) => el instanceof Element && (settings.contains(el) || keys.contains(el));
+  let wheelAcc = 0;
+  // The click-held wheel (the current engine's): with the left button held on the pages, each notch of the wheel
+  // is a page, in every mode (the strip lands on the next page's top). Finer input travels 60 px a page.
+  let held = false, heldAcc = 0, heldPage = 0;
+  window.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !e.isPrimary || !(e.target instanceof Element)) return;
+    if (e.target.closest('button, a, input, textarea, select, [contenteditable]') || bottombar.contains(e.target) || overDialog(e.target)) return;
+    held = true; heldAcc = 0; heldPage = cur;
+  }, { capture: true, signal });
+  const unhold = () => { held = false; };
+  document.addEventListener('pointerup', unhold, { signal });
+  document.addEventListener('pointercancel', unhold, { signal });
+  window.addEventListener('blur', unhold, { signal });
+  window.addEventListener('wheel', (e) => {
+    if (!worker || overDialog(e.target) || e.ctrlKey) return;
+    e.preventDefault();
+    let d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (e.deltaMode === 1) d *= 16; else if (e.deltaMode === 2) d *= innerHeight;
+    if (!d) return;
+    if (held && (e.buttons === 0 || (e.buttons & 1))) {
+      if (Math.sign(d) !== Math.sign(heldAcc)) heldAcc = 0;
+      heldAcc += d;
+      if (Math.abs(heldAcc) < (Math.abs(d) >= 30 ? Math.min(Math.abs(d), 60) : 60)) return;
+      heldAcc = 0;
+      if (S) { heldPage = Math.max(0, Math.min(count - 1, heldPage + Math.sign(d))); goTo(heldPage); } else turn(Math.sign(d));
+      return;
+    }
+    if (S) { scrollBy(d, true); return; }
+    // page modes: a tall spread scrolls; at its edge (or one that fits) each notch turns a page
+    const max = scrollMax();
+    if (max > 0 && ((d > 0 && camY < max) || (d < 0 && camY > 0))) { scrollBy(d, true); return; }
+    if (Math.sign(d) !== Math.sign(wheelAcc)) wheelAcc = 0;
+    wheelAcc += d;
+    const step = Math.abs(d) >= 50 ? Math.min(Math.abs(d), 100) : 100;
+    if (Math.abs(wheelAcc) < step) return;
+    wheelAcc = 0;
+    turn(d > 0 ? 1 : -1);
+  }, { passive: false, capture: true, signal });
+
+  const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (settingsOpen && !settings.escape(e)) { e.preventDefault(); setSettingsOpen(false); }
+      else if (keysOpen) { e.preventDefault(); setKeysOpen(false); }
+      return;
+    }
+    if (settingsOpen && settings.ownsKey(e)) return;
+    if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey || !worker) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, shift = e.shiftKey;
+    const side = (right: boolean) => (navRtl ? !right : right) ? 1 : -1;
+    const rm = room(V);
+    const act: (() => void) | undefined = ({
+      ArrowRight: () => (shift ? goTo(count - 1) : turn(side(true))), d: () => (shift ? goTo(count - 1) : turn(side(true))),
+      ArrowLeft: () => (shift ? goTo(0) : turn(side(false))), a: () => (shift ? goTo(0) : turn(side(false))),
+      ' ': () => (S ? scrollBy((shift ? -1 : 1) * rm * 0.9, true) : turn(shift ? -1 : 1)),
+      PageDown: () => (S ? scrollBy(rm * 0.9, true) : turn(1)), PageUp: () => (S ? scrollBy(-rm * 0.9, true) : turn(-1)),
+      ArrowDown: () => scrollOrTurn(1), s: () => scrollOrTurn(1), ArrowUp: () => scrollOrTurn(-1), w: () => scrollOrTurn(-1),
+      Home: () => goTo(0), End: () => goTo(count - 1),
+      '1': () => setMode('single'), '2': () => setMode('double'), '3': () => setMode('strip'),
+      c: () => actions.coverOffset(!cover),
+      '+': () => zoomBy(1), '=': () => zoomBy(1), '-': () => zoomBy(-1),
+      e: () => (shift ? actions.fit('width') : zoomBy(1)), q: () => (shift ? actions.fit('height') : zoomBy(-1)),
+      '?': () => setKeysOpen(!keysOpen),
+    } as Record<string, () => void>)[k];
+    if (act) { e.preventDefault(); act(); return; }
+    // keys of what this engine doesn't do yet: the current engine, the key pressed again there
+    if (['t', 'b', 'f', 'i', 'g', 'k'].includes(k)) {
+      e.preventDefault();
+      const again = new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: shift, bubbles: true });
+      handOff(`key ${k}`, () => document.dispatchEvent(again));
+    }
+  }, { signal });
+  function scrollOrTurn(dir: number) {
+    const rm = room(V);
+    if (S) { scrollBy(dir * rm * 0.15, true); return; }
+    const max = scrollMax();
+    if (max > 0 && ((dir > 0 && camY < max) || (dir < 0 && camY > 0))) scrollBy(dir * rm * 0.15, true); else turn(dir);
+  }
+
+  // The progress bar: pressed or dragged, the page under the pointer; pointed at, its number.
+  const barIdx = (e: PointerEvent) => { const r = scrubSegments.getBoundingClientRect(); return Math.max(0, Math.min(count - 1, Math.floor((e.clientX - r.left) / r.width * count))); };
+  let barHeld = false;
+  bottombar.addEventListener('pointerdown', (e) => { if (e.button !== 0 || !count) return; barHeld = true; bottombar.setPointerCapture(e.pointerId); goTo(barIdx(e)); }, { signal });
+  bottombar.addEventListener('pointermove', (e) => {
+    const i = barIdx(e);
+    scrubTip.textContent = formatCount(i + 1);
+    scrubTip.style.setProperty('--tip-at', `${(i + 0.5) / count * 100}%`);
+    scrubTip.classList.add('show');
+    if (barHeld && i !== cur && !(SP[spread] || []).includes(i)) goTo(i);
+  }, { signal });
+  const barUp = () => { barHeld = false; };
+  bottombar.addEventListener('pointerup', barUp, { signal });
+  bottombar.addEventListener('pointercancel', barUp, { signal });
+  bottombar.addEventListener('pointerenter', () => bottombar.classList.add('grown'), { signal });
+  bottombar.addEventListener('pointerleave', () => { if (!barHeld) { bottombar.classList.remove('grown'); scrubTip.classList.remove('show'); } }, { signal });
+
+  // The top bar's controls: its own, and those it hands over.
+  for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']] as const) $(id).addEventListener('click', () => setMode(m), { signal });
+  $('readerSettingsBtn').addEventListener('click', () => setSettingsOpen(!settingsOpen), { signal });
+  $('keybindBtn').addEventListener('click', () => setKeysOpen(!keysOpen), { signal });
+  for (const id of ['thumbBtn', 'autoBtn', 'translateSeg', 'studySeg']) {
+    $(id)?.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); handOff(`#${id}`, () => $(id)?.click()); }, { signal, capture: true });
+  }
+  // what has no part here yet: the pin (the top bar always shows), auto-scroll's button (K hands over), the fit button
+  for (const el of [$('readerPinBtn'), $('autoBtn'), $('snFit').parentElement!]) el.style.display = 'none';
+  $('snZoomOut').addEventListener('click', () => zoomBy(-1), { signal });
+  $('snZoomIn').addEventListener('click', () => zoomBy(1), { signal });
+  viewport.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const { clientX, clientY } = e;
+    handOff('page menu', () => document.elementFromPoint(clientX, clientY)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX, clientY })));
+  }, { signal });
+
+  // The window resized: the same page stays.
+  let resizeQueued = false;
+  window.addEventListener('resize', () => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => { resizeQueued = false; if (stopped || !worker) return; canvas.style.width = `${innerWidth}px`; canvas.style.height = `${innerHeight}px`; relaid(); });
+  }, { signal });
+
+  // ── The canvas and its threads ──
+  const canvas = document.createElement('canvas');
+  canvas.className = 'rx-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px;z-index:0;display:block;touch-action:none`;
+  const rgb = (css: string) => {
+    const x = new OffscreenCanvas(1, 1).getContext('2d')!;
+    x.fillStyle = '#000'; x.fillStyle = css; x.fillRect(0, 0, 1, 1);
+    return [...x.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v / 255);
+  };
+  // the ground, and a page without its picture as the current engine draws one (a strip row's colour)
+  function colours() {
+    const probe = document.createElement('div');
+    probe.className = 'page-wrap';
+    $('stripView').appendChild(probe);
+    const card = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return { ground: rgb(getComputedStyle(document.body).backgroundColor), card: rgb(card && card !== 'rgba(0, 0, 0, 0)' ? card : getComputedStyle(html).getPropertyValue('--card')) };
+  }
+
+  let lastLoaded = '';
+  function showLoaded(list: string) {
+    lastLoaded = list;
+    if (!debugLoaded) return;
+    const on = new Set(list ? list.split(',').map(Number) : []);
+    segs.forEach((s, i) => { if (s.classList.contains('debug-loaded') !== on.has(i)) s.classList.toggle('debug-loaded', on.has(i)); });
+  }
+  // (the benches read engine X's frames as they are drawn: only where one installed its recorder)
+  const probing = typeof (globalThis as any).__rbCount === 'function';
+  const probeLog: number[][] = [];
+
+  function onWorker(e: MessageEvent) {
+    const m = e.data;
+    if (stopped) return;
+    switch (m.type) {
+      case 'ready':
+        loadingScreen.style.display = 'none';
+        (globalThis as any).__rbCount?.('shown', cur + 1);
+        break;
+      case 'fail': case 'lost': handOff(m.type === 'fail' ? 'no GPU in a worker' : 'GPU lost'); break;
+      case 'want': want = m.list; pumpFiles(); break;
+      case 'loaded': showLoaded(m.list); break;
+      case 'dims': {
+        if (dims[m.i]) break;
+        const anchor = cur, off = S ? camY - S.y[anchor] : 0;
+        dims[m.i] = { w: m.w, h: m.h };
+        worker!.postMessage({ type: 'dims', i: m.i, w: m.w, h: m.h });
+        relayout();
+        if (S) { camY = S.y[anchor] + off; sendCam(); }
+        break;
+      }
+      case 'log': if (probing) probeLog.push(m.buf); break;
+      case 'dump': if (probing) (globalThis as any).__rxDump = m.state; break;
+    }
+  }
+
+  async function open() {
+    if (!gid) { handOff('no gallery'); return; }
+    if (typeof canvas.transferControlToOffscreen !== 'function' || /firefox/i.test(navigator.userAgent) || matchMedia('(pointer: coarse)').matches) { handOff('this browser'); return; }
+    $('tbGallery').textContent = `#${gid}`;
+    const opening = takeOpening(gid, pageParam) || readOpening(gid, pageParam);
+    if (!await opening.opened) { releaseOpening(opening); if (!stopped) handOff('not in the library'); return; }
+    const o = await opening.ready;
+    if (stopped) { releaseOpening(opening); return; }
+    const why = !o ? 'not in the library' : o.refs.length !== 1 ? 'a series' : o.start < 0 ? 'nothing to show'
+      : o.view.view !== 'off' ? `the ${o.view.view} view` : o.pages[0].held.size < o.pages[0].count ? 'pages still to come' : '';
+    if (why) { releaseOpening(opening); handOff(why); return; }
+    const pg = o.pages[0];
+    count = pg.count;
+    urls = Array.from({ length: count }, (_, i) => pg.held.get(i + 1));
+    dims = Array.from({ length: count }, (_, i) => { const d = o.dims?.[i + 1]; return d?.w > 0 && d?.h > 0 ? { w: d.w, h: d.h } : undefined; });
+    meta = o.metas[0];
+    saved = { ...(o.saved || {}) };
+    if (o.first?.record) { const b = o.first.record.blob; if (b instanceof Blob) firstBlob = { i: o.within - 1, blob: b }; }
+    releaseOpening(opening);
+    $('tbTitle').textContent = pickTitle(meta, navigator.language) || '';
+    document.title = `Shiori — #${gid}`;
+    mode = ['single', 'double', 'strip'].includes(saved.readerMode) ? saved.readerMode : 'strip';
+    fit = ['off', 'width', 'height'].includes(saved.readerFitMode) ? saved.readerFitMode : 'off';
+    zoom = Number(saved.readerPageZoom) || 1;
+    gap = saved.readerPageGap ?? 4; fitMax = Number(saved.readerFitMaxWidth) || 1;
+    navRtl = (saved.readerNavDirection || saved.readerDirection) === 'rtl'; rtl = (saved.readerPageDirection || saved.readerDirection) === 'rtl';
+    cover = saved.readerCoverOffset === true; smooth = saved.readerSmoothScroll !== false; debugLoaded = saved.readerDebugLoaded === true;
+    dimValue = Number(saved.readerDim) || 0;
+    if (mode === 'strip' && zoom > 1) zoom = 1;
+    api.galleries.reading(gid).catch(() => {});
+    // the frame: the current engine's views give way to the canvas
+    for (const id of ['singleView', 'doubleView', 'stripView', 'dividerPage']) { const el = $(id); el.classList.remove('active'); el.style.display = 'none'; }
+    const { ground, card } = colours();
+    viewport.prepend(canvas);
+    modeToggle.dataset.state = mode;
+    for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']]) $(id).classList.toggle('active', m === mode);
+    relayout();
+    buildBar();
+    syncZoom();
+    // the threads
+    const ports: MessagePort[] = [];
+    for (let k = 0; k < B.threads; k++) {
+      const w = new Worker(new URL('./decode-worker.ts', import.meta.url), { type: 'module' });
+      const ch = new MessageChannel();
+      w.postMessage({ port: ch.port1 }, [ch.port1]);
+      ports.push(ch.port2); decoders.push(w);
+    }
+    worker = new Worker(new URL('./render-worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = onWorker;
+    worker.onerror = () => { if (!stopped) handOff('render worker failed'); };
+    const start = Math.max(0, Math.min(count - 1, o.within - 1));
+    if (S) camY = S.y[start]; else { spread = spreadOf(SP, start); camY = 0; }
+    cur = S ? stripPage(V, S, camY) : SP[spread][0];
+    if (S && cur !== start) { camY = Math.max(0, S.y[start]); cur = start; }
+    const off = canvas.transferControlToOffscreen();
+    worker.postMessage({ type: 'init', canvas: off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
+      textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, cam: { y: camY, s: spread }, probe: probing }, [off, ...ports]);
+    if (dimValue) worker.postMessage({ type: 'dim', value: dimValue });
+    pageChanged();
+    // what the benches read (where one is recording)
+    if (probing) (globalThis as any).__rx = { get cur() { return cur + 1; }, get count() { return count; }, get mode() { return mode; }, log: probeLog, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }) };
+  }
+  open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
+
+  return {
+    stop() {
+      if (stopped) return;
+      saveProgress();
+      flushUrl();
+      stopped = true;
+      abort.abort();
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      setSettingsOpen(false); setKeysOpen(false);
+      endPageNav?.();
+      worker?.postMessage({ type: 'stop' });
+      const w = worker;
+      worker = null;
+      setTimeout(() => w?.terminate(), 200);   // (after it has let its GPU pictures go)
+      for (const d of decoders) d.terminate();
+      canvas.remove();
+      delete (globalThis as any).__rx;
+      for (const c of OWN.html) html.classList.toggle(c, was.html.includes(c));
+      document.title = was.title;
+    },
+  };
+}

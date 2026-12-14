@@ -27,6 +27,7 @@ export type SettingsValues = {
   study: { original: 'image' | 'text'; display: 'hardcoded_images' | 'text'; srcFont: string; furigana: boolean };
   debugLoaded: boolean;
   displaySize: boolean;
+  engineX: boolean;   // the experimental engine draws the reader (src/reader-x/pick.ts adds it to either engine's values)
   off: { navPlace: boolean; studyText: boolean };
 };
 // The engine's own functions that change them (_settingsActions), and close and byKeys (whether the
@@ -41,6 +42,7 @@ export type SettingsActions = {
   translateDisplay(next: string): void; study(key: 'original' | 'display' | 'srcFont' | 'furigana', value: string | boolean): void;
   debugLoaded(on: boolean): void;
   displaySize(on: boolean): void;
+  engineX(on: boolean): void;
 };
 // What the drawn dialog answers for itself.
 export type SettingsParts = {

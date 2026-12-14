@@ -1287,7 +1287,7 @@ test('the display tab: the navigation bar, the progress bars, and study mode in 
   const page = await reader(t);
   await openSettings(page, 'display');
   assert.deepEqual(await page.$$eval('[data-rs-panel="display"] [data-rs="heading"]', hs => hs.map(h => h.textContent)),
-    ['Navigation bar', 'Progress bars', 'Translation', 'Study Mode', 'Debug']);
+    ['Navigation bar', 'Progress bars', 'Translation', 'Study Mode', 'Debug', 'Experimental']);
   assert.equal(await page.$eval('#readerProgressLabel', el => el.textContent), 'Page bar');
   const [original, translation] = await page.$$eval('[data-rs="col"]', cols => cols.map(c => { const r = c.getBoundingClientRect(); return { left: r.left, top: r.top }; }));
   assert.ok(original.top === translation.top && original.left < translation.left, 'the original and the translation side by side');

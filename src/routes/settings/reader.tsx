@@ -20,7 +20,9 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useT } from '@/lib/i18n';
 import { addStudyFonts } from '@/lib/study-fonts';
 import { cn } from '@/lib/utils';
-import { PrefSwitch } from './library';
+import { formatCount } from '@lib/format.js';
+import { defaultThreads } from '@/reader-x/budget';
+import { PrefSelect, PrefSwitch } from './library';
 import { Section, SectionStatus, usePref, useStatus } from './parts';
 
 
@@ -116,6 +118,13 @@ function ImageOrText({ id, value, image, onChange, labelledBy }: { id: string; v
   );
 }
 
+// Decode threads: automatic (about half the cores, at most 8), or 1 to every core.
+const threadOptions = (t: (key: string, vars?: Record<string, string | number>) => string) => {
+  const cores = navigator.hardwareConcurrency || 4;
+  return [{ value: 'auto', label: t('set.engine_x_auto', { n: String(formatCount(defaultThreads(cores))) }) },
+    ...Array.from({ length: cores }, (_, i) => ({ value: String(i + 1), label: formatCount(i + 1) as string }))];
+};
+
 const FONTS = [{ value: 'yasashisa', label: 'やさしさアンチック' }, { value: 'kiwi', label: 'Kiwi Maru' }];
 
 export function ReaderPanel() {
@@ -142,6 +151,11 @@ export function ReaderPanel() {
             <ToggleGroupItem value="text">{t('set.text')}</ToggleGroupItem>
           </ToggleGroup>
         )} />
+      </Section>
+      {/* The experimental reader engine and its one advanced setting so far (plans/reader-engine-x.md §3b). */}
+      <Section title={t('set.experimental')}>
+        <PrefSwitch pref="readerEngineX" label={t('set.engine_x')} description={t('set.engine_x_desc')} saved={saved} />
+        <PrefSelect pref="readerEngineXThreads" label={t('set.engine_x_threads')} description={t('set.engine_x_threads_desc')} saved={saved} options={threadOptions(t)} />
       </Section>
       <Section title={t('set.study')}>
         <div className={cn('study-section-body flex w-full min-w-0 flex-col gap-[18px] p-[20px]', '@max-[480.02px]/settings-panel:p-[14px]')}>

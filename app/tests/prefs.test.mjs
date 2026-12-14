@@ -71,6 +71,8 @@ const CASES = {
   readerFurigana: { none: false, shows: [['"on"', true], ['"off"', false], ['true', false]], stores: [[true, '"on"'], [false, '"off"']] },
   readerStudyDisplay: { none: 'hardcoded_images', shows: [['"text"', 'text'], ['"hardcoded_images"', 'hardcoded_images']],
     stores: [['text', '"text"'], ['hardcoded_images', '"hardcoded_images"']] },
+  readerEngineX: { none: false, shows: [['true', true], ['false', false], ['"true"', false]], stores: [[true, 'true'], [false, 'false']] },
+  readerEngineXThreads: { none: 'auto', shows: [['4', '4'], ['null', 'auto'], ['0', 'auto'], ['"x"', 'auto']], stores: [['auto', 'null'], ['4', '4']] },
 };
 
 test('the cases name every preference of the table', () => {

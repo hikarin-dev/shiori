@@ -1,5 +1,5 @@
 // reader.tsx — the reader as the one page draws it (at /reader?g=…, 1.3's page until 2026-11-26): its
-// frame, and the engine (app/js/reader.js) started in it. The engine and the chrome are the reader's
+// frame, and the engine (app/js/reader.js, or engine X: src/reader-x) started in it. The engine and the chrome are the reader's
 // own, as on its page; what it asks the one page to draw (reader settings, the keys list, the page's
 // right-click menu, page properties, the feedback dialog) is drawn beside the frame (./reader/parts.tsx),
 // through hosts made for each start: reader settings' and the keys list's are handed to the engine, the
@@ -21,7 +21,7 @@
 // desktop app runs installed, there, told where it is read.
 import { memo, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { startReader } from '@lib/reader.js';
+import { startEngine } from '@/reader-x/pick';
 import { dropOpening, warmOpening } from '@lib/reader-opening.js';
 import { follow } from '@lib/browse-read.js';
 import { applyTranslations } from '@lib/i18n.js';
@@ -59,7 +59,8 @@ const ReaderFrame = memo(function ReaderFrame({ go }: { go: Go }) {
     const mark = noticeMark();
     const unhost = hostReaderParts();
     const unfollow = follow();   // (before the start, so its first position is heard)
-    const reader = startReader({ go, settings: settingsHost(), keys: keysHost() });   // reader settings and the keys list, drawn beside the frame
+    // reader settings and the keys list, drawn beside the frame; the engine the person chose (src/reader-x/pick.ts)
+    const reader = startEngine({ go, settings: settingsHost(), keys: keysHost() }, frame.current!);
     return () => {
       reader.stop();   // (it closes what it asked the parts to show)
       unfollow();
