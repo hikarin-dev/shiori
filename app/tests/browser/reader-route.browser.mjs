@@ -46,7 +46,8 @@ before(async () => {
 after(async () => { await browser?.close(); server?.close(); });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const drawn = () => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0)
+const drawn = () => ([...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0)
+  || !!globalThis.__rx?.drawn(globalThis.__rx.cur))   // (the experimental engine: its page drawn sharp)
   && getComputedStyle(document.getElementById('loadingScreen')).display === 'none';
 const readerDrawn = (page) => until(page, drawn, null, { what: 'a page of the reader drawn' });
 const counter = (page) => page.$eval('#pageCounter', (el) => el.textContent.replace(/\s+/g, ' ').trim());
@@ -359,7 +360,7 @@ test('entered and left five times (pages turned, a mode, study, a dialog), the r
     await page.mouse.move(640, 450);
     for (let i = 0; i < 2; i++) { await page.mouse.wheel({ deltaY: 700 }); await sleep(100); }
     await page.keyboard.press('1');
-    await until(page, () => document.getElementById('singleView').classList.contains('active'), null, { what: 'single page' });
+    await until(page, () => document.getElementById('modeToggle').dataset.state === 'single', null, { what: 'single page' });
     await page.keyboard.press('ArrowRight'); await sleep(150);
     await page.keyboard.press('g');
     await until(page, () => document.querySelectorAll('#thumbStrip .thumb-item img[src]').length > 0, null, { what: 'thumbnails' });

@@ -1172,7 +1172,8 @@ test('the reader settings keep their top from tab to tab and end with the tab sh
   assert.equal(await page.$eval('[aria-selected="true"]', tab => tab.dataset.rsTab), 'reading');
 });
 
-test('what Settings → Reader has applies at once from the reader settings', { skip: !chromePath() }, async t => {
+// (the current engine's strip rows and cards: a series read a chapter at a time goes to it from the experimental engine)
+test('what Settings → Reader has applies at once from the reader settings', { skip: !chromePath() || underX() }, async t => {
   const page = await reader(t, { gallery: SERIES[1], at: 5 });
   const strip = () => page.evaluate(() => ({ rows: document.querySelectorAll('#stripView .page-wrap').length, cards: document.querySelectorAll('#stripView .chapter-divider').length,
     page: document.getElementById('pageCounter').textContent.trim(), onLine: Math.round(document.querySelector('#stripView .page-wrap[data-page="17"]').getBoundingClientRect().top) }));
@@ -1465,9 +1466,8 @@ test('smooth page scrolling: the strip glides to another page, or is there at on
   await page.mouse.move(700, 450);
   // The page a key goes to, and how far the strip got a frame after the press.
   const step = () => page.evaluate(() => new Promise(resolve => {
-    const target = document.querySelector('#stripView .page-wrap[data-page="2"]');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    requestAnimationFrame(() => resolve(Math.round(target.getBoundingClientRect().top)));
+    requestAnimationFrame(() => resolve(Math.round(__rowRect(2).top)));
   }));
   assert.ok(await step() > 50, 'on: a frame after the press, still on its way');
   await page.evaluate(() => scrollTo(0, 0));

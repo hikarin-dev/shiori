@@ -390,3 +390,82 @@ for (const [name, x] of ENGINES) {
     assert.equal(await counter(page), c1, 'no page turned by the wheel on a page that runs off the screen');
   });
 }
+
+// A series read as one (reader spec §3, §5, §7): the experimental engine draws every chapter back to back; the
+// counter, the bar, the title and the address are the chapter's being read; the strip leaves each chapter's end card
+// under its last page; single page shows the transition page between chapters, [ and ] step through them, and a held
+// key stops at a chapter's edge where transitions are off.
+const SER = ['1790000000991', '1790000000992', '1790000000993'];
+async function seedSeries() {
+  const setup = await openPage(browser, origin);
+  await setup.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await setup.evaluate(async (ids) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(ids[0])) return;
+    const title = (english) => ({ english, japanese: '', pretty: '' });
+    for (const [k, gid] of ids.entries()) {
+      const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+      g.fillStyle = ['#c84', '#48c', '#4a4'][k]; g.fillRect(0, 0, 800, 1150);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      await api.meta.put({ galleryId: gid, title: title(`Chapter ${k + 1}`), tags: [], numPages: 4 });
+      for (let n = 1; n <= 4; n++) await api.pages.put(gid, n, blob);
+    }
+    await api.series.write(ids[0], ids.map((id, k) => ({ id, title: `Part ${k + 1}`, number: k + 1 })), { seriesTitle: title('X series'), seriesTags: [] });
+  }, SER);
+  await setup.close();
+}
+async function seriesReader(t, { at, mode, transitions = true }) {
+  await seedSeries();
+  const page = await openPage(browser, origin);
+  t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.evaluateOnNewDocument((o) => {
+    for (const [k, v] of Object.entries({ readerEngineX: true, readerMode: o.mode, readerFitMode: 'height', readerThumbsOpen: false, readerView: 'off', readerDim: 0,
+      readerChapterDivider: o.transitions, readerStripMode: 'series', readerSmoothScroll: false, readerProgressPosition: 'bottom' })) localStorage.setItem(`shiori:${k}`, JSON.stringify(v));
+    localStorage.setItem('shiori-reader-nav', 'top');
+  }, { mode, transitions });
+  await page.goto(`${origin}/reader?g=${at[0]}&page=${at[1]}`, { waitUntil: 'load' });
+  await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none' && !!globalThis.__rx, null, { what: 'the reader' });
+  assert.ok(await runsX(page), 'the experimental engine reads the series');
+  return page;
+}
+const where = (page) => page.evaluate(() => [new URLSearchParams(location.search).get('g'), document.getElementById('pageCounter').textContent.trim(),
+  document.querySelectorAll('.scrub-segment').length, document.getElementById('tbTitle').textContent.trim()]);
+
+test('a series under the experimental engine, read as one strip: the chapter\'s counter, bar, title and address, and its end card under its last page', { skip: !chromePath() }, async (t) => {
+  const page = await seriesReader(t, { at: [SER[1], 1], mode: 'strip' });
+  assert.deepEqual(await where(page), [SER[1], '1 / 4', 4, 'Chapter 2']);
+  const gapUnder = await page.evaluate(() => __rowRect(5).top - __rowRect(4).bottom);   // (chapter 1's end, before chapter 2)
+  await page.evaluate(() => scrollTo(0, scrollY + __rowRect(5).top - 300));   // (chapter 1's end on screen)
+  await until(page, () => !!document.querySelector('.rx-divider .chd-end'), null, { what: 'the end card' });
+  const card = await page.evaluate(() => { const c = document.querySelector('.rx-divider .chd-end'); return c && [c.textContent.trim(), c.getBoundingClientRect().top, __rowRect(4).bottom, __rowRect(5).top]; });
+  assert.ok(gapUnder > 40, `room for the card under chapter 1's last page: ${gapUnder}px`);
+  assert.ok(card && card[1] > card[2] && card[1] < card[3], `the card in that room: ${card}`);
+  await page.evaluate(() => scrollTo(0, scrollY + __rowRect(10).top));   // chapter 3, page 2
+  await until(page, (g) => new URLSearchParams(location.search).get('g') === g && new URLSearchParams(location.search).get('page') === '2', SER[2], { what: 'the address on chapter 3, page 2' });
+  assert.deepEqual(await where(page), [SER[2], '2 / 4', 4, 'Chapter 3']);
+});
+
+test('a series under the experimental engine, in single page: the transition page between chapters, [ and ], and a held key stopping at a chapter\'s edge', { skip: !chromePath() }, async (t) => {
+  let page = await seriesReader(t, { at: [SER[0], 4], mode: 'single' });
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('body.page-divider #dividerPage .chd-adj.next');
+  assert.deepEqual(await where(page), [SER[0], '4 / 4', 4, 'Chapter 1'], 'the transition page stands on the chapter\'s last page');
+  await page.keyboard.press('ArrowRight');
+  await until(page, (g) => new URLSearchParams(location.search).get('g') === g, SER[1], { what: 'chapter 2' });
+  assert.equal(await page.evaluate(() => document.body.classList.contains('page-divider')), false);
+  assert.deepEqual(await where(page), [SER[1], '1 / 4', 4, 'Chapter 2']);
+  await page.keyboard.press(']');
+  await until(page, (g) => new URLSearchParams(location.search).get('g') === g, SER[2], { what: 'chapter 3 by ]' });
+  await page.keyboard.press('[');
+  await until(page, (g) => new URLSearchParams(location.search).get('g') === g, SER[1], { what: 'chapter 2 by [' });
+  // transitions off: a held key stops on the chapter's last page; a fresh press goes on
+  page = await seriesReader(t, { at: [SER[0], 3], mode: 'single', transitions: false });
+  await page.keyboard.down('ArrowRight');
+  for (let k = 0; k < 4; k++) { await sleep(60); await page.keyboard.down('ArrowRight'); }   // (the key's own repeats)
+  await page.keyboard.up('ArrowRight');
+  await sleep(200);
+  assert.deepEqual(await where(page), [SER[0], '4 / 4', 4, 'Chapter 1'], 'held, it stops at the chapter\'s edge');
+  await page.keyboard.press('ArrowRight');
+  await until(page, (g) => new URLSearchParams(location.search).get('g') === g, SER[1], { what: 'chapter 2 on a fresh press' });
+});

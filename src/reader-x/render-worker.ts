@@ -263,7 +263,7 @@ function schedule() {
 
 // ── Budgets ──
 function distance(i: number) {
-  const here = S ? rowAt(S, cam.y) : (SP[cam.s]?.[0] ?? 0);
+  const here = S ? rowAt(S, cam.y) : (SP[cam.s]?.[0] ?? SP[cam.s - 1]?.at(-1) ?? 0);   // (a transition page: its chapter's last)
   const d = i - here;
   return (vel < 0 ? -d : d) < 0 ? Math.abs(d) * 2 : Math.abs(d);   // behind counts double
 }
@@ -488,7 +488,7 @@ function postStats() {
   const resident = P.filter((p) => p.tex).length, files = P.filter((p) => p.blob).length;
   const queued = wanted().order.filter((k) => P[k].blob && !P[k].busy && !sharp(k)).length;
   const lead = Math.abs(vel) * (latency + fileLat) / 1000;
-  const page = S ? stripPage(view, S, cam.y) : (SP[cam.s]?.[0] ?? 0);
+  const page = S ? stripPage(view, S, cam.y) : (SP[cam.s]?.[0] ?? SP[cam.s - 1]?.at(-1) ?? 0);
   const aim = S ? stripPage(view, S, Math.max(0, cam.ty + vel * (latency + fileLat) / 1000)) : (SP[Math.max(0, Math.min(SP.length - 1, cam.s + Math.sign(vel) * Math.ceil(lead)))]?.[0] ?? page);
   post({ type: 'stats', s: {
     fps: ST.frames.length, p50: q(0.5), p95: q(0.95), slow: dts.filter((d) => d > 20).length,

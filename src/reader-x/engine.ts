@@ -91,6 +91,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const sn = sideNav(signal, gid, {
     mode: (next) => setMode(next), settings: () => setSettingsOpen(!settingsOpen), keys: () => setKeysOpen(!keysOpen),
     top: () => backToTop(), fit: () => actions.fit(fit === 'height' ? 'width' : 'height'), room: () => relaid(),
+    stepChapter: (d) => stepChapter(d), pickChapter: (k) => { if (chs[k]) goTo(chs[k].start, true); },
     other: (id) => (id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : id === 'snThumbs' ? th?.setOpen(!th.isOpen()) : handOff(`#${id}`, () => $(id)?.click())),
   });
   // (started again in another view, the gallery's views are known already: its buttons stay pressable throughout)
@@ -116,6 +117,16 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let debugLoaded = false, dimValue = 0;
   let medRatio = 0, growing = false, missing = 0;   // a page still to come's shape (the median page's); a gallery of no declared length
   let saved: Record<string, any> = {};
+  // A series read as one (the current engine's _chapters): every chapter's pages back to back, each chapter its
+  // gallery, its first page in them and its length; a single gallery is one. The counter, the bar, the thumbnails,
+  // the address and the place saved speak in the chapter the page being read is in (chI: cb, cn).
+  type Chapter = { id: string; num: number; kind?: string; title: string; start: number; count: number; meta: any };
+  let chs: Chapter[] = [], series: { ownerId?: string } | null = null, seriesTotal = 0, chI = -1, cb = 0, cn = 0;
+  let cards = false;   // chapter transitions (Settings → Reader): the strip's card under a chapter, page modes' transition page
+  const chAt = (i: number) => { let lo = 0, hi = chs.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (chs[m].start <= i) lo = m; else hi = m - 1; } return Math.max(0, lo); };
+  const gidOf = (i: number) => chs[chAt(i)]?.id ?? gid;
+  const numOf = (i: number) => i - (chs[chAt(i)]?.start ?? 0) + 1;
+  const chLabel = (c: Chapter) => t(c.kind === 'volume' ? 'rd.vol_n' : 'rd.ch_n', { n: c.num });
   let S: Strip | null = null, SP: number[][] = [];
   let camY = 0, camX = 0, spread = 0;               // the camera's target: strip y, or a spread and a y within it
   let worker: Worker | null = null;
@@ -135,7 +146,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const barAt = () => bottombar.dataset.position;
   const top = () => sn.topRoom() || (barAt() === 'top' ? line() : 0);
   const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: html.clientWidth || innerWidth, vh: innerHeight, top: top(), bottom: barAt() === 'bottom' ? line() : 0,
-    left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio });
+    left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio,
+    ...(series ? { chapters: chs.map((c) => c.start), cards: cards && mode !== 'strip', divider: cards && mode === 'strip' ? dividerH() : 0 } : {}) });
   let V = viewOf();
   const relayout = () => {
     // what the reader's stylesheet reads off the document, as the current engine writes it: the document scrolls
@@ -149,7 +161,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     canvas.style.width = `${V.vw}px`; canvas.style.height = `${V.vh}px`;
   };
   const scrollMax = () => (S ? stripMax(V, S) : spreadBoxes(V, SP[spread] || [], dims).scroll);
-  const pageAtCam = () => (S ? stripPage(V, S, camY) : (SP[spread]?.[0] ?? 0));
+  // a spread's first page; a transition page's, its chapter's last
+  const lead = (s: number) => SP[s]?.[0] ?? SP[s - 1]?.at(-1) ?? 0;
+  const onCard = () => !S && !!SP[spread] && !SP[spread].length;
+  const pageAtCam = () => (S ? stripPage(V, S, camY) : lead(spread));
 
   function sendView() { worker?.postMessage({ type: 'view', view: V, dpr: devicePixelRatio || 1 }); }
   // (smoothly: a step or a jump, which glides where smooth page scrolling is on; 'wheel': the wheel's own
@@ -185,25 +200,28 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (Math.abs(m.y - lastShown.y) > 25 * V.vh * Math.max(1, now - lastShown.t) / 1000) busyAt = now;
     lastShown = { y: m.y, t: now };
     if (S && th) { th.moved(propOf(m.y)); if (pickY !== null && Math.abs(m.y - pickY) < 1) pickY = null; }
-    if (Math.abs(m.y - camY) < 1 && html.classList.contains('reader-strip-gliding')) html.classList.remove('reader-strip-gliding');
+    if (Math.abs(m.y - camY) < 0.01 && html.classList.contains('reader-strip-gliding')) html.classList.remove('reader-strip-gliding');
     if (missing) placeSpinners();
+    if (series) placeCards();
   }
   // the pointer rests where a press would show page i (the bar, a thumbnail): it is read and decoded ahead
   const rest = (i: number) => worker?.postMessage({ type: 'rest', i });
   // the strip's place as the thumbnails read it (the current engine's _scrollYToProportion): page i's top at
   // the reading line is i / (count - 1), and past the last page's top it goes on through that page
+  // (a series: within the chapter being read, its first page's top 0 and its last page's 1)
   function propOf(y: number) {
-    if (!S || count < 2) return 0;
-    const i = rowAt(S, y);
-    if (i >= count - 1) return (count - 1 + Math.max(0, Math.min(1, (y - S.y[count - 1]) / Math.max(1, S.h[count - 1])))) / (count - 1);
-    return (i + Math.max(0, Math.min(1, (y - S.y[i]) / Math.max(1, S.y[i + 1] - S.y[i])))) / (count - 1);
+    if (!S || cn < 2) return 0;
+    const L = cb + cn - 1, i = Math.max(cb, Math.min(L, rowAt(S, y)));
+    if (y < S.y[cb]) return 0;
+    if (i >= L) return (cn - 1 + Math.max(0, Math.min(1, (y - S.y[L]) / Math.max(1, S.h[L])))) / (cn - 1);
+    return (i - cb + Math.max(0, Math.min(1, (y - S.y[i]) / Math.max(1, S.y[i + 1] - S.y[i])))) / (cn - 1);
   }
   function yOfProp(p: number) {
-    if (!S || count < 2) return 0;
-    const at = Math.max(0, Math.min(count, p * (count - 1)));
-    if (at > count - 1) return S.y[count - 1] + (at - (count - 1)) * S.h[count - 1];
-    const i = Math.min(count - 2, Math.floor(at));
-    return S.y[i] + (at - i) * (S.y[i + 1] - S.y[i]);
+    if (!S || cn < 2) return S ? S.y[cb] ?? 0 : 0;
+    const L = cb + cn - 1, at = Math.max(0, Math.min(cn, p * (cn - 1)));
+    if (at > cn - 1) return S.y[L] + (at - (cn - 1)) * S.h[L];
+    const i = cb + Math.min(cn - 2, Math.floor(at));
+    return S.y[i] + (at - (i - cb)) * (S.y[i + 1] - S.y[i]);
   }
   window.addEventListener('scroll', () => {
     if (!worker || (Math.abs(scrollY - wantY) <= 1.5 && Math.abs(scrollX - wantX) <= 1.5)) return;
@@ -233,18 +251,26 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (S) { camY = S.y[i]; cur = i; sendCam(smoothly); pageChanged(); return; }
     const s = spreadOf(SP, i);
     if (s !== spread) { spread = s; camY = 0; camX = 0; }
-    cur = SP[spread][0];
+    cur = lead(spread);
     sendCam();
     pageChanged();
   }
-  function turn(dir: number) {
+  // (held: a key's own repeat, which stops at a chapter's edge, or on its transition page; a fresh press goes on)
+  function turn(dir: number, held = false) {
     th?.stopEase();
-    if (S) { goTo(cur + dir, true); return; }
+    if (S) { if (held && chAt(cur + dir) !== chAt(cur)) return; goTo(cur + dir, true); return; }
+    if (held && onCard()) return;
     const s = Math.max(0, Math.min(SP.length - 1, spread + dir));
-    if (s === spread) return;
+    if (s === spread || (held && SP[s].length && chAt(lead(s)) !== chAt(lead(spread)))) return;
     spread = s; camX = 0; camY = 0;   // (a turn lands on the spread's top, either way, as the current engine's does)
-    cur = SP[spread][0];
+    cur = lead(spread);
     sendCam(); pageChanged();
+  }
+  // the chapter before or after the one being read, from its first page (the keys [ and ], the side pill's arrows,
+  // a transition card's)
+  function stepChapter(d: number) {
+    const c = chs[chAt(cur) + d];
+    if (c) goTo(c.start, true);
   }
   // across: a spread wider than the window (zoomed in), either way from its middle
   function panBy(dx: number) {
@@ -279,26 +305,27 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function buildBar() {
     const frag = document.createDocumentFragment();
     segs = [];
-    for (let i = 0; i < count; i++) {
+    for (let k = 0; k < cn; k++) {   // (the chapter's pages: segment k is page cb + k)
       const s = document.createElement('span');
-      s.className = urls[i] ? 'scrub-segment cached' : 'scrub-segment';
-      s.dataset.n = formatCount(i + 1);
+      s.className = urls[cb + k] ? 'scrub-segment cached' : 'scrub-segment';
+      s.dataset.n = formatCount(k + 1);
       frag.appendChild(s); segs.push(s);
     }
     scrubSegments.replaceChildren(frag);
-    bottombar.setAttribute('aria-valuemax', String(count));
+    shownRange = null;
+    bottombar.setAttribute('aria-valuemax', String(cn));
     syncDense();
   }
   // too many pages for the bar's length: below 5 device pixels a page it drops the gaps (the current engine's _syncBarDensity)
   function syncDense() {
     const r = scrubSegments.getBoundingClientRect();
-    bottombar.classList.toggle('dense', count > 0 && (vertical() ? r.height : r.width) * (devicePixelRatio || 1) / count < 5);
+    bottombar.classList.toggle('dense', cn > 0 && (vertical() ? r.height : r.width) * (devicePixelRatio || 1) / cn < 5);
   }
   let shownRange: [number, number] | null = null;
   function syncBar() {
-    const shown = S ? [cur] : (SP[spread] || [cur]);
-    const first = Math.min(...shown), last = Math.max(...shown);
-    const from = shownRange ? Math.max(0, Math.min(first, shownRange[0])) : 0, to = shownRange ? Math.min(count - 1, Math.max(last, shownRange[1])) : count - 1;
+    const shown = (S || onCard() ? [cur] : (SP[spread] || [cur])).map((i) => i - cb);   // (the chapter's own)
+    const first = Math.max(0, Math.min(...shown)), last = Math.min(cn - 1, Math.max(...shown));
+    const from = shownRange ? Math.max(0, Math.min(first, shownRange[0])) : 0, to = shownRange ? Math.min(cn - 1, Math.max(last, shownRange[1])) : cn - 1;
     for (let i = from; i <= to; i++) { segs[i]?.classList.toggle('visited', i < first); segs[i]?.classList.toggle('active', i >= first && i <= last); }
     shownRange = [first, last];
     bottombar.setAttribute('aria-valuenow', String(first + 1));
@@ -307,18 +334,21 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // the band: what the screen shows, fractions of a page included (the strip: as the camera is shown, gliding)
   function syncBand(y: number) {
     // (page modes: one range a page, the line between a spread's two drawn by reader.css)
-    const ranges: [number, number][] = S ? [[frac(y), frac(y + room(V))]] : [...(SP[spread] || [cur])].sort((p, q) => p - q).map((i) => [i, i + 1]);
+    const inCh = (f: number) => Math.max(0, Math.min(cn, f - cb));
+    const ranges: [number, number][] = S ? [[inCh(frac(y)), inCh(frac(y + room(V)))]] : [...(onCard() ? [] : SP[spread] || [cur])].sort((p, q) => p - q).map((i) => [i - cb, i - cb + 1]);
     while (scrubView.children.length < ranges.length) { const band = document.createElement('div'); band.className = 'scrub-view'; scrubView.appendChild(band); }
     [...scrubView.children].forEach((band, k) => {
       const r = ranges[k];
-      const css = !r ? 'display:none' : vertical() ? `top:${r[0] / count * 100}%;height:${Math.max(0, r[1] - r[0]) / count * 100}%` : `left:${r[0] / count * 100}%;width:${Math.max(0, r[1] - r[0]) / count * 100}%`;
+      const css = !r ? 'display:none' : vertical() ? `top:${r[0] / cn * 100}%;height:${Math.max(0, r[1] - r[0]) / cn * 100}%` : `left:${r[0] / cn * 100}%;width:${Math.max(0, r[1] - r[0]) / cn * 100}%`;
       if ((band as HTMLElement).style.cssText !== css) (band as HTMLElement).style.cssText = css;
     });
   }
   const frac = (y: number) => { if (!S || !count) return 0; const i = rowAt(S, y); return i + Math.max(0, Math.min(1, (y - S.y[i]) / (S.h[i] || 1))); };
   let barQueued = false;
   function pageChanged() {
-    pageCounter.textContent = `${formatCount(cur + 1)} / ${formatCount(count)}`;
+    syncChapter();
+    if (series && !S) placeCards();
+    pageCounter.textContent = `${formatCount(cur - cb + 1)} / ${formatCount(cn)}`;
     syncSide(); if (fit !== 'off') syncZoom();
     if (!S) { busyAt = performance.now(); th?.moved(null); }   // (page modes: turning pages, no thumbnails made meanwhile)
     th?.warm();   // (the pages nearest the new one get their thumbnails next)
@@ -331,7 +361,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     urlTimer = 0; urlAt = performance.now();
     try {
       const u = new URL(location.href);
-      u.searchParams.set('g', gid); u.searchParams.set('page', String(cur + 1)); u.searchParams.delete('p');
+      u.searchParams.set('g', gidOf(cur)); u.searchParams.set('page', String(numOf(cur))); u.searchParams.delete('p');
       if (u.href !== location.href) history.replaceState(history.state, '', u);
     } catch {}
   }
@@ -341,13 +371,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     progressDue = true;
     clearTimeout(progressTimer);
     progressTimer = later(saveProgress, 1000);
-    if (meta?.source && toldPos !== cur) { toldPos = cur; extSend({ type: 'EXT_READER_POSITION', galleryId: gid, source: meta.source, sourceRef: meta.sourceId || gid, page: cur + 1 }); }
+    if (meta?.source && toldPos !== cur) { toldPos = cur; extSend({ type: 'EXT_READER_POSITION', galleryId: gidOf(cur), source: meta.source, sourceRef: meta.sourceId || gidOf(cur), page: numOf(cur) }); }
   }
   function saveProgress() {
     clearTimeout(progressTimer);
     if (!progressDue || !count) return;
     progressDue = false;
-    api.personal.read(gid, cur + 1, count).catch(() => {});
+    api.personal.read(gidOf(cur), numOf(cur), cn).catch(() => {});
   }
   window.addEventListener('pagehide', saveProgress, { signal });
   document.addEventListener('visibilitychange', () => {
@@ -384,14 +414,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let translated = askedView === 'translate', studyOn = askedView === 'study', textOn = false, display: 'image' | 'text' = 'image';   // the translation view, its pictures (text over the page hands over still)
   // a page's own picture, for its thumbnail
   async function readOriginal(i: number): Promise<Blob | null> {
-    try { const rec = await api.pages.get(gid, i + 1, urls[i], ['blob']); return rec ? await imageToBlob(rec.blob ?? rec.dataUrl) : null; } catch { return null; }
+    try { const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], ['blob']); return rec ? await imageToBlob(rec.blob ?? rec.dataUrl) : null; } catch { return null; }
   }
   async function readFile(i: number): Promise<Blob | null> {
     if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
     try {
       // a translation: the picture the view shows (pageSource: the translated one, or the clean background its text
       // goes over), with the study pictures its layer shows (notePictures); study mode: the original, and those
-      const rec = await api.pages.get(gid, i + 1, urls[i], textOn ? ['blob', 'translated', 'studyBg', 'texts'] : ['blob']);
+      const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], textOn ? ['blob', 'translated', 'studyBg', 'texts'] : ['blob']);
       if (rec && textOn) notePictures(urls[i], rec);
       const src = rec && (translated ? pageSource(rec, true, display) : rec.blob ?? rec.dataUrl);
       return src ? await imageToBlob(src) : null;
@@ -444,8 +474,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     coverOffset: (on) => { cover = on; keep({ readerCoverOffset: on }); relaid(); },
     smoothScroll: (on) => { smooth = on; keep({ readerSmoothScroll: on }); update(); },
     overview: (on) => { keep({ readerSkipOverview: !on }); update(); },
-    stripFlow: (on) => { keep({ readerStripMode: on ? 'series' : 'chapter' }); update(); },
-    transitions: (on) => { keep({ readerChapterDivider: on }); update(); },
+    // (a series read a chapter at a time in the strip: the reader's own engine, for now)
+    stripFlow: (on) => { keep({ readerStripMode: on ? 'series' : 'chapter' }); if (series && !on) restart(); else update(); },
+    transitions: (on) => { cards = on; keep({ readerChapterDivider: on }); if (series) relaid(); update(); },
     pauseOnUp: (on) => { keep({ readerAutoPauseOnUp: on }); update(); },
     nav: (layout) => { try { localStorage.setItem('shiori-reader-nav', layout); } catch {} sn.layout(layout); relaid(); },
     navPlace: (edge, along) => { try { localStorage.setItem('shiori-reader-nav-place', `${edge}-${along || 'start'}`); } catch {} sn.place(); html.dataset.snPos = edge; if (along) html.dataset.snAlign = along; update(); },
@@ -645,13 +676,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const dir = k === ' ' ? (shift ? -1 : 1) : side ? (navRtl === (side === 'left') ? 1 : -1) : 0;
     if (dir) {
       e.preventDefault();
-      if (shift && k !== ' ') goTo(dir > 0 ? count - 1 : 0, !!S); else turn(dir);
+      if (shift && k !== ' ') goTo(dir > 0 ? cb + cn - 1 : cb, !!S); else turn(dir, e.repeat);   // (the ends: the chapter's)
       return;
     }
     const act: (() => void) | undefined = ({
       ArrowDown: () => pressScroll(1), s: () => pressScroll(1), ArrowUp: () => pressScroll(-1), w: () => pressScroll(-1),
       PageDown: () => scrollBy(innerHeight * PAGE_KEY, 'wheel'), PageUp: () => scrollBy(-innerHeight * PAGE_KEY, 'wheel'),
-      Home: () => goTo(0), End: () => goTo(count - 1),
+      Home: () => goTo(cb), End: () => goTo(cb + cn - 1),
+      '[': () => stepChapter(-1), ']': () => stepChapter(1),
       '1': () => setMode('single'), '2': () => setMode('double'), '3': () => setMode('strip'),
       c: () => { if (mode === 'double') actions.coverOffset(!cover); },
       '+': () => zoomBy(1), '=': () => zoomBy(1), '-': () => zoomBy(-1), _: () => zoomBy(-1),
@@ -674,6 +706,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let pairOpen = false;
   function flipSideAt(e: MouseEvent): 'left' | 'right' | null {
     if (S || !SP[spread]) return null;
+    if (onCard()) return e.clientX < V.vw / 2 ? 'left' : 'right';   // (a transition page fills the screen: a click anywhere but its card turns)
     let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
     for (const i of SP[spread]) {
       const x = boxOf(i, camY, spread);
@@ -695,11 +728,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     sn.toggle();
   }, { signal });
 
-  // The progress bar: pressed or dragged, the page under the pointer; pointed at, its number.
+  // The progress bar: pressed or dragged, the page under the pointer; pointed at, its number. (It holds the
+  // chapter's pages: a place on it is the chapter's, k, page cb + k.)
   const barIdx = (e: PointerEvent) => {
     const r = scrubSegments.getBoundingClientRect();
     const f = vertical() ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
-    return Math.max(0, Math.min(count - 1, Math.floor(f * count)));
+    return Math.max(0, Math.min(cn - 1, Math.floor(f * cn)));
   };
   let barHover = false, restTimer = 0;
   // pressed (held until let go: the cursor stays the bar's wherever the drag goes), the page under the pointer
@@ -708,7 +742,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let press: (BarPress & { idx: number }) | null = null;
   const barPos = (e: PointerEvent) => {
     const r = scrubSegments.getBoundingClientRect();
-    return Math.max(0, Math.min(count, (vertical() ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width) * count));
+    return Math.max(0, Math.min(cn, (vertical() ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width) * cn));
   };
   const dragOut = (e: PointerEvent) => {
     const r = bottombar.getBoundingClientRect();
@@ -725,10 +759,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     setTip(i);
     if (i === press!.idx) return;
     press!.idx = i;
-    if (i !== cur && !(SP[spread] || []).includes(i)) goTo(i, true);
+    const g = cb + i;
+    if (g !== cur && !(SP[spread] || []).includes(g)) goTo(g, true);
   }
   bottombar.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || !count) return;
+    if (e.button !== 0 || !cn) return;
     e.preventDefault();
     try { bottombar.setPointerCapture(e.pointerId); } catch {}
     clearTimeout(restTimer);
@@ -741,7 +776,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       const i = barIdx(e);
       setTip(i);
       // resting on the bar: the thumbnails a drag out of it would show first are made ahead
-      clearTimeout(restTimer); restTimer = window.setTimeout(() => { if (!stopped && !press) { th?.warmAround(i); rest(i); } }, 40);
+      clearTimeout(restTimer); restTimer = window.setTimeout(() => { if (!stopped && !press) { th?.warmAround(cb + i); rest(cb + i); } }, 40);
       return;
     }
     if (!th) { along(e); return; }
@@ -770,7 +805,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // page pointed at, then glides from page to page (TIP_GLIDE_MS), never more than a page behind, and sinks back.
   const TIP_GLIDE_MS = 40;
   let tip = -1, tipAt = 0, tipTime = 0, tipRaf = 0;
-  const placeTip = () => scrubTip.style.setProperty('--tip-at', `${(tipAt + 0.5) / count * 100}%`);
+  const placeTip = () => scrubTip.style.setProperty('--tip-at', `${(tipAt + 0.5) / cn * 100}%`);
   function setTip(i: number) {
     if (i === tip) return;
     const from = tip;
@@ -820,7 +855,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const b = spreadBoxes(V, SP[spread] || [], dims, camX).boxes.find((r) => x >= r.x && x < r.x + r.w && y >= V.top + r.y - camY && y < V.top + r.y - camY + r.h);
     return b ? b.i : -1;
   }
-  const openProperties = (i: number) => openPageProperties({ gid, pageNum: i + 1, url: urls[i], number: i + 1, total: count, chapter: null });
+  const openProperties = (i: number) => { const c = chs[chAt(i)]; openPageProperties({ gid: gidOf(i), pageNum: numOf(i), url: urls[i], number: numOf(i), total: c?.count ?? count, chapter: series && c ? [chLabel(c), c.title].filter(Boolean).join(' · ') : null }); };
   viewport.addEventListener('contextmenu', (e) => {
     if (e.shiftKey) return;   // Shift+right-click: the browser's own menu
     const i = pageAt(e.clientX, e.clientY);
@@ -829,49 +864,51 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     void pageMenu(i, e.clientX, e.clientY);
   }, { signal });
   async function pageMenu(i: number, x: number, y: number) {
-    const [record, busy] = await Promise.all([api.pages.get(gid, i + 1, undefined, []).catch(() => null), translating()]);
+    const [record, busy] = await Promise.all([api.pages.get(gidOf(i), numOf(i), undefined, []).catch(() => null), translating(gidOf(i))]);
     if (stopped) return;
     const own = !!record?.own;
-    openPageMenu(x, y, [t('page.menu_title', { n: formatCount(i + 1) }), own ? t('page.keeps_own') : ''].filter(Boolean).join(' · '), [
+    openPageMenu(x, y, [t('page.menu_title', { n: formatCount(numOf(i)) }), own ? t('page.keeps_own') : ''].filter(Boolean).join(' · '), [
       { label: t('page.translate'), detail: t(busy ? 'page.translate_busy' : 'page.translate_detail'), disabled: busy, onPick: () => translatePage(i) },
       ...(own ? [{ label: t('page.follow'), detail: t('page.follow_detail'), onPick: async () => {
-        await platform.rpc({ type: 'FOLLOW_GALLERY_SETTINGS', galleryId: gid, urls: [urls[i]] }); if (stopped) return;
-        pageStatus(t('page.now_follows', { n: formatCount(i + 1) }));
+        await platform.rpc({ type: 'FOLLOW_GALLERY_SETTINGS', galleryId: gidOf(i), urls: [urls[i]] }); if (stopped) return;
+        pageStatus(t('page.now_follows', { n: formatCount(numOf(i)) }));
       } }] : []),
       { label: t('page.properties'), detail: t('page.properties_detail'), kbd: 'I', onPick: () => openProperties(i) },
       { label: t('page.stats'), detail: t('page.stats_detail'), kbd: 'Y', onPick: toggleStats },
     ]);
   }
-  async function translating() {
-    if (await platform.translateResume.get(gid)) return true;
-    return (await platform.jobsPending.all()).some((entry: { key: string }) => entry.key === `${gid}:translate`);
+  async function translating(g = gidOf(cur)) {
+    if (await platform.translateResume.get(g)) return true;
+    return (await platform.jobsPending.all()).some((entry: { key: string }) => entry.key === `${g}:translate`);
   }
   let pageJob = -1;   // the page being translated on its own
   async function translatePage(i: number) {
-    const resp = await platform.rpc({ type: 'TRANSLATE_PAGES', galleryId: gid, urls: [urls[i]] }).catch(() => null); if (stopped) return;
+    const resp = await platform.rpc({ type: 'TRANSLATE_PAGES', galleryId: gidOf(i), urls: [urls[i]] }).catch(() => null); if (stopped) return;
     if (resp?.busy) { pageStatus(t('page.busy'), { error: true }); return; }
-    if (!resp?.started) { pageStatus(t('page.failed', { n: formatCount(i + 1), error: t('page.not_started') }), { error: true }); return; }
+    if (!resp?.started) { pageStatus(t('page.failed', { n: formatCount(numOf(i)), error: t('page.not_started') }), { error: true }); return; }
     pageJob = i;
-    pageStatus(t('page.translating', { n: formatCount(i + 1) }), { busy: true });
+    pageStatus(t('page.translating', { n: formatCount(numOf(i)) }), { busy: true });
   }
   // ── Pages still to come (reader spec §5): each shows a spinner where it will be, near the screen, until it is
   // stored; a gallery of no declared length grows as pages past its end come (the current engine's _handlePageStored,
   // _growChapters) ──
-  function stored(e: { pageNum: unknown; url: unknown }) {
+  function stored(e: { galleryId: unknown; pageNum: unknown; url: unknown }) {
+    const c = chs.find((x) => x.id === String(e.galleryId));
     const n = Number(e.pageNum), url = typeof e.url === 'string' ? e.url : '';
-    if (!url || !Number.isSafeInteger(n) || n < 1 || !worker) return;
-    if (n > count) { if (growing) growTo(n); else return; }
-    if (urls[n - 1]) return;
-    urls[n - 1] = url; missing--;
-    segs[n - 1]?.classList.add('cached');
-    th?.stored(n - 1);
-    worker.postMessage({ type: 'present', i: n - 1 });
+    if (!c || !url || !Number.isSafeInteger(n) || n < 1 || !worker) return;
+    if (n > c.count) { if (growing) growTo(n); else return; }   // (growing: a single gallery, its one chapter)
+    const i = c.start + n - 1;
+    if (urls[i]) return;
+    urls[i] = url; missing--;
+    segs[i - cb]?.classList.add('cached');
+    th?.stored(i);
+    worker.postMessage({ type: 'present', i });
     placeSpinners();
   }
   function growTo(to: number) {
     const anchor = cur, off = S ? camY - S.y[anchor] : 0;
     missing += to - count;
-    count = to;
+    count = to; chs[0].count = to; if (chI === 0) cn = to;
     while (urls.length < count) urls.push(undefined as unknown as string);
     while (dims.length < count) dims.push(undefined);
     worker!.postMessage({ type: 'count', count, present: urls.map((u, i) => (u ? i : -1)).filter((i) => i >= 0) });
@@ -879,13 +916,108 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (S) camY = S.y[anchor] + off;
     sendCam(); pageChanged(); th?.scope();
   }
-  const dropStored = platform.jobs.subscribe((event: any) => { if (event?.type === 'PAGE_STORED' && String(event.galleryId) === gid) stored(event); });
+  const dropStored = platform.jobs.subscribe((event: any) => { if (event?.type === 'PAGE_STORED') stored(event); });
   // (a total arriving in the gallery's metadata before its pages)
   const dropWatch = api.events.watch((g: string) => {
     if (!growing || (g !== '*' && g !== gid)) return;
     api.meta.get(gid).then((m: any) => { const n = Number(m?.numPages); if (stopped || !(n > 0)) return; growing = false; if (n > count) growTo(n); }).catch(() => {});
   });
   signal.addEventListener('abort', () => { dropStored(); dropWatch(); });
+  // ── A series' chapters (the current engine's _applyChapterChrome, _buildDividerCard, _showPageDivider) ──
+  // the chapter the page being read is in: the top bar's name and title, the tab's, the bar's pages, the thumbnails,
+  // the side pill, the gallery told as the one being read
+  function syncChapter() {
+    const k = chAt(cur), c = chs[k];
+    if (k === chI || !c) return;
+    chI = k; cb = c.start; cn = c.count; meta = c.meta;
+    const shownId = c.meta?.sourceId || c.id;
+    $('tbGallery').textContent = `#${shownId}`;
+    document.title = `Shiori — #${shownId}`;
+    $('tbTitle').textContent = pickTitle(c.meta, navigator.language) || '';
+    buildBar();
+    th?.scope();
+    sn.chapter(series ? { label: chLabel(c), total: seriesTotal, at: k, list: chs.map((x) => ({ label: chLabel(x), title: x.title })), owner: series.ownerId } : null);
+    api.galleries.reading(c.id).catch(() => {});
+  }
+  const SVG = (d: string, size = 16, w = 2.5) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const CHD_PREV = SVG('<path d="m15 18-6-6 6-6"/>'), CHD_NEXT = SVG('<path d="m9 18 6-6-6-6"/>');
+  const CHD_SERIES = SVG('<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>', 13, 2);
+  const CHD_HOME = SVG('<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>', 13, 2);
+  // the card at chapter k's end: "End of Ch. N" and its title; but in the strip (compact, which flows on into the
+  // next), the chapters before and after, the series and home
+  function cardEl(k: number, compact: boolean) {
+    const c = chs[k], el = document.createElement('div');
+    el.className = 'chd';
+    const add = (parent: HTMLElement, tag: string, cls: string, text?: string) => { const x = document.createElement(tag); x.className = cls; if (text !== undefined) x.textContent = text; parent.appendChild(x); return x; };
+    add(el, 'div', 'chd-end', t(c.kind === 'volume' ? 'rd.end_of_vol' : 'rd.end_of_ch', { n: c.num }));
+    if (c.title) add(el, 'div', 'chd-sub', `(${c.title})`);
+    if (compact) return el;
+    const nav = add(el, 'div', 'chd-nav');
+    for (const d of [-1, 1]) {
+      const to = chs[k + d], b = add(nav, 'button', d > 0 ? 'chd-adj next' : 'chd-adj') as HTMLButtonElement;
+      b.disabled = !to;
+      const txt = document.createElement('span'); txt.className = 'chd-adj-txt';
+      add(txt, 'span', 'chd-lbl', t(d < 0 ? 'rd.divider_prev' : 'rd.divider_next'));
+      add(txt, 'span', 'chd-num', to ? chLabel(to) : '—');
+      if (d < 0) b.insertAdjacentHTML('beforeend', CHD_PREV);
+      b.appendChild(txt);
+      if (d > 0) b.insertAdjacentHTML('beforeend', CHD_NEXT);
+      b.addEventListener('click', () => { if (to) goTo(to.start, true); });
+    }
+    const links = add(el, 'div', 'chd-links');
+    for (const [act, svg, key, path] of [['series', CHD_SERIES, 'rd.divider_series', `overview?g=${encodeURIComponent(series?.ownerId || '')}`], ['home', CHD_HOME, 'rd.divider_home', '']] as const) {
+      const b = add(links, 'button', 'chd-pill');
+      b.dataset.act = act;
+      b.insertAdjacentHTML('beforeend', svg);
+      add(b, 'span', '', t(key));
+      b.addEventListener('click', () => { if (act === 'series' && !series?.ownerId) return; flushUrl(); saveProgress(); go(path); });
+    }
+    return el;
+  }
+  // the cards: in the strip under each chapter's last page, as the camera is shown, in the room the layout leaves
+  // them (View.divider); in single and double page the transition page (the frame's #dividerPage, body.page-divider,
+  // as the current engine shows it), held over the room, on its empty spread
+  const cardHost = document.createElement('div');
+  cardHost.className = 'rx-cards';
+  const dividerPage = $('dividerPage');
+  signal.addEventListener('abort', () => { cardHost.remove(); dividerPage.replaceChildren(); dividerPage.style.cssText = 'display:none'; document.body.classList.remove('page-divider'); });
+  let divH = -1;
+  function dividerH() {
+    if (divH < 0 && cardHost.isConnected && chs.length) {
+      const el = Object.assign(document.createElement('div'), { className: 'chapter-divider rx-divider' });
+      el.style.visibility = 'hidden';
+      el.appendChild(cardEl(Math.max(0, chs.findIndex((c) => !!c.title)), true));
+      cardHost.appendChild(el); divH = el.offsetHeight; el.remove();
+    }
+    return Math.max(0, divH);
+  }
+  const placedCards = new Map<number, HTMLElement>();
+  let transitionK = -1;
+  function placeCards() {
+    const k = !S && cards && onCard() ? chAt(cur) : -1;
+    if (k !== transitionK) {
+      transitionK = k;
+      dividerPage.replaceChildren(...(k >= 0 ? [cardEl(k, false)] : []));
+      document.body.classList.toggle('page-divider', k >= 0);
+    }
+    dividerPage.style.cssText = k < 0 ? 'display:none' : `display:flex;position:fixed;left:0;right:0;top:${V.top}px;bottom:${V.bottom}px;min-height:0`;
+    const keep = new Set<number>();
+    if (S && V.divider) {
+      const y = lastShown.y, dpr = devicePixelRatio || 1;
+      for (let c = chAt(rowAt(S, y)); c < chs.length; c++) {
+        const L = chs[c].start + chs[c].count - 1;
+        const sy = V.top + S.y[L] + S.h[L] + (L < count - 1 ? V.gap : 0) - y;
+        if (sy > V.vh) break;
+        if (sy + V.divider < 0) continue;
+        keep.add(c);
+        let el = placedCards.get(c);
+        if (!el) { el = Object.assign(document.createElement('div'), { className: 'chapter-divider rx-divider' }); el.appendChild(cardEl(c, true)); cardHost.appendChild(el); placedCards.set(c, el); }
+        el.style.cssText = `top:${Math.round(sy * dpr) / dpr}px;height:${V.divider}px`;
+      }
+    }
+    for (const [c, el] of placedCards) if (!keep.has(c)) { el.remove(); placedCards.delete(c); }
+  }
+
   // the spinners: over the pages still to come on screen, as the camera is shown
   const spinHost = document.createElement('div');
   spinHost.className = 'rx-spinners';
@@ -937,7 +1069,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // _autoPagesFrame: the pages on screen get their time (autoPageSeconds), a bar along the edge fills as it runs out
   // and they turn when it's up; a page taller than the window scrolls from its top to its bottom, reaching it
   // AUTO_HOLD_S before the turn (a short time: in half of it), and holds there; turned back by hand, it stops.
-  let autoRaf = 0, autoAt = 0, autoShown = 0, autoSpread = -1, autoStarted = false;
+  // (a series: it never runs into another chapter, the one it started in: autoCh)
+  let autoRaf = 0, autoAt = 0, autoShown = 0, autoSpread = -1, autoStarted = false, autoCh = -1;
   const AUTO_HOLD_S = 1;
   const autoBar = document.createElement('div');
   autoBar.className = 'auto-bar';
@@ -954,7 +1087,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function setAuto(on: boolean) {
     if (on === !!autoRaf) return;
     cancelAnimationFrame(autoRaf); autoRaf = 0; autoAt = 0;
-    if (on) { autoSpread = -1; autoStarted = true; autoRaf = requestAnimationFrame(autoFrame); }
+    if (on) { autoSpread = -1; autoStarted = true; autoCh = chI; autoRaf = requestAnimationFrame(autoFrame); }
     else autoBar.classList.remove('show');
     syncAuto();
   }
@@ -963,13 +1096,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (stopped) return;
     const dt = autoAt ? Math.min(100, Math.max(0, now - autoAt)) : 1000 / 60;
     autoAt = now;
+    if (chI !== autoCh) { autoBar.classList.remove('show'); syncAuto(); return; }   // another chapter: it stops
     if (!keysOpen && !document.hidden && !propertiesOpen() && !feedbackOpen()) {
       const max = scrollMax();
       if (S) {
         autoBar.classList.remove('show');
         if (camY >= max - 1) { syncAuto(); return; }   // the end: it stops
-        camY = Math.min(max, camY + speed() * dt / 1000);
-        sendCam(false);
+        // (a glide under way, back to the top or to a page: it reads on from where the glide lands)
+        if (!html.classList.contains('reader-strip-gliding')) { camY = Math.min(max, camY + speed() * dt / 1000); sendCam(false); }
       } else if (!autoPages(dt, max)) { autoBar.classList.remove('show'); syncAuto(); return; }
       autoStarted = false;
     }
@@ -984,7 +1118,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       autoShown = autoStarted && max > 1 ? Math.max(0, Math.min(1, camY / max)) * scrollFor : 0;
     } else autoShown += dt / 1000;
     if (autoShown >= time) {
-      if (spread >= SP.length - 1) return false;   // the end
+      if (spread >= SP.length - 1 || !SP[spread + 1].length || chAt(lead(spread + 1)) !== chI) return false;   // the end, or its chapter's
       turn(1); return true;
     }
     autoBar.dataset.at = saved.readerAutoBarPosition === 'top' ? 'top' : 'bottom';
@@ -1065,6 +1199,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (target === (studyOn ? 'study' : translated ? 'translate' : 'off')) return;
     if (opened) { flushUrl(); saveProgress(); }
     keep({ readerView: target });
+    if (series) { restart(); return; }   // (a series in a view: the reader's own engine, for now, as it opens)
     translated = target === 'translate'; studyOn = target === 'study'; showView(target);   // (its buttons say so at once, as the engine starts again in it)
     restart();
   }
@@ -1094,7 +1229,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     lastLoaded = list;
     if (!debugLoaded) return;
     const on = new Set(list ? list.split(',').map(Number) : []);
-    segs.forEach((s, i) => { if (s.classList.contains('debug-loaded') !== on.has(i)) s.classList.toggle('debug-loaded', on.has(i)); });
+    segs.forEach((s, k) => { if (s.classList.contains('debug-loaded') !== on.has(cb + k)) s.classList.toggle('debug-loaded', on.has(cb + k)); });
   }
   // (the benches read engine X's frames as they are drawn: only where one installed its recorder)
   const probing = typeof (globalThis as any).__rbCount === 'function';
@@ -1178,19 +1313,36 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!await opening.opened) { releaseOpening(opening); if (!stopped) handOff('not in the library'); return; }
     const o = await opening.ready;
     if (stopped) { releaseOpening(opening); return; }
-    const why = !o ? 'not in the library' : o.refs.length !== 1 ? 'a series' : o.start < 0 ? 'nothing to show' : '';
+    const isSeries = !!o?.series;
+    // (what a series doesn't have here yet: its views, read a chapter at a time in the strip, a chapter of no
+    // declared length growing)
+    const why = !o ? 'not in the library' : o.start < 0 || !o.pages[o.start]?.count ? 'nothing to show'
+      : isSeries && o.view.view !== 'off' ? 'a series in a translation or study view'
+      : isSeries && o.saved?.readerStripMode === 'chapter' ? 'a series read a chapter at a time'
+      : isSeries && o.pages.some((p: { count: number; total: number }) => p.count && !p.total) ? 'a series still growing' : '';
     if (why) { releaseOpening(opening); handOff(why); return; }
-    const pg = o.pages[0];
-    count = pg.count;
-    urls = Array.from({ length: count }, (_, i) => pg.held.get(i + 1));
-    dims = Array.from({ length: count }, (_, i) => { const d = o.dims?.[i + 1]; return d?.w > 0 && d?.h > 0 ? { w: d.w, h: d.h } : undefined; });
+    // every chapter's pages back to back (a chapter with nothing to show left out, as the current engine does)
+    series = isSeries ? o.series : null; seriesTotal = o.members || 1;
+    chs = []; urls = [];
+    let startAt = 0;
+    o.refs.forEach((c: { id: unknown; num: number; title?: string; kind?: string }, k: number) => {
+      const { held, count: n } = o.pages[k];
+      if (!n) return;
+      if (k === o.start) startAt = urls.length;
+      chs.push({ id: String(c.id), num: c.num, kind: c.kind, title: c.title || pickTitle(o.metas[k], navigator.language) || '', start: urls.length, count: n, meta: o.metas[k] });
+      for (let p = 1; p <= n; p++) urls.push(held.get(p));
+    });
+    count = urls.length;
+    // (the sizes read are the opened chapter's; the others' pages take its median page's shape, as still to come)
+    dims = Array.from({ length: count }, (_, i) => { const d = i >= startAt ? o.dims?.[i - startAt + 1] : null; return d?.w > 0 && d?.h > 0 && i - startAt < o.pages[o.start].count ? { w: d.w, h: d.h } : undefined; });
     // pages still to come keep the gallery's median page's shape until they come (reader spec §5)
     const ratios = dims.filter(Boolean).map((d) => d!.h / d!.w).sort((a, b) => a - b);
     medRatio = ratios.length ? ratios[ratios.length >> 1] : 0;
-    growing = !(Number(o.metas[0]?.numPages) > 0);
+    growing = !isSeries && !(Number(o.metas[o.start]?.numPages) > 0);
     missing = urls.filter((u) => !u).length;
-    meta = o.metas[0];
     saved = { ...(o.saved || {}) };
+    cards = saved.readerChapterDivider !== false;
+    cur = Math.max(startAt, Math.min(startAt + o.pages[o.start].count - 1, startAt + o.within - 1));
     translated = o.view.view === 'translate'; studyOn = o.view.view === 'study'; textOn = translated || studyOn;
     display = o.view.display === 'text' ? 'text' : 'image';
     translatable = o.refs.some((_: unknown, k: number) => !!o.metas[k]?.translated);
@@ -1199,15 +1351,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     opened = true;
     viewsOf = { gid, translatable, studyable };
     if (o.first?.record) {
-      if (textOn) notePictures(urls[o.within - 1], o.first.record);
+      if (textOn) notePictures(urls[cur], o.first.record);
       const b = translated ? pageSource(o.first.record, true, display) : o.first.record.blob;
-      if (b instanceof Blob) firstBlob = { i: o.within - 1, blob: b };
+      if (b instanceof Blob) firstBlob = { i: cur, blob: b };
     }
     // study mode offered where the gallery has study layers (read here where the opening didn't)
     if (!studyable) api.derived.studyList(gid).then((l: unknown[]) => { if (!stopped && l?.length) { studyable = true; viewsOf = { gid, translatable, studyable }; syncSide(); } }).catch(() => {});
     releaseOpening(opening);
-    $('tbTitle').textContent = pickTitle(meta, navigator.language) || '';
-    document.title = `Shiori — #${gid}`;
     mode = ['single', 'double', 'strip'].includes(saved.readerMode) ? saved.readerMode : 'strip';
     fit = ['off', 'width', 'height'].includes(saved.readerFitMode) ? saved.readerFitMode : 'off';
     zoom = Number(saved.readerPageZoom) || 1;
@@ -1216,12 +1366,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     cover = saved.readerCoverOffset === true; smooth = saved.readerSmoothScroll !== false; debugLoaded = saved.readerDebugLoaded === true;
     dimValue = dimOf(saved.readerDim);
     if (mode === 'strip' && zoom > 1) zoom = 1;
-    api.galleries.reading(gid).catch(() => {});
     // the frame: the current engine's views give way to the canvas
     for (const id of ['singleView', 'doubleView', 'stripView', 'dividerPage']) { const el = $(id); el.classList.remove('active'); el.style.display = 'none'; }
     const { ground, card } = colours();
     viewport.prepend(canvas);
-    canvas.after(spinHost);
+    canvas.after(spinHost, cardHost);
+    syncChapter();
     modeToggle.dataset.state = mode;
     for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']]) $(id).classList.toggle('active', m === mode);
     placeBar(saved.readerProgressPosition || 'bottom');
@@ -1233,12 +1383,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // the thumbnail strip (thumbs.ts), open again where it was left open once the first pages have come, as the
     // current engine's (its reads would otherwise come before theirs)
     th = thumbStrip({
-      signal, scope: () => ({ base: 0, count }), key: (i) => urls[i], ref: (i) => ({ gid, n: i + 1 }), read: readOriginal,
+      // (a series: the chapter being read)
+      signal, scope: () => ({ base: cb, count: cn }), key: (i) => urls[i], ref: (i) => ({ gid: gidOf(i), n: numOf(i) }), read: readOriginal,
       strip: () => !!S, cur: () => cur,
-      prop: () => (S ? propOf(camY) : count > 1 ? cur / (count - 1) : 0), endP: () => (S ? propOf(scrollMax()) : 1),
+      prop: () => (S ? propOf(camY) : cn > 1 ? (cur - cb) / (cn - 1) : 0), endP: () => (S ? propOf(Math.min(scrollMax(), S.y[cb + cn - 1] + S.h[cb + cn - 1] - room(V))) : 1),   // (the chapter's last page's bottom at the screen's)
       scrubTo: (p) => {
         if (S) { camY = yOfProp(p); sendCam(); return; }
-        const i = Math.round(p * (count - 1));
+        const i = cb + Math.round(p * (cn - 1));
         if (i !== cur && !(SP[spread] || []).includes(i)) goTo(i, true);
       },
       pick: (i) => { goTo(i, true); if (S) pickY = camY; },
@@ -1256,9 +1407,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     worker = new Worker(new URL('./render-worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = onWorker;
     worker.onerror = () => { if (!stopped) handOff('render worker failed'); };
-    const start = Math.max(0, Math.min(count - 1, o.within - 1));
+    const start = cur;
     if (S) camY = S.y[start]; else { spread = spreadOf(SP, start); camY = 0; }
-    cur = S ? stripPage(V, S, camY) : SP[spread][0];
+    cur = S ? stripPage(V, S, camY) : lead(spread);
     if (S && cur !== start) { camY = Math.max(0, S.y[start]); cur = start; }
     // text over the pages: frames come here as pictures, drawn as the layers are placed for them (layers.ts)
     const off = textOn ? null : canvas.transferControlToOffscreen();

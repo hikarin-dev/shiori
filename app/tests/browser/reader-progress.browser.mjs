@@ -527,8 +527,7 @@ test("scrubbing out of the bar in a middle chapter stops at that chapter's first
   await page.mouse.down();
   await page.mouse.move(a.x, out, { steps: 10 });
   const edges = () => page.evaluate(() => {
-    const first = document.querySelector('#stripView .page-wrap[data-page="21"]').getBoundingClientRect();
-    const last = document.querySelector('#stripView .page-wrap[data-page="40"]').getBoundingClientRect();
+    const first = __rowRect(21), last = __rowRect(40);
     return {
       page: Number(document.getElementById('pageCounter').textContent.split('/')[0]),
       firstTop: Math.round(first.top),
@@ -650,8 +649,7 @@ for (const via of ['Shift', 'bar']) {
 test('in a series read as one strip, the address follows the reader into the next chapter', { skip: !chromePath() }, async t => {
   const page = await reader(t, { at: 18, gallery: SERIES[1], count: 20, flow: 'series' });
   await page.evaluate(() => {
-    const row = document.querySelector('#stripView .page-wrap[data-page="43"]');   // chapter 3, page 3
-    scrollTo(0, scrollY + row.getBoundingClientRect().top);
+    scrollTo(0, scrollY + __rowRect(43).top);   // chapter 3, page 3
   });
   await until(page, ids => {
     const q = new URLSearchParams(location.search);

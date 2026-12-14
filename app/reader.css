@@ -534,9 +534,13 @@ body.reader-fit-height #stripView > .page-wrap {
 #stripView .page-wrap.page-placeholder:not(.near)::after { content: none; }
 /* The experimental engine's: over its canvas, one for each page still to come on screen (reader-x/engine.ts). */
 .rx-spinners { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
+/* The experimental engine's chapter cards in the strip (src/reader-x/engine.ts placeCards): under a chapter's
+   last page, in the room its layout leaves. */
+.rx-cards { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
+.rx-divider { position: absolute; left: 0; right: 0; box-sizing: border-box; align-items: center; }
 
 /* Inline transition card after a chapter's last page (see .chd above). */
-#stripView .chapter-divider {
+#stripView .chapter-divider, .rx-cards .chapter-divider {
   align-self: stretch;
   display: flex; justify-content: center;
   padding: 26px 16px;

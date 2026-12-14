@@ -16,7 +16,13 @@ export type View = {
   left: number; right: number;                                        // what a progress bar down a side takes (page modes)
   ratio?: number;                                                     // a page of unknown size's height a unit of width:
                                                                       //   the gallery's median page (a page still to come)
+  // a series read as one: each chapter's first page (from 0); single and double page pair within a chapter, and
+  // with `cards` a chapter's transition page (an empty spread) follows it; the strip leaves `divider` px (its
+  // card) under a chapter's last page
+  chapters?: number[]; cards?: boolean; divider?: number;
 };
+// Each chapter's end (one past its last page), of n pages.
+const endsOf = (v: View, n: number) => { const s = v.chapters?.length ? v.chapters : [0]; return s.map((_, k) => (k + 1 < s.length ? s[k + 1] : n)); };
 
 // What a page is drawn as before its size is known: the gallery's median page where it has pages, else the A4 shape
 // the current engine falls back to.
@@ -50,11 +56,12 @@ const SLACK = 0.5;   // less than this past the room (a float's error) scrolls n
 export type Strip = { y: Float64Array; h: Float64Array; w: Float64Array; total: number };
 export function strip(v: View, dims: (Dim | undefined)[]): Strip {
   const n = dims.length, y = new Float64Array(n), h = new Float64Array(n), w = new Float64Array(n);
+  const ends = new Set(v.divider ? endsOf(v, n) : []);
   let at = 0;
   for (let i = 0; i < n; i++) {
     const pw = pageWidth(v, dims[i], false);
     w[i] = pw; h[i] = pw * ratioOf(dims[i]); y[i] = at;
-    at += h[i] + (i < n - 1 ? v.gap : 0);
+    at += h[i] + (i < n - 1 ? v.gap : 0) + (ends.has(i + 1) ? v.divider! : 0);
   }
   return { y, h, w, total: at };
 }
@@ -84,16 +91,22 @@ export function stripPage(v: View, s: Strip, y: number) {
 // Page indices (0-based) shown together: one each in single page; in double page pairs, the first alone with
 // the cover offset on.
 export function spreads(v: View, n: number): number[][] {
-  if (v.mode !== 'double') return Array.from({ length: n }, (_, i) => [i]);
   const out: number[][] = [];
   let i = 0;
-  if (v.cover && n) out.push([i++]);
-  for (; i < n; i += 2) out.push(i + 1 < n ? [i, i + 1] : [i]);
+  for (const end of endsOf(v, n)) {
+    if (v.mode !== 'double') for (; i < end; i++) out.push([i]);
+    else {
+      if (v.cover && i < end) out.push([i++]);
+      for (; i < end; i += 2) out.push(i + 1 < end ? [i, i + 1] : [i]);
+    }
+    if (v.cards) out.push([]);
+  }
   return out;
 }
 export const spreadOf = (list: number[][], page: number) => {
   let lo = 0, hi = list.length - 1;
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (list[m][0] <= page) lo = m; else hi = m - 1; }
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if ((list[m][0] ?? list[m - 1]?.at(-1) ?? 0) <= page) lo = m; else hi = m - 1; }
+  while (lo > 0 && !list[lo].length) lo--;   // (a page is never on a transition page: the chapter's last before it)
   return lo;
 };
 // A spread's boxes: each page's x, y (from the top of the room) and size; the whole's height. A spread shorter
@@ -105,7 +118,7 @@ export function spreadBoxes(v: View, pagesOf: number[], dims: (Dim | undefined)[
   const sized = pagesOf.map((i) => { const w = pageWidth(v, dims[i], double); return { i, w, h: w * ratioOf(dims[i]) }; });
   const order = double && v.rtl ? [...sized].reverse() : sized;
   const gap = double && order.length > 1 ? v.gap : 0;
-  const total = order.reduce((a, b) => a + b.w, 0) + gap, height = Math.max(...order.map((b) => b.h));
+  const total = order.reduce((a, b) => a + b.w, 0) + gap, height = Math.max(0, ...order.map((b) => b.h));
   const aw = roomW(v), over = total - aw > SLACK ? total - aw : 0;
   let x = v.left + (aw - total) / 2 - Math.max(-over / 2, Math.min(over / 2, pan));
   const room = roomH(v);

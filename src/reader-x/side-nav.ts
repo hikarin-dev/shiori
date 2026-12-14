@@ -6,6 +6,7 @@
 // route sets the first of them before the frame paints (src/routes/reader/names.ts), from the same settings.
 import { snSvg, SN_MODE_SVG, SN_PLAY, READER_PIN_SVG, READER_UNPIN_SVG } from '@lib/reader-icons.js';
 import { t } from '@lib/i18n.js';
+import { formatCount } from '@lib/format.js';
 import type { Mode, Fit } from './layout';
 
 export type SideState = {
@@ -20,7 +21,11 @@ export type SideActions = {
   room(): void;   // the room the top bar takes changed (pinned or not, the navigation's layout)
   // what the engine doesn't do yet: the control pressed, pressed again where it is done
   other(id: string): void;
+  // a series: the chapter before or after (the pill's arrows), or one picked from its list
+  stepChapter(d: number): void; pickChapter(k: number): void;
 };
+// A series' chapter, for the pill: its label (Ch. N), how many the series has, its list (each chapter's label and title)
+export type SideChapter = { label: string; total: number; at: number; list: { label: string; title: string }[]; owner?: string };
 
 const MODES: Record<Mode, { next: Mode; tip: string }> = {
   single: { next: 'double', tip: 'kb.single' }, double: { next: 'strip', tip: 'kb.double' }, strip: { next: 'single', tip: 'kb.strip' },
@@ -87,7 +92,31 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
   snAuto.innerHTML = SN_PLAY;
   tip(snAuto, 'rd.tip_autoscroll');
 
-  let state: SideState | null = null, last = '';
+  let state: SideState | null = null, last = '', chapter: SideChapter | null = null;
+  const chList = $('snChList');
+  const listOpen = () => body.classList.contains('sn-pop-open');
+  const closeList = () => body.classList.remove('sn-pop-open');
+  function openList() {
+    if (!chapter) return;
+    chList.replaceChildren(...chapter.list.map((c, k) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = k === chapter!.at ? 'sn-ch current' : 'sn-ch';
+      const num = document.createElement('span');
+      num.className = 'sn-ch-num'; num.textContent = c.label;
+      row.append(num);
+      if (c.title) { const title = document.createElement('span'); title.className = 'sn-ch-title'; title.textContent = c.title; row.append(title); }
+      row.addEventListener('click', () => { closeList(); act.pickChapter(k); });
+      return row;
+    }));
+    body.classList.add('sn-pop-open');
+    chList.querySelector('.current')?.scrollIntoView({ block: 'center' });
+  }
+  snChPrev.addEventListener('click', () => act.stepChapter(-1), { signal });
+  snChNext.addEventListener('click', () => act.stepChapter(1), { signal });
+  snChLabel.addEventListener('click', () => (listOpen() ? closeList() : openList()), { signal });
+  $('snChaptersClose').addEventListener('click', closeList, { signal });
+  signal.addEventListener('abort', closeList);
   snMode.addEventListener('click', () => state && act.mode(MODES[state.mode].next), { signal });
   snSettings.addEventListener('click', () => act.settings(), { signal });
   snKeys.addEventListener('click', () => act.keys(), { signal });
@@ -110,7 +139,7 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
     tip(snTranslate, s.translated ? 'rd.tip_translate_on' : 'rd.tip_translate');
     tip(snStudy, s.study ? 'rd.tip_study_on' : 'rd.tip_study');
     if (snTop.disabled === s.topUsable) snTop.disabled = !s.topUsable;
-    snChNum.textContent = s.counter;
+    snChNum.textContent = chapter ? chapter.label : s.counter;
     snZoomOut.disabled = s.zoom <= s.zoomMin + 0.001;
     snZoomIn.disabled = s.fit === 'off' && s.zoom >= s.zoomMax - 0.001;
     snFit.innerHTML = s.fit === 'width' ? FIT_WIDTH : FIT_HEIGHT;
@@ -145,6 +174,18 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
       else hideTop();
     },
     movedOn() { if (!side && !topPinned) hideTop(); },
+    // the chapter being read, in a series (the current engine's _syncSideChapter); null: a single gallery
+    chapter(c: SideChapter | null) {
+      chapter = c;
+      snChPrev.hidden = snChNext.hidden = !c;
+      snChLabel.disabled = !c;
+      if (c) snChLabel.dataset.tip = t('rd.chapters'); else delete snChLabel.dataset.tip;
+      snChTotal.textContent = c ? ` / ${formatCount(c.total)}` : '';
+      if (c) { snChPrev.disabled = c.at <= 0; snChNext.disabled = c.at >= c.list.length - 1; }
+      if (c?.owner) (snOverview as unknown as HTMLAnchorElement).href = `./overview?g=${encodeURIComponent(c.owner)}`;
+      last = '';
+      if (state) sync(state);
+    },
     // Reader settings → Navigation, and its place
     layout(next: string) { side = next !== 'top'; settle(); apply(); act.room(); },
     place() { settle(); },
