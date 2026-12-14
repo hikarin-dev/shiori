@@ -52,7 +52,6 @@ const LIST = [
     ['kb.autoscroll', ['K']],
     ['kb.swipe_thumbs', [{ t: 'kb.drag' }]],
     ['kb.scrub', [{ t: 'kb.shift_drag' }]],
-    // (kb.stats, Y, is listed only while the experimental engine is on: reader-engine-x.browser.mjs)
     ['kb.help', ['?', 'Esc']],
   ]],
 ];
@@ -96,7 +95,8 @@ async function reader(t, { mode = 'single', nav = 'top', fit = 'height', at = 2 
     localStorage.setItem('shiori:readerCoverOffset', 'false');
   }, { mode, nav, fit });
   await page.goto(`${origin}/reader?g=${GALLERY}&page=${at}`, { waitUntil: 'load' });
-  await until(page, () => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0)
+  await until(page, () => ([...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some((img) => img.naturalWidth > 0)
+    || document.documentElement.classList.contains('reader-engine-x'))   // (or the experimental engine's canvas)
     && getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'a page drawn' });
   await sleep(300);
   return page;
@@ -229,7 +229,7 @@ test('leaving the reader with the keys list open, or after it was opened and clo
   await until(page, () => !!document.getElementById('tkList'), null, { what: 'Tasks' });
   for (const how of ['open', 'closed']) {
     await page.evaluate((href) => { const a = Object.assign(document.createElement('a'), { href }); document.body.append(a); a.click(); a.remove(); }, `/reader?g=${GALLERY}&page=2`);
-    await until(page, () => document.getElementById('mainImg')?.naturalWidth > 0, null, { what: 'the reader' });
+    await until(page, () => document.getElementById('mainImg')?.naturalWidth > 0 || (document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none'), null, { what: 'the reader' });
     await sleep(300);
     await page.keyboard.press('?');
     await until(page, (sel) => !!document.querySelector(sel), S.open, { what: 'the keys list' });
@@ -274,7 +274,7 @@ test('closed, the keys list and reader settings keep nothing of the reader: afte
   };
   const visit = async (open) => {
     await page.evaluate((href) => { const a = Object.assign(document.createElement('a'), { href }); document.body.append(a); a.click(); a.remove(); }, `/reader?g=${GALLERY}&page=2`);
-    await until(page, () => document.getElementById('mainImg')?.naturalWidth > 0, null, { what: 'the reader' });
+    await until(page, () => document.getElementById('mainImg')?.naturalWidth > 0 || (document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none'), null, { what: 'the reader' });
     await sleep(300);
     for (const [key, part] of open) {
       if (key === 'gear') await page.click('#readerSettingsBtn'); else await page.keyboard.press(key);

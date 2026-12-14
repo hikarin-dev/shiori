@@ -538,7 +538,6 @@ export default {
   'set.engine_x_auto': 'Automatique ({n})',
   'page.stats': 'Statistiques pour les geeks',
   'page.stats_detail': 'Ce que fait le moteur de lecture expérimental',
-  'kb.stats': 'Statistiques pour les geeks (moteur de lecture expérimental)',
   'stats.close': 'Fermer',
   'stats.engine_x': 'Expérimental',
   'stats.engine_own': 'Celui du lecteur',

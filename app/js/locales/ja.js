@@ -538,7 +538,6 @@ export default {
   'set.engine_x_auto': '自動（{n}）',
   'page.stats': '詳細統計情報',
   'page.stats_detail': '試験的な読み込みエンジンの動作状況',
-  'kb.stats': '詳細統計情報（試験的な読み込みエンジン）',
   'stats.close': '閉じる',
   'stats.engine_x': '試験的',
   'stats.engine_own': 'リーダー標準',

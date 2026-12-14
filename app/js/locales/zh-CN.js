@@ -538,7 +538,6 @@ export default {
   'set.engine_x_auto': '自动（{n}）',
   'page.stats': '详细统计信息',
   'page.stats_detail': '实验性阅读引擎的运行情况',
-  'kb.stats': '详细统计信息（实验性阅读引擎）',
   'stats.close': '关闭',
   'stats.engine_x': '实验性',
   'stats.engine_own': '阅读器自带',

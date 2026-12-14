@@ -538,7 +538,6 @@ export default {
   'set.engine_x_auto': 'Otomatis ({n})',
   'page.stats': 'Statistik untuk nerd',
   'page.stats_detail': 'Apa yang sedang dilakukan mesin pembaca eksperimental',
-  'kb.stats': 'Statistik untuk nerd (mesin pembaca eksperimental)',
   'stats.close': 'Tutup',
   'stats.engine_x': 'Eksperimental',
   'stats.engine_own': 'Bawaan pembaca',

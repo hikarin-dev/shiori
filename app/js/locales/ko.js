@@ -538,7 +538,6 @@ export default {
   'set.engine_x_auto': '자동 ({n})',
   'page.stats': '전문가용 통계',
   'page.stats_detail': '실험적 리더 엔진의 작동 상태',
-  'kb.stats': '전문가용 통계 (실험적 리더 엔진)',
   'stats.close': '닫기',
   'stats.engine_x': '실험적',
   'stats.engine_own': '리더 기본',

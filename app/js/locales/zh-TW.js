@@ -538,7 +538,6 @@ export default {
   'set.engine_x_auto': '自動（{n}）',
   'page.stats': '詳細統計資料',
   'page.stats_detail': '實驗性閱讀引擎的運作情況',
-  'kb.stats': '詳細統計資料（實驗性閱讀引擎）',
   'stats.close': '關閉',
   'stats.engine_x': '實驗性',
   'stats.engine_own': '閱讀器內建',

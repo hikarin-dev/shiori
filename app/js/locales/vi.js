@@ -538,7 +538,6 @@ export default {
   'set.engine_x_auto': 'Tự động ({n})',
   'page.stats': 'Thống kê chi tiết',
   'page.stats_detail': 'Công cụ đọc thử nghiệm đang làm gì',
-  'kb.stats': 'Thống kê chi tiết (công cụ đọc thử nghiệm)',
   'stats.close': 'Đóng',
   'stats.engine_x': 'Thử nghiệm',
   'stats.engine_own': 'Mặc định của trình đọc',

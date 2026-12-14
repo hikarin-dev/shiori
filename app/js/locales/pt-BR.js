@@ -538,7 +538,6 @@ export default {
   'set.engine_x_auto': 'Automático ({n})',
   'page.stats': 'Estatísticas para nerds',
   'page.stats_detail': 'O que o mecanismo de leitura experimental está fazendo',
-  'kb.stats': 'Estatísticas para nerds (mecanismo de leitura experimental)',
   'stats.close': 'Fechar',
   'stats.engine_x': 'Experimental',
   'stats.engine_own': 'O do leitor',
