@@ -182,13 +182,18 @@ const perFrame = () => Math.max(1, Math.floor(Math.abs(vel) * frameMs / 1000));
 // The spread a frame shows: never an empty page (the owner, 2026-12-14). A cold spread keeps the picture shown
 // before it on screen, turning, scrubbing or jumping, at rest too, until its pages are in, and each spread that
 // comes ready on the way to the camera's shows (the current engine's rule, reader-spec §3); the counter keeps the
-// camera's. Only with nothing shown yet (the first page) do placeholders show.
+// camera's. Only with nothing shown yet (the first page) do placeholders show. With text over the pages, the
+// spread held may lose its text before the main thread hears it is held (its layers let go as the camera passed
+// on): then no frame is sent until a spread is ready, and the screen keeps the one it has (heldBack).
 const HOLD_LOOK = 256;   // spreads looked back along the way for one ready
 let shownS = -1;
+const spreadReady = (k: number) => !!SP[k] && SP[k].every(shows);
+let heldOnce = false;   // a ready spread has been sent (before it, placeholders show: the layers are built from the frames)
+const heldBack = (ss: number) => synced && !S && heldOnce && !spreadReady(ss);
 function shownSpread(): number {
   if (S) return cam.s;
-  const ready = (k: number) => !!SP[k] && SP[k].every(shows);
-  if (ready(cam.s) || shownS < 0 || !ready(shownS)) return cam.s;
+  const ready = spreadReady;
+  if (ready(cam.s) || shownS < 0 || (!synced && !ready(shownS))) return cam.s;
   const dir = Math.sign(cam.s - shownS);
   for (let k = cam.s, n = 0; k !== shownS && n < HOLD_LOOK; k -= dir, n++) if (ready(k)) return k;
   return shownS;
@@ -388,9 +393,10 @@ function frame(t: number) {
   const ss = shownSpread();
   if (ss !== shownS) { shownS = ss; dirty = true; }
   const quads = onScreen(cam.y, ss);
-  if (dirty && !inFlight) {
+  if (dirty && !inFlight && !heldBack(ss)) {
     be.draw(ground, card, quads, dim); dirty = false;
     if (statsOn) noteFrame(t, quads);
+    if (synced && !S && spreadReady(ss)) heldOnce = true;
     if (synced) { const bmp = canvas.transferToImageBitmap(); inFlight = true; post({ type: 'frame', bmp, y: cam.y, s: ss, shown: quads.filter((q) => q.tex).map(idxOf) }, [bmp]); }
   }
   if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
