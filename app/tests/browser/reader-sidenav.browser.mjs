@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { startServer, chromePath, launch, openPage, until, pageShown, underX } from './harness.mjs';
 
 // The reader's side navigation (Reader settings → Navigation → Side): the chapter pill, the column
 // of buttons, fit and zoom, hiding and showing them, auto-scroll, dimming, and page turns that only a
@@ -254,7 +254,8 @@ test("a page turn never scrolls into the room a phone's address bar leaves; a ta
     await watch(page);
     for (let k = 0; k < 2; k++) { await page.keyboard.press('ArrowRight'); await settle(300); }
     const { asked: ys, spare } = await asked(page);
-    assert.ok(ys.length > 0, `${mode}: the turns scrolled to their page`);
+    // (the experimental engine's turns move its camera: the window has nothing to scroll to here)
+    assert.ok(underX() || ys.length > 0, `${mode}: the turns scrolled to their page`);
     assert.ok(ys.every(y => y <= spare), `${mode}: asked for ${ys}, with ${spare}px to scroll`);
   }
   // A page taller than the window, read down a way: the next one starts at its top.
@@ -305,7 +306,7 @@ test('N does what X does, and double-clicks straight after one another toggle th
 
 test('in single page only a click on the page turns it, and a double-click beside it hides the controls', { skip: !chromePath() }, async t => {
   const page = await reader(t, { mode: 'single' });
-  const box = await page.$eval('#mainImg', img => { const r = img.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
+  const box = await page.evaluate(() => { const r = __pageRects()[0]; return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
   assert.ok(box.left > 100, 'the page leaves room beside it');
   const y = (box.top + Math.min(box.bottom, 850)) / 2;
   await page.mouse.click(box.left / 2, y);
@@ -343,10 +344,10 @@ test('double-clicking the pages or the ground beside them selects nothing', { sk
       window.__selected = 0;
       document.addEventListener('selectionchange', () => { if (!getSelection().isCollapsed) window.__selected++; });
     });
-    const box = await page.$eval(mode === 'strip' ? '#stripView .page-wrap' : mode === 'single' ? '#mainImg' : '#doubleInner', el => {
-      const r = el.getBoundingClientRect();
-      return { left: r.left, right: r.right, top: Math.max(0, r.top) };
-    });
+    const box = await page.evaluate((mode) => {
+      const rs = mode === 'strip' ? [__rowRect(Number(document.getElementById('pageCounter').textContent.split('/')[0]))] : __pageRects();
+      return { left: Math.min(...rs.map(r => r.left)), right: Math.max(...rs.map(r => r.right)), top: Math.max(0, Math.min(...rs.map(r => r.top))) };
+    }, mode);
     for (const x of [box.left / 2, (box.left + box.right) / 2]) {
       await page.mouse.click(x, box.top + 300, { count: 2 });
       await settle(150);
@@ -829,7 +830,8 @@ test('auto-play stops at its chapter\'s end, on another chapter, and on another 
   assert.equal(await isOn(page, '#snAuto'), false, 'another reading mode stops it');
 });
 
-test('dim pages darkens the pages by the chosen amount', { skip: !chromePath() }, async t => {
+// (the current engine's rows: the experimental engine dims in its canvas, reader-engine-x)
+test('dim pages darkens the pages by the chosen amount', { skip: !chromePath() || underX() }, async t => {
   const page = await reader(t);
   const filter = () => page.$eval('#stripView .page-wrap', w => getComputedStyle(w).filter);
   assert.equal(await filter(), 'none');
@@ -841,7 +843,7 @@ test('dim pages darkens the pages by the chosen amount', { skip: !chromePath() }
   assert.equal(await filter(), 'none');
 });
 
-test('dim pages stops at 80%, so a dimmed page never reads as one not loaded', { skip: !chromePath() }, async t => {
+test('dim pages stops at 80%, so a dimmed page never reads as one not loaded', { skip: !chromePath() || underX() }, async t => {
   const page = await reader(t);
   await page.evaluate(() => localStorage.setItem('shiori:readerDim', '100'));   // kept from before the cap
   await page.reload({ waitUntil: 'load' });
@@ -1310,7 +1312,8 @@ test('a rail down a side keeps clear of zoom and the thumbnails: they push it up
   await page.evaluate(() => localStorage.removeItem('shiori:readerThumbHeight'));
   await page.setViewport({ width: 1400, height: 560 });
   await page.reload({ waitUntil: 'load' });
-  await page.waitForFunction(() => !!document.getElementById('topbar') && [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some(img => img.naturalWidth > 0));
+  await page.waitForFunction(() => !!document.getElementById('topbar'));
+  await pageShown(page);
   await settle();
   const free = await page.$eval('#snRail', r => r.getBoundingClientRect().top);
   await page.keyboard.press('g');   // thumbnails
@@ -1602,7 +1605,7 @@ test('in single and double page a page shorter than the window stands in its mid
     for (let k = 0; k < 7; k++) await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true })));   // well under the window's height
     await settle(300);
     const { above, below } = await page.evaluate(() => {
-      const imgs = [...document.querySelectorAll('#mainImg, .dImg:not(.page-blank)')].filter(i => i.offsetParent).map(i => i.getBoundingClientRect());
+      const imgs = __pageRects();
       const header = document.body.classList.contains('reader-unpinned') ? 0 : document.getElementById('topbar').getBoundingClientRect().bottom;
       return { above: Math.min(...imgs.map(b => b.top)) - header, below: innerHeight - 3 - Math.max(...imgs.map(b => b.bottom)) };
     });

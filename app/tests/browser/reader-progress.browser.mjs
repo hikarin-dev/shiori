@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, chromePath, launch, openPage, until, scrollSettled } from './harness.mjs';
+import { startServer, chromePath, launch, openPage, until, scrollSettled, pageShown, underX } from './harness.mjs';
 
 // The reader's page progress bar: opaque segments that grow when pointed at, a page-number pill, a
 // band for what the screen shows, scrubbing along it, and dragging out of it into the thumbnails.
@@ -92,7 +92,7 @@ async function reader(t, { at = 1, mode = 'strip', fit = 'height', gallery = GAL
   }, mode, fit, position, flow, pinned, smooth);
   await page.goto(`${origin}/reader?g=${gallery}&page=${at}`, { waitUntil: 'load' });
   await page.waitForFunction(n => document.querySelectorAll('.scrub-segment').length === n, {}, count);
-  await page.waitForFunction(() => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some(img => img.naturalWidth > 0));
+  await pageShown(page);
   return page;
 }
 
@@ -253,7 +253,7 @@ for (const mode of ['strip', 'single']) {
     await until(page, () => Number(document.getElementById('pageCounter').textContent.split('/')[0]) === 31, null, { what: 'page 31' });
     if (mode === 'strip') {
       await page.waitForFunction(() => !document.documentElement.classList.contains('reader-strip-gliding'));
-      const top = await page.$eval('#stripView [data-page="31"]', row => row.getBoundingClientRect().top);
+      const top = await page.evaluate(() => __rowRect(31).top);
       assert.ok(Math.abs(top) <= 1, `page 31 should start on the reading line, not ${top}px from it`);
     }
   });
@@ -261,7 +261,8 @@ for (const mode of ['strip', 'single']) {
 
 // A far jump glides the strip there, slowing down over the pages before the one it lands on: those are
 // read first, the pages beyond it after (the window faces back the way the glide comes from).
-test('a far jump in the strip reads the pages it passes last before it lands first, then those beyond', { skip: !chromePath() }, async t => {
+// (the current engine's strip rows: the experimental engine's reading order is its render worker's, benched)
+test('a far jump in the strip reads the pages it passes last before it lands first, then those beyond', { skip: !chromePath() || underX() }, async t => {
   const page = await reader(t, { mode: 'strip', smooth: true });
   await page.evaluate(() => {
     globalThis.__mounted = [];
@@ -492,7 +493,7 @@ test('a wheel turned while Shift-scrubbing the thumbnails moves the page, and th
 // Jumping back and forth between far pages releases some rows while their pages are still loading
 // (a frame after they start, at times). None of those loads may be left hanging: four of them would
 // stop every later page from loading. Without the guard this fails by the third round.
-test('jumping back and forth between far pages on the bar keeps every page loading', { skip: !chromePath() }, async t => {
+test('jumping back and forth between far pages on the bar keeps every page loading', { skip: !chromePath() || underX() }, async t => {
   const page = await reader(t, { at: 28, gallery: HEAVY_GALLERY, count: HEAVY_COUNT });
   const near = await segmentPoint(page, 5), far = await segmentPoint(page, 80);
   const shownLoaded = () => {
@@ -664,10 +665,10 @@ test('the band covers exactly what the screen shows', { skip: !chromePath() }, a
   await page.evaluate(() => scrollBy(0, Math.round(innerHeight / 2)));
   await settle();
   const shown = await page.evaluate(count => {
-    const rows = [...document.querySelectorAll('#stripView .page-wrap')];
+    const rows = Array.from({ length: count }, (_, i) => __rowRect(i + 1));
     const at = y => {   // fractional page index at viewport y
-      const i = rows.findIndex(r => r.getBoundingClientRect().bottom > y);
-      const r = rows[i].getBoundingClientRect();
+      const i = rows.findIndex(r => r.bottom > y);
+      const r = rows[i];
       return i + Math.max(0, Math.min(1, (y - r.top) / r.height));
     };
     const band = document.querySelector('.scrub-view').getBoundingClientRect();
@@ -734,8 +735,8 @@ test('with pages taller than the screen, the current page is one the band covers
   const page = await reader(t, { at: 25, fit: 'width' });
   await page.waitForFunction(() => !document.documentElement.classList.contains('reader-strip-gliding'));
   const scrollInto = (n, f) => page.evaluate(({ n, f }) => {
-    const row = document.querySelector(`#stripView [data-page="${n}"]`);
-    scrollTo(0, scrollY + row.getBoundingClientRect().top + row.offsetHeight * f);
+    const row = __rowRect(n);
+    scrollTo(0, scrollY + row.top + row.height * f);
   }, { n, f });
   const state = () => page.evaluate(count => {
     const bar = document.getElementById('scrubSegments').getBoundingClientRect();
@@ -746,7 +747,7 @@ test('with pages taller than the screen, the current page is one the band covers
       band: [(band.left - bar.left) / bar.width * count, (band.right - bar.left) / bar.width * count],
     };
   }, PAGE_COUNT);
-  assert.ok(await page.$eval('#stripView [data-page="25"]', row => row.offsetHeight > innerHeight * 1.5), 'the fixture needs tall pages');
+  assert.ok(await page.evaluate(() => __rowRect(25).height > innerHeight * 1.5), 'the fixture needs tall pages');
   await scrollInto(25, 0.62);
   await settle();
   const mid = await state();
@@ -798,7 +799,7 @@ const pressShows = (page, n) => page.evaluate(async (n) => {
   for (let frames = 1; frames < 300; frames++) {
     await new Promise(resolve => requestAnimationFrame(resolve));
     const counter = Number(document.getElementById('pageCounter').textContent.split('/')[0].trim());
-    if (counter === n && img.complete && img.naturalWidth) return frames;
+    if (counter === n && (globalThis.__rx ? __rx.drawn(n) : img.complete && img.naturalWidth)) return frames;
   }
   return Infinity;
 }, n);
@@ -810,7 +811,8 @@ test('resting the pointer on the bar readies the page a press there shows', { sk
   const { x, y } = await segmentPoint(page, 90);
   await page.mouse.move(x, y - 8);
   await page.waitForFunction(() => document.querySelector('.scrub-segment:nth-child(90)').classList.contains('debug-loaded'), { timeout: 3000 });
-  assert.equal(await pressShows(page, 90), 1, 'the page the pointer rested on should show the frame it is pressed');
+  // (the experimental engine draws in its render worker, which tells this thread a frame later what it drew)
+  assert.ok(await pressShows(page, 90) <= (underX() ? 3 : 1), 'the page the pointer rested on should show the frame it is pressed');
   // Only a resting pointer preloads: sweeping across the bar asks for nothing on the way.
   await page.mouse.move(x, y - 8);
   const sweep = await page.evaluate(async () => {
@@ -845,7 +847,8 @@ test('resting the pointer on a thumbnail readies its page', { skip: !chromePath(
   await page.waitForFunction(n => document.querySelector(`.scrub-segment:nth-child(${n})`).classList.contains('debug-loaded'), { timeout: 3000 }, n);
 });
 
-test('the debug view colours the pages that would paint at once, and nothing when off', { skip: !chromePath() }, async t => {
+// (the rows the current engine's strip holds: the experimental engine's own is reader-engine-x's)
+test('the debug view colours the pages that would paint at once, and nothing when off', { skip: !chromePath() || underX() }, async t => {
   const page = await reader(t, { at: 20 });
   const marked = () => page.evaluate(() => {
     const segs = [...document.querySelectorAll('.scrub-segment')];

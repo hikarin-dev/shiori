@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, chromePath, launch, openPage, until, scrollSettled } from './harness.mjs';
+import { startServer, chromePath, launch, openPage, until, scrollSettled, pageShown, underX } from './harness.mjs';
 
 const GALLERY = '1790000000201';
 const PAGE_COUNT = 180;
@@ -36,6 +36,19 @@ after(async () => { await browser?.close(); server?.close(); });
 
 async function reader(t, fit = 'off', { at = 1, pinned = false, thumbs } = {}) {
   const page = await openPage(browser, origin);
+  // the pages on screen, [page, px of the screen it fills], and whether a page shows its picture: in either engine
+  await page.evaluateOnNewDocument(() => {
+    globalThis.__onScreen = () => {
+      const out = [];
+      for (let n = 1, r; (r = __rowRect(n)); n++) if (r.bottom > 0 && r.top < innerHeight) out.push([n, Math.min(innerHeight, r.bottom) - Math.max(0, r.top)]);
+      return out;
+    };
+    globalThis.__painted = (n) => {
+      if (globalThis.__rx) return __rx.drawn(n);
+      const img = document.querySelector(`#stripView [data-page="${n}"] img`);
+      return !!(img?.getAttribute('src') && img.complete && img.naturalWidth);
+    };
+  });
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.evaluateOnNewDocument((fit, pinned, thumbs) => {
     localStorage.setItem('shiori:readerFitMode', JSON.stringify(fit));
@@ -44,7 +57,7 @@ async function reader(t, fit = 'off', { at = 1, pinned = false, thumbs } = {}) {
     if (thumbs !== undefined) localStorage.setItem('shiori:readerThumbsOpen', JSON.stringify(thumbs));
   }, fit, pinned, thumbs);
   await page.goto(`${origin}/reader?g=${GALLERY}&page=${at}`, { waitUntil: 'load' });
-  await page.waitForFunction(() => document.querySelector('#stripView img[src]')?.naturalWidth > 0);
+  await pageShown(page);
   return page;
 }
 
@@ -56,9 +69,9 @@ async function shiftKey(page, key) {
 
 async function expectPage(page, n) {
   await page.waitForFunction(n => {
-    const row = document.querySelector(`#stripView [data-page="${n}"]`);
+    const row = __rowRect(n);
     if (!row) return false;
-    const top = scrollY + row.getBoundingClientRect().top;
+    const top = scrollY + row.top;
     const pinned = !document.body.classList.contains('reader-unpinned');
     const inset = pinned ? parseInt(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h'), 10) : 0;
     const target = Math.max(0, Math.min(document.documentElement.scrollHeight - innerHeight, top - inset));
@@ -71,6 +84,7 @@ for (const fit of ['off', 'height']) {
     const page = await reader(t, fit);
     await shiftKey(page, 'D');
     await expectPage(page, PAGE_COUNT);
+    // (the experimental engine's pages are its render worker's: bounded by its budget, benched)
     const mounted = await page.$$eval('#stripView img[src]', imgs => imgs.length);
     assert.ok(mounted < 50, `only the nearby image window should be mounted: ${mounted}`);
     await shiftKey(page, 'A');
@@ -86,7 +100,7 @@ test('manual scrolling still interrupts a jump while images are loading', { skip
   await page.mouse.wheel({ deltaY: -700 });
   await page.waitForFunction(() => !document.documentElement.classList.contains('reader-strip-gliding'));
   await new Promise(resolve => setTimeout(resolve, 1000));
-  const remaining = await page.$eval('#stripView .page-wrap:last-child', row => row.getBoundingClientRect().top);
+  const remaining = await page.evaluate(n => __rowRect(n).top, PAGE_COUNT);
   assert.ok(remaining > 2000, 'the jump must stop before the destination when the user scrolls');
 });
 
@@ -109,9 +123,8 @@ function readingPoint(page) {
   return page.evaluate(() => {
     const pinned = !document.body.classList.contains('reader-unpinned');
     const line = pinned ? parseInt(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h'), 10) : 0;
-    for (const row of document.querySelectorAll('#stripView .page-wrap')) {
-      const r = row.getBoundingClientRect();
-      if (r.bottom > line) return { page: Number(row.dataset.page), top: r.top - line, frac: (line - r.top) / r.height };
+    for (let n = 1, r; (r = __rowRect(n)); n++) {
+      if (r.bottom > line) return { page: n, top: r.top - line, frac: (line - r.top) / r.height };
     }
   });
 }
@@ -193,7 +206,8 @@ function flyStrip(page, from, to, ms) {
   }, { from, to, ms });
 }
 
-test('flying past pages loads none of them, and the page it stops on loads at once', { skip: !chromePath() }, async t => {
+// (the current engine's rows: the experimental engine's reading while it flies is benched, strip-spin.ts)
+test('flying past pages loads none of them, and the page it stops on loads at once', { skip: !chromePath() || underX() }, async t => {
   const page = await reader(t);
   const loads = await flyStrip(page, 10, 150, 1500);
   assert.ok(loads <= 4, `passing ~140 pages in 1.5 s should load almost none of them, not ${loads}`);
@@ -210,21 +224,13 @@ test('flying past pages loads none of them, and the page it stops on loads at on
 function blankWhileScrolling(page, screensPerSec, ms) {
   return page.evaluate(async ({ screensPerSec, ms }) => {
     const raf = () => new Promise(resolve => requestAnimationFrame(resolve));
-    const rows = [...document.querySelectorAll('#stripView .page-wrap')];
     let blankPx = 0, allPx = 0, last = performance.now();
     const t0 = last;
     while (performance.now() - t0 < ms) {
       const now = await raf();
       scrollBy(0, innerHeight * screensPerSec * (now - last) / 1000);
       last = now;
-      const top = scrollY, bottom = scrollY + innerHeight;
-      for (const row of rows) {
-        if (row.offsetTop >= bottom || row.offsetTop + row.offsetHeight <= top) continue;
-        const shown = Math.min(bottom, row.offsetTop + row.offsetHeight) - Math.max(top, row.offsetTop);
-        const img = row.querySelector('img');
-        allPx += shown;
-        if (!(img.getAttribute('src') && img.complete && img.naturalWidth)) blankPx += shown;
-      }
+      for (const [n, shown] of __onScreen()) { allPx += shown; if (!__painted(n)) blankPx += shown; }
     }
     return blankPx / allPx;
   }, { screensPerSec, ms });
@@ -252,19 +258,11 @@ test('a wheel spun as fast as a free-spinning one finds every page loaded', { sk
   await settled(page);
   await page.mouse.move(640, 450);
   const sampling = page.evaluate(() => new Promise(resolve => {
-    const rows = [...document.querySelectorAll('#stripView .page-wrap')];
     const y0 = scrollY;
     let blankPx = 0, allPx = 0;
     const frame = () => {
       if (window.__spinDone) { resolve({ blank: blankPx / Math.max(1, allPx), screens: (scrollY - y0) / innerHeight }); return; }
-      const top = scrollY, bottom = scrollY + innerHeight;
-      if (top !== y0) for (const row of rows) {
-        if (row.offsetTop >= bottom || row.offsetTop + row.offsetHeight <= top) continue;
-        const shown = Math.min(bottom, row.offsetTop + row.offsetHeight) - Math.max(top, row.offsetTop);
-        const img = row.querySelector('img');
-        allPx += shown;
-        if (!(img.getAttribute('src') && img.complete && img.naturalWidth)) blankPx += shown;
-      }
+      if (scrollY !== y0) for (const [n, shown] of __onScreen()) { allPx += shown; if (!__painted(n)) blankPx += shown; }
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -307,7 +305,8 @@ test('a jump restyles only what changed, never the whole page', { skip: !chromeP
 const keptPages = (page) => page.evaluate(() => [...document.querySelectorAll('#stripView .page-wrap')]
   .filter(row => row.querySelector('img').getAttribute('src')).map(row => Number(row.dataset.page)));
 
-test('leaving scroll mode stops the strip loading and lets its pages go', { skip: !chromePath() }, async t => {
+// (the current engine's rows: the experimental engine draws every mode in one canvas)
+test('leaving scroll mode stops the strip loading and lets its pages go', { skip: !chromePath() || underX() }, async t => {
   const page = await reader(t);
   await page.evaluate(() => document.getElementById('modeSingle').click());
   await new Promise(resolve => setTimeout(resolve, 1000));
@@ -354,16 +353,17 @@ test('scrolled to the end, the last page stops right at the bottom bar', { skip:
   await expectPage(page, PAGE_COUNT);
   await page.keyboard.press('End');
   await page.waitForFunction(() => Math.abs(scrollY - (document.documentElement.scrollHeight - innerHeight)) <= 1);
+  await scrollSettled(page);   // (the end of the glide before: within a pixel of the end is not yet the end)
   const gap = await page.evaluate(n => {
-    const last = document.querySelector(`#stripView [data-page="${n}"]`);
-    return document.getElementById('scrubTrack').getBoundingClientRect().top - last.getBoundingClientRect().bottom;
+    return document.getElementById('scrubTrack').getBoundingClientRect().top - __rowRect(n).bottom;
   }, PAGE_COUNT);
   assert.ok(Math.abs(gap) < 1, `space between the last page and the bar: ${gap}px`);
 });
 
 // Every running spinner costs each frame's rendering, on screen or not: a series with thousands of
 // missing pages ran one per page and dropped to a few frames a second. Only those near the screen spin.
-test('only the missing pages near the screen show a spinner', { skip: !chromePath() }, async t => {
+// (the current engine's rows: the experimental engine draws a missing page's spinner in its canvas)
+test('only the missing pages near the screen show a spinner', { skip: !chromePath() || underX() }, async t => {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.evaluateOnNewDocument(() => localStorage.setItem('shiori:readerFitMode', JSON.stringify('height')));
@@ -424,7 +424,7 @@ test('the address follows the page being read, without adding history', { skip: 
   assert.equal(await page.evaluate(() => history.length), entries, 'no history entries');
   const at = await counter();
   await page.reload({ waitUntil: 'load' });
-  await page.waitForFunction(() => document.querySelector('#stripView img[src]')?.naturalWidth > 0);
+  await pageShown(page);
   await until(page, n => document.getElementById('pageCounter').textContent.split('/')[0].trim() === n, at, { what: `page ${at} after a reload` });
 });
 
@@ -438,7 +438,7 @@ test('opened without a page, a gallery resumes where it was left; once read to i
     { what: `page ${n} kept as where it was left` });
   const reopen = async () => {
     await page.goto(`${origin}/reader?g=${GALLERY}`, { waitUntil: 'load' });
-    await page.waitForFunction(() => document.querySelector('#stripView img[src]')?.naturalWidth > 0);
+    await pageShown(page);
     await settle(300);
   };
   await page.keyboard.press('ArrowRight');
