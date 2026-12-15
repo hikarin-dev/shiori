@@ -241,6 +241,8 @@ let _placeholderWidthRatio = A4_PLACEHOLDER_WIDTH_RATIO;
 let studyMode      = false;
 let hasStudy       = false;            // any page has study layers → the study segment is enabled
 let _translateAvailable = false;       // this gallery has a whole-page translation
+let _translatingIds = new Set();       // chapters whose translation is under way: their view offered, each page as it comes
+const _hasTranslation = () => _chapters.some(ch => !!ch.meta?.translated || _translatingIds.has(String(ch.id)));
 
 // Page images are served as blob: URLs. A blob URL references the IndexedDB-backed Blob — the
 // bytes stay on disk until an <img> actually needs them, and the browser discards decoded
@@ -326,6 +328,7 @@ async function _readPageUrl(page, key) {
   // Its study pictures come with it where its layers show them, held before any layer of the page is
   // built (they aren't in the study list: reader-study.js loadStudyRecords).
   notePictures(page.url, record);
+  if (record && record.translated == null && record.studyBg == null) _readPlain.add(page.url); else _readPlain.delete(page.url);
   const src = record ? _variantSrc(record) : null;
   const blob = await imageToBlob(src); if (_rsStopped) return;
   const url = blob ? URL.createObjectURL(blob) : '';
@@ -1422,7 +1425,8 @@ async function init() {
   // during idle time. (A study view of a gallery found to have no study layers opens off, below: both
   // show the original.)
   const saved = o.saved;
-  _translateAvailable = _chapters.some(ch => !!ch.meta?.translated);
+  _translatingIds = new Set(o.refs.filter((c, i) => o.translating?.[i]).map(c => String(c.id)));
+  _translateAvailable = _hasTranslation();
   translateDisplay = o.view.display;
   setStudyPrefs({
     display:  saved.readerStudyDisplay === 'text' ? 'text' : 'hardcoded_images',
@@ -1466,6 +1470,7 @@ async function init() {
   if (first?.src && _variantKey(pages[currentPage - 1]) === `${first.variant}:${first.url}`) {
     _rsUrls.add(first.src);   // revoked with the rest of this reader's (stop)
     notePictures(first.url, first.record);
+    if (first.record && first.record.translated == null && first.record.studyBg == null) _readPlain.add(first.url);
     _pageUrlCache.set(_variantKey(pages[currentPage - 1]), first.src);
     _notePageUrl(first.src, pages[currentPage - 1]);
     // Its decode is this reader's: asked for again, it answers (_decodeUrl).
@@ -1811,9 +1816,14 @@ function _onTranslateEvent(event) {
   const gid = String(event.gid);
   if (!_chapters.some(ch => String(ch.id) === gid)) return;
   const number = _pageJobs.get(gid);
+  if (event.status === 'started' || event.status === 'progress') { _translatingIds.add(gid); _queueLiveTranslations(gid); return; }
+  _translatingIds.delete(gid);
   if (event.status === 'done') {
     void _refreshTranslations(gid);
     if (number != null) pageStatus(t('page.done', { n: formatCount(number) }));
+  } else if (number == null && (event.status === 'error' || event.status === 'cancelled')) {
+    void _refreshTranslations(gid);   // (what it translated stays, shown; its view stays offered where some was)
+    return;
   } else if (event.status === 'error' && number != null) {
     pageStatus(t('page.failed', { n: formatCount(number), error: event.errorKey ? t(event.errorKey) : event.error || '' }), { error: true });
   } else if (event.status === 'cancelled' && number != null) {
@@ -1822,12 +1832,39 @@ function _onTranslateEvent(event) {
   _pageJobs.delete(gid);
 }
 
-async function _refreshTranslations(gid) {
+// A translation under way: each page shows its translation once it is done, the reader's own read again (no
+// reload, the page where it was): those near the page read without one (_readPlain) are asked whether they have
+// one now, a moment after the job says it moved on.
+const LIVE_NEAR = 12;
+const _readPlain = new Set();      // pages (url) read with no translation or study layers
+const _liveTimers = new Map();
+function _queueLiveTranslations(gid) {
+  if (_liveTimers.has(gid)) return;
+  _liveTimers.set(gid, setTimeout(() => { _liveTimers.delete(gid); void _liveTranslations(gid); }, 700));
+}
+async function _liveTranslations(gid) {
+  const ch = _chapters.find(c => String(c.id) === gid);
+  if (!ch || _rsStopped) return;
+  if (!_translateAvailable) { _translateAvailable = true; _syncStudyAvailability(); }
+  const near = [];
+  for (let n = Math.max(ch.start + 1, currentPage - LIVE_NEAR); n <= Math.min(ch.start + ch.count, currentPage + LIVE_NEAR); n++) {
+    const p = pages[n - 1];
+    if (p?.url && _readPlain.has(p.url)) near.push(p);
+  }
+  if (!near.length) return;
+  const now = await Promise.all(near.map(p => api.pages.get(p.gid, p.pageNum, p.url, []).catch(() => null))); if (_rsStopped) return;
+  const urls = new Set(near.filter((p, k) => now[k] && (now[k].translated != null || now[k].studyBg != null)).map(p => p.url));
+  if (!urls.size) return;
+  urls.forEach(u => _readPlain.delete(u));
+  await _refreshTranslations(gid, urls);
+}
+
+async function _refreshTranslations(gid, only = null) {
   const ch = _chapters.find(c => String(c.id) === gid);
   if (!ch) return;
   ch.meta = (await api.meta.get(gid).catch(() => null)) || ch.meta; if (_rsStopped) return;
-  _translateAvailable = _chapters.some(c => !!c.meta?.translated);
-  const urls = new Set(pages.slice(ch.start, ch.start + ch.count).map(p => p?.url).filter(Boolean));
+  _translateAvailable = _hasTranslation();
+  const urls = only || new Set(pages.slice(ch.start, ch.start + ch.count).map(p => p?.url).filter(Boolean));
   const stale = [];
   for (const url of urls) {
     for (const prefix of ['t:', 'b:']) {

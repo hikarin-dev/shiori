@@ -94,7 +94,8 @@ export function pageSource(record, translated, display) {
 //     opened gallery's page sizes), start (index into refs of the chapter opened, -1: nothing to show), within (its
 //     page number), view (openingView), study (chapter id → its study list, where the view reads it first; else
 //     null), first (the first page: { gid, pageNum, url, variant, record, src (its object URL, '' where it has
-//     none), decoded (a promise of the decoded <img>, null where it couldn't be) }, or null) }.
+//     none), decoded (a promise of the decoded <img>, null where it couldn't be) }, or null), translating (by
+//     chapter: its translation under way, not yet finished) }.
 // What is the gallery's, not the page's, may come from another opening of the same gallery (`gallery`: its
 // `gallery`). The first page's object URL and decode are the opening's until a reader takes them, and are let go
 // with it otherwise.
@@ -141,11 +142,13 @@ function readGallery(gid) {
     let start = refs.findIndex((c, i) => c.id === gid && pages[i].count);
     if (start < 0) start = pages.findIndex(p => p.count);
     const shown = refs.filter((c, i) => pages[i].count).map(c => c.id);
-    const settings = await saved;
-    const view = openingView(settings, refs.some((c, i) => pages[i].count && !!metas[i]?.translated));
+    // a chapter whose translation is still under way: its view offered, showing what is translated so far
+    const [settings, translating] = await Promise.all([saved, Promise.all(refs.map((c, i) => (metas[i]?.translated || !pages[i].count ? false
+      : platform.translateResume.get(c.id).then(r => !!r).catch(() => false))))]);
+    const view = openingView(settings, refs.some((c, i) => pages[i].count && (!!metas[i]?.translated || translating[i])));
     const study = view.studyFirst && shown.length ? readStudy(shown) : null;
     study?.then(lists => askFaces(lists, view, settings));
-    return { saved: settings, series, refs, members, lists, metas, pages, dims, start, view, study };
+    return { saved: settings, series, refs, members, lists, metas, pages, dims, start, view, study, translating };
   })();
   return { opened, base };
 }

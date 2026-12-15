@@ -1,0 +1,131 @@
+// reader-live-translation.browser.mjs — a translation still under way, read in both engines (the reader's own and
+// the experimental one): its view is offered from the start, translated pages show their translation and the rest
+// their original, and each page finished while the gallery is read shows its translation in place: no reload, no
+// page moved, no frame without the page.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+
+const GID = '1790000000981', N = 6;
+let server, origin, browser;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+before(async () => {
+  if (!chromePath()) return;
+  ({ server, origin } = await startServer());
+  browser = await launch();
+});
+after(async () => { await browser?.close(); server?.close(); });
+
+// a gallery of orange pages, none translated, with its translation under way (as the library keeps a job's place)
+async function seed(gid) {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async ({ gid, N }) => {
+    const api = await import('/app/js/api.js'), platform = await import('/app/js/platform.js');
+    const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+    g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 1150);
+    const orange = await c.convertToBlob({ type: 'image/png' });
+    await api.meta.put({ galleryId: gid, title: { english: 'Live translation fixture' }, numPages: N, translated: false });
+    for (let n = 1; n <= N; n++) await api.pages.put(gid, n, orange);
+    // (its pages still being sent: nothing polls a server for it)
+    await platform.translateResume.set({ gid, token: 'live-test', cursor: 0, phase: 'uploading', live: false });
+  }, { gid, N });
+  await page.close();
+}
+
+async function reader(t, { engineX, gid, view, display }) {
+  const page = await openPage(browser, origin);
+  t.after(async () => { await page.close(); });
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.evaluateOnNewDocument((o) => {
+    localStorage.setItem('shiori:readerEngineX', String(o.engineX));
+    localStorage.setItem('shiori:readerMode', '"single"');
+    localStorage.setItem('shiori:readerFitMode', '"height"');
+    localStorage.setItem('shiori:readerThumbsOpen', 'false');
+    localStorage.setItem('shiori:readerView', JSON.stringify(o.view));
+    localStorage.setItem('shiori:readerTranslateDisplay', JSON.stringify(o.display));
+    localStorage.setItem('shiori:readerDim', '0');
+    window.__loads = (window.__loads || 0) + 1;
+  }, { engineX, view, display });
+  await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
+  await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none'
+    && document.getElementById('pageCounter')?.textContent.trim().length > 0, null, { what: 'the reader' });
+  await sleep(800);
+  await page.evaluate(() => { window.__same = true; });   // (gone if the page loads again)
+  return page;
+}
+
+// the colour at the window's middle (the page, single page fit height)
+async function middle(page) {
+  const shot = await page.screenshot({ encoding: 'base64', clip: { x: 630, y: 440, width: 20, height: 20 }, captureBeyondViewport: false });
+  return page.evaluate(async (b64) => {
+    const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const o = new OffscreenCanvas(1, 1).getContext('2d');
+    o.drawImage(bmp, 10, 10, 1, 1, 0, 0, 1, 1);
+    return [...o.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  }, shot);
+}
+const near = (c, [r, g, b]) => Math.abs(c[0] - r) < 30 && Math.abs(c[1] - g) < 30 && Math.abs(c[2] - b) < 30;
+const ORANGE = [0xcc, 0x88, 0x44], BLUE = [0x44, 0x88, 0xcc], GREEN = [0x44, 0xaa, 0x44];
+
+// page n finished by the translation: stored as a job stores it, then the job's progress told
+async function finish(page, gid, n, kind) {
+  await page.evaluate(async ({ gid, n, kind, N }) => {
+    const api = await import('/app/js/api.js'), platform = await import('/app/js/platform.js');
+    const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+    g.fillStyle = kind === 'image' ? '#48c' : '#4a4'; g.fillRect(0, 0, 800, 1150);
+    const blob = await c.convertToBlob({ type: 'image/png' });
+    if (kind === 'image') await api.derived.putTranslation(gid, n, { image: blob, pipeline: { job: 'live', lines: [], read: [], regions: [] } });
+    else await api.derived.putStudy(gid, n, { bg: blob, page: { w: 800, h: 1150 }, bubbles: [
+      { box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Live ${n}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } },
+    ] });
+    platform.jobs.publish({ gid, kind: 'translate', status: 'progress', done: n, total: N });
+  }, { gid, n, kind, N });
+}
+
+for (const engineX of [false, true]) {
+  const name = engineX ? 'the experimental engine' : 'the reader\'s own engine';
+  test(`${name}: a translation under way is offered, and a page finished while it is read shows its translation in place`, { skip: !chromePath() }, async (t) => {
+    const gid = String(Number(GID) + (engineX ? 1 : 0));
+    await seed(gid);
+    const page = await reader(t, { engineX, gid, view: 'translate', display: 'image' });
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('reader-engine-x')), engineX, 'the engine asked for');
+    assert.equal(await page.evaluate(() => document.getElementById('translateSeg')?.hasAttribute('data-missing') ?? false), false, 'the translation view offered while it runs');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('shiori:readerView'))), 'translate', 'the view kept');
+    assert.ok(near(await middle(page), ORANGE), 'a page not yet translated shows its original');
+    const counter = await page.evaluate(() => document.getElementById('pageCounter').textContent.trim());
+    await finish(page, gid, 2, 'image');
+    // every sample until it shows: the original or the translation, never neither
+    const seen = [];
+    for (let k = 0; k < 80; k++) {
+      const c = await middle(page);
+      seen.push(c);
+      if (near(c, BLUE)) break;
+      await sleep(60);
+    }
+    assert.ok(near(seen.at(-1), BLUE), `page 2's translation shows: ${JSON.stringify(seen.at(-1))}`);
+    assert.ok(seen.every((c) => near(c, ORANGE) || near(c, BLUE)), `nothing but the page meanwhile: ${JSON.stringify(seen.filter((c) => !near(c, ORANGE) && !near(c, BLUE)))}`);
+    assert.equal(await page.evaluate(() => window.__same === true), true, 'not loaded again');
+    assert.equal(await page.evaluate(() => document.getElementById('pageCounter').textContent.trim()), counter, 'the same page');
+    // a page further on, finished: shown translated when turned to
+    await finish(page, gid, 3, 'image');
+    await sleep(1200);
+    await page.keyboard.press('ArrowRight');
+    await until(page, () => document.getElementById('pageCounter').textContent.trim().startsWith('3'), null, { what: 'page 3' });
+    for (let k = 0; k < 40 && !near(await middle(page), BLUE); k++) await sleep(60);
+    assert.ok(near(await middle(page), BLUE), 'page 3 shows its translation');
+  });
+
+  test(`${name}: a translation under way shown as text, each page's text and clean page come together as it is finished`, { skip: !chromePath() }, async (t) => {
+    const gid = String(Number(GID) + (engineX ? 3 : 2));
+    await seed(gid);
+    const page = await reader(t, { engineX, gid, view: 'translate', display: 'text' });
+    assert.ok(near(await middle(page), ORANGE), 'the original first');
+    await finish(page, gid, 2, 'text');
+    for (let k = 0; k < 80 && !near(await middle(page), GREEN); k++) await sleep(60);
+    assert.ok(near(await middle(page), GREEN), 'the clean page shows');
+    await until(page, () => [...document.querySelectorAll('.page-wrap')].some((w) => /Live 2/.test(w.textContent)), null, { what: 'page 2\'s text' });
+    assert.equal(await page.evaluate(() => window.__same === true), true, 'not loaded again');
+  });
+}
