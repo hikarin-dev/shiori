@@ -120,7 +120,7 @@ export async function openPage(browser, origin, { allow = [], reader = process.e
   await page.setViewport({ width: 1280, height: 900 });
   // READER_ENGINE_X=1: every page starts with the experimental reader engine switched on, so the reader's suites
   // can be run against it to find where it differs from the reader's own (a test may still set it itself)
-  if (process.env.READER_ENGINE_X === '1') await page.evaluateOnNewDocument(() => { if (localStorage.getItem('shiori:readerEngineX') === null) localStorage.setItem('shiori:readerEngineX', 'true'); });
+  if (process.env.READER_ENGINE_X === '1') await page.evaluateOnNewDocument(() => { try { if (localStorage.getItem('shiori:readerEngineX') === null) localStorage.setItem('shiori:readerEngineX', 'true'); } catch { /* (a document of no storage: a sandboxed frame) */ } });
   // __rowRect(n): page n's box on screen in the reader, in either engine (the current engine's strip row, or the
   // experimental engine's page as it is drawn)
   await page.evaluateOnNewDocument(() => {
