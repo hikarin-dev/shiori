@@ -871,11 +871,14 @@ body.thumb-dragging * {
 .scrub-segment.debug-loaded { background: var(--debug); }
 html.reader-engine-x .scrub-segment.debug-loaded { --debug: var(--debug-x); }   /* the experimental engine's: purple */
 
-/* Stats for nerds (src/reader-x/stats.ts): a see-through panel held by the top left of the reading area, under the
-   top bar; it takes no click but its close button, and its figures change in place (tabular, so nothing shifts). */
+/* Stats for nerds (src/reader-x/stats.ts): a see-through panel held by the top left, as far from the window's edges
+   as the side navigation's panels (--sn-top, --sn-left: clear of a progress bar on that edge, however far it grows),
+   under the top bar, and clear of what the side navigation puts in that corner: a rail along the top, or down the
+   left under its chapter pill (then beside the rail and under the pill, where the pill steps when crowded). It takes
+   no click but its close button, and its figures change in place (tabular, so nothing shifts). */
 .rx-stats {
-  position: fixed; left: 12px; top: calc(var(--topbar-h, 0px) + 12px); z-index: 40; pointer-events: none;
-  min-width: 300px; padding: 8px 10px; border-radius: var(--radius-6);
+  position: fixed; left: var(--sn-left, 12px); top: calc(var(--topbar-h, 0px) + var(--sn-top, 12px)); z-index: 40; pointer-events: none;
+  min-width: 300px; max-width: 420px; padding: 8px 10px; border-radius: var(--radius-6);
   background: color-mix(in srgb, var(--popover) 78%, transparent); color: var(--popover-foreground);
   border: 1px solid var(--border); font: 11px/1.45 var(--font-mono); font-variant-numeric: tabular-nums;
 }
@@ -884,10 +887,17 @@ html.reader-engine-x .scrub-segment.debug-loaded { --debug: var(--debug-x); }   
   pointer-events: auto; width: 20px; height: 20px; border: 0; border-radius: var(--radius-4); background: transparent;
   color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer;
 }
-.rx-stats dl { display: grid; grid-template-columns: max-content 1fr; gap: 0 10px; margin: 0; }
+html.reader-side-nav .rx-stats { top: var(--sn-top); }
+html.reader-side-nav[data-sn-pos="top"] .rx-stats { top: calc(var(--sn-top) + var(--sn-size) + 10px); }
+html.reader-side-nav[data-sn-pos="left"] .rx-stats { top: calc(var(--sn-top) + var(--sn-pill-h, var(--sn-size)) + 10px); left: calc(var(--sn-left) + var(--sn-size) + 10px); }
+/* Figure, then its sparkline where it has one (the last ten seconds, YouTube's way); the engine's and the
+   renderer's rows, which can say why the experimental engine or WebGPU isn't drawing, wrap across both. */
+.rx-stats dl { display: grid; grid-template-columns: max-content 1fr 64px; gap: 0 10px; margin: 0; align-items: center; }
 .rx-stats dt { color: var(--muted-foreground); }
 .rx-stats dd { margin: 0; white-space: nowrap; }
-.rx-stats-graphs { display: block; width: 100%; margin-top: 8px; }
+.rx-stats dd:is([data-field="engine"], [data-field="renderer"]) { grid-column: 2 / 4; white-space: normal; overflow-wrap: anywhere; }
+.rx-stats dd:is([data-field="engine"], [data-field="renderer"]) + .rx-spark { display: none; }
+.rx-spark { display: block; width: 64px; height: 12px; }
 .scrub-segment.debug-loaded:is(.active, .tip) { background: color-mix(in srgb, var(--debug) 55%, #000); }
 /* The number of the page pointed at: one pill for the whole bar. It rises out of the bar at the first
    page pointed at, glides along it from page to page (_glideTip), and sinks back where it is. */

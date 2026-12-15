@@ -14,16 +14,21 @@ export interface Backend {
   resize(w: number, h: number): void;
   // `src` decoded at sw×sh, kept at dw×dh. Throws when the GPU has no room (the caller shrinks its budget).
   upload(src: unknown, sw: number, sh: number, dw: number, dh: number): Promise<Tex> | Tex;
-  // A page's text layer as the browser painted it (an ElementImage of the canvas's own drawable child, HTML-in-canvas):
-  // WebGL2 only (WebGPU's drawElementImageToTexture drew nothing, Chrome 159).
-  uploadElement?(im: unknown, w: number, h: number): Tex;
+  sync?: boolean;   // (its uploads are done when upload returns: the worker uploads in the frame, before drawing)
+  // A page's text layer, drawn by the text worker (text-worker.ts): kept as it is, its alpha straight (the draw
+  // multiplies it in); at once (WebGL2) or once the GPU's queue has it (WebGPU). Throws when there is no room.
+  uploadText(bmp: ImageBitmap, w: number, h: number): Tex | Promise<Tex>;   // (the bitmap's top left w × h)
   free(t: Tex): void;
   draw(ground: number[], card: number[], quads: Quad[], dim: number): void;
-  // Called once if the device is lost; the backend is dead after it.
-  onLost(fn: () => void): void;
+  // Called once if the device is lost (with the browser's reason), the backend is dead after it.
+  onLost(fn: (why: string) => void): void;
+  // A GPU error no call caught (WebGPU's uncapturederror): told, as the reason for a loss may lie there.
+  onError?(fn: (why: string) => void): void;
   // Called when a page kept turns out grey and is kept in a quarter of the memory: the bytes given back.
   onSaved?(fn: (t: Tex, bytes: number) => void): void;
   destroy(): void;
+  // (tests) the device or context lost on purpose
+  loseForTest?(): void;
 }
 
 const LANCZOS_WGSL = /* wgsl */ `
@@ -79,10 +84,12 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   let c = textureSample(t, s, v.uv);
   let pic = vec4f(select(c.rgb, c.rrr, q.mode.z > 0.5) * q.mode.y, 1.0);
+  // (mode.w: a text layer, as the browser painted it (not premultiplied), blended over its page; dimmed with it)
+  if (q.mode.w > 0.5) { return vec4f(c.rgb * c.a * q.mode.y, c.a); }
   return select(pic, vec4f(q.color.rgb * q.mode.y, 1.0), q.mode.x > 0.5);
 }`;
 
-const STRIDE = 256, MAX_QUADS = 64;
+const STRIDE = 256, MAX_QUADS = 128;   // (a page and its text: two each)
 
 // Whether a page is grey: one flag set by any pixel whose channels differ (more than a step of rounding).
 const GREY_WGSL = /* wgsl */ `
@@ -104,16 +111,19 @@ const PACK_WGSL = /* wgsl */ `
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(textureLoad(t, vec2i(p.xy), 0).g, 0, 0, 1); }`;
 
 // ── WebGPU ──
-export async function webgpu(canvas: OffscreenCanvas, { grey = true } = {}): Promise<Backend | null> {
+// (why: told the reason it can't be had, for stats for nerds' Renderer row)
+export async function webgpu(canvas: OffscreenCanvas, { grey = true } = {}, why: (s: string) => void = () => {}): Promise<Backend | null> {
   const gpu = (navigator as unknown as { gpu?: any }).gpu;
-  if (!gpu) return null;
-  const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
-  if (!adapter) return null;
+  if (!gpu) { why('not in this browser'); return null; }
+  let err = '';
+  const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' }).catch((e: Error) => { err = e?.message || String(e); return null; });
+  if (!adapter) { why(err ? `no adapter: ${err}` : 'no adapter'); return null; }
   const maxDim = Math.min(16384, adapter.limits.maxTextureDimension2D);
-  const device = await adapter.requestDevice({ requiredLimits: { maxTextureDimension2D: maxDim } }).catch(() => null);
-  if (!device) return null;
-  const ctx = canvas.getContext('webgpu') as any;
-  if (!ctx) { device.destroy(); return null; }
+  const device = await adapter.requestDevice({ requiredLimits: { maxTextureDimension2D: maxDim } }).catch((e: Error) => { err = e?.message || String(e); return null; });
+  if (!device) { why(`no device: ${err || 'refused'}`); return null; }
+  let ctx: any = null;
+  try { ctx = canvas.getContext('webgpu'); } catch (e) { err = (e as Error)?.message || String(e); }
+  if (!ctx) { device.destroy(); why(`no canvas context${err ? `: ${err}` : ' (the canvas has another)'}`); return null; }
   const format = gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format, alphaMode: 'opaque' });
   const U = (globalThis as any).GPUBufferUsage, T = (globalThis as any).GPUTextureUsage, S = (globalThis as any).GPUShaderStage;
@@ -136,6 +146,10 @@ export async function webgpu(canvas: OffscreenCanvas, { grey = true } = {}): Pro
   const drawPipe = device.createRenderPipeline({
     layout: device.createPipelineLayout({ bindGroupLayouts: [drawLayout] }),
     vertex: { module: drawMod, entryPoint: 'vs' }, fragment: { module: drawMod, entryPoint: 'fs', targets: [{ format }] }, primitive: { topology: 'triangle-list' } });
+  const textPipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [drawLayout] }),
+    vertex: { module: drawMod, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
+    fragment: { module: drawMod, entryPoint: 'fs', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] } });
   const quadU = device.createBuffer({ size: STRIDE * MAX_QUADS, usage: U.UNIFORM | U.COPY_DST });
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const blank = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST });
@@ -179,8 +193,9 @@ export async function webgpu(canvas: OffscreenCanvas, { grey = true } = {}): Pro
       savedFn?.(t, before - t.bytes);
     } catch { /* lost or let go: nothing to keep */ } finally { flag.destroy(); read.destroy(); }
   }
-  let lostFn: (() => void) | null = null, dead = false;
-  device.lost.then(() => { if (!dead) { dead = true; lostFn?.(); } });
+  let lostFn: ((why: string) => void) | null = null, errFn: ((why: string) => void) | null = null, dead = false;
+  device.lost.then((info: { reason?: string; message?: string }) => { if (!dead) { dead = true; lostFn?.(`${info?.reason || 'unknown'}${info?.message ? `: ${info.message}` : ''}`); } });
+  device.addEventListener?.('uncapturederror', (e: any) => errFn?.(`${e.error?.constructor?.name || 'error'}: ${e.error?.message || ''}`));
   const quadData = new Float32Array(STRIDE / 4 * MAX_QUADS);
   const scratches: ({ w: number; h: number; tex: any } | null)[] = [null, null];
   const scratch = (k: number, w: number, h: number, format: string, usage: number) => {
@@ -235,31 +250,54 @@ export async function webgpu(canvas: OffscreenCanvas, { grey = true } = {}): Pro
     free(t) {
       const h = t.handle as any;
       h.gone = true;
-      if (!h.grey && pool.length < POOL) pool.push({ w: t.w, h: t.h, tex: h.tex }); else h.tex.destroy();
+      if (!h.grey && !h.text && pool.length < POOL) pool.push({ w: t.w, h: t.h, tex: h.tex }); else h.tex.destroy();
+    },
+    // (a texture of its own, told done once the queue has it: its errors come then)
+    async uploadText(bmp, w, h) {
+      if (w > maxDim || h > maxDim || w < 1 || h < 1) throw new Error(`text ${w}x${h} past the GPU's ${maxDim}`);
+      device.pushErrorScope('out-of-memory');
+      device.pushErrorScope('validation');
+      const tex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+      device.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex, premultipliedAlpha: false }, [w, h]);
+      const bad = await device.popErrorScope(), oom = await device.popErrorScope();
+      if (oom || bad) { tex.destroy(); throw new Error(oom ? 'out-of-memory' : `gpu: ${bad.message}`); }
+      return { w, h, bytes: w * h * 4, handle: { tex, group: groupFor(tex.createView()), grey: false, text: true } };   // (text: never pooled as a page's)
     },
     draw(ground, card, quads, dim) {
       if (dead) return;
-      const W = canvas.width, H = canvas.height, n = Math.min(MAX_QUADS, quads.length);
+      const W = canvas.width, H = canvas.height, n = Math.min(MAX_QUADS / 2, quads.length);
       for (let k = 0; k < n; k++) {
-        const q = quads[k], o = k * STRIDE / 4;
+        const q = quads[k], o = 2 * k * STRIDE / 4;
         quadData[o] = q.x / W * 2 - 1; quadData[o + 1] = 1 - q.y / H * 2; quadData[o + 2] = (q.x + q.w) / W * 2 - 1; quadData[o + 3] = 1 - (q.y + q.h) / H * 2;
         quadData[o + 4] = card[0]; quadData[o + 5] = card[1]; quadData[o + 6] = card[2]; quadData[o + 7] = 1;
-        quadData[o + 8] = q.tex ? 0 : 1; quadData[o + 9] = 1 - dim; quadData[o + 10] = q.tex && (q.tex.handle as any).grey ? 1 : 0;
+        quadData[o + 8] = q.tex ? 0 : 1; quadData[o + 9] = 1 - dim; quadData[o + 10] = q.tex && (q.tex.handle as any).grey ? 1 : 0; quadData[o + 11] = 0;
+        // its text, on the same rectangle in the same pass: it can't drift from its page
+        const t = o + STRIDE / 4;
+        for (let j = 0; j < 4; j++) quadData[t + j] = quadData[o + j];
+        quadData[t + 8] = 0; quadData[t + 9] = 1 - dim; quadData[t + 10] = 0; quadData[t + 11] = 1;
       }
-      if (n) device.queue.writeBuffer(quadU, 0, quadData, 0, n * STRIDE / 4);
+      if (n) device.queue.writeBuffer(quadU, 0, quadData, 0, 2 * n * STRIDE / 4);
       const enc = device.createCommandEncoder();
       const p = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [ground[0], ground[1], ground[2], 1] }] });
       p.setPipeline(drawPipe);
       for (let k = 0; k < n; k++) {
-        p.setBindGroup(0, quads[k].tex ? (quads[k].tex!.handle as any).group : blankGroup, [k * STRIDE]);
+        const q = quads[k];
+        p.setBindGroup(0, q.tex ? (q.tex.handle as any).group : blankGroup, [2 * k * STRIDE]);
         p.draw(6);
+        if (!q.tex || !q.text) continue;
+        p.setPipeline(textPipe);
+        p.setBindGroup(0, (q.text.handle as any).group, [(2 * k + 1) * STRIDE]);
+        p.draw(6);
+        p.setPipeline(drawPipe);
       }
       p.end();
       device.queue.submit([enc.finish()]);
     },
     onLost(fn) { lostFn = fn; },
+    onError(fn) { errFn = fn; },
     onSaved(fn) { savedFn = fn; },
     destroy() { dead = true; try { ctx.unconfigure(); } catch {} device.destroy(); },
+    loseForTest() { device.destroy(); },
   };
 }
 
@@ -304,7 +342,7 @@ void main() {
 
 export function webgl2(canvas: OffscreenCanvas): Backend | null {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false }) as WebGL2RenderingContext | null;
-  if (!gl) return null;
+  if (!gl || gl.isContextLost()) return null;   // (lost: tried again once restored)
   const prog = (vs: string, fs: string) => {
     const p = gl.createProgram()!;
     for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
@@ -340,13 +378,12 @@ export function webgl2(canvas: OffscreenCanvas): Backend | null {
     gl.uniform2f(l.src, sw, sh); gl.uniform2f(l.dir, horiz ? 1 : 0, horiz ? 0 : 1); gl.uniform1f(l.scale, scale);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
-  let lostFn: (() => void) | null = null, dead = false;
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!dead) { dead = true; lostFn?.(); } });
+  let lostFn: ((why: string) => void) | null = null, dead = false;
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!dead) { dead = true; lostFn?.('WebGL context lost'); } });
   return {
-    kind: 'webgl2', maxDim,
+    kind: 'webgl2', maxDim, sync: true,
     resize(w, h) { canvas.width = w; canvas.height = h; },
     upload(src, sw, sh, dw, dh) {
-      gl.getError();
       const full = tex(sw, sh, gl.RGBA8);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sw, sh, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
@@ -359,13 +396,14 @@ export function webgl2(canvas: OffscreenCanvas): Backend | null {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.deleteTexture(full); gl.deleteTexture(mid);
       }
-      if (gl.getError() === gl.OUT_OF_MEMORY) { gl.deleteTexture(out); throw new Error('out-of-memory'); }
       return { w: dw, h: dh, bytes: dw * dh * 4, handle: out };
     },
-    uploadElement(im, w, h) {
+    uploadText(bmp, w, h) {
+      if (w > maxDim || h > maxDim || w < 1 || h < 1) throw new Error(`text ${w}x${h} past the GPU's ${maxDim}`);
       gl.getError();
       const t = tex(w, h, gl.RGBA8);
-      (gl as unknown as { texElementSubImage2D(t: number, l: number, x: number, y: number, s: unknown): void }).texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, im);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
       const err = gl.getError();
       if (err) { gl.deleteTexture(t); throw new Error(err === gl.OUT_OF_MEMORY ? 'out-of-memory' : `upload ${err}`); }
       return { w, h, bytes: w * h * 4, handle: t };
@@ -397,5 +435,6 @@ export function webgl2(canvas: OffscreenCanvas): Backend | null {
     },
     onLost(fn) { lostFn = fn; },
     destroy() { dead = true; (gl.getExtension('WEBGL_lose_context') as { loseContext(): void } | null)?.loseContext(); },
+    loseForTest() { const x = gl.getExtension('WEBGL_lose_context') as { loseContext(): void; restoreContext(): void } | null; x?.loseContext(); setTimeout(() => x?.restoreContext(), 300); },
   };
 }

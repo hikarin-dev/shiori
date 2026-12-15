@@ -410,7 +410,7 @@ export default {
   'stats.decoders': 'Decoders busy',
   'stats.queue': 'Queue · uploads',
   'stats.decodes': 'Decodes',
-  'stats.drops': 'Dropped',
+  'stats.drops': 'Decodes discarded',
   'stats.upload': 'Upload/frame',
   'stats.reads': 'Library reads',
   'stats.camera': 'Camera → aim',

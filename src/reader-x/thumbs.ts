@@ -295,8 +295,9 @@ export function thumbStrip(host: ThumbHost) {
     return want >= 0 ? els.get(want) || null : null;
   }
   function scrollTo(x: number) { strip.scrollLeft = x; place(); }
-  new ResizeObserver(() => { stripW = strip.clientWidth; place(true); }).observe(strip);
-  signal.addEventListener('abort', () => { stripW = 0; });
+  const sized = new ResizeObserver(() => { stripW = strip.clientWidth; place(true); });
+  sized.observe(strip);
+  signal.addEventListener('abort', () => { stripW = 0; sized.disconnect(); });   // (else each visit's stayed, with its thumbnails)
 
   function enqueue(img: HTMLImageElement) {
     const gi = Number(img.dataset.idx), key = host.key(gi);

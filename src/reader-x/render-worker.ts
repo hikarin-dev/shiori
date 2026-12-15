@@ -40,7 +40,8 @@ const textReady = new Set<number>();
 // pass, so it moves with its page in every frame; a page with text shows once its text texture is in (textReady).
 let gtext = false;
 const TX = new Map<number, Tex>();
-function dropText(i: number) { const t = TX.get(i); if (t) { TX.delete(i); texBytes -= t.bytes; be?.free(t); } textReady.delete(i); }
+function dropText(i: number) { const t = TX.get(i); if (t) { TX.delete(i); texBytes -= t.bytes; be?.free(t); } textReady.delete(i); textQ.get(i)?.bmp.close(); textQ.delete(i); textSeq.set(i, (textSeq.get(i) || 0) + 1); }
+function dropQueuedText() { for (const p of textQ.values()) p.bmp.close(); textQ.clear(); }
 // Views switched in place (gtext): the pictures and text of the views left are kept for the pages near the screen
 // (kept: by picture, original 'o', translated 't', clean 'c'; keptText: by view), so a switch back is a swap in the
 // next frame; and after a switch the screen goes on showing the view before, whole, until every page on it is
@@ -52,6 +53,7 @@ const FLIP_MS = 1500, KEEP_NEAR = 3;
 function freeKept(m: Map<number, Tex>, i: number) { const t = m.get(i); if (t) { m.delete(i); texBytes -= t.bytes; be?.free(t); } }
 function setView(m: { pic: string; key: string; text: boolean }) {
   if (m.key === viewKey) return;
+  drawnTex = new WeakSet();
   const near = (i: number) => distance(i) <= KEEP_NEAR;
   // what this view showed, kept for the pages near; the new view's own, kept from before, taken back
   if (picKey !== m.pic) {
@@ -70,7 +72,7 @@ function setView(m: { pic: string; key: string; text: boolean }) {
   }
   const kt = keptText.get(viewKey) || new Map<number, Tex>(); keptText.set(viewKey, kt);
   for (const [i, t] of TX) { if (near(i)) kt.set(i, t); else { texBytes -= t.bytes; be?.free(t); } }
-  TX.clear(); textReady.clear();
+  TX.clear(); textReady.clear(); dropQueuedText();
   const tb = keptText.get(m.key);
   if (tb) { for (const [i, t] of tb) { TX.set(i, t); textReady.add(i); } keptText.delete(m.key); }
   flip = { pic: picKey, key: viewKey, until: performance.now() + FLIP_MS };
@@ -95,7 +97,34 @@ function pruneKept(over: boolean) {
 }
 // pages still to come (a gallery downloading): their placeholder is what shows of them, at once, never held back for
 const absent = new Set<number>();
-const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (!(synced || gtext) || !(needText ? needText.has(i) : true) || textReady.has(i));
+// Pages whose translation came while the gallery is read (a translation under way, R): each goes on showing what
+// it showed, its picture and its text, until its new picture (pic) and its new text (text) are both in, then both
+// are swapped in one frame (refreshed).
+type Refresh = { pic: boolean; text: boolean; next: Tex | null; tnext: Tex | null };
+const R = new Map<number, Refresh>();
+// (gtext: a page waits for its text, so it never shows without it and then gains it; but not while pages are passed
+// faster than TEXT_WAIT_RATE a second, as no one reads them and the main thread lays out some 15-30 pages' text a
+// second: they show as they come, their text when it is in, and are not held grey)
+const TEXT_WAIT_RATE = 6;
+const textWaits = () => !gtext || Math.abs(S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel) < TEXT_WAIT_RATE;
+// (once a picture is drawn it goes on being drawn while on screen, in this view: a page never comes and goes as
+// the speed crosses TEXT_WAIT_RATE, or its text is let go)
+let drawnTex = new WeakSet<Tex>();
+const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (R.has(i) || drawnTex.has(P[i].tex!) || !(synced || gtext) || !(needText ? needText.has(i) : true) || textReady.has(i) || !textWaits());
+function refreshed(i: number) {
+  const r = R.get(i);
+  if (!r || (r.pic && !r.next) || (r.text && !r.tnext)) return;
+  R.delete(i);
+  if (r.next) { const old = P[i].tex; if (old) { texBytes -= old.bytes; be?.free(old); } P[i].tex = r.next; P[i].used = performance.now(); }
+  if (r.tnext) { const old = TX.get(i); if (old && old !== r.tnext) { texBytes -= old.bytes; be?.free(old); } TX.set(i, r.tnext); textReady.add(i); }
+  dirty = true;
+}
+function dropRefresh(i: number) {
+  const r = R.get(i);
+  if (!r) return;
+  for (const t of [r.next, r.tnext]) if (t && t !== P[i]?.tex && t !== TX.get(i)) { texBytes -= t.bytes; be?.free(t); }
+  R.delete(i);
+}
 let view: View;
 let dpr = 1, count = 0, dims: (Dim | undefined)[] = [];
 let ground = [0, 0, 0], card = [0.2, 0.2, 0.2], dim = 0;
@@ -118,6 +147,25 @@ function glide(t: number) {
   const nx = (x + a * t) * e;
   camV = (camV - GLIDE_K * a * t) * e;
   if (Math.abs(nx) < 0.5 && Math.abs(camV) < 20) { cam.y = cam.ty; camV = 0; } else cam.y = cam.ty + nx;
+}
+// Moves without a glide (smooth page scrolling off), coming as a run (a held wheel's notches, a held key): the
+// strip is drawn where the run stands half an input interval or so back, at the run's own pace, so each frame moves
+// it as far as the last (input comes some 80 times a second, frames at the screen's rate: a jump at each input
+// showed it still on half the frames and twice as far on the others). It lags the input by some PACE_LAG ms at most;
+// a move by itself (a key, a jump) is there at once.
+const PACE_LAG = 50, PACE_CATCH = 120;
+let inGap = 16;   // ms between the run's moves, as they come
+function pace(dt: number): boolean {
+  const rem = cam.ty - cam.y, v = Math.abs(vel) / 1000, now = performance.now();
+  if (!S || !v || track.length < 2 || now - lastMove > 150 || Math.sign(rem) !== Math.sign(vel) || Math.abs(rem) > v * 250) return false;
+  // (it keeps two input intervals behind, so input coming unevenly, two at once then none, still moves it evenly;
+  // further behind than that, it catches up over PACE_CATCH ms rather than at once)
+  const lag = Math.min(PACE_LAG, Math.max(16, 2 * inGap)), ahead = Math.abs(rem) - v * lag;
+  const step = Math.min(Math.abs(rem), Math.max(0, v * dt + ahead * Math.min(1, dt / PACE_CATCH)));
+  cam.y += Math.sign(rem) * step;
+  if (Math.abs(cam.ty - cam.y) < 0.5) cam.y = cam.ty;
+  camV = 0;
+  return true;
 }
 const track: [number, number][] = [];   // [when, where] of the camera's recent moves
 // What a page takes from its decode beginning to its picture on the GPU (ms), as measured.
@@ -146,7 +194,7 @@ function target(i: number) {
   const k = be ? Math.min(1, be.maxDim / Math.max(tw, th)) : 1;
   return { tw: Math.max(1, Math.floor(tw * k)), th: Math.max(1, Math.floor(th * k)) };
 }
-const sharp = (i: number) => { const t = P[i]?.tex; if (!t) return false; const g = target(i); return Math.abs(t.w - g.tw) <= 1 && Math.abs(t.h - g.th) <= 1; };
+const sharp = (i: number) => { const r = R.get(i); if (r?.pic) return !!r.next; const t = P[i]?.tex; if (!t) return false; const g = target(i); return Math.abs(t.w - g.tw) <= 1 && Math.abs(t.h - g.th) <= 1; };
 
 // The pages on screen with the camera at (y, s): their quads in device pixels.
 function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
@@ -350,6 +398,53 @@ function drop(i: number) {
 // A batch runs up to UPLOAD_MS, yielding to the frame loop at each upload. 6 ms held the strip's pages back: at 8 MP,
 // 45k px/s, the screen was grey 37-44 % with every decode thread busy; 12 ms 25 %, 20 ms 10-14 % (2026-12-14).
 const UPLOAD_MS = 20;
+// A backend whose uploads return at once (WebGL2: texSubImage2D blocks the worker) runs its batch in the frame, before
+// it is drawn, and a shorter one: a 20 ms batch after each frame let one frame in three be drawn, and single page at
+// 35k px/s painted 53-58 pages a second against WebGPU's 147 (heavy-text fixture, 2026-12-15).
+const UPLOAD_SYNC_MS = 8;
+const UPT = { n: 0, ms: 0, px: 0 };   // (dump: uploads, their time, their pixels)
+// ── Text layers (gtext), put on the GPU in the frame before it is drawn ──
+// Each page's layer, painted by the browser and drawn into a picture by the text worker (text-worker.ts), comes
+// here through its port. A page's text is painted again as its outlines are traced and its faces come: only the
+// latest of each is uploaded, on screen first, up to TEXT_MS a frame. (Drawn here from the browser's paint, some
+// 30 ms a page of translated text, a translation shown as text moved at some 15 frames a second, unevenly.)
+const TEXT_MS = 6;
+type TextPic = { bmp: ImageBitmap; w: number; h: number };   // (its picture: the bitmap's top left w × h)
+const textQ = new Map<number, TextPic>(), textSeq = new Map<number, number>();   // (textSeq: a page's text let go, its uploads under way dropped)
+const textCut = new Map<number, number>();   // (a page's text let go: the main thread's capture count then; those before it, dropped)
+function onTextBitmap(m: { i: number; key: string; cap: number; w: number; h: number; bmp: ImageBitmap | null }) {
+  if (!m.bmp) return;
+  if (m.key !== viewKey || m.cap <= (textCut.get(m.i) ?? 0)) { m.bmp.close(); return; }   // (kept before the GPU is had: uploaded once it is)
+  textQ.get(m.i)?.bmp.close();
+  textQ.set(m.i, { bmp: m.bmp, w: m.w, h: m.h });
+  dirty = true; kick();
+}
+function textSome(order: number[]) {
+  if (!textQ.size || !be) return;
+  const t0 = performance.now();
+  const rank = new Map<number, number>();
+  for (const i of order) if (!rank.has(i)) rank.set(i, rank.size);
+  const list = [...textQ.keys()].sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9));
+  for (const i of list) {
+    if (performance.now() - t0 >= TEXT_MS && performance.now() !== t0) break;
+    const { bmp, w, h } = textQ.get(i)!; textQ.delete(i);
+    const b = be, key = viewKey, seq = textSeq.get(i) || 0;
+    let up: Tex | Promise<Tex>;
+    try { up = b.uploadText(bmp, w, h); } catch { bmp.close(); continue; }   // (no room: the page waits, its text asked again as it is built again)
+    if (!(up instanceof Promise)) { bmp.close(); putText(i, up); dirty = true; continue; }
+    // (WebGPU: its errors told later; what was let go meanwhile is dropped)
+    void up.then((t) => {
+      if (be !== b || viewKey !== key || (textSeq.get(i) || 0) !== seq) { b.free(t); return; }
+      putText(i, t); dirty = true; kick();
+    }, () => {}).finally(() => bmp.close());
+  }
+}
+function putText(i: number, t: Tex) {
+  const rf = R.get(i);
+  if (rf?.text) { if (rf.tnext) { texBytes -= rf.tnext.bytes; be?.free(rf.tnext); } rf.tnext = t; texBytes += t.bytes; refreshed(i); return; }
+  const old = TX.get(i); if (old) { texBytes -= old.bytes; be?.free(old); }
+  TX.set(i, t); texBytes += t.bytes; textReady.add(i);
+}
 async function uploadSome() {
   if (!be || !uploads.length) return;
   const t0 = performance.now();
@@ -367,22 +462,27 @@ async function uploadSome() {
   const rank = new Map<number, number>();
   for (const i of [...onScreen(cam.y, cam.s).map(idxOf), ...between, ...wanted().order]) if (!rank.has(i)) rank.set(i, rank.size);
   uploads.sort((a, b) => (rank.get(a.i) ?? 1e9) - (rank.get(b.i) ?? 1e9));
-  while (uploads.length && (performance.now() - t0 < UPLOAD_MS || performance.now() === t0)) {
+  const limit = be.sync ? UPLOAD_SYNC_MS : UPLOAD_MS;
+  while (uploads.length && (performance.now() - t0 < limit || performance.now() === t0)) {
     const u = uploads.shift()!;
     const g = target(u.i);
     // passed, or no longer wanted at this size: not worth the upload
     if (!rank.has(u.i) || g.tw !== u.tw || g.th !== u.th) { u.image.close(); if (statsOn) ST.drops.push(performance.now()); continue; }
     let tex: Tex;
     try {
+      const tu = performance.now();
       const pr = be.upload(u.image, u.w, u.h, u.tw, u.th);
       u.image.close();
-      tex = await pr;
+      tex = pr instanceof Promise ? await pr : pr;
+      UPT.n++; UPT.ms += performance.now() - tu; UPT.px += u.w * u.h;
     } catch (err) {
       u.image.close();
       if (/memory/i.test(String((err as Error)?.message))) shrink();
       continue;
     }
     if (stopped) { be?.free(tex); return; }
+    const rf = R.get(u.i);
+    if (rf?.pic) { if (rf.next) { texBytes -= rf.next.bytes; be?.free(rf.next); } rf.next = tex; texBytes += tex.bytes; refreshed(u.i); dirty = true; continue; }
     drop(u.i);
     P[u.i].tex = tex; texBytes += tex.bytes; P[u.i].used = performance.now();
     dirty = true;
@@ -464,7 +564,7 @@ function frame(t: number) {
   frameMs = frameMs * 0.9 + Math.max(4, Math.min(50, dt)) * 0.1;
   if (cam.y !== cam.ty) {
     if (cam.smooth) glide(glideFirst ? 1 / 60 : dt / 1000);
-    else { cam.y = cam.ty; camV = 0; }
+    else if (!pace(dt)) { cam.y = cam.ty; camV = 0; }
     glideFirst = false;
     dirty = true;
   }
@@ -473,10 +573,12 @@ function frame(t: number) {
   if (!uploading && uploads.length) { uploading = true; uploadSome().finally(() => { uploading = false; kick(); }); }
   const ss = shownSpread();
   if (ss !== shownS) { shownS = ss; dirty = true; }
+  if (textQ.size) textSome([...onScreen(cam.y, ss).map(idxOf), ...wanted().order]);
   const quads = onScreen(cam.y, ss);
   if (flip) dirty = true;
   if (dirty && !inFlight && !heldBack(ss)) {
     be.draw(ground, card, flipped(quads), dim); dirty = false;
+    for (const q of quads) if (q.tex) drawnTex.add(q.tex);
     if (statsOn) noteFrame(t, quads);
     // the pages this frame shows sharp (what a test or a bench reads as "shown")
     const drawn = quads.filter((q) => q.tex && sharp(idxOf(q))).map(idxOf).join(',');
@@ -487,23 +589,24 @@ function frame(t: number) {
   if (statsOn) notePassed(t);
   if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
   if (probe) {
-    logBuf.push(performance.timeOrigin + performance.now(), quads.length);
-    for (const q of quads) { const i = idxOf(q); logBuf.push(i, q.tex ? (sharp(i) ? 2 : 1) : 0); }
+    // (each frame: when, the camera (strip px, or the spread), and each page on screen: its picture's state, its text drawn)
+    logBuf.push(performance.timeOrigin + performance.now(), quads.length, S ? cam.y : ss);
+    for (const q of quads) { const i = idxOf(q); logBuf.push(i, q.tex ? (sharp(i) ? 2 : 1) : 0, q.tex && q.text ? 1 : 0); }
     if (t - lastLog > 250) { post({ type: 'log', buf: logBuf }); logBuf = []; lastLog = t; }
   }
   // where the camera is shown (the main thread's scrollbar and the bar's band follow it as it glides)
-  if (cam.y !== toldY || cam.x !== toldX || cam.s !== toldS) { toldY = cam.y; toldX = cam.x; toldS = cam.s; post({ type: 'at', y: cam.y, x: cam.x, s: cam.s }); }
-  // the pages that would show at once (for the bar's debug view)
+  // (ss: the spread drawn, which a page mode holds while the one turned to isn't ready: its text is kept; v: pages
+// (spreads) a second)
+  if (cam.y !== toldY || cam.x !== toldX || cam.s !== toldS || ss !== toldSS) { toldY = cam.y; toldX = cam.x; toldS = cam.s; toldSS = ss; post({ type: 'at', y: cam.y, x: cam.x, s: cam.s, ss, v: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel }); }
+  // the pages drawn now or drawn as soon as they're on screen (the bar's debug view), told the frame they change
   const busy = ports.some((p) => p.job) || uploads.length || uploading;
   const going = cam.y !== cam.ty || busy || dirty || vel || (probe && logBuf.length) || statsOn;
-  if (t - lastLoadedAt > 120 || !going) {   // (and before the loop sleeps: the last change is told)
-    lastLoadedAt = t;
-    const loaded = P.map((p, i) => (p.tex && sharp(i) ? i : -1)).filter((i) => i >= 0).join(',');
-    if (loaded !== lastLoaded) { lastLoaded = loaded; post({ type: 'loaded', list: loaded }); }
-  }
+  let loaded = '';
+  for (let i = 0; i < P.length; i++) if (P[i].tex && shows(i)) loaded += (loaded ? ',' : '') + i;
+  if (loaded !== lastLoaded) { lastLoaded = loaded; post({ type: 'loaded', list: loaded }); }
   if (going) kick();
 }
-let lastLoadedAt = 0, toldY = -1, toldX = 0, toldS = -1, lastDrawn = '';
+let toldY = -1, toldX = 0, toldS = -1, toldSS = -1, lastDrawn = '';
 
 // ── Stats for nerds (stats.ts): kept only while the panel is open, sent four times a second ──
 let statsOn = false, lastStats = 0, uploadMs = 0;
@@ -560,22 +663,40 @@ function postStats() {
   } });
 }
 
-// ── Device loss: a new device, every picture decoded again; three losses in a row and the reader hands over ──
+// ── Device loss: a new device (or the WebGL context restored), every picture decoded again from the files still
+// held; never handed over: tried again, less often each time (at most every 10 s), for as long as the reader is open ──
+// (why: the reason WebGPU isn't drawing, told in stats for nerds' Renderer row: the override, its error, or the
+// losses; a canvas that took WebGL2 can't take WebGPU again, so a later opening tries it afresh)
+let why = '', errors = 0;
 async function start(): Promise<boolean> {
-  be = noGpu ? null : (onlyGl ? null : await webgpu(canvas, { grey: greyOn }).catch(() => null)) || (() => { try { return webgl2(canvas); } catch { return null; } })();
+  let gpuWhy = '';
+  be = noGpu ? null : (onlyGl ? null : await webgpu(canvas, { grey: greyOn }, (s) => { gpuWhy = s; }).catch((e) => { gpuWhy = String(e?.message || e); return null; })) || (() => { try { return webgl2(canvas); } catch { return null; } })();
+  if (be?.kind === 'webgl2') why = onlyGl ? 'set to WebGL2' : `WebGPU unavailable: ${gpuWhy}`;
+  else if (be) why = '';
   if (!be) return false;
+  be.onError?.((s) => { if (errors++ < 5) post({ type: 'gpuError', why: s }); });
   be.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
   be.onSaved?.((_t, bytes) => { texBytes -= bytes; kick(); });   // a grey page kept in a quarter: room for more
-  be.onLost(() => {
+  be.onLost((lostWhy) => {
     for (const p of P) p.tex = null;
-    if (gtext) { TX.clear(); textReady.clear(); kept.clear(); keptText.clear(); flip = null; post({ type: 'textLost' }); }   // (the main thread paints them again)
+    if (gtext) { TX.clear(); textReady.clear(); dropQueuedText(); kept.clear(); keptText.clear(); flip = null; post({ type: 'textLost' }); }   // (the main thread paints them again)
     texBytes = 0; uploads.splice(0).forEach((u) => u.image.close());
     be = null;
-    if (++losses > 3) { post({ type: 'lost' }); return; }
-    start().then((ok) => { if (!ok) post({ type: 'lost' }); else { dirty = true; kick(); } });
+    losses++; post({ type: 'gpuLost', losses, why: lostWhy });
+    revive(0);
   });
   return true;
 }
+
+function revive(k: number) {
+  setTimeout(async () => {
+    if (stopped || be) return;
+    const ok = await start().catch(() => false);
+    if (ok) { budgetShare = Math.max(budgetShare, 0.5); dirty = true; kick(); post({ type: 'gpuBack', backend: be!.kind, why }); } else revive(k + 1);
+  }, Math.min(10000, 250 * 2 ** k));
+}
+// (tests: the device lost on purpose)
+function loseNow() { be?.loseForTest?.(); }
 
 scope.onmessage = async (e: MessageEvent) => {
   const m = e.data;
@@ -588,11 +709,12 @@ scope.onmessage = async (e: MessageEvent) => {
       P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
       for (const i of m.absent || []) absent.add(i);
       addPorts(m.ports);
+      if (m.textPort) (m.textPort as MessagePort).onmessage = (e) => onTextBitmap(e.data);
       tune.max = m.adapt || 0;
       cam.y = cam.ty = m.cam.y; cam.s = m.cam.s;
       relayout();
       const ok = await start();
-      post(ok ? { type: 'ready', backend: be!.kind, maxDim: be!.maxDim, adapter: be!.adapter || '' } : { type: 'fail' });
+      post(ok ? { type: 'ready', backend: be!.kind, maxDim: be!.maxDim, adapter: be!.adapter || '', why } : { type: 'fail' });
       if (ok) kick();
       break;
     }
@@ -610,7 +732,7 @@ scope.onmessage = async (e: MessageEvent) => {
       const pos = S ? m.ty : m.s, step = pos - (S ? cam.ty : cam.s);
       if (step) {
         restAt = -1;
-        if (now - lastMove > 200) track.length = 0;
+        if (now - lastMove > 200) track.length = 0; else inGap = inGap * 0.8 + Math.min(100, now - lastMove) * 0.2;
         track.push([now, S ? cam.ty : cam.s]);
         while (track.length > 1 && now - track[0][0] > 250) track.shift();
         const [t0, p0] = track[0], span = now - t0;
@@ -620,7 +742,7 @@ scope.onmessage = async (e: MessageEvent) => {
       if (m.smooth && cam.y === cam.ty) glideFirst = true;   // a glide from rest: its first frame counts as 1/60 s
       cam.ty = m.ty; cam.smooth = !!m.smooth; cam.x = m.x || 0;
       if (m.s !== cam.s) { cam.s = m.s; cam.y = m.ty; }
-      if (!m.smooth || cam.y === cam.ty) { cam.y = m.ty; camV = 0; }
+      if (cam.y === cam.ty || (!m.smooth && !(S && step && pace(0)))) { cam.y = m.ty; camV = 0; }
       dirty = true; kick();
       break;
     }
@@ -666,27 +788,26 @@ scope.onmessage = async (e: MessageEvent) => {
       dirty = true; kick();
       break;
     }
-    case 'textImage': {   // a page's text layer as the browser painted it (gtext): its texture, in place of the one before
-      const im = m.im as { close?(): void };
-      // (an ElementImage tells no size: the browser's own, at the canvas's pixels a CSS px)
-      const k = canvas.width / view.vw, tw = Math.round(m.ds?.width ?? m.cw * k), th = Math.round(m.ds?.height ?? m.ch * k);
-      if (be?.uploadElement && tw > 0 && th > 0) {
-        try {
-          const t = be.uploadElement(im, tw, th);
-          const old = TX.get(m.i); if (old) { texBytes -= old.bytes; be.free(old); }
-          TX.set(m.i, t); texBytes += t.bytes; textReady.add(m.i);
-        } catch { /* (no room: the page waits, its text asked again as it is let go and built again) */ }
+    case 'showView': setView(m); break;
+    case 'refresh': {   // pages translated since read (engine.ts liveTranslation): read again, shown as before until then
+      for (const { i, pic, text } of m.list as { i: number; pic: boolean; text: boolean }[]) {
+        if (!P[i]) continue;
+        dropRefresh(i);
+        for (const m of [...kept.values(), ...keptText.values()]) freeKept(m, i);   // (the views left showed it untranslated)
+        if (!pic && !text) continue;
+        if (!P[i].tex) { if (pic && P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; P[i].asked = false; } if (text) textReady.delete(i); continue; }   // (not shown yet: read as it comes)
+        R.set(i, { pic, text: text && gtext, next: null, tnext: null });
+        if (pic) { if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; } P[i].asked = false; lastWant = ''; }
       }
-      im.close?.();
       dirty = true; kick();
       break;
     }
-    case 'showView': setView(m); break;
-    case 'untext': for (const i of m.list) dropText(i); dirty = true; kick(); break;
+    case 'lose': loseNow(); break;
+    case 'untext': for (const i of m.list) { dropText(i); textCut.set(i, m.cap || 0); } dirty = true; kick(); break;
     case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
     case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-    case 'dump': post({ type: 'dump', state: { threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
-      tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind } }); break;
+    case 'dump': post({ type: 'dump', state: { flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady.has(idxOf(q)), !!TX.get(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), txt: [...textReady].join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT } }); break;
     case 'stop': {
       stopped = true;
       for (const u of uploads.splice(0)) u.image.close();

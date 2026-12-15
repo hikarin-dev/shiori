@@ -7,7 +7,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
 
-const GID = '1790000000971', TR = '1790000000972', ST = '1790000000973', N = 8;
+const GID = '1790000000971', TR = '1790000000972', ST = '1790000000973', N = 8, LONG = '1790000000974', NL = 60;
 let server, origin, browser;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -17,7 +17,7 @@ before(async () => {
   browser = await launch();
   const page = await openPage(browser, origin);
   await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
-  await page.evaluate(async ({ GID, TR, ST, N }) => {
+  await page.evaluate(async ({ GID, TR, ST, N, LONG, NL }) => {
     const api = await import('/app/js/api.js');
     const png = async (colour) => {
       const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
@@ -42,7 +42,10 @@ before(async () => {
         { box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Hello ${n}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } },
       ] });
     }
-  }, { GID, TR, ST, N });
+    // a longer gallery, its pages in turns of colour, for the strip moved through
+    await api.meta.put({ galleryId: LONG, title: { english: 'Engine X long fixture' }, numPages: NL });
+    for (let n = 1; n <= NL; n++) await api.pages.put(LONG, n, await png(['#c84', '#8c4', '#48c'][n % 3]));
+  }, { GID, TR, ST, N, LONG, NL });
   await page.close();
 });
 
@@ -68,8 +71,9 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {} } = 
     for (const [k, v] of Object.entries(o.extra)) localStorage.setItem(k, v);
     // the text layers over the pages shown: synced (.rx-layers, hidden off screen) or painted into the canvas (gtext:
     // the canvas's own children, placed for the pointer at rest)
-    window.__shownWraps = () => [...document.querySelectorAll('.rx-layers .page-wrap, .rx-canvas > .page-wrap')]
-      .filter((w) => (w.parentElement.classList.contains('rx-layers') ? w.style.visibility !== 'hidden' : !!w.style.transform && w.style.pointerEvents !== 'none'));
+    window.__shownWraps = () => [...document.querySelectorAll('.rx-layers .page-wrap, .rx-text-canvas > .page-wrap')]
+      // (a drawn text layer is placed for the pointer by the canvas (updateElementGeometry), cleared while moving)
+      .filter((w) => (w.parentElement.classList.contains('rx-layers') ? w.style.visibility !== 'hidden' : !w.parentElement.getElementTransform(w).isIdentity));
   }, { nav, view, extra });
   await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
   await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none'
@@ -429,23 +433,27 @@ async function seedSeries() {
       const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
       g.fillStyle = ['#c84', '#48c', '#4a4'][k]; g.fillRect(0, 0, 800, 1150);
       const blob = await c.convertToBlob({ type: 'image/png' });
-      await api.meta.put({ galleryId: gid, title: title(`Chapter ${k + 1}`), tags: [], numPages: 4 });
-      for (let n = 1; n <= 4; n++) await api.pages.put(gid, n, blob);
+      await api.meta.put({ galleryId: gid, title: title(`Chapter ${k + 1}`), tags: [], numPages: 4, translated: true });
+      for (let n = 1; n <= 4; n++) {
+        await api.pages.put(gid, n, blob);
+        // (each page a translation shown as text: its words name the chapter and the page)
+        await api.derived.putStudy(gid, n, { bg: blob, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, tr: `Ch${k + 1} p${n}`, src: 'あ', style: { fontSize: 40, fg: [0, 0, 0] } }] });
+      }
     }
     await api.series.write(ids[0], ids.map((id, k) => ({ id, title: `Part ${k + 1}`, number: k + 1 })), { seriesTitle: title('X series'), seriesTags: [] });
   }, SER);
   await setup.close();
 }
-async function seriesReader(t, { at, mode, transitions = true }) {
+async function seriesReader(t, { at, mode, transitions = true, view = 'off' }) {
   await seedSeries();
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.setViewport({ width: 1280, height: 900 });
   await page.evaluateOnNewDocument((o) => {
-    for (const [k, v] of Object.entries({ readerEngineX: true, readerMode: o.mode, readerFitMode: 'height', readerThumbsOpen: false, readerView: 'off', readerDim: 0,
+    for (const [k, v] of Object.entries({ readerEngineX: true, readerMode: o.mode, readerFitMode: 'height', readerThumbsOpen: false, readerView: o.view, readerTranslateDisplay: 'text', readerDim: 0,
       readerChapterDivider: o.transitions, readerStripMode: 'series', readerSmoothScroll: false, readerProgressPosition: 'bottom' })) localStorage.setItem(`shiori:${k}`, JSON.stringify(v));
     localStorage.setItem('shiori-reader-nav', 'top');
-  }, { mode, transitions });
+  }, { mode, transitions, view });
   await page.goto(`${origin}/reader?g=${at[0]}&page=${at[1]}`, { waitUntil: 'load' });
   await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none' && !!globalThis.__rx, null, { what: 'the reader' });
   assert.ok(await runsX(page), 'the experimental engine reads the series');
@@ -466,6 +474,15 @@ test('a series under the experimental engine, read as one strip: the chapter\'s 
   await page.evaluate(() => scrollTo(0, scrollY + __rowRect(10).top));   // chapter 3, page 2
   await until(page, (g) => new URLSearchParams(location.search).get('g') === g && new URLSearchParams(location.search).get('page') === '2', SER[2], { what: 'the address on chapter 3, page 2' });
   assert.deepEqual(await where(page), [SER[2], '2 / 4', 4, 'Chapter 3']);
+});
+
+test('a series in a translation view under the experimental engine: each chapter\'s text over its pages, the view turned off in place', { skip: !chromePath() }, async (t) => {
+  const page = await seriesReader(t, { at: [SER[1], 2], mode: 'single', view: 'translate' });
+  await page.evaluate(() => { window.__shownWraps = () => [...document.querySelectorAll('.rx-layers .page-wrap, .rx-text-canvas > .page-wrap')].filter((w) => (w.parentElement.classList.contains('rx-layers') ? w.style.visibility !== 'hidden' : !w.parentElement.getElementTransform(w).isIdentity)); });
+  await until(page, () => window.__shownWraps().some((w) => /Ch2 p2/.test(w.textContent)), null, { what: 'chapter 2\'s page 2 text' });
+  await page.keyboard.press(']');
+  await until(page, () => window.__shownWraps().some((w) => /Ch3 p1/.test(w.textContent)), null, { what: 'chapter 3\'s text' });
+  assert.ok(await runsX(page), 'nothing handed over');
 });
 
 test('a series under the experimental engine, in single page: the transition page between chapters, [ and ], and a held key stopping at a chapter\'s edge', { skip: !chromePath() }, async (t) => {
@@ -502,4 +519,73 @@ test('a small machine\'s budget with WebGL2 alone: the strip run through and bac
     await page.evaluate((k) => __rx.goTo(k), k);
     await until(page, (k) => __rx.cur === k && __rx.drawn(k), k, { what: `page ${k} drawn` });
   }
+});
+
+// The debug view's loaded pages, under the experimental engine, are those it draws now or would draw the frame they
+// came on screen: told each frame they change. While the strip moves, every page drawn is marked by the next frame,
+// and a page isn't let go and marked again within the second (marks that flicker as the strip moves).
+test('the debug view\'s loaded pages follow what the experimental engine draws, frame by frame, as the strip moves', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { gid: LONG, extra: { 'shiori:readerDebugLoaded': 'true', 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"width"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  await page.mouse.move(640, 450);
+  const rec = page.evaluate(() => new Promise((done) => {
+    const out = [], t0 = performance.now();
+    const tick = () => {
+      const marks = [...document.querySelectorAll('.scrub-segment')].map((s, k) => (s.classList.contains('debug-loaded') ? k + 1 : 0)).filter(Boolean);
+      out.push([performance.now(), window.__rx.drawnList(), marks]);
+      if (performance.now() - t0 < 2500) requestAnimationFrame(tick); else done(out);
+    };
+    requestAnimationFrame(tick);
+  }));
+  for (let k = 0; k < 60; k++) { await page.mouse.wheel({ deltaY: 400 }); await sleep(25); }
+  const frames = await rec;
+  let unmarked = 0, flicker = 0;
+  const off = new Map();
+  for (let f = 0; f < frames.length; f++) {
+    const [at, drawn, marks] = frames[f], next = frames[f + 1]?.[2] || marks;
+    for (const n of drawn) if (!marks.includes(n) && !next.includes(n)) unmarked++;
+    const prev = frames[f - 1]?.[2] || [];
+    for (const n of prev) if (!marks.includes(n)) off.set(n, at);
+    for (const n of marks) if (!prev.includes(n) && off.has(n) && at - off.get(n) < 1000) flicker++;
+  }
+  assert.ok(frames.some(([, d]) => d.some((n) => n > 10)), 'the strip moved on');
+  assert.equal(unmarked, 0, 'pages drawn but not marked');
+  assert.equal(flicker, 0, 'marks let go and back within a second');
+});
+
+// Stats for nerds stands at the top left, as near the corner as the panels around it let it (the same distance from
+// the window's edges as the side navigation's panels), and over none of them: the top bar, the side navigation's
+// chapter pill, rail and zoom, the progress bar however far it grows, in every navigation and place.
+test('stats for nerds at the top left, clear of the bars and panels, in every navigation and bar place', { skip: !chromePath() }, async (t) => {
+  const cases = [];
+  for (const bar of ['bottom', 'top', 'left', 'right']) {
+    for (const pin of ['1', '0']) cases.push({ nav: 'top', bar, pin });
+    for (const place of ['right-start', 'left-start', 'left-center', 'top-start', 'top-center', 'top-end', 'bottom-start']) cases.push({ nav: 'side', bar, place, pin: '1' });
+  }
+  const page = await reader(t, { extra: { 'shiori:readerStats': 'true' } });
+  const bad = [];
+  for (const c of cases) {
+    // (set as each document starts, after the reader's own defaults: the last one set is this case's)
+    await page.evaluateOnNewDocument((c) => {
+      localStorage.setItem('shiori-reader-nav', c.nav); localStorage.setItem('shiori-reader-pin', c.pin); localStorage.setItem('shiori-reader-side-pin', c.pin);
+      localStorage.setItem('shiori:readerProgressPosition', JSON.stringify(c.bar)); localStorage.setItem('shiori-reader-nav-place', c.place || 'right-start');
+    }, c);
+    await page.reload({ waitUntil: 'load' });
+    await until(page, () => !!document.querySelector('.rx-stats') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'the stats' });
+    await sleep(400);
+    const r = await page.evaluate(() => {
+      const box = (el) => { if (!el || getComputedStyle(el).display === 'none' || getComputedStyle(el).visibility === 'hidden') return null; const b = el.getBoundingClientRect(); return b.width && b.height ? { x: b.left, y: b.top, r: b.right, b: b.bottom } : null; };
+      const bar = document.getElementById('bottombar');
+      const zone = parseFloat(getComputedStyle(bar).getPropertyValue('--bar-zone')) || 0, at = bar.dataset.position;
+      // (the bar as far as it grows: its zone, from its edge)
+      const bb = box(bar), grown = bb && { x: bb.x, y: bb.y, r: at === 'left' ? bb.x + zone : bb.r, b: at === 'top' ? bb.y + zone : bb.b };
+      const others = { topbar: box(document.getElementById('topbar')), pill: box(document.getElementById('snChapter')), rail: box(document.getElementById('snRail')), zoom: box(document.getElementById('sideZoom')), bar: grown };
+      return { stats: box(document.querySelector('.rx-stats')), others };
+    });
+    const s = r.stats, hit = Object.entries(r.others).filter(([, o]) => o && s && s.x < o.r && o.x < s.r && s.y < o.b && o.y < s.b).map(([k]) => k);
+    if (!s || hit.length) bad.push(`${JSON.stringify(c)}: over ${hit.join(', ')} ${JSON.stringify(s)}`);
+    c.at = s && [Math.round(s.x * 10) / 10, Math.round(s.y * 10) / 10];
+  }
+  console.log(cases.map((c) => `${c.nav} ${c.bar} ${c.place || 'pin ' + c.pin}: ${c.at}`).join('\n'));
+  assert.deepEqual(bad, []);
 });
