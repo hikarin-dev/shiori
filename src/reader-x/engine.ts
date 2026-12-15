@@ -1427,7 +1427,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!force && key === nearKey) return;
     nearKey = key; toBuild = new Set(build);
     worker?.postMessage({ type: 'textWant', list: want });
-    layers.frame(new Map(), build, keep);
+    // (the pages shown first: a layer sized again is one a frame)
+    const shownRects = new Map<number, Rect>();
+    for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) shownRects.set(i, r); }
+    layers.frame(shownRects, build, keep);
     if (placed) placeAtRest();   // (at rest: those built now placed too)
   }
   // the pages whose text the render worker holds, told as that changes: the latency of each newly in measured

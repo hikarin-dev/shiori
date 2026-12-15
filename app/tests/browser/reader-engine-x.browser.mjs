@@ -1086,3 +1086,27 @@ test('views switched in place under the experimental engine: no frame shows one 
   assert.deepEqual(bad, [], `${seen.length} frames, each one view whole`);
   assert.equal(await page.evaluate(async () => { __rx.dump(); await new Promise((r) => setTimeout(r, 200)); return window.__rxDump.mixed; }), 0, 'no frame drawn with one view\'s picture and another\'s text');
 });
+
+// Text throughput (round 8): a zoom step with text on was a 230-280 ms task. Every text layer built was sized again at
+// once (each draws its texts' outlines again as it is) and a dozen were built in one frame (a call's limit, called
+// several times a frame). Now at most one layer is built and one sized again in each frame, the pages shown first.
+test('a zoom step with a translation\'s text on, under the experimental engine: one text layer built and one sized again a frame', { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  const page = await reader(t, { gid: TXL, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
+  await until(page, () => __rx.textPlan.wraps.length >= 3, null, { what: 'the layers near built' });
+  await sleep(1500);
+  await page.mouse.move(640, 450);
+  await page.evaluate(() => {
+    const w = globalThis, c = document.querySelector('.rx-text-canvas');
+    w.__per = []; let added = 0, sized = 0;
+    new MutationObserver((list) => { for (const r of list) { if (r.type === 'childList') added += [...r.addedNodes].filter((n) => n.classList?.contains('page-wrap')).length; else if (r.target.parentElement === c && r.oldValue && !r.oldValue.includes(r.target.style.width)) sized++; } }).observe(c, { childList: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true, subtree: true });
+    const tick = () => { w.__per.push([added, sized]); added = 0; sized = 0; if (w.__per.length < 90) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+  for (const key of ['Minus', 'Minus', 'Equal']) { await page.keyboard.down('Control'); await page.keyboard.press(key); await page.keyboard.up('Control'); await sleep(450); }
+  const per = await page.evaluate(() => globalThis.__per);
+  assert.ok(per.some(([, s]) => s > 0), 'layers sized again');
+  assert.deepEqual(per.filter(([a, s]) => a > 1 || s > 1), [], 'at most one layer built and one sized again a frame');
+});

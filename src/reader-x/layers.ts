@@ -21,6 +21,9 @@ export type TextView = { study: boolean; display: 'image' | 'text' };
 type Rect = { x: number; y: number; w: number; h: number };
 export const NEAR = 2;           // pages either side of those shown whose layers are built ahead
 const BUILDS_A_FRAME = 1; // (a layer is some DOM, 50-80 ms of the main thread for a page of translated text: one a frame's task)
+// (a layer sized again (a zoom step) draws its texts' outlines again, some 1 ms each: 7 pages of balloons at once were a
+// 260 ms task. One a frame, the pages shown first; the rest keep their text's picture, scaled, until theirs comes)
+const RESIZES_A_FRAME = 1;
 
 export function textLayers(o: {
   // (gids: the gallery's, or each chapter's of a series; srcMeta: the metadata of page i's gallery)
@@ -36,7 +39,7 @@ export function textLayers(o: {
   const { host, urls, view } = o;
   const wraps = new Map<number, HTMLDivElement>();
   const waiting = new Set<number>();   // faces on their way
-  let need: Set<number> | null = null, stopped = false, more = false;
+  let need: Set<number> | null = null, stopped = false, more = false, builtIn = 0, sizedIn = 0;
   setStudyPrefs({ display: o.prefs.readerStudyDisplay === 'text' ? 'text' : 'hardcoded_images', original: o.prefs.readerStudyOriginal === 'text' ? 'text' : 'image',
     srcFont: o.prefs.readerStudySrcFont === 'kiwi' ? 'kiwi' : 'yasashisa', furigana: o.prefs.readerFurigana === 'on' });
   startStudy();
@@ -65,7 +68,7 @@ export function textLayers(o: {
     const wrap = document.createElement('div');
     wrap.className = 'page-wrap';
     wrap.dataset.feedbackPage = String(i + 1);
-    if (o.drawable) { wrap.setAttribute('drawable', ''); wrap.classList.add('rx-unplaced'); wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px`; }   // (not hit until placed: place; its canvas takes no pointer itself)
+    if (o.drawable) { wrap.setAttribute('drawable', ''); wrap.classList.add('rx-unplaced'); wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px`; }
     else wrap.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;visibility:hidden`;
     buildPageLayer(wrap, urls[i], { study: view.study, translateDisplay: view.display, mode: o.mode(), srcMeta: o.srcMeta(i), zones: null, pageW: o.pageW(i) });
     host.appendChild(wrap);
@@ -76,10 +79,16 @@ export function textLayers(o: {
   // A frame drawn: its pages' wraps placed and shown, the others hidden; layers built for `near`, in its order, and
   // let go beyond `near` and `keepToo` (`rects`: where each page with a picture on screen is). A wrap let go keeps
   // its text's picture in the render worker (drawable): only the DOM goes.
+  function again() { if (!more) { more = true; requestAnimationFrame(() => { more = false; if (!stopped) o.again(); }); } }
   function frame(rects: Map<number, Rect>, near: number[], keepToo: number[] = []) {
-    if (o.drawable) for (const [i, wrap] of wraps) {   // (sized only: their pictures are drawn by the render worker)
-      const r = rects.get(i) || o.box(i), s = wrap.style;
-      if (r && s.width !== `${r.w}px`) { s.width = `${r.w}px`; s.height = `${r.h}px`; }
+    if (o.drawable) {   // (sized only: their pictures are drawn by the render worker)
+      for (const i of new Set([...rects.keys(), ...near, ...keepToo, ...wraps.keys()])) {
+        const wrap = wraps.get(i), r = wrap && (rects.get(i) || o.box(i)), s = wrap?.style;
+        if (!r || !s || s.width === `${r.w}px`) continue;
+        if (sizedIn >= RESIZES_A_FRAME) { again(); break; }   // (by the frame, as builds are)
+        s.width = `${r.w}px`; s.height = `${r.h}px`;
+        if (!sizedIn++) requestAnimationFrame(() => { sizedIn = 0; });
+      }
     } else for (const [i, wrap] of wraps) {
       const r = rects.get(i);
       if (r) {
@@ -91,13 +100,15 @@ export function textLayers(o: {
       } else if (wrap.style.visibility !== 'hidden') wrap.style.visibility = 'hidden';
     }
     if (!need) return;
-    let changed = false, built = 0;
+    let changed = false;
     const keep = new Set([...near, ...keepToo]);
     for (const [i, wrap] of wraps) if (!keep.has(i)) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); wraps.delete(i); changed = true; }
     for (const i of near) {
       if (wraps.has(i) || waiting.has(i) || !need.has(i)) continue;
       // (a frame's share built: the rest on the next, whether or not anything moves meanwhile)
-      if (built >= (o.moving?.() ? 1 : BUILDS_A_FRAME)) { if (!more) { more = true; requestAnimationFrame(() => { more = false; if (!stopped) o.again(); }); } break; }
+      // (counted by the frame, not by the call: called several times in a frame, it built a dozen layers in one, and their
+      // outlines, drawn as each first took its scale, laid the page out again for each: a 230 ms task after a zoom step)
+      if (builtIn >= BUILDS_A_FRAME) { again(); break; }
       if (picturesMissing(urls[i])) {   // its pictures come with its file (engine.ts readFile), or are read for it
         const read = o.pictures?.(i);
         if (read) { waiting.add(i); read.finally(() => { waiting.delete(i); if (!stopped) o.again(); }); }
@@ -107,7 +118,8 @@ export function textLayers(o: {
       if (faces) { waiting.add(i); faces.then(() => { waiting.delete(i); if (!stopped) o.again(); }); continue; }
       const r = o.box(i);
       if (!r) continue;
-      build(i, r); built++; changed = true;
+      build(i, r); changed = true;
+      if (!builtIn++) requestAnimationFrame(() => { builtIn = 0; });
     }
     if (changed) tell();
   }
