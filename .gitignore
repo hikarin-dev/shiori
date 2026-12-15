@@ -39,3 +39,6 @@ desktop/dist-dev/
 
 # The built site (npm run build)
 dist/
+
+# Local settings for npm run dev (such as VITE_TRANSLATE_SERVER)
+.env*.local
