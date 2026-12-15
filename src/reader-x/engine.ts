@@ -128,7 +128,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (vt.dataset.state !== state) { vt.classList.add('no-slide'); if (state !== 'off') vt.dataset.pos = state; vt.dataset.state = state; }
     $('translateSeg').classList.toggle('active', translated); $('studySeg').classList.toggle('active', studyOn);
     $('scrollTopBtn').classList.toggle('visible', !!S && camY > 400);   // (the top bar's go-to-top, over the strip)
-    sn.sync({ mode, fit, zoom, zoomMin: ZOOM_MIN, zoomMax: mode === 'strip' ? 1 : ZOOM_MAX, counter: pageCounter.textContent || '',
+    sn.sync({ mode, fit, zoom: scaleNow(), zoomMin: ZOOM_MIN, zoomMax: mode === 'strip' ? 1 : ZOOM_MAX, counter: pageCounter.textContent || '',
       topUsable: !!S && camY > 400, translatable, studyable, translated, study: studyOn, thumbs: !!th?.isOpen() });
   }
 
@@ -180,7 +180,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const line = () => 3 / (devicePixelRatio || 1);
   const barAt = () => bottombar.dataset.position;
   const top = () => sn.topRoom() || (barAt() === 'top' ? line() : 0);
-  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: html.clientWidth || innerWidth, vh: innerHeight, top: top(), bottom: barAt() === 'bottom' ? line() : 0,
+  // the room a page scrollbar takes, kept while there is none (scrollbar.js, document.css's body): the pages' width is
+  // the body's, as in the reader's own engine, so they stand where they did whether a scrollbar shows or not
+  const gutter = () => parseFloat(html.style.getPropertyValue('--page-scrollbar-gap')) || 0;
+  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: (html.clientWidth || innerWidth) - gutter(), vh: innerHeight, top: top(), bottom: barAt() === 'bottom' ? line() : 0,
     left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio,
     ...(series ? { chapters: chs.map((c) => c.start), cards: cards && mode !== 'strip', divider: (cards || !!scoped) && mode === 'strip' ? dividerH() : 0 } : {}) });
   let V = viewOf();
@@ -509,7 +512,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let settingsOpen = false, keysOpen = false;
   const speed = () => Number(saved.readerAutoScrollSpeed) || 150;   // auto-play's, px a second (Reader settings)
   const values = (): SettingsValues => ({
-    mode, fit, zoom: { scale: zoom, min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
+    mode, fit, zoom: { scale: scaleNow(), min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
     gap, dim: dimValue, dimMax: DIM_MAX, speed: speed(), speedLabel: speedLabel(speed(), mode),
     navDirection: navRtl ? 'rtl' : 'ltr', pageDirection: rtl ? 'rtl' : 'ltr', coverOffset: cover, smoothScroll: smooth,
     overview: !saved.readerSkipOverview, stripFlow: saved.readerStripMode !== 'chapter', transitions: saved.readerChapterDivider !== false, pauseOnUp: saved.readerAutoPauseOnUp !== false,
@@ -531,17 +534,24 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (S && f !== null) { camY = S.y[i] + f * S.h[i]; sendCam(); } else goTo(anchor);
     update(); syncZoom();
   };
-  // the size the pages show at, as a zoom: fitted, the size the fit gives the current page (the current engine's _fitAsZoom)
+  // the size the pages show at, as a zoom: fitted, the size the fit gives the current page, as the current engine's
+  // _fitAsZoom has it (the strip: a share of its width; single page: of a page min(1280px, the window); double: of
+  // half the row's whole width, at most 900px), where a zoom from a fit carries on
   const shownZoom = () => {
     if (fit === 'off') return zoom;
-    const base = mode === 'double' ? Math.min((V.vw - V.left - V.right) / 2, 900) : Math.min(1280, V.vw);
+    const base = mode === 'strip' ? V.vw : mode === 'double' ? Math.min(V.vw / 2, 900) : Math.min(1280, V.vw);
     return pageBox(V, dims[cur]).w / base;
   };
-  const syncZoom = () => { $('snZoomValue').textContent = `${Math.round(shownZoom() * 100)}%`; };
+  // the zoom shown (the side's %, its − and + and the settings' stepper), as the current engine's _readerZoomScale:
+  // unfitted the zoom; fitted to the width its widest; fitted to the height the page's share of the window's width
+  const scaleNow = () => (fit === 'off' ? Math.min(mode === 'strip' ? 1 : ZOOM_MAX, zoom)
+    : fit === 'width' ? fitMax : Math.max(0.1, Math.min(1, pageBox(V, dims[cur]).w / Math.max(1, V.vw))));
+  const syncZoom = () => { $('snZoomValue').textContent = `${Math.round(scaleNow() * 100)}%`; };
   const actions: SettingsActions = {
     close: () => setSettingsOpen(false), byKeys: () => focusByKeys,
     mode: (next) => setMode(next as Mode),
-    fit: (next) => { fit = next as Fit; if (fit === 'off') zoom = 1; keep({ readerFitMode: fit, readerPageZoom: zoom }); relaid(); },
+    // (a fit: at its widest, and the strip's zoom back to 100 %; no fit: 100 %, as the current engine's)
+    fit: (next) => { fit = next as Fit; if (fit === 'off' || mode === 'strip') zoom = 1; if (fit !== 'off') fitMax = 1; keep({ readerFitMode: fit, readerPageZoom: zoom, readerFitMaxWidth: fitMax }); relaid(); },
     zoom: (dir) => zoomBy(dir),
     gap: (value) => { gap = value; keep({ readerPageGap: gap }); relaid(); },
     dim: (value) => { dimValue = dimOf(value); keep({ readerDim: dimValue }); worker?.postMessage({ type: 'dim', value: dimValue / 100 }); update(); },
@@ -610,8 +620,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function zoomBy(dir: number) {
     const max = mode === 'strip' ? 1 : ZOOM_MAX;
     // zooming turns a fit off, carrying on from the size the fit showed the page at (the current engine's _fitAsZoom)
-    const from = shownZoom();
-    zoom = Math.round(Math.max(ZOOM_MIN, Math.min(max, from + dir * ZOOM_STEP)) * 100) / 100;
+    // (from a fit not rounded, so the next step lands where the fit's size and a step make; unfitted on 0.01's grid)
+    zoom = Math.max(ZOOM_MIN, Math.min(max, fit === 'off' ? Math.round((zoom + dir * ZOOM_STEP) * 100) / 100 : shownZoom() + dir * ZOOM_STEP));
     fit = 'off';
     keep({ readerFitMode: fit, readerPageZoom: zoom });
     relaid();
@@ -747,6 +757,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       else { zoom = 1; keep({ readerPageZoom: 1 }); relaid(); }
       return;
     }
+    // (Ctrl/Cmd and + or −: the pages' zoom, not the browser's, as the current engine has it)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.length === 1 && '+=-_'.includes(e.key)) { e.preventDefault(); zoomBy('+='.includes(e.key) ? 1 : -1); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, shift = e.shiftKey;
     fast = shift;
@@ -1550,7 +1562,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'at': shownAt(m); if (gtext && layers) textAt(m); break;
       case 'textLost': recapture = true; (textCanvas as any).requestPaint?.(); break;
       case 'drawn': drawnNow = m.list; break;
-      case 'stats': showNumbers(m.s); break;
+      case 'stats': showNumbers(m.s); if (probing || (globalThis as any).__rxTest) (globalThis as any).__rxStats = m.s; break;
       // Automatic decode threads: more while they make pages faster, one let go where it made them slower
       case 'more': { const ps = Array.from({ length: m.n }, decoder); worker!.postMessage({ type: 'ports', ports: ps }, ps); break; }
       case 'fewer': for (const d of decoders.splice(decoders.length - m.n)) d.terminate(); break;

@@ -1,6 +1,6 @@
 // reader-x/layout.ts — where engine X puts the pages: one world for the strip (pages one under another) and one
 // spread at a time for single and double page, in CSS pixels, as the current engine's stylesheet sizes them
-// (app/reader.css: a page 1280px wide at 100 % unfitted, the window's width at its widest fitted to the width,
+// (app/reader.css: a page 1280px wide at 100 % unfitted in single page and the strip's whole width in the strip, the window's width at its widest fitted to the width,
 // the room under the header fitted to the height; a spread two pages of at most 900px). Pure: the main thread
 // and the render worker each work it out from the same numbers, so neither waits on the other to know where
 // a page is.
@@ -38,6 +38,9 @@ const roomW = (v: View) => (v.mode === 'strip' ? v.vw : Math.max(100, v.vw - v.l
 function pageWidth(v: View, d: Dim | undefined, double: boolean) {
   known(v);
   const r = ratioOf(d), aw = roomW(v), half = (aw - v.gap) / 2;   // (a spread's pages fitted: half the width less the gap between them)
+  // the strip: a share of its width, the window's (100 % edge to edge); fitted to the width, its whole width whatever
+  // the fit's widest (reader.css #stripView > .page-wrap)
+  if (v.mode === 'strip') return v.fit === 'height' ? Math.min(aw, roomH(v) / r) : v.fit === 'width' ? aw : aw * Math.min(1, v.zoom);
   if (v.fit === 'height') return Math.min(double ? half : aw, aw * v.fitMax, roomH(v) / r);
   if (v.fit === 'width') return Math.min(double ? half : aw, aw * v.fitMax);
   return (double ? Math.min(aw / 2, 900) : Math.min(1280, v.vw)) * v.zoom;

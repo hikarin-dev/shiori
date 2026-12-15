@@ -141,7 +141,7 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
     if (snTop.disabled === s.topUsable) snTop.disabled = !s.topUsable;
     snChNum.textContent = chapter ? chapter.label : s.counter;
     snZoomOut.disabled = s.zoom <= s.zoomMin + 0.001;
-    snZoomIn.disabled = s.fit === 'off' && s.zoom >= s.zoomMax - 0.001;
+    snZoomIn.disabled = s.zoom >= s.zoomMax - 0.001;
     snFit.innerHTML = s.fit === 'width' ? FIT_WIDTH : FIT_HEIGHT;
     on(snFit, s.fit !== 'off');
     tip(snFit, s.fit === 'width' ? 'kb.fit_width' : 'kb.fit_height');
