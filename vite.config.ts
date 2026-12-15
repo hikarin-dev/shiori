@@ -42,7 +42,7 @@ const devTranslateServer: Plugin = {
   name: 'shiori:dev-translate-server', apply: 'serve', enforce: 'pre',
   configResolved: (c) => { devServerUrl = loadEnv(c.mode, ROOT, 'VITE_').VITE_TRANSLATE_SERVER || ''; },
   transform: (code, id) => (devServerUrl && id.endsWith('/app/js/translate-server.js')
-    ? code.replace("'https://translate.shiori.cc'", JSON.stringify(devServerUrl)) : null),
+    ? code.replace("DEV_TRANSLATE_SERVER = ''", `DEV_TRANSLATE_SERVER = ${JSON.stringify(devServerUrl)}`) : null),
 };
 
 export default defineConfig({
