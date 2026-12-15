@@ -1449,6 +1449,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     textRate = m.v || 0;
     // (drawn: the spread still drawn while the one turned to isn't ready, whose text stays)
     last = { y: m.y, x: m.x || 0, s: m.s, shown: onScreen(m.y, m.s), drawn: m.ss != null && m.ss !== m.s ? onScreen(m.y, m.ss) : [] };
+    // (where the pages are is followed with no text shown too: a view switched to builds its text from there, where it
+    // built it from the gallery's start, the pages around the one read last)
+    if (!layers) return;
     textNear();
     if (placed) { placed = false; layers?.place(null); }
     clearTimeout(placeTimer);
@@ -1464,10 +1467,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let placedRects: Map<number, Rect> | null = null;
   // (the paint event lists every drawable child each time the canvas is painted, as the page scrolls or a layer is
   // added: some 9 layers taken again a frame, each drawn into a texture, and the GPU's time went on them rather than on
-  // the pages. While moving a layer is taken when built and again only when it changes: its DOM (a new size, a balloon
-  // revealed), a picture in it loaded, a font come in. At rest (placed: the pointer on them, whose hover is CSS's
-  // alone) each is taken as the browser lists it, as when placed for the pointer)
+  // the pages. A layer is taken when built and again only when it changes: its DOM (a new size, a balloon revealed),
+  // a picture in it loaded, a font come in, and at rest what the pointer does on it (its hover is CSS's alone: the
+  // layers it goes in and out of, and the one text is selected in). Taken as the browser listed them at rest, each
+  // placing for the pointer painted the canvas again and took them all again: some 300 a second, at rest, for ever,
+  // and the text worker, behind by a thousand, drew a view left for seconds after a switch)
   const captured = new WeakSet<Element>(), changed = new WeakSet<Element>();
+  // (a layer's pictures (a study page's clean picture, a balloon's) decoded before it is taken: taken without them, its
+  // text showed over the page's original for a frame, as a study page was opened)
+  // (then taken at the next paint, which lists only what changed in it: those waiting, `due`)
+  const decoded = new WeakSet<HTMLImageElement>(), decoding = new WeakSet<HTMLImageElement>(), due = new Set<Element>();
+  let fontsWait = false;
   // (caps: each capture numbered, so one made before its page's text was let go is dropped when it comes)
   let textWorker: Worker | null = null, caps = 0, gpuMaxDim = 8192;
   const changedAt = (n: Node | null) => { const w = (n instanceof Element ? n : n?.parentElement)?.closest('.page-wrap'); if (w) changed.add(w); };
@@ -1476,15 +1486,28 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     mo.observe(textCanvas, { subtree: true, childList: true, attributes: true, characterData: true });
     signal.addEventListener('abort', () => mo.disconnect());
     textCanvas.addEventListener('load', (e) => changedAt(e.target as Node), { capture: true, signal });
+    const pointed = (e: Event) => { if (placed) { changedAt(e.target as Node); (textCanvas as any).requestPaint?.(); } };
+    textCanvas.addEventListener('pointerover', pointed, { capture: true, signal });
+    textCanvas.addEventListener('pointerout', pointed, { capture: true, signal });
+    document.addEventListener('selectionchange', () => { const n = document.getSelection()?.anchorNode; if (n && textCanvas.contains(n)) { changedAt(n); (textCanvas as any).requestPaint?.(); } }, { signal });
     document.fonts?.addEventListener?.('loadingdone', () => { if (layers) for (const w of layers.wraps().values()) changed.add(w); }, { signal } as AddEventListenerOptions);
   }
   function onPaint(e: Event) {
-    const list: Element[] = recapture && layers ? [...layers.wraps().values()] : (e as unknown as { changedElements?: Element[] }).changedElements || [];
+    const list: Element[] = recapture && layers ? [...layers.wraps().values()] : [...new Set([...((e as unknown as { changedElements?: Element[] }).changedElements || []), ...due])];
+    due.clear();
     const all = recapture;
     recapture = false;
     for (const el of list) {
       const i = layers ? layers.pageOf(el) : -1;
-      if (i < 0 || (!all && !placed && captured.has(el) && !changed.has(el))) continue;
+      if (i < 0 || (!all && captured.has(el) && !changed.has(el))) continue;
+      // (nor while a font is coming in: taken in the fallback face, its text changed face a few frames later)
+      if (document.fonts?.status === 'loading') { changed.add(el); due.add(el); if (!fontsWait) { fontsWait = true; void document.fonts.ready.then(() => { fontsWait = false; if (!stopped) (textCanvas as any).requestPaint?.(); }); } continue; }
+      const waits = [...el.querySelectorAll('img')].filter((im) => !decoded.has(im));
+      if (waits.length) {   // (taken once they are decoded: the canvas painted again for it)
+        changed.add(el);
+        for (const im of waits) if (!decoding.has(im)) { decoding.add(im); void im.decode().catch(() => {}).then(() => { decoded.add(im); if (!stopped && el.isConnected) { due.add(el); (textCanvas as any).requestPaint?.(); } }); }
+        continue;
+      }
       captured.add(el); changed.delete(el);
       try {
         // at its wrap's box in the canvas's pixels (the browser's own size for it, getElementImageDefaultSize, is at
@@ -1494,7 +1517,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         if (!(w > 0 && h > 0)) continue;
         const fit = Math.min(1, gpuMaxDim / w, gpuMaxDim / h); w = Math.floor(w * fit); h = Math.floor(h * fit);
         const im = (textCanvas as any).captureElementImage(el);
-        textWorker?.postMessage({ i, im, w, h, key: keyOf(), cap: ++caps }, [im]);
+        textWorker?.postMessage({ i, im, w, h, key: keyOf(), cap: ++caps, d: Math.abs(i - cur) }, [im]);   // (d: the nearest drawn first)
       } catch {}
     }
   }
@@ -1520,6 +1543,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function switchView() {
     textOn = translated || studyOn;
     worker?.postMessage({ type: 'showView', pic: picOf(), key: keyOf(), text: textOn });
+    textWorker?.postMessage({ view: keyOf() });   // (the captures of the view left, waiting there: let go)
     layers?.stop(); layers = null; nearKey = '';
     if (textOn) { startLayers({ study: studyLists }); placed = true; textNear(true); }
     syncSide(); update();
@@ -1629,7 +1653,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'loaded': showLoaded(m.list); break;
       case 'texted': texted(m.list); break;
       case 'frame': drawn(m); break;
-      case 'at': shownAt(m); if (gtext && layers) textAt(m); break;
+      case 'at': shownAt(m); if (gtext) textAt(m); break;
       case 'textLost': recapture = true; (textCanvas as any).requestPaint?.(); break;
       case 'drawn': drawnNow = m.list; break;
       case 'stats': showNumbers(m.s); if (probing || (globalThis as any).__rxTest) (globalThis as any).__rxStats = m.s; break;
@@ -1814,7 +1838,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
-    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, log: probeLog, loadLog, textLog, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])], caps }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
+    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])], caps }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
   }
   open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
 

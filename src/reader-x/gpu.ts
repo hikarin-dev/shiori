@@ -4,7 +4,7 @@
 // on the GPU), and keeps only that; and draws a frame of quads: pages, and the placeholder colour where a page
 // has no picture yet. Runs in the render thread (render-thread.ts): a worker's OffscreenCanvas, or the page's own canvas.
 
-export type Tex = { w: number; h: number; bytes: number; handle: unknown };
+export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: string };   // (of: the picture or the view it was made for)
 // text: the page's text layer, drawn over it in the same pass (a picture of the page's own size, transparent but for its text)
 export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; text?: Tex | null };
 export interface Backend {

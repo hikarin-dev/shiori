@@ -996,3 +996,93 @@ test('the experimental engine\'s advanced settings in the reader\'s settings: a 
   assert.equal(await page.evaluate(() => window.__rx.budget.textureBytes / 2 ** 20), choice.mb);
   await page.evaluate(() => localStorage.removeItem('shiori:readerEngineXGpu'));
 });
+
+// D (the owner, 2026-12-15, on the views switched in place): a view switched to far into a gallery left the pages
+// around without it (its text built from the gallery's start: where the pages were wasn't followed with no text on),
+// and at rest each layer was taken again as it was placed for the pointer, some 300 a second, the text worker a
+// thousand behind and drawing the view left for seconds. Every page loaded before the switch has the new view, its
+// picture and its text, soon after; at rest, nearly no layer is taken again.
+for (const mode of ['strip', 'single', 'double']) {
+  test(`a view switched far into a gallery, ${mode === 'strip' ? 'the strip' : `${mode} page`}, under the experimental engine: the pages around have it, their text taken once`, { skip: !chromePath() }, async (t) => {
+    await seedTextLong();
+    const page = await reader(t, { gid: TXL, extra: { 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': mode === 'strip' ? '"off"' : '"height"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"', 'shiori:readerEngineXMemory': '2' } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
+    await page.evaluate(() => __rx.goTo(22));
+    await until(page, () => __rx.cur >= 21 && __rx.drawn(__rx.cur), null, { what: 'page 22 drawn' });
+    await sleep(1200);
+    await page.keyboard.press('t');
+    await until(page, () => { const r = window.__rx, have = new Set(r.textPlan.textured), on = r.drawnList(); return on.length > 0 && on.every((n) => have.has(n - 1)); }, null, { what: 'the pages on screen with their text', timeout: 4000 });
+    await sleep(2500);
+    // the page read, the one before it and the two after (the pages around, in every mode), with the translation's
+    // picture and its text
+    const after = await page.evaluate(() => ({ cur: __rx.cur, loaded: __rx.loaded ? __rx.loaded.split(',').map(Number) : [], textured: __rx.textPlan.textured }));
+    const around = [-1, 0, 1, 2].map((d) => after.cur - 1 + d);
+    const missing = around.filter((i) => !after.loaded.includes(i) || !after.textured.includes(i)).map((i) => i + 1);
+    assert.deepEqual(missing, [], `the pages around page ${after.cur} with the translation and its text (loaded ${after.loaded.map((i) => i + 1)}, text ${after.textured.map((i) => i + 1)})`);
+    const caps = await page.evaluate(async () => { const a = __rx.textPlan.caps; await new Promise((r) => setTimeout(r, 2000)); return __rx.textPlan.caps - a; });
+    assert.ok(caps <= 6, `at rest, ${caps} layers taken again in 2 s`);
+  });
+}
+
+// (study mode's clean pictures large, slow to decode as a large page's are: 24 MP, in noise)
+const TXB = '1790000000978', NTXB = 4;
+async function seedTextBig() {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async ({ gid, n }) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const png = async (w, h, colour, noise) => {
+      const c = new OffscreenCanvas(w, h), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, w, h);
+      if (noise) { const d = g.getImageData(0, 0, w, h); for (let p = 0; p < d.data.length; p += 4) d.data[p + 1] = 160 + ((p * 2654435761) >>> 28); g.putImageData(d, 0, 0); }
+      return c.convertToBlob({ type: 'image/png' });
+    };
+    const pg = await png(800, 1150, '#c84'), bg = await png(4080, 5865, '#4a4', true);
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X large clean pictures fixture' }, numPages: n, translated: true });
+    for (let k = 1; k <= n; k++) {
+      await api.pages.put(gid, k, pg);
+      await api.derived.putStudy(gid, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Hello ${k}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } }] });
+    }
+  }, { gid: TXB, n: NTXB });
+  await page.close();
+}
+// D (the owner, 2026-12-15): switching study mode on and off flickered, the original page and the study text shown
+// at once for a moment. Each frame across study on, off, on and the translation on and off is either view whole:
+// the page's original (orange) with no text, or its clean picture (green) with its text; never one with the other,
+// nor a page blank. (The study layer's clean picture made slow to come in, as a large one is: taken before it was in,
+// the layer's text showed over the original.)
+test('views switched in place under the experimental engine: no frame shows one view\'s picture with another\'s text, nor a blank page', { skip: !chromePath() }, async (t) => {
+  await seedTextBig();
+  const page = await reader(t, { gid: TXB, extra: { 'shiori:readerTranslateDisplay': '"text"', 'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
+  await until(page, () => __rx.drawn(__rx.cur), null, { what: 'the page drawn' });
+  const cdp = await page.createCDPSession();
+  const frames = [];
+  cdp.on('Page.screencastFrame', async (e) => { frames.push(e.data); try { await cdp.send('Page.screencastFrameAck', { sessionId: e.sessionId }); } catch {} });
+  const box = await page.evaluate(() => __rx.box(__rx.cur));
+  await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1, maxWidth: 640, maxHeight: 450 });
+  for (const key of ['b', 'b', 'b', 't', 't']) { await page.keyboard.press(key); await sleep(1500); }
+  await cdp.send('Page.stopScreencast'); await cdp.detach();
+  // each frame: the page's colour (below its balloon) and whether its balloon shows text (dark pixels in it)
+  const seen = await page.evaluate(async ({ frames, box }) => {
+    const out = [];
+    for (const b64 of frames) {
+      const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+      const k = bmp.width / innerWidth, o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+      o.drawImage(bmp, 0, 0);
+      const at = (fx, fy) => [...o.getImageData(Math.round((box.x + box.w * fx) * k), Math.round((box.y + box.h * fy) * k), 1, 1).data.slice(0, 3)];
+      const [r, g, bl] = at(0.5, 0.7), colour = r > 150 && g > 100 && g < 170 && bl < 110 ? 'original' : g > 140 && r < 110 && bl < 110 ? 'clean' : `other ${r},${g},${bl}`;
+      const bx = Math.round((box.x + box.w * 0.22) * k), by = Math.round((box.y + box.h * 0.2) * k), bw = Math.round(box.w * 0.56 * k), bh = Math.round(box.h * 0.1 * k);
+      const d = o.getImageData(bx, by, bw, bh).data; let dark = 0;
+      for (let p = 0; p < d.length; p += 4) if (d[p] < 70 && d[p + 1] < 70 && d[p + 2] < 70) dark++;
+      out.push(`${colour}${dark > 6 ? '+text' : ''}`);
+    }
+    return out;
+  }, { frames, box });
+  const bad = seen.filter((s) => s !== 'original' && s !== 'clean+text');
+  assert.ok(seen.includes('original') && seen.includes('clean+text'), `both views seen (${[...new Set(seen)]})`);
+  assert.deepEqual(bad, [], `${seen.length} frames, each one view whole`);
+  assert.equal(await page.evaluate(async () => { __rx.dump(); await new Promise((r) => setTimeout(r, 200)); return window.__rxDump.mixed; }), 0, 'no frame drawn with one view\'s picture and another\'s text');
+});

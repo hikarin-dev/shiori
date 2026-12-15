@@ -9,20 +9,45 @@ const scope = self as unknown as { onmessage: ((e: MessageEvent) => void) | null
 type Ctx = OffscreenCanvasRenderingContext2D & { drawElementImage(im: unknown, x: number, y: number, w: number, h: number): void };
 let out: MessagePort | null = null, canvas: OffscreenCanvas | null = null, ctx: Ctx | null = null;
 
-scope.onmessage = (e: MessageEvent) => {
-  const m = e.data;
-  if (m.port) { out = m.port; canvas = m.canvas; ctx = canvas!.getContext('2d') as Ctx; return; }
-  const im = m.im as { close?(): void };
+// Taken faster than drawn (a page a frame, against 30-80 ms to draw one), the captures wait here, the newest of each
+// page only, and those of a view left let go as one of the next comes: never drawn behind a backlog of what no
+// longer shows (a thousand captures behind, a switched view's text came seconds late).
+type Cap = { i: number; im: { close?(): void }; w: number; h: number; key: string; cap: number; d: number };
+const waiting = new Map<number, Cap>();
+let key = '', draining = false;
+
+function drawOne() {
+  draining = false;
+  let m: Cap | null = null;
+  for (const c of waiting.values()) if (!m || c.d < m.d) m = c;   // (the page nearest the one read first: those on screen)
+  if (!m) return;
+  waiting.delete(m.i);
   let bmp: ImageBitmap | null = null;
   try {
     // (grown to the largest asked, never shrunk: the picture is its top left w × h, taken from the bitmap)
     if (canvas!.width < m.w || canvas!.height < m.h) { canvas!.width = Math.max(canvas!.width, m.w); canvas!.height = Math.max(canvas!.height, m.h); }
-    ctx!.drawElementImage(im, 0, 0, m.w, m.h);
+    ctx!.drawElementImage(m.im, 0, 0, m.w, m.h);
     bmp = canvas!.transferToImageBitmap();
   } catch { /* (a picture the browser let go of, or no room: none; the page's text is asked again as it is built again) */ }
-  im.close?.();
+  m.im.close?.();
   out?.postMessage({ type: 'textBitmap', i: m.i, key: m.key, cap: m.cap, w: m.w, h: m.h, bmp }, bmp ? [bmp] : []);
   (self as unknown as Worker).postMessage({ drawn: m.i });   // (drawing it placed it here for the pointer: engine.ts places it again)
+  later();
+}
+// (the next drawn after the messages come meanwhile: a newer capture of a page waiting takes its place)
+function later() { if (!draining && waiting.size) { draining = true; setTimeout(drawOne, 0); } }
+
+scope.onmessage = (e: MessageEvent) => {
+  const m = e.data;
+  if (m.port) { out = m.port; canvas = m.canvas; ctx = canvas!.getContext('2d') as Ctx; return; }
+  const c = m as Cap;
+  const view = m.view ?? c.key;
+  if (view !== key) { key = view; for (const w of waiting.values()) w.im.close?.(); waiting.clear(); }
+  if (m.view) return;
+  const old = waiting.get(c.i);
+  if (old) old.im.close?.();
+  waiting.set(c.i, c);
+  later();
 };
 
 export {};   // (a module: its names its own)
