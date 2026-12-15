@@ -881,7 +881,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   document.addEventListener('selectstart', (e) => { if (press) e.preventDefault(); }, { signal });
   const grow = (on: boolean) => { bottombar.classList.toggle('grown', on); document.body.classList.toggle('bar-grown', on); };
   bottombar.addEventListener('pointerenter', () => { barHover = true; syncGrown(); }, { signal });
-  bottombar.addEventListener('pointerleave', () => { barHover = false; clearTimeout(restTimer); if (!press) setTip(-1); syncGrown(); }, { signal });
+  bottombar.addEventListener('pointerleave', () => { barHover = false; clearTimeout(restTimer); if (!press) { setTip(-1); rest(-1); } syncGrown(); }, { signal });
   // The page-number pill (reader spec §6, the current engine's _setBarTip and _glideTip): it rises over the first
   // page pointed at, then glides from page to page (TIP_GLIDE_MS), never more than a page behind, and sinks back.
   const TIP_GLIDE_MS = 40;

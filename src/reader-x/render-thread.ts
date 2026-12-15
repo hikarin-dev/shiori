@@ -235,6 +235,10 @@ export function renderThread(scope: Scope, onMain = false) {
   // those on screen, four ahead, two behind. Page modes: the same in spreads.
   const AHEAD = 6, BEHIND = 2, FILES_AHEAD = 24, FILES_BEHIND = 4;
   let restAt = -1;   // the page a press where the pointer rests would show (main thread: rest), till the camera moves
+  // (what a press there shows: the page and the row under it in the strip, its spread in page modes)
+  const restPages = () => (restAt < 0 || restAt >= count ? [] : S ? [restAt, restAt + 1].filter((i) => i < count) : SP[SP.findIndex((sp) => sp.includes(restAt))] || []);
+  // Kept for it in a small budget of its own, apart from the pages' (those two pages at most): what the camera needs
+  // never gives way to it, and it is let go (into the pages' budget, farthest first) as the pointer leaves or moves on
   function wanted(): { order: number[]; files: number[] } {
     const order: number[] = [], files: number[] = [];
     const seen = new Set<number>();
@@ -383,10 +387,13 @@ export function renderThread(scope: Scope, onMain = false) {
   function keepWithin(order: number[], files: number[]) {
     const shown = new Set([...onScreen(cam.y, cam.s), ...(shownS >= 0 ? onScreen(cam.y, shownS) : [])].map(idxOf));
     if (!flip) pruneKept(texBytes > texBudget * budgetShare);
-    if (texBytes > texBudget * budgetShare) {
-      const keep = new Set([...shown, ...order.slice(0, 4)]);
+    let reserve = 0;
+    const rested = new Set<number>();
+    for (const i of restPages()) { const t = P[i]?.tex; if (t && !shown.has(i)) { reserve += t.bytes; rested.add(i); } }
+    if (texBytes - reserve > texBudget * budgetShare) {
+      const keep = new Set([...shown, ...order.slice(0, 4), ...rested]);
       const held = P.map((_, i) => i).filter((i) => P[i].tex && !keep.has(i)).sort((a, b) => distance(b) - distance(a));
-      for (const i of held) { if (texBytes <= texBudget * budgetShare) break; drop(i); }
+      for (const i of held) { if (texBytes - reserve <= texBudget * budgetShare) break; drop(i); }
     }
     if (fileBytes > fileBudget * budgetShare) {
       const keep = new Set(files.slice(0, 8));
@@ -746,7 +753,9 @@ export function renderThread(scope: Scope, onMain = false) {
         // arriving in bursts (several events a frame) reads as the pace it keeps, not as the burst's
         const pos = S ? m.ty : m.s, step = pos - (S ? cam.ty : cam.s);
         if (step) {
-          restAt = -1;
+          // (a press there, the camera going to it: kept till it is there)
+          const landing = restAt >= 0 && (S ? Math.abs(rowAt(S, Math.max(0, m.ty - view.top)) - restAt) <= 1 : (SP[m.s] || []).includes(restAt));
+          if (!landing) restAt = -1;
           if (now - lastMove > 200) track.length = 0; else inGap = inGap * 0.8 + Math.min(100, now - lastMove) * 0.2;
           track.push([now, S ? cam.ty : cam.s]);
           while (track.length > 1 && now - track[0][0] > 250) track.shift();

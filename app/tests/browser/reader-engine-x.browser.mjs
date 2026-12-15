@@ -692,6 +692,31 @@ test('a series still growing under the experimental engine: a page past a chapte
   assert.ok(await runsX(page), 'still the experimental engine');
 });
 
+// (round 6, the owner) the page under the pointer on the progress bar is read and kept ahead, in a small budget of its
+// own (its spread in page modes), so a press far along the bar shows it at once: on a small machine's budget too,
+// where it used to be let go as the farthest page; the page on screen stays drawn meanwhile
+for (const mode of ['single', 'double']) {
+  test(`a far press on the bar after resting there, ${mode} page under the experimental engine: the page shown in the next frames, on a small machine's budget`, { skip: !chromePath() }, async (t) => {
+    const page = await reader(t, { gid: LONG, extra: { 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerEngineXMemory': '2' } });
+    // (a large window: pages held at their own 800 x 1150, some 6 of them in the budget, fewer than the camera asks)
+    await page.setViewport({ width: 2560, height: 1440 });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    await until(page, () => __rx.drawn(__rx.cur), null, { what: 'the page drawn' });
+    const at = await page.evaluate(() => __rx.cur);
+    const seg = await page.evaluate(() => { const s = [...document.querySelectorAll('.scrub-segment')]; const r = s[44].getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await page.mouse.move(seg.x, seg.y - 200);
+    await page.mouse.move(seg.x, seg.y, { steps: 3 });
+    await sleep(1500);
+    assert.ok(await page.evaluate((n) => __rx.drawn(n), at), 'the page on screen still drawn while resting');
+    // frames from the press until page 45 is drawn
+    await page.evaluate(() => { window.__fr = 0; const tick = () => { window.__fr++; if (!__rx.drawn(45) || __rx.cur !== 45) requestAnimationFrame(tick); }; window.__tick = tick; });
+    await page.mouse.down(); await page.evaluate(() => requestAnimationFrame(window.__tick)); await page.mouse.up();
+    await until(page, () => __rx.cur === 45 && __rx.drawn(45), null, { what: 'page 45 drawn' });
+    const frames = await page.evaluate(() => window.__fr);
+    assert.ok(frames <= 3, `drawn ${frames} frames after the press`);
+  });
+}
+
 // A small machine (simulated: shiori:readerEngineXMemory 2 GB, a quarter of the budgets) with WebGL2 alone: the strip
 // run through to its end and back draws its pages, with no error, inside the smaller budget.
 test('a small machine\'s budget with WebGL2 alone: the strip run through and back draws its pages, within the budget', { skip: !chromePath() }, async (t) => {
