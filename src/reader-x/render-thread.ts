@@ -628,12 +628,12 @@ export function renderThread(scope: Scope, onMain = false) {
   // ── Stats for nerds (stats.ts): kept only while the panel is open, sent four times a second ──
   let statsOn = false, lastStats = 0, uploadMs = 0;
   const ST = {
-    frames: [] as { t: number; dt: number; pages: number[]; grey: number; n: number }[],
+    frames: [] as { t: number; dt: number; pages: number[]; greys: number[]; grey: number; n: number }[],
     passed: [] as [number, number][], at: null as null | { y: number; s: number },   // [time, page] for each page the view passed over
     decodes: [] as number[], drops: [] as number[], formats: {} as Record<string, { n: number; ms: number }>, lastDraw: 0,
   };
   function noteFrame(t: number, quads: Quad[]) {
-    ST.frames.push({ t, dt: ST.lastDraw ? t - ST.lastDraw : 0, pages: quads.filter((q) => q.tex).map(idxOf), grey: quads.filter((q) => !q.tex).length, n: quads.length });
+    ST.frames.push({ t, dt: ST.lastDraw ? t - ST.lastDraw : 0, pages: quads.filter((q) => q.tex).map(idxOf), greys: quads.filter((q) => !q.tex).map(idxOf), grey: quads.filter((q) => !q.tex).length, n: quads.length });
     ST.lastDraw = t;
   }
   // The pages the view passed over since the last tick: in the strip each row whose place crossed the screen (those
@@ -644,8 +644,11 @@ export function renderThread(scope: Scope, onMain = false) {
     if (S) {
       if (!count) return;
       // (a jump, more than two screens in a frame, passes none of the rows between: only those it lands on)
-      const jump = Math.abs(cam.y - was.y) > 2 * view.vh;
-      const a = jump ? cam.y : Math.min(was.y, cam.y), b = (jump ? cam.y : Math.max(was.y, cam.y)) + view.vh - view.top;
+      // (the rows on screen now, and those crossed between the last frame's screen and this one's: not the rows on
+      // the last frame's screen again, which that frame counted, else a row painted just before the window counts
+      // as passed in it and never painted: the steady "1 missed" at speed)
+      const H = view.vh - view.top, d = cam.y - was.y, jump = Math.abs(d) > 2 * view.vh;
+      const a = !jump && d > H ? was.y + H : cam.y, b = !jump && d < -H ? was.y : cam.y + H;
       for (let i = rowAt(S, Math.max(0, a)); i < count && S.y[i] < b; i++) ST.passed.push([t, i]);
     } else if (Math.abs(cam.s - was.s) <= 8 || !ST.at) {
       const d = Math.sign(cam.s - was.s);
@@ -659,12 +662,14 @@ export function renderThread(scope: Scope, onMain = false) {
     ST.passed = ST.passed.filter(([t]) => t >= since); ST.decodes = ST.decodes.filter((x) => x >= since); ST.drops = ST.drops.filter((x) => x >= since);
     const dts = ST.frames.map((f) => f.dt).filter((d) => d > 0 && d < 1000).sort((a, b) => a - b);
     const q = (p: number) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(dts.length * p))] : 0);
-    const painted = new Set<number>(); let grey = 0, all = 0;
-    for (const f of ST.frames) { for (const i of f.pages) painted.add(i); grey += f.grey; all += f.n; }
-    // missed: passed over in the window and never painted in it (those on screen now aren't passed yet)
+    const painted = new Set<number>(), seen = new Map<number, number>(); let grey = 0, all = 0;
+    for (const f of ST.frames) { for (const i of f.pages) painted.add(i); for (const i of f.greys) seen.set(i, (seen.get(i) || 0) + 1); grey += f.grey; all += f.n; }
+    // missed: passed over in the window, shown grey in a frame and never painted in it (those on screen now aren't
+    // passed yet); a row the view crossed between two frames was on screen for less than a frame, seen by no one and
+    // paintable by no engine: it is counted apart (unseen), not as missed
     const passed = new Set(ST.passed.map(([, i]) => i)), onNow = new Set(onScreen(cam.y, shownS < 0 ? cam.s : shownS).map(idxOf));
-    let missed = 0;
-    for (const i of passed) if (!painted.has(i) && !onNow.has(i)) missed++;
+    let missed = 0, unseen = 0; const greyFrames: number[] = [];
+    for (const i of passed) if (!painted.has(i) && !onNow.has(i)) { if (seen.has(i)) { missed++; greyFrames.push(seen.get(i)!); } else unseen++; }
     const resident = P.filter((p) => p.tex).length, files = P.filter((p) => p.blob).length;
     const queued = wanted().order.filter((k) => P[k].blob && !P[k].busy && !sharp(k)).length;
     const lead = Math.abs(vel) * (latency + fileLat) / 1000;
@@ -672,7 +677,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const aim = S ? stripPage(view, S, Math.max(0, cam.ty + vel * (latency + fileLat) / 1000)) : (SP[Math.max(0, Math.min(SP.length - 1, cam.s + Math.sign(vel) * Math.ceil(lead)))]?.[0] ?? page);
     post({ type: 'stats', s: {
       fps: ST.frames.length, p50: q(0.5), p95: q(0.95), slow: dts.filter((d) => d > 20).length,
-      painted: painted.size, passed: passed.size, missed, greyPct: all ? Math.round(grey / all * 100) : 0, page: page + 1, count, resident, files,
+      painted: painted.size, passed: passed.size, missed, unseen, greyFrames, greyPct: all ? Math.round(grey / all * 100) : 0, page: page + 1, count, resident, files,
       texMB: texBytes / 2 ** 20, texBudgetMB: texBudget * budgetShare / 2 ** 20, fileMB: fileBytes / 2 ** 20, fileBudgetMB: fileBudget * budgetShare / 2 ** 20,
       busy: ports.filter((p) => p.job).length, threads: ports.length, queued, uploads: uploads.length,
       decodes: ST.decodes.length, formats: Object.fromEntries(Object.entries(ST.formats).map(([k, v]) => [k, Math.round(v.ms / v.n)])),
