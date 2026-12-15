@@ -5,8 +5,9 @@
 // (wheel, keys, the progress bar), where the camera goes, the page counter, the bar, reader settings and the
 // keys list, the place saved, and the library's files read for the render worker as it asks for them.
 //
-// What it doesn't do yet it hands to the current engine (`handOff`): a series, no GPU in a worker, a browser
-// without OffscreenCanvas or with touch, and the controls it has no part of yet, pressed again there.
+// It hands a gallery to the current engine (`handOff`) only where it can't read it at all: not in the library,
+// nothing of it to show, or nothing to draw with (not even a 2D canvas); every browser, GPU or none, runs it at the
+// best tier it gives (render-thread.ts, gpu.ts).
 import * as api from '@lib/api.js';
 import { send as extSend } from '@lib/ext-bridge.js';
 import { formatCount } from '@lib/format.js';
@@ -114,7 +115,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const sn = sideNav(signal, gid, {
     mode: (next) => setMode(next), settings: () => setSettingsOpen(!settingsOpen), keys: () => setKeysOpen(!keysOpen),
     top: () => backToTop(), fit: () => actions.fit(fit === 'height' ? 'width' : 'height'), room: () => relaid(),
-    stepChapter: (d) => stepChapter(d), pickChapter: (k) => { if (chs[k]) goTo(chs[k].start, true); },
+    stepChapter: (d) => stepChapter(d), pickChapter: (k) => { if (scoped) { if (k !== scoped.at) openChapter(scoped.list[k]); } else if (chs[k]) goTo(chs[k].start, true); },
     other: (id) => (id === 'snTranslate' ? setView(translated ? 'off' : 'translate') : id === 'snStudy' ? setView(studyOn ? 'off' : 'study') : id === 'snThumbs' && th?.setOpen(!th.isOpen())),
   });
   // (started again in another view, the gallery's views are known already: its buttons stay pressable throughout)
@@ -138,7 +139,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let meta: { title?: unknown; source?: string; sourceId?: string } | null = null;
   let mode: Mode = 'strip', fit: Fit = 'off', zoom = 1, gap = 4, fitMax = 1, rtl = false, navRtl = false, cover = false, smooth = true;
   let debugLoaded = false, dimValue = 0;
-  let medRatio = 0, growing = false, missing = 0;   // a page still to come's shape (the median page's); a gallery of no declared length
+  let medRatio = 0, missing = 0;   // a page still to come's shape (the median page's)
+  const growing = new Set<string>();   // the chapters (a gallery: its one) of no declared length, growing as their pages come
   let saved: Record<string, any> = {};
   // A series read as one (the current engine's _chapters): every chapter's pages back to back, each chapter its
   // gallery, its first page in them and its length; a single gallery is one. The counter, the bar, the thumbnails,
@@ -149,6 +151,16 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const chAt = (i: number) => { let lo = 0, hi = chs.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (chs[m].start <= i) lo = m; else hi = m - 1; } return Math.max(0, lo); };
   const gidOf = (i: number) => chs[chAt(i)]?.id ?? gid;
   const numOf = (i: number) => i - (chs[chAt(i)]?.start ?? 0) + 1;
+  // A series read a chapter at a time in the strip (Settings → Reader, the current engine's per-chapter flow): the
+  // strip is the chapter alone, its card under its last page; the series' chapters are listed (the pill, the cards'
+  // before and after), and one picked is opened in the strip in its place
+  let scoped: { list: Chapter[]; at: number } | null = null;
+  function openChapter(c: Chapter | undefined) {
+    if (!c) return;
+    saveProgress(); flushUrl();
+    try { const u = new URL(location.href); u.searchParams.set('g', c.id); u.searchParams.set('page', '1'); u.searchParams.delete('p'); history.replaceState(history.state, '', u); } catch {}
+    restart();
+  }
   const chLabel = (c: Chapter) => t(c.kind === 'volume' ? 'rd.vol_n' : 'rd.ch_n', { n: c.num });
   let S: Strip | null = null, SP: number[][] = [];
   let camY = 0, camX = 0, spread = 0;               // the camera's target: strip y, or a spread and a y within it
@@ -170,7 +182,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const top = () => sn.topRoom() || (barAt() === 'top' ? line() : 0);
   const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: html.clientWidth || innerWidth, vh: innerHeight, top: top(), bottom: barAt() === 'bottom' ? line() : 0,
     left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio,
-    ...(series ? { chapters: chs.map((c) => c.start), cards: cards && mode !== 'strip', divider: cards && mode === 'strip' ? dividerH() : 0 } : {}) });
+    ...(series ? { chapters: chs.map((c) => c.start), cards: cards && mode !== 'strip', divider: (cards || !!scoped) && mode === 'strip' ? dividerH() : 0 } : {}) });
   let V = viewOf();
   const relayout = () => {
     // what the reader's stylesheet reads off the document, as the current engine writes it: the document scrolls
@@ -312,6 +324,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // the chapter before or after the one being read, from its first page (the keys [ and ], the side pill's arrows,
   // a transition card's)
   function stepChapter(d: number) {
+    if (scoped) { openChapter(scoped.list[scoped.at + d]); return; }
     const c = chs[chAt(cur) + d];
     if (c) goTo(c.start, true);
   }
@@ -539,7 +552,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     smoothScroll: (on) => { smooth = on; keep({ readerSmoothScroll: on }); update(); },
     overview: (on) => { keep({ readerSkipOverview: !on }); update(); },
     // (a series read a chapter at a time in the strip: the reader's own engine, for now)
-    stripFlow: (on) => { keep({ readerStripMode: on ? 'series' : 'chapter' }); if (series && !on) restart(); else update(); },
+    stripFlow: (on) => { keep({ readerStripMode: on ? 'series' : 'chapter' }); if (series && mode === 'strip') { saveProgress(); flushUrl(); restart(); } else update(); },
     transitions: (on) => { cards = on; keep({ readerChapterDivider: on }); if (series) relaid(); update(); },
     pauseOnUp: (on) => { keep({ readerAutoPauseOnUp: on }); update(); },
     nav: (layout) => { try { localStorage.setItem('shiori-reader-nav', layout); } catch {} sn.layout(layout); relaid(); },
@@ -582,6 +595,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!['single', 'double', 'strip'].includes(next)) return;
     const at = cur;
     if (next !== mode) setAuto(false);   // (auto-play stops on another reading mode)
+    // (a series read a chapter at a time: the strip is the chapter alone, page modes the series: started again)
+    const chapterAlone = !!series && saved.readerStripMode === 'chapter';
+    if (chapterAlone && next !== mode && (next === 'strip' || mode === 'strip')) { mode = next; keep({ readerMode: mode, ...(mode !== 'strip' ? { readerLastPageMode: mode } : {}) }); saveProgress(); flushUrl(); restart(); return; }
     mode = next;
     keep({ readerMode: mode, ...(mode !== 'strip' ? { readerLastPageMode: mode } : {}) });
     if (mode === 'strip' && zoom > 1) zoom = 1;
@@ -961,7 +977,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const c = chs.find((x) => x.id === String(e.galleryId));
     const n = Number(e.pageNum), url = typeof e.url === 'string' ? e.url : '';
     if (!c || !url || !Number.isSafeInteger(n) || n < 1 || !worker) return;
-    if (n > c.count) { if (growing) growTo(n); else return; }   // (growing: a single gallery, its one chapter)
+    if (n > c.count) { if (growing.has(c.id)) { if (!growTo(c, n)) return; } else return; }
     const i = c.start + n - 1;
     if (urls[i]) return;
     urls[i] = url; missing--;
@@ -970,22 +986,29 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     worker.postMessage({ type: 'present', i });
     placeSpinners();
   }
-  function growTo(to: number) {
+  // (a chapter grown: the last appends its pages, as a gallery does; one before others starts the engine again on
+  // the page being read, the chapters after it moved on: false, its page then read anew)
+  function growTo(c: { id: string; start: number; count: number }, to: number): boolean {
+    const k = chs.indexOf(c as (typeof chs)[number]);
+    if (k < chs.length - 1) { saveProgress(); flushUrl(); restart(); return false; }
     const anchor = cur, off = S ? camY - S.y[anchor] : 0;
-    missing += to - count;
-    count = to; chs[0].count = to; if (chI === 0) cn = to;
+    missing += to - c.count;
+    count += to - c.count; c.count = to; if (chI === k) cn = to;
     while (urls.length < count) urls.push(undefined as unknown as string);
     while (dims.length < count) dims.push(undefined);
     worker!.postMessage({ type: 'count', count, present: urls.map((u, i) => (u ? i : -1)).filter((i) => i >= 0) });
     relayout(); buildBar();
     if (S) camY = S.y[anchor] + off;
     sendCam(); pageChanged(); th?.scope();
+    return true;
   }
   const dropStored = platform.jobs.subscribe((event: any) => { if (event?.type === 'PAGE_STORED') stored(event); });
   // (a total arriving in the gallery's metadata before its pages)
   const dropWatch = api.events.watch((g: string) => {
-    if (!growing || (g !== '*' && g !== gid)) return;
-    api.meta.get(gid).then((m: any) => { const n = Number(m?.numPages); if (stopped || !(n > 0)) return; growing = false; if (n > count) growTo(n); }).catch(() => {});
+    for (const c of chs) {
+      if (!growing.has(c.id) || (g !== '*' && g !== c.id)) continue;
+      api.meta.get(c.id).then((m: any) => { const n = Number(m?.numPages); if (stopped || !(n > 0) || !growing.has(c.id)) return; growing.delete(c.id); if (n > c.count) growTo(c, n); }).catch(() => {});
+    }
   });
   signal.addEventListener('abort', () => { dropStored(); dropWatch(); });
   // ── A series' chapters (the current engine's _applyChapterChrome, _buildDividerCard, _showPageDivider) ──
@@ -1001,7 +1024,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     $('tbTitle').textContent = pickTitle(c.meta, navigator.language) || '';
     buildBar();
     th?.scope();
-    sn.chapter(series ? { label: chLabel(c), total: seriesTotal, at: k, list: chs.map((x) => ({ label: chLabel(x), title: x.title })), owner: series.ownerId } : null);
+    sn.chapter(series ? { label: chLabel(c), total: seriesTotal, at: scoped ? scoped.at : k, list: (scoped ? scoped.list : chs).map((x) => ({ label: chLabel(x), title: x.title })), owner: series.ownerId } : null);
     api.galleries.reading(c.id).catch(() => {});
   }
   const SVG = (d: string, size = 16, w = 2.5) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -1019,7 +1042,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (compact) return el;
     const nav = add(el, 'div', 'chd-nav');
     for (const d of [-1, 1]) {
-      const to = chs[k + d], b = add(nav, 'button', d > 0 ? 'chd-adj next' : 'chd-adj') as HTMLButtonElement;
+      const to = scoped ? scoped.list[scoped.at + d] : chs[k + d], b = add(nav, 'button', d > 0 ? 'chd-adj next' : 'chd-adj') as HTMLButtonElement;
       b.disabled = !to;
       const txt = document.createElement('span'); txt.className = 'chd-adj-txt';
       add(txt, 'span', 'chd-lbl', t(d < 0 ? 'rd.divider_prev' : 'rd.divider_next'));
@@ -1027,7 +1050,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       if (d < 0) b.insertAdjacentHTML('beforeend', CHD_PREV);
       b.appendChild(txt);
       if (d > 0) b.insertAdjacentHTML('beforeend', CHD_NEXT);
-      b.addEventListener('click', () => { if (to) goTo(to.start, true); });
+      b.addEventListener('click', () => { if (scoped) openChapter(to); else if (to) goTo(to.start, true); });
     }
     const links = add(el, 'div', 'chd-links');
     for (const [act, svg, key, path] of [['series', CHD_SERIES, 'rd.divider_series', `overview?g=${encodeURIComponent(series?.ownerId || '')}`], ['home', CHD_HOME, 'rd.divider_home', '']] as const) {
@@ -1051,7 +1074,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (divH < 0 && cardHost.isConnected && chs.length) {
       const el = Object.assign(document.createElement('div'), { className: 'chapter-divider rx-divider' });
       el.style.visibility = 'hidden';
-      el.appendChild(cardEl(Math.max(0, chs.findIndex((c) => !!c.title)), true));
+      el.appendChild(cardEl(Math.max(0, chs.findIndex((c) => !!c.title)), !scoped));
       cardHost.appendChild(el); divH = el.offsetHeight; el.remove();
     }
     return Math.max(0, divH);
@@ -1076,7 +1099,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         if (sy + V.divider < 0) continue;
         keep.add(c);
         let el = placedCards.get(c);
-        if (!el) { el = Object.assign(document.createElement('div'), { className: 'chapter-divider rx-divider' }); el.appendChild(cardEl(c, true)); cardHost.appendChild(el); placedCards.set(c, el); }
+        if (!el) { el = Object.assign(document.createElement('div'), { className: 'chapter-divider rx-divider' }); el.appendChild(cardEl(c, !scoped)); cardHost.appendChild(el); placedCards.set(c, el); }
         el.style.cssText = `top:${Math.round(sy * dpr) / dpr}px;height:${V.divider}px`;
       }
     }
@@ -1554,19 +1577,22 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const o = await opening.ready;
     if (stopped) { releaseOpening(opening); return; }
     const isSeries = !!o?.series;
-    // (what a series doesn't have here yet: its views, read a chapter at a time in the strip, a chapter of no
-    // declared length growing)
-    const why = !o ? 'not in the library' : o.start < 0 || !o.pages[o.start]?.count ? 'nothing to show'
-      : isSeries && o.saved?.readerStripMode === 'chapter' ? 'a series read a chapter at a time'
-      : isSeries && o.pages.some((p: { count: number; total: number }) => p.count && !p.total) ? 'a series still growing' : '';
+    const why = !o ? 'not in the library' : o.start < 0 || !o.pages[o.start]?.count ? 'nothing to show' : '';
     if (why) { releaseOpening(opening); handOff(why); return; }
     // every chapter's pages back to back (a chapter with nothing to show left out, as the current engine does)
     series = isSeries ? o.series : null; seriesTotal = o.members || 1;
     chs = []; urls = [];
     let startAt = 0;
+    const savedMode = ['single', 'double', 'strip'].includes(o.saved?.readerMode) ? o.saved.readerMode : 'strip';
+    scoped = isSeries && o.saved?.readerStripMode === 'chapter' && savedMode === 'strip' ? { list: [], at: 0 } : null;
     o.refs.forEach((c: { id: unknown; num: number; title?: string; kind?: string }, k: number) => {
       const { held, count: n } = o.pages[k];
       if (!n) return;
+      if (scoped) {
+        if (k === o.start) scoped.at = scoped.list.length;
+        scoped.list.push({ id: String(c.id), num: c.num, kind: c.kind, title: c.title || pickTitle(o.metas[k], navigator.language) || '', start: 0, count: n, meta: o.metas[k] });
+        if (k !== o.start) return;
+      }
       if (k === o.start) startAt = urls.length;
       chs.push({ id: String(c.id), num: c.num, kind: c.kind, title: c.title || pickTitle(o.metas[k], navigator.language) || '', start: urls.length, count: n, meta: o.metas[k] });
       for (let p = 1; p <= n; p++) urls.push(held.get(p));
@@ -1577,7 +1603,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // pages still to come keep the gallery's median page's shape until they come (reader spec §5)
     const ratios = dims.filter(Boolean).map((d) => d!.h / d!.w).sort((a, b) => a - b);
     medRatio = ratios.length ? ratios[ratios.length >> 1] : 0;
-    growing = !isSeries && !(Number(o.metas[o.start]?.numPages) > 0);
+    growing.clear();
+    o.refs.forEach((c: { id: unknown }, k: number) => { if (o.pages[k].count && !(Number(o.metas[k]?.numPages) > 0)) growing.add(String(c.id)); });
     missing = urls.filter((u) => !u).length;
     saved = { ...(o.saved || {}) };
     cards = saved.readerChapterDivider !== false;

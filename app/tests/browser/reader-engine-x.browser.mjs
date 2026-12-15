@@ -571,16 +571,16 @@ async function seedSeries() {
   }, SER);
   await setup.close();
 }
-async function seriesReader(t, { at, mode, transitions = true, view = 'off' }) {
+async function seriesReader(t, { at, mode, transitions = true, view = 'off', flow = 'series' }) {
   await seedSeries();
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.setViewport({ width: 1280, height: 900 });
   await page.evaluateOnNewDocument((o) => {
     for (const [k, v] of Object.entries({ readerEngineX: true, readerMode: o.mode, readerFitMode: 'height', readerThumbsOpen: false, readerView: o.view, readerTranslateDisplay: 'text', readerDim: 0,
-      readerChapterDivider: o.transitions, readerStripMode: 'series', readerSmoothScroll: false, readerProgressPosition: 'bottom' })) localStorage.setItem(`shiori:${k}`, JSON.stringify(v));
+      readerChapterDivider: o.transitions, readerStripMode: o.flow, readerSmoothScroll: false, readerProgressPosition: 'bottom' })) localStorage.setItem(`shiori:${k}`, JSON.stringify(v));
     localStorage.setItem('shiori-reader-nav', 'top');
-  }, { mode, transitions, view });
+  }, { mode, transitions, view, flow });
   await page.goto(`${origin}/reader?g=${at[0]}&page=${at[1]}`, { waitUntil: 'load' });
   await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none' && !!globalThis.__rx, null, { what: 'the reader' });
   assert.ok(await runsX(page), 'the experimental engine reads the series');
@@ -634,6 +634,62 @@ test('a series under the experimental engine, in single page: the transition pag
   assert.deepEqual(await where(page), [SER[0], '4 / 4', 4, 'Chapter 1'], 'held, it stops at the chapter\'s edge');
   await page.keyboard.press('ArrowRight');
   await until(page, (g) => new URLSearchParams(location.search).get('g') === g, SER[1], { what: 'chapter 2 on a fresh press' });
+});
+
+// (round 7) a series read a chapter at a time in the strip (Settings → Reader): under the experimental engine, never
+// handed over: the strip is the chapter alone, its whole card under its last page; the card's next chapter, ] and the
+// pill's list open the chapter picked in its place; single page reads the series through
+test('a series read a chapter at a time in the strip under the experimental engine: the chapter alone, its card, the next chapter opened in its place', { skip: !chromePath() }, async (t) => {
+  const page = await seriesReader(t, { at: [SER[1], 1], mode: 'strip', flow: 'chapter', transitions: false });
+  assert.deepEqual(await where(page), [SER[1], '1 / 4', 4, 'Chapter 2']);
+  assert.equal(await page.evaluate(() => __rx.count), 4, 'the strip is the chapter alone');
+  await page.keyboard.press('End');
+  await until(page, () => !!document.querySelector('.rx-divider .chd-adj.next:not([disabled])'), null, { what: 'its card, whole, under its last page' });
+  await page.evaluate(() => document.querySelector('.rx-divider .chd-adj.next').click());
+  await until(page, (g) => new URLSearchParams(location.search).get('g') === g && !!window.__rx && __rx.count === 4 && document.getElementById('tbTitle').textContent.trim() === 'Chapter 3', SER[2], { what: 'chapter 3 opened in its place' });
+  assert.ok(await runsX(page), 'still the experimental engine');
+  await page.keyboard.press('[');
+  await until(page, (g) => new URLSearchParams(location.search).get('g') === g && document.getElementById('tbTitle').textContent.trim() === 'Chapter 2', SER[1], { what: '[ opens chapter 2' });
+  assert.ok(await runsX(page), 'still the experimental engine');
+  await page.keyboard.press('1');   // single page: the series read through
+  await until(page, () => window.__rx?.mode === 'single' && __rx.count === 12, null, { what: 'single page, the whole series' });
+  assert.ok(await runsX(page), 'still the experimental engine');
+});
+
+// (round 7) a series with a chapter of no declared length, still growing, under the experimental engine: its last
+// chapter grows in place as its pages come; one before others starts the engine again, on the same page
+test('a series still growing under the experimental engine: a page past a chapter\'s end grows it, never handed over', { skip: !chromePath() }, async (t) => {
+  const G = ['1790000000995', '1790000000996'];
+  const setup = await openPage(browser, origin);
+  await setup.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await setup.evaluate(async (ids) => {
+    const api = await import('/app/js/api.js');
+    const title = (english) => ({ english, japanese: '', pretty: '' });
+    const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 1150);
+    const blob = await c.convertToBlob({ type: 'image/png' });
+    for (const [k, gid] of ids.entries()) {
+      await api.meta.put({ galleryId: gid, title: title(`Growing ${k + 1}`), tags: [] });   // (no numPages)
+      for (let n = 1; n <= 2; n++) await api.pages.put(gid, n, blob, { key: `local://${gid}/${n}.png`, mediaId: gid });
+    }
+    await api.series.write(ids[0], ids.map((id, k) => ({ id, title: `Part ${k + 1}`, number: k + 1 })), { seriesTitle: title('Growing series'), seriesTags: [] });
+  }, G);
+  await setup.close();
+  const page = await seriesReader(t, { at: [G[0], 2], mode: 'single' });
+  assert.equal(await page.evaluate(() => __rx.count), 4);
+  const grow = (gid, n) => page.evaluate(async ({ gid, n }) => {
+    const api = await import('/app/js/api.js'), platform = await import('/app/js/platform.js');
+    const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = '#48c'; g.fillRect(0, 0, 800, 1150);
+    const url = `local://${gid}/${n}.png`;
+    await api.pages.put(gid, n, await c.convertToBlob({ type: 'image/png' }), { key: url, mediaId: gid });
+    platform.jobs.signal({ type: 'PAGE_STORED', galleryId: gid, pageNum: n, url });
+  }, { gid, n });
+  await grow(G[1], 3);   // the last chapter: grown in place
+  await until(page, () => __rx.count === 5, null, { what: 'the last chapter grown in place' });
+  assert.deepEqual((await where(page)).slice(0, 2), [G[0], '2 / 2']);
+  await grow(G[0], 3);   // the first: the engine started again, on the same page
+  await until(page, (g) => !!window.__rx && __rx.count === 6 && new URLSearchParams(location.search).get('g') === g, G[0], { what: 'the first chapter grown' });
+  assert.deepEqual((await where(page)).slice(0, 2), [G[0], '2 / 3']);
+  assert.ok(await runsX(page), 'still the experimental engine');
 });
 
 // A small machine (simulated: shiori:readerEngineXMemory 2 GB, a quarter of the budgets) with WebGL2 alone: the strip
