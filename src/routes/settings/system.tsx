@@ -18,6 +18,7 @@ import { SettingRow } from '@/components/ui/setting-row';
 import { Switch } from '@/components/ui/switch';
 import { useT } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useDevMode } from '@/lib/dev-mode';
 import { Section } from './parts';
 
 type Update = { status: string; version?: string; percent?: number; error?: string };
@@ -44,6 +45,7 @@ const PHONE_FILL = '@max-[480.02px]/settings-panel:grow';
 
 export function SystemPanel() {
   const t = useT();
+  const dev = useDevMode();   // (updates from local builds: shown in developer mode, or while they are on)
   const [state, setState] = useState<State | null>(null);
   const live = useRef(true);
   useEffect(() => {
@@ -132,9 +134,9 @@ export function SystemPanel() {
               onClick={async () => { const next = await ask('checkUpdates'); if (!live.current) return; if (whole(next)) setState(next); followCheck(); }}>{t('set.desk_check')}</Button>
           </span>
         ))}
-        <SettingRow kind="switch" label={t('set.desk_dev')} description={<span id="deskDevDesc">{t('set.desk_dev_desc', { address: state.devFeed })}</span>}
+        {(dev || state.devUpdates) && <SettingRow kind="switch" label={t('set.desk_dev')} description={<span id="deskDevDesc">{t('set.desk_dev_desc', { address: state.devFeed })}</span>}
           control={<Switch id="deskDev" checked={state.devUpdates}
-            onCheckedChange={async (on) => { shown({ devUpdates: on }); await set('devUpdates', on); if (live.current) followCheck(); }} />} />
+            onCheckedChange={async (on) => { shown({ devUpdates: on }); await set('devUpdates', on); if (live.current) followCheck(); }} />} />}
       </Section>
 
       <Section title={t('set.desk_about')}>

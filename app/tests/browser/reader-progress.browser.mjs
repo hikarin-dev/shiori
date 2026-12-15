@@ -67,6 +67,7 @@ after(async () => { await browser?.close(); server?.close(); });
 // Reader settings → Display → Debug → "Show loaded pages", set as a person sets it: the settings
 // opened, the switch pressed if it is not as asked, the settings closed.
 async function setDebug(page, on) {
+  await page.evaluate(() => localStorage.setItem('shiori:devMode', '1'));   // (the switch is developer mode's)
   await page.evaluate(() => (document.body.classList.contains('reader-side-nav') ? document.getElementById('snSettings') : document.getElementById('readerSettingsBtn')).click());
   await page.waitForSelector('[data-reader-part="settings"]');
   await page.$eval('[role="tab"][data-rs-tab="display"]', (tab) => tab.click());
