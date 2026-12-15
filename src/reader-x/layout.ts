@@ -14,6 +14,7 @@ export type View = {
   rtl: boolean; cover: boolean;                                       // a spread's pages right to left; the first page alone
   vw: number; vh: number; top: number; bottom: number;                // the window, and what the header and the bar take of it
   left: number; right: number;                                        // what a progress bar down a side takes (page modes)
+  dpr?: number;                                                       // the device's pixels a CSS pixel (the strip's rows' edges on them)
   ratio?: number;                                                     // a page of unknown size's height a unit of width:
                                                                       //   the gallery's median page (a page still to come)
   // a series read as one: each chapter's first page (from 0); single and double page pair within a chapter, and
@@ -48,7 +49,8 @@ function pageWidth(v: View, d: Dim | undefined, double: boolean) {
 
 // A page's box (its width and height) in the view's mode. Not rounded: a page fitted to the room fills it exactly
 // (rounded in CSS px, at a pixel ratio or zoom other than 1 it ran past the room by a fraction, and the wheel
-// scrolled that instead of turning); the render worker rounds each edge to the device's pixels.
+// scrolled that instead of turning); the render worker draws each box its size rounded to the device's pixels, its
+// picture made that size (render-thread.ts onScreen, target).
 export function pageBox(v: View, d: Dim | undefined): { w: number; h: number } {
   const w = pageWidth(v, d, v.mode === 'double');
   return { w, h: w * ratioOf(d) };
@@ -60,11 +62,15 @@ export type Strip = { y: Float64Array; h: Float64Array; w: Float64Array; total: 
 export function strip(v: View, dims: (Dim | undefined)[]): Strip {
   const n = dims.length, y = new Float64Array(n), h = new Float64Array(n), w = new Float64Array(n);
   const ends = new Set(v.divider ? endsOf(v, n) : []);
+  // (each row's top and bottom the exact layout's, rounded to the device's pixels: no row drifts from the reader's own
+  // engine's place, and the rows meet with no seam, a row's height (its picture's, drawn pixel for pixel) its two
+  // edges' difference)
+  const k = v.dpr || 1, snap = (x: number) => Math.round(x * k) / k;
   let at = 0;
   for (let i = 0; i < n; i++) {
-    const pw = pageWidth(v, dims[i], false);
-    w[i] = pw; h[i] = pw * ratioOf(dims[i]); y[i] = at;
-    at += h[i] + (i < n - 1 ? v.gap : 0) + (ends.has(i + 1) ? v.divider! : 0);
+    const pw = pageWidth(v, dims[i], false), eh = pw * ratioOf(dims[i]);
+    w[i] = pw; y[i] = snap(at); h[i] = snap(at + eh) - y[i];
+    at += eh + (i < n - 1 ? v.gap : 0) + (ends.has(i + 1) ? v.divider! : 0);
   }
   return { y, h, w, total: at };
 }

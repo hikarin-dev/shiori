@@ -4,9 +4,11 @@
 // A JPEG is decoded straight at the smallest of its own scales (1/2, 1/4, 1/8: the decoder's DCT scaling)
 // still at least as large as the page is shown, so a 28 MP page shown 1000 px tall decodes a quarter of the
 // pixels. A page larger than the GPU takes is made smaller here instead.
+import { headerSize } from '@lib/page-size.js';
+
 const scope = self as unknown as { onmessage: ((e: MessageEvent) => void) | null };
 
-type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; ow?: number; oh?: number };
+type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number };
 // A JPEG still more than this many times its box's area after the DCT's scaling is made its box's size here (below)
 const FIT_OVER = 1.5;
 type Decoder = { decode(o?: { frameIndex?: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } }>; close(): void };
@@ -42,9 +44,11 @@ async function decode(j: Job): Promise<{ image: unknown; w: number; h: number; h
   // A page of a kind decoded whole (WebP, PNG, AVIF: no DCT scaling) and well over its box: decoded straight to the
   // box's size here ('high', as the reader's own copies at screen size are made), so it is held, sent and put on the
   // GPU at that size and not at its own (32 MB an 8 MP page).
-  if (type !== 'image/jpeg' && j.ow && j.oh && j.tw > 0 && j.th > 0 && j.ow * j.oh > 2.25 * j.tw * j.th && j.tw <= j.maxDim && j.th <= j.maxDim) {
+  // (its own size from its header: a view's picture (a translation's) may be another size than its page's original)
+  const own = type !== 'image/jpeg' ? headerSize(new Uint8Array(await j.blob.slice(0, 4096).arrayBuffer())) as { w: number; h: number } | null | undefined : null;
+  if (own && j.tw > 0 && j.th > 0 && own.w * own.h > 2.25 * j.tw * j.th && j.tw <= j.maxDim && j.th <= j.maxDim) {
     const image = await createImageBitmap(j.blob, { resizeWidth: j.tw, resizeHeight: j.th, resizeQuality: 'high' });
-    return { image, w: j.tw, h: j.th, how: 'cib-fit', ow: j.ow, oh: j.oh };
+    return { image, w: j.tw, h: j.th, how: 'cib-fit', ow: own.w, oh: own.h };
   }
   if (ImageDecoderC && type && await ImageDecoderC.isTypeSupported(type).catch(() => false)) {
     let desired: object = {};

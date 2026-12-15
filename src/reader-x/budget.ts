@@ -13,11 +13,28 @@
 // until 2026-12-14: the GPU process then reached 802 MB moving; at 96 it keeps to 703–781.
 export const BASELINE = { processMB: 1175, gpuMB: 637, cpuCores: 0.57 } as const;
 export const CEILING = { processMB: 1470, gpuMB: 800 } as const;
-const TEXTURE_MB = 96, FILES_MB = 128;
+// With a view's text on (a translation shown as text, study mode), its pictures (the text drawn over each page, as
+// large as the page) have a budget of their own, and the pages' is less: both 96 MB had the GPU process at 804-879 MB
+// moving (heavy-text fixture, strip and double page, 2026-12-15), past the ceiling; pages 64 and text 72 kept it to
+// 778-822. Of the GPU budget G (96 MB automatic): text off, the pages G; on, the pages 2/3 G and their text 3/4 G.
+const TEXTURE_MB = 96, FILES_MB = 128, TEXT_SHARE = 0.75, TEXT_PAGES_SHARE = 2 / 3;
+// Advanced settings (Settings → Reader, the reader's settings; plans/reader-engine-x.md §3b): the GPU's budget for the
+// pages and the RAM's for their files, Automatic or the person's own, up to a ceiling: the GPU's what the ceiling
+// above leaves past a blank reader's GPU process (some 400 MB) and its own pictures in flight; the RAM's an eighth
+// of the machine's memory (navigator.deviceMemory says 8 for anything from 8 GB up: 1 GB here).
+const GPU_STEPS = [128, 192, 256, 384], RAM_STEPS = [192, 256, 384, 512, 768, 1024];
+export const GPU_KEY = 'readerEngineXGpu', RAM_KEY = 'readerEngineXRam';
+const memGB = () => Number(localStorage.getItem('shiori:readerEngineXMemory')) || Number((navigator as unknown as { deviceMemory?: number }).deviceMemory) || 8;
+const shareOf = (mem: number) => Math.min(1, Math.max(0.25, mem / 8));   // 4 GB: half; 2 GB: a quarter
+export const autoGpuMB = () => Math.round(TEXTURE_MB * shareOf(memGB()));
+export const autoRamMB = () => Math.round(FILES_MB * shareOf(memGB()));
+export const gpuSteps = () => GPU_STEPS.filter((mb) => mb > autoGpuMB());
+export const ramSteps = () => RAM_STEPS.filter((mb) => mb > autoRamMB() && mb <= memGB() * 128);
+const chosen = (key: string, steps: number[]) => { const v = Number(localStorage.getItem(`shiori:${key}`)); return steps.includes(v) ? v : 0; };
 
 // threads: those started with; adapt: whether the engine may add more while they speed it up (Automatic), up to
 // maxThreads (every core but one)
-export type Budget = { textureBytes: number; fileBytes: number; threads: number; maxThreads: number; adapt: boolean };
+export type Budget = { textureBytes: number; fileBytes: number; textBytes: number; textPageBytes: number; threads: number; maxThreads: number; adapt: boolean };
 
 // The decode threads the engine starts with: the person's choice where they made one (1 to every core).
 // Automatic starts with half the cores (at least 2, at most 8) and adds more while pages are made faster for it
@@ -26,10 +43,8 @@ export type Budget = { textureBytes: number; fileBytes: number; threads: number;
 export const defaultThreads = (cores = navigator.hardwareConcurrency || 4) => Math.max(Math.min(2, cores), Math.min(8, Math.floor(cores / 2)));
 export function budget(chosenThreads?: number | null): Budget {
   const cores = navigator.hardwareConcurrency || 4;
-  // (shiori:readerEngineXMemory, GB: a smaller machine's budgets, for testing)
-  const mem = Number(localStorage.getItem('shiori:readerEngineXMemory')) || Number((navigator as unknown as { deviceMemory?: number }).deviceMemory) || 8;
-  const share = Math.min(1, Math.max(0.25, mem / 8));   // 4 GB: half; 2 GB: a quarter
   const threads = chosenThreads && chosenThreads > 0 ? Math.min(cores, Math.round(chosenThreads)) : defaultThreads(cores);
   const adapt = !(chosenThreads && chosenThreads > 0);
-  return { textureBytes: Math.round(TEXTURE_MB * share * 2 ** 20), fileBytes: Math.round(FILES_MB * share * 2 ** 20), threads, maxThreads: Math.max(threads, cores - 1), adapt };
+  const gpu = (chosen(GPU_KEY, gpuSteps()) || autoGpuMB()) * 2 ** 20, ram = (chosen(RAM_KEY, ramSteps()) || autoRamMB()) * 2 ** 20;
+  return { textureBytes: gpu, fileBytes: ram, textBytes: Math.round(gpu * TEXT_SHARE), textPageBytes: Math.round(gpu * TEXT_PAGES_SHARE), threads, maxThreads: Math.max(threads, cores - 1), adapt };
 }

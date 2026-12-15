@@ -14,6 +14,7 @@ import { formatCount } from '@lib/format.js';
 import { pickTitle } from '@lib/titles.js';
 import * as platform from '@lib/platform.js';
 import { imageToBlob } from '@lib/image-util.js';
+import { imageSize } from '@lib/page-size.js';
 import { initPageNav } from '@lib/page-nav.js';
 import { takeOpening, readOpening, releaseOpening, pageSource } from '@lib/reader-opening.js';
 import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
@@ -184,7 +185,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // the body's, as in the reader's own engine, so they stand where they did whether a scrollbar shows or not
   const gutter = () => parseFloat(html.style.getPropertyValue('--page-scrollbar-gap')) || 0;
   const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: (html.clientWidth || innerWidth) - gutter(), vh: innerHeight, top: top(), bottom: barAt() === 'bottom' ? line() : 0,
-    left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio,
+    left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio, dpr: devicePixelRatio || 1,
     ...(series ? { chapters: chs.map((c) => c.start), cards: cards && mode !== 'strip', divider: (cards || !!scoped) && mode === 'strip' ? dividerH() : 0 } : {}) });
   let V = viewOf();
   const relayout = () => {
@@ -1328,7 +1329,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       host: gtext ? textCanvas : layerHost, gids: series ? chs.map((c) => c.id) : [gid], urls, view: { study: studyOn, display }, mode: () => mode, srcMeta: (i) => (series ? chs[chAt(i)]?.meta : meta), prefs: saved,
       pageW: (i) => dims[i]?.w || 0, box: (i) => boxOf(i, 0, S ? 0 : spreadOf(SP, i)),
       tell: (need, ready) => worker?.postMessage({ type: 'text', need, ready }), again: gtext ? () => textNear(true) : placeLayers, moving: () => !!textDir,
-      ...(gtext ? { drawable: textCanvas, dropped: (list: number[]) => worker?.postMessage({ type: 'untext', list, cap: caps }),
+      ...(gtext ? { drawable: textCanvas, built: (i: number) => builtAt.set(i, performance.now()),
         // (they come with its file; read here where it brought none: a view switched in place whose picture was kept,
         // or study pictures let go on leaving study mode)
         pictures: (i: number) => (async () => { try { await readingP.get(i); if (!picturesMissing(urls[i])) return; const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['studyBg', 'texts'] : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated')); if (rec && !stopped) notePictures(urls[i], rec); } catch {} })() } : {}),
@@ -1348,38 +1349,98 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     for (let i = Math.max(0, rowAt(S, y - V.top)); i < count && S.y[i] < y - V.top + V.vh; i++) out.push(i);
     return out;
   }
-  // (moving: the pages on screen first, then those the camera is heading to, TEXT_LEAD of them, as their text takes
-  // a frame or two to be painted and handed over; those behind let go)
-  // (skipping those the camera would pass before their text was in, as the decodes are aimed, was measured and
-  // left: at 35k px/s in the strip 4-5 pages showed in 2 s against 80 built from the screen on)
-  const TEXT_LEAD = 6, SPREAD_LEAD = 2;   // (page modes: 2 spreads, each a page at the screen's height; 6 held 1545 MB in single page at 35k px/s, 2 1381)
-  let textDir = 0;
-  function textPages(shownNow: number[]) {
-    if (!textDir || !shownNow.length) return nearPages(shownNow);
-    const first = textDir > 0 ? Math.min(...shownNow) : Math.max(...shownNow), lastI = textDir > 0 ? Math.max(...shownNow) : Math.min(...shownNow);
-    const out = textDir > 0 ? [...shownNow].sort((a, b) => a - b) : [...shownNow].sort((a, b) => b - a);
-    for (let k = 1; k <= (S ? TEXT_LEAD : SPREAD_LEAD); k++) { const i = lastI + k * textDir; if (i >= 0 && i < count) out.push(i); }
-    const back = first - textDir; if (back >= 0 && back < count) out.push(back);
-    return out;
+  // Which pages' text is built, and when (reader spec §3: a page with text shows only with its text, at any speed;
+  // the render worker holds it grey until then). A layer is 50-80 ms of the main thread for a page of translated text,
+  // so one is built a frame. Moving: the pages ahead whose text can be in before they leave the screen, nearest first:
+  // the j-th build in line is in after j builds (TEXT_BUILD_MS each) and the text's own latency (textLat, measured from
+  // a layer built to its picture held by the render worker); a page the camera passes before then is not built (it
+  // shows grey, counted). At rest: those on screen (built again for the pointer), then ahead in the way last read and
+  // NEAR behind, as many as the text budget holds. A text once in stays in the render worker (its own budget) when its
+  // DOM goes: a page passed and come back to is not built again.
+  const textured = new Set<number>();   // the pages whose text picture the render worker holds (its 'texted')
+  const builtAt = new Map<number, number>();
+  let toBuild = new Set<number>();
+  const retaken = new Map<number, number>();   // (at most once in 2 s a page: never a loop with the budget)
+  const TEXT_BUILD_MS = 70, TEXT_MIN_SHOW = 50, TEXT_IN_LINE = 3;
+  let textLat = 150, textRate = 0, textDir = 0, readDir = 1;
+  const edgeOf = (list: number[], dir: number) => (dir > 0 ? Math.max(...list) : Math.min(...list));
+  // how many pages' text the budget holds, of the size page i is shown at
+  function textFits(i: number) {
+    const b = boxOf(i, 0, S ? 0 : spreadOf(SP, i)), px = b ? b.w * b.h * (devicePixelRatio || 1) ** 2 * 4 : 0;
+    return px > 0 ? Math.max(2, Math.floor(B.textBytes * 0.85 / px)) : 8;   // (a margin: a layer's picture may be a little larger than its page)
   }
-  // (passing pages faster than a reader reads them, TEXT_FAST a second, none is built: they show without text, as
-  // the render worker draws them then. A layer is some 50-80 ms of the main thread for a page of translated text,
-  // and the wheel's input waited behind it: the pages moved in jumps. Those built stay; the rest come once slower.)
-  const TEXT_FAST = 6;
-  let textFast = false;
+  // when page i comes on screen and leaves it, in ms from now, the camera moving `textRate` pages a second
+  function textWindow(i: number) {
+    const r = Math.max(0.01, Math.abs(textRate));
+    if (S) {
+      const pxs = r * (S.total / Math.max(1, count)), y = last.y - V.top;
+      const into = textDir > 0 ? S.y[i] - (y + V.vh) : y - (S.y[i] + S.h[i]);
+      const out = textDir > 0 ? S.y[i] + S.h[i] - y : y + V.vh - S.y[i];
+      return { arrive: Math.max(0, into) / pxs * 1000, leave: out / pxs * 1000 };
+    }
+    const k = Math.abs(spreadOf(SP, i) - last.s);
+    return { arrive: k / r * 1000, leave: (k + 1) / r * 1000 };
+  }
+  // (keep: the layers kept built besides those to build: NEAR around those on screen, for the pointer at rest and the
+  // next turn; a layer let go keeps its text's picture. want: the texts the render worker keeps first, as many as the budget holds: those on
+  // screen, then the pages ahead (and NEAR behind at rest), held or not; a page is built only within it, so no text
+  // is built that the budget lets go, nor one held let go for it)
+  function textPages(shownNow: number[]): { build: number[]; keep: number[]; want: number[] } {
+    const keep = nearPages(shownNow);
+    if (!shownNow.length) return { build: keep, keep, want: keep };
+    const open = (i: number) => !textured.has(i);
+    const inBook = (i: number) => i >= 0 && i < count;
+    const fits = Math.max(shownNow.length, textFits(shownNow[0]));
+    const want = [...shownNow];
+    if (!textDir) {
+      const behind: number[] = [];
+      for (let k = 1; k <= NEAR; k++) { const i = edgeOf(shownNow, -readDir) - k * readDir; if (inBook(i)) behind.push(i); }
+      for (let k = 1; want.length < fits - behind.length && inBook(edgeOf(shownNow, readDir) + k * readDir); k++) want.push(edgeOf(shownNow, readDir) + k * readDir);
+      want.push(...behind.slice(0, Math.max(0, fits - want.length)));
+      // (and those on screen whose layer isn't built, their text held: built for the pointer)
+      const wraps = layers?.wraps() || new Map();
+      return { build: want.filter((i) => open(i) || (shownNow.includes(i) && !wraps.has(i))), keep, want };
+    }
+    for (let k = 1; want.length < fits && inBook(edgeOf(shownNow, textDir) + k * textDir); k++) want.push(edgeOf(shownNow, textDir) + k * textDir);
+    const wraps = layers?.wraps() || new Map();
+    const build: number[] = [];
+    let j = 0;
+    for (const i of [...shownNow].sort((a, b) => (a - b) * textDir).concat(want.slice(shownNow.length))) {
+      if (j >= TEXT_IN_LINE) break;
+      if (!open(i)) continue;
+      if (wraps.has(i)) { build.push(i); j++; continue; }   // (in line: kept till its text is in)
+      const { leave } = textWindow(i);
+      if (j * TEXT_BUILD_MS + textLat <= leave - TEXT_MIN_SHOW) { build.push(i); j++; }
+    }
+    return { build, keep, want };
+  }
   function textNear(force = false) {
     if (!layers) return;
-    let near = textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]);
-    if (textFast) { const built = layers.wraps(); near = near.filter((i) => built.has(i)); }
-    const key = near.join(',');
+    const { build, keep, want } = textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]);
+    const key = `${build.join(',')}|${keep.join(',')}|${want.join(',')}`;
     if (!force && key === nearKey) return;
-    nearKey = key;
-    layers.frame(new Map(), near);
+    nearKey = key; toBuild = new Set(build);
+    worker?.postMessage({ type: 'textWant', list: want });
+    layers.frame(new Map(), build, keep);
     if (placed) placeAtRest();   // (at rest: those built now placed too)
+  }
+  // the pages whose text the render worker holds, told as that changes: the latency of each newly in measured
+  function texted(list: string) {
+    const now = performance.now(), next = new Set(list ? list.split(',').map(Number) : []);
+    if (probing) textLog.push([now, cur, list]);
+    for (const i of next) if (!textured.has(i) && builtAt.has(i)) { textLat = textLat * 0.8 + (now - builtAt.get(i)!) * 0.2; builtAt.delete(i); }
+    // (a text let go while its layer is still built and it is to be built: taken again; those only kept near are not,
+    // as the budget let them go)
+    let again = false;
+    for (const i of textured) if (!next.has(i) && toBuild.has(i) && now - (retaken.get(i) ?? -1e9) > 2000) { const w = layers?.wraps().get(i); if (w) { changed.add(w); again = true; retaken.set(i, now); } }
+    textured.clear(); for (const i of next) textured.add(i);
+    if (again) (textCanvas as any).requestPaint?.();
+    textNear();
   }
   function textAt(m: { y: number; x: number; s: number; ss?: number; v?: number }) {
     textDir = Math.sign(S ? m.y - last.y : m.s - last.s) || textDir;
-    textFast = Math.abs(m.v || 0) > TEXT_FAST;
+    if (textDir) readDir = textDir;
+    textRate = m.v || 0;
     // (drawn: the spread still drawn while the one turned to isn't ready, whose text stays)
     last = { y: m.y, x: m.x || 0, s: m.s, shown: onScreen(m.y, m.s), drawn: m.ss != null && m.ss !== m.s ? onScreen(m.y, m.ss) : [] };
     textNear();
@@ -1389,7 +1450,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
   function placeAtRest() {
     if (!layers || stopped) return;
-    if (textDir || textFast) { textDir = 0; textFast = false; textNear(); }   // (at rest: the pages either side again)
+    if (textDir) { textDir = 0; textRate = 0; textNear(); }   // (at rest: those on screen, then ahead)
     const rects = new Map<number, Rect>();
     for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) rects.set(i, r); }
     layers.place(rects); placed = true; placedRects = rects;
@@ -1489,13 +1550,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let lastLoaded = '';
   function showLoaded(list: string) {
     lastLoaded = list;
+    if (probing) loadLog.push([performance.now(), cur, list]);   // (the benches: the loaded pages as they change)
     if (!debugLoaded) return;
     const on = new Set(list ? list.split(',').map(Number) : []);
     segs.forEach((s, k) => { if (s.classList.contains('debug-loaded') !== on.has(cb + k)) s.classList.toggle('debug-loaded', on.has(cb + k)); });
   }
   // (the benches read engine X's frames as they are drawn: only where one installed its recorder)
-  const probing = typeof (globalThis as any).__rbCount === 'function';
-  const probeLog: number[][] = [];
+  const probing = typeof (globalThis as any).__rbCount === 'function' || !!(globalThis as any).__rxTest;   // (and the tests: the same log)
+  const probeLog: number[][] = [], loadLog: [number, number, string][] = [], textLog: [number, number, string][] = [];
 
   // A decode thread, joined to the render worker by the port returned.
   function decoder(): MessagePort {
@@ -1531,6 +1593,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     setStat('grey', `${s.greyPct}%`);
     setStat('page', `${s.page} / ${s.count} · ${t('stats.resident', { n: s.resident })}`);
     setStat('gpu', `${mb(s.texMB)} / ${mb(s.texBudgetMB)} MB`);
+    setStat('gpu_text', s.textBudgetMB ? `${mb(s.textMB)} / ${mb(s.textBudgetMB)} MB` : '–');
     setStat('ram', `${mb(s.fileMB)} / ${mb(s.fileBudgetMB)} MB · ${s.files}`);
     setStat('decoders', `${s.busy} / ${s.threads}`);
     setStat('queue', `${s.queued} · ${s.uploads}`);
@@ -1558,6 +1621,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'gpuError': gpuErr = m.why || ''; console.warn('[reader] GPU error:', gpuErr); sayRenderer(); break;
       case 'want': want = m.list; pumpFiles(); break;
       case 'loaded': showLoaded(m.list); break;
+      case 'texted': texted(m.list); break;
       case 'frame': drawn(m); break;
       case 'at': shownAt(m); if (gtext && layers) textAt(m); break;
       case 'textLost': recapture = true; (textCanvas as any).requestPaint?.(); break;
@@ -1566,19 +1630,34 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       // Automatic decode threads: more while they make pages faster, one let go where it made them slower
       case 'more': { const ps = Array.from({ length: m.n }, decoder); worker!.postMessage({ type: 'ports', ports: ps }, ps); break; }
       case 'fewer': for (const d of decoders.splice(decoders.length - m.n)) d.terminate(); break;
-      case 'dims': {
+      case 'dims':
         if (dims[m.i]) break;
-        const anchor = cur, off = S ? camY - S.y[anchor] : 0;
-        dims[m.i] = { w: m.w, h: m.h };
-        worker!.postMessage({ type: 'dims', i: m.i, w: m.w, h: m.h });
-        relayout();
-        if (S) camY = S.y[anchor] + off;
-        sendCam();   // (single and double page too: the document's scroll is the page's size)
+        // (a page's box is its original's, whatever picture a view draws in it: a translation's clean page or
+        // translated picture may be another size, even a hair another shape; their size as decoded is not the
+        // page's, which is read off the original instead)
+        if (picOf() !== 'o' && !readPlain.has(m.i)) originalDims(m.i); else setDims(m.i, m.w, m.h);
         break;
-      }
       case 'log': if (probing) probeLog.push(m.buf); break;
       case 'dump': if (probing || (globalThis as any).__rxTest) (globalThis as any).__rxDump = m.state; break;
     }
+  }
+  function setDims(i: number, w: number, h: number) {
+    const anchor = cur, off = S ? camY - S.y[anchor] : 0;
+    dims[i] = { w, h };
+    worker!.postMessage({ type: 'dims', i, w, h });
+    relayout();
+    if (S) camY = S.y[anchor] + off;
+    sendCam();   // (single and double page too: the document's scroll is the page's size)
+  }
+  const sizing = new Set<number>();
+  async function originalDims(i: number) {
+    if (sizing.has(i)) return;
+    sizing.add(i);
+    try {
+      const p = studyFor(urls[i])?.page;
+      const d = p?.w > 0 && p?.h > 0 ? p : await readOriginal(i).then((b) => (b ? imageSize(b) : null));
+      if (d && !stopped && !dims[i] && worker) setDims(i, d.w, d.h);
+    } finally { sizing.delete(i); }
   }
 
   async function open() {
@@ -1723,13 +1802,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     } else if (sync) startLayers(o);
     worker.postMessage({ type: 'init', synced: sync, gtext: gt, pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
       // (text on: a screen's worth less, for the frame shown here: measured over the GPU cap without)
-      textureBytes: sync ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
+      textureBytes: sync ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, textBytes: B.textBytes, textPageBytes: B.textPageBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
       backend: ({ '"webgl2"': 'webgl2', '"none"': 'none', '"fail"': 'fail' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', textPort }, [...(off ? [off] : []), ...ports, ...(textPort ? [textPort] : [])]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue / 100 });
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
-    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, log: probeLog, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
+    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, log: probeLog, loadLog, textLog, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])], caps }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
   }
   open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
 

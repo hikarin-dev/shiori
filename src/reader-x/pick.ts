@@ -13,9 +13,16 @@ import { startReaderX, type Hosts } from './engine';
 import { setStatsHost } from '@lib/reader-stats.js';
 import { showStats, statsOpen, statsShown, setStat, clearStats } from './stats';
 import { t } from '@lib/i18n.js';
+import { GPU_KEY, RAM_KEY } from './budget';
 
 export const ENGINE_X_KEY = 'readerEngineX';
 export const engineXOn = () => { try { return localStorage.getItem(`shiori:${ENGINE_X_KEY}`) === 'true'; } catch { return false; } };
+
+const ADVANCED = { threads: 'readerEngineXThreads', gpu: GPU_KEY, ram: RAM_KEY } as const;
+const advanced = () => {
+  const read = (key: string) => { const n = Number(localStorage.getItem(`shiori:${key}`)); return Number.isInteger(n) && n > 0 ? String(n) : 'auto'; };
+  return { threads: read(ADVANCED.threads), gpu: read(ADVANCED.gpu), ram: read(ADVANCED.ram) };
+};
 
 export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } {
   let running: { stop(): void } | null = null;
@@ -42,8 +49,12 @@ export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } 
     update(values) { hosts.settings.update(withSwitch(values)); },
   };
   // (the setting, not the engine running: one handed over to the current engine is still turned on)
-  const withSwitch = (v: SettingsValues): SettingsValues => ({ ...v, engineX: engineXOn() });
-  const withAction = (a: SettingsActions): SettingsActions => ({ ...a, engineX: (on: boolean) => { platform.kv.set({ [ENGINE_X_KEY]: on }); if (on !== x) swap(on, null); } });
+  // (and its advanced settings: taken the next time a gallery opens)
+  let lastValues: SettingsValues | null = null;
+  const withSwitch = (v: SettingsValues): SettingsValues => (lastValues = { ...v, engineX: engineXOn(), engineXAdvanced: advanced() });
+  const withAction = (a: SettingsActions): SettingsActions => ({ ...a,
+    engineX: (on: boolean) => { platform.kv.set({ [ENGINE_X_KEY]: on }); if (on !== x) swap(on, null); },
+    engineXAdvanced: (key, value) => { platform.kv.set({ [ADVANCED[key]]: value === 'auto' ? null : Number(value) }); if (lastValues) hosts.settings.update(withSwitch(lastValues)); } });
 
   function begin(useX: boolean) {
     x = useX;

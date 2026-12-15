@@ -28,6 +28,8 @@ export type SettingsValues = {
   debugLoaded: boolean;
   displaySize: boolean;
   engineX: boolean;   // the experimental engine draws the reader (src/reader-x/pick.ts adds it to either engine's values)
+  // its advanced settings (plans/reader-engine-x.md §3b): 'auto' or a number (threads, MB); pick.ts adds them too
+  engineXAdvanced?: { threads: string; gpu: string; ram: string };
   off: { navPlace: boolean; studyText: boolean };
 };
 // The engine's own functions that change them (_settingsActions), and close and byKeys (whether the
@@ -43,6 +45,7 @@ export type SettingsActions = {
   debugLoaded(on: boolean): void;
   displaySize(on: boolean): void;
   engineX(on: boolean): void;
+  engineXAdvanced?(key: 'threads' | 'gpu' | 'ram', value: string): void;
 };
 // What the drawn dialog answers for itself.
 export type SettingsParts = {

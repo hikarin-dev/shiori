@@ -13,7 +13,7 @@ export const statsShown = () => { try { return localStorage.getItem(KEY) === 'tr
 const ROWS = [
   ['engine', 'stats.engine'], ['renderer', 'stats.renderer'], ['fps', 'stats.fps'], ['frame', 'stats.frame'], ['slow', 'stats.slow'],
   ['painted', 'stats.painted'], ['passed', 'stats.passed'], ['grey', 'stats.grey'], ['page', 'stats.page'],
-  ['gpu', 'stats.gpu'], ['ram', 'stats.ram'], ['decoders', 'stats.decoders'], ['queue', 'stats.queue'],
+  ['gpu', 'stats.gpu'], ['gpu_text', 'stats.gpu_text'], ['ram', 'stats.ram'], ['decoders', 'stats.decoders'], ['queue', 'stats.queue'],
   ['decodes', 'stats.decodes'], ['drops', 'stats.drops'], ['upload', 'stats.upload'], ['reads', 'stats.reads'],
   ['camera', 'stats.camera'],
 ] as const;

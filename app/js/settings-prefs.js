@@ -54,6 +54,8 @@ export const SETTINGS_PREFS = Object.freeze({
   // nothing: the engine's own default from its budget) or a number of them.
   readerEngineX: { read: (value) => value === true, write: Boolean },
   readerEngineXThreads: { read: (value) => (Number.isInteger(value) && value > 0 ? String(value) : 'auto'), write: (v) => (v === 'auto' ? null : Number(v)) },
+  readerEngineXGpu: { read: (value) => (Number.isInteger(value) && value > 0 ? String(value) : 'auto'), write: (v) => (v === 'auto' ? null : Number(v)) },
+  readerEngineXRam: { read: (value) => (Number.isInteger(value) && value > 0 ? String(value) : 'auto'), write: (v) => (v === 'auto' ? null : Number(v)) },
 });
 
 // The keys a preference is read from: its own, then any older ones.

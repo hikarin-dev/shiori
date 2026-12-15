@@ -73,6 +73,8 @@ const CASES = {
     stores: [['text', '"text"'], ['hardcoded_images', '"hardcoded_images"']] },
   readerEngineX: { none: false, shows: [['true', true], ['false', false], ['"true"', false]], stores: [[true, 'true'], [false, 'false']] },
   readerEngineXThreads: { none: 'auto', shows: [['4', '4'], ['null', 'auto'], ['0', 'auto'], ['"x"', 'auto']], stores: [['auto', 'null'], ['4', '4']] },
+  readerEngineXGpu: { none: 'auto', shows: [['192', '192'], ['null', 'auto'], ['0', 'auto'], ['"x"', 'auto']], stores: [['auto', 'null'], ['256', '256']] },
+  readerEngineXRam: { none: 'auto', shows: [['512', '512'], ['null', 'auto'], ['0', 'auto'], ['"x"', 'auto']], stores: [['auto', 'null'], ['384', '384']] },
 };
 
 test('the cases name every preference of the table', () => {

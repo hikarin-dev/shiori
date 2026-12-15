@@ -20,7 +20,7 @@ import type { Mode } from './layout';
 export type TextView = { study: boolean; display: 'image' | 'text' };
 type Rect = { x: number; y: number; w: number; h: number };
 export const NEAR = 2;           // pages either side of those shown whose layers are built ahead
-const BUILDS_A_FRAME = 2; // (a layer is some DOM: at most this many built in one frame's task)
+const BUILDS_A_FRAME = 1; // (a layer is some DOM, 50-80 ms of the main thread for a page of translated text: one a frame's task)
 
 export function textLayers(o: {
   // (gids: the gallery's, or each chapter's of a series; srcMeta: the metadata of page i's gallery)
@@ -30,7 +30,7 @@ export function textLayers(o: {
   again: () => void;                                       // a page's faces are in: build what waited on them
   moving?: () => boolean;                                  // (moving: one layer built a frame, as most are passed before they show)
   drawable?: HTMLCanvasElement;                            // HTML-in-canvas: the wraps are this canvas's children
-  dropped?: (list: number[]) => void;                      // (drawable) those let go: their textures too
+  built?: (i: number) => void;                             // a page's layer built (its text's latency counted from here)
   pictures?: (i: number) => Promise<void> | null;          // its study pictures read (a view switched in place: its file was read before), or null: they come with its file
 }) {
   const { host, urls, view } = o;
@@ -70,11 +70,13 @@ export function textLayers(o: {
     buildPageLayer(wrap, urls[i], { study: view.study, translateDisplay: view.display, mode: o.mode(), srcMeta: o.srcMeta(i), zones: null, pageW: o.pageW(i) });
     host.appendChild(wrap);
     wraps.set(i, wrap);
+    o.built?.(i);
   }
 
-  // A frame drawn: its pages' wraps placed and shown, the others hidden; layers built for the pages near, and let
-  // go beyond them (`rects`: where each page with a picture on screen is, `near`: the pages wanted built).
-  function frame(rects: Map<number, Rect>, near: number[]) {
+  // A frame drawn: its pages' wraps placed and shown, the others hidden; layers built for `near`, in its order, and
+  // let go beyond `near` and `keepToo` (`rects`: where each page with a picture on screen is). A wrap let go keeps
+  // its text's picture in the render worker (drawable): only the DOM goes.
+  function frame(rects: Map<number, Rect>, near: number[], keepToo: number[] = []) {
     if (o.drawable) for (const [i, wrap] of wraps) {   // (sized only: their pictures are drawn by the render worker)
       const r = rects.get(i) || o.box(i), s = wrap.style;
       if (r && s.width !== `${r.w}px`) { s.width = `${r.w}px`; s.height = `${r.h}px`; }
@@ -90,10 +92,8 @@ export function textLayers(o: {
     }
     if (!need) return;
     let changed = false, built = 0;
-    const keep = new Set(near);
-    const gone: number[] = [];
-    for (const [i, wrap] of wraps) if (!keep.has(i)) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); wraps.delete(i); changed = true; gone.push(i); }
-    if (gone.length) o.dropped?.(gone);
+    const keep = new Set([...near, ...keepToo]);
+    for (const [i, wrap] of wraps) if (!keep.has(i)) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); wraps.delete(i); changed = true; }
     for (const i of near) {
       if (wraps.has(i) || waiting.has(i) || !need.has(i)) continue;
       // (a frame's share built: the rest on the next, whether or not anything moves meanwhile)

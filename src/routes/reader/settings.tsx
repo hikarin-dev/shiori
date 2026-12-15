@@ -30,6 +30,7 @@ import { InfoTip } from '@/components/ui/info-tip';
 import { Kbd } from '@/components/ui/kbd';
 import { NumberField } from '@/components/ui/number-field';
 import { Select } from '@/components/ui/select';
+import { threadOptions, gpuOptions, ramOptions } from '@/reader-x/advanced-options';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsPanel, TabsPanels, TabsTab } from '@/components/ui/tabs';
@@ -517,6 +518,15 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
       {/* not on a touch screen, where the sheet would grow to the whole window: there it is Settings → Reader's */}
       <Section title={t('set.experimental')} className="pointer-coarse:hidden">
         <BoundSwitch pick={(v) => v.engineX} id="readerEngineX" label={t('set.engine_x')} tip={t('set.engine_x_desc')} onChange={act.engineX} />
+        {/* its advanced settings, as Settings → Reader has them (taken the next time a gallery opens) */}
+        {([['threads', 'readerEngineXThreads', 'set.engine_x_threads', threadOptions], ['gpu', 'readerEngineXGpu', 'set.engine_x_gpu', gpuOptions], ['ram', 'readerEngineXRam', 'set.engine_x_ram', ramOptions]] as const).map(([key, id, label, options]) => (
+          <div key={key} className={ROW} data-rs="row">
+            <Name label={t(label)} tip={t(`${label}_desc`)} />
+            <Bound pick={(v) => v.engineXAdvanced?.[key] ?? 'auto'}>{(value) => (
+              <Select id={id} aria-label={t(label)} options={options(t)} value={value} onValueChange={(x) => act.engineXAdvanced?.(key, x)} />
+            )}</Bound>
+          </div>
+        ))}
       </Section>
     </>
   );

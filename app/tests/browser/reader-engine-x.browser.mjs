@@ -318,7 +318,7 @@ test('stats for nerds: Y opens it with the engine\'s figures, its close button c
   assert.ok(await runsX(page), 'the experimental engine draws');
   await page.keyboard.press('y');
   await until(page, () => !!document.querySelector('.rx-stats'), null, { what: 'the panel' });
-  await until(page, () => /^\d+ \/ \d+$/.test(document.querySelectorAll('.rx-stats dd')[11]?.textContent || ''), null, { what: 'the decoders figure' });
+  await until(page, () => /^\d+ \/ \d+$/.test(document.querySelectorAll('.rx-stats dd')[12]?.textContent || ''), null, { what: 'the decoders figure' });
   const rows = await page.$$eval('.rx-stats dd', (dds) => dds.map((d) => d.textContent));
   assert.match(rows[0], /\S/, 'the engine named');
   assert.match(rows[1], /WebGPU|WebGL2/, 'the renderer named');
@@ -796,4 +796,203 @@ test('stats for nerds at the top left, clear of the bars and panels, in every na
   }
   console.log(cases.map((c) => `${c.nav} ${c.bar} ${c.place || 'pin ' + c.pin}: ${c.at}`).join('\n'));
   assert.deepEqual(bad, []);
+});
+
+// A translation (as text, and as its picture: here the clean page with its text, the fixture having no translated
+// picture) in every mode: at rest every page on screen has its picture and its text; moving fast, no frame shows a
+// page without its text (reader spec §3; the owner, 2026-12-15: text didn't appear, at times nor pages). From the
+// engine's own frame log: each frame, each page on screen as drawn, its picture and its text.
+const frameLog = (page, from) => page.evaluate((from) => {
+  const out = [];
+  for (const buf of window.__rx.log) for (let k = 0; k < buf.length;) {
+    const t = buf[k] - performance.timeOrigin, n = buf[k + 1]; k += 3;
+    const rows = []; for (let j = 0; j < n; j++, k += 3) rows.push([buf[k] + 1, buf[k + 1], buf[k + 2]]);
+    if (t >= from) out.push(rows);
+  }
+  return out;
+}, from);
+async function restShows(page) {
+  await page.evaluate(() => window.__rx.dump()); await sleep(150);
+  return page.evaluate(() => window.__rxDump.shows.map(([i, , pic, , text]) => ({ page: i + 1, pic, text })));
+}
+for (const mode of ['strip', 'single', 'double']) for (const display of ['text', 'image']) {
+  test(`a translation shown as ${display === 'text' ? 'text' : 'its picture'} in ${mode === 'strip' ? 'the strip' : `${mode} page`}: every page on screen with its picture and its text at rest, and never a page without its text moving`, { skip: !chromePath() }, async (t) => {
+    const page = await reader(t, { gid: ST, view: 'translate', extra: { 'shiori:readerTranslateDisplay': JSON.stringify(display), 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerSmoothScroll': 'false' } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    const rested = async (what) => {
+      let shows = [];
+      for (let k = 0; k < 30; k++) { shows = await restShows(page); if (shows.length && shows.every((s) => s.pic && s.text)) return; await sleep(100); }
+      assert.fail(`${what}: every page on screen with its picture and its text (${JSON.stringify(shows)})`);
+    };
+    await rested('opened');
+    // moving: a notch every 30 ms (more than 6 pages a second in every mode), to the end and back
+    await page.mouse.move(640, 450);
+    const from = await page.evaluate(() => performance.now());
+    for (const dy of [600, -600]) for (let k = 0; k < 14; k++) { await page.mouse.wheel({ deltaY: dy }); await sleep(30); }
+    await sleep(400);
+    const bare = (await frameLog(page, from)).flatMap((rows) => rows.filter(([, pic, text]) => pic > 0 && !text).map(([p]) => p));
+    assert.deepEqual([...new Set(bare)], [], 'no frame drew a page without its text');
+    await rested('come to rest');
+  });
+}
+
+// A translation's pictures in exactly the original's box (the owner, 2026-12-15: the clean page sometimes didn't
+// line up with the original and looked a bit blurry): the original 800×1150, its clean page 560×812 (fewer pixels and
+// a hair another shape), its translated picture 640×900, each a black square on white at the same fraction of the
+// page. Its edges, found on screen to a fraction of a pixel, are where the original's are, and as sharp.
+const ALIGN = '1790000000976';
+async function seedAlign() {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async (gid) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const pic = (w, h, type) => {
+      const c = new OffscreenCanvas(w, h), g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#000'; g.fillRect(0.25 * w, 0.25 * h, 0.25 * w, 0.25 * h);
+      return c.convertToBlob({ type });
+    };
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X alignment fixture' }, numPages: 3, translated: true });
+    for (let n = 1; n <= 3; n++) {
+      await api.pages.put(gid, n, await pic(800, 1150, 'image/png'));
+      await api.derived.putTranslatedImage(gid, n, await pic(640, 900, 'image/webp'));
+      await api.derived.putStudy(gid, n, { bg: await pic(560, 812, 'image/png'), page: { w: 800, h: 1150 }, bubbles: [
+        { box: { x: 0.85, y: 0.9, w: 0.1, h: 0.05 }, region: { x: 0.85, y: 0.9, w: 0.1, h: 0.05 }, tr: '.', src: '.', style: { fontSize: 20, fg: [0, 0, 0] } }] });
+    }
+  }, ALIGN);
+  await page.close();
+}
+// The square's four edges on screen (CSS px, where the grey crosses half way, along the square's middle row and
+// column), and how many pixels each edge's ramp takes from 10 % to 90 % (its blur)
+async function squareEdges(page) {
+  const shot = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+  return page.evaluate(async (b64) => {
+    const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); c.drawImage(bmp, 0, 0);
+    const d = c.getImageData(0, 0, bmp.width, bmp.height).data, W = bmp.width;
+    const at = (x, y) => d[(y * W + x) * 4];
+    const b = window.__rx.box(window.__rx.cur), k = bmp.width / innerWidth;
+    const cx = Math.round((b.x + b.w * 0.375) * k), cy = Math.round((b.y + b.h * 0.375) * k);
+    // a ramp from white (outside) to black (inside), along a line of n samples
+    const edge = (vals) => {
+      let j = 0; while (j < vals.length - 1 && !(vals[j] >= 128 && vals[j + 1] < 128)) j++;
+      const at50 = j + (vals[j] - 128) / Math.max(1, vals[j] - vals[j + 1]);
+      const n10 = vals.findIndex((v) => v < 255 * 0.9), n90 = vals.findIndex((v) => v < 255 * 0.1);
+      return { at: at50, ramp: n90 - n10 };
+    };
+    const line = (x0, y0, dx, dy, n) => Array.from({ length: n }, (_, j) => at(x0 + dx * j, y0 + dy * j));
+    const r = Math.round(b.w * 0.15 * k), x0 = Math.round((b.x + b.w * 0.25) * k), x1 = Math.round((b.x + b.w * 0.5) * k), y0 = Math.round((b.y + b.h * 0.25) * k), y1 = Math.round((b.y + b.h * 0.5) * k);
+    const L = edge(line(x0 - r, cy, 1, 0, 2 * r)), R = edge(line(x1 + r, cy, -1, 0, 2 * r)), T = edge(line(cx, y0 - r, 0, 1, 2 * r)), B = edge(line(cx, y1 + r, 0, -1, 2 * r));
+    return { left: (x0 - r + L.at) / k, right: (x1 + r - R.at) / k, top: (y0 - r + T.at) / k, bottom: (y1 + r - B.at) / k, ramps: [L.ramp, R.ramp, T.ramp, B.ramp] };
+  }, shot);
+}
+for (const mode of ['single', 'strip']) for (const dpr of [1, 1.25]) {
+  test(`a translation's clean page and translated picture, of other sizes than the original, in ${mode === 'strip' ? 'the strip' : 'single page'} at a pixel ratio of ${dpr}: drawn in exactly the original's box, as sharp`, { skip: !chromePath() }, async (t) => {
+    await seedAlign();
+    const seen = {};
+    for (const [view, display] of [['off', 'image'], ['translate', 'text'], ['translate', 'image']]) {
+      const page = await reader(t, { gid: ALIGN, view, extra: { 'shiori:readerTranslateDisplay': JSON.stringify(display), 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerPageZoom': '0.37', 'shiori:readerFitMode': JSON.stringify(mode === 'strip' ? 'off' : 'height') } });
+      if (dpr !== 1) { await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: dpr }); await sleep(800); }
+      assert.ok(await runsX(page), 'the experimental engine draws');
+      await sleep(600);
+      seen[`${view}/${display}`] = await squareEdges(page);
+      // its picture made the size it is drawn, pixel for pixel (or, smaller than its box, its own size, stretched once)
+      await page.evaluate(() => window.__rx.dump()); await sleep(150);
+      const { quads, sizes } = await page.evaluate(() => window.__rxDump);
+      for (const [i, w, h] of quads) {
+        const s = sizes[i];
+        if (s) assert.ok((s[0] === w && s[1] === h) || (s[0] <= w && s[1] <= h && (s[0] < w || s[1] < h)), `${view}/${display}: page ${i + 1}'s picture ${s} drawn into ${w}×${h} device px`);
+      }
+    }
+    const o = seen['off/image'];
+    for (const v of ['translate/text', 'translate/image']) {
+      const s = seen[v];
+      for (const e of ['left', 'right', 'top', 'bottom']) assert.ok(Math.abs(s[e] - o[e]) <= 0.35, `${v}: its ${e} edge where the original's is (${s[e].toFixed(2)} against ${o[e].toFixed(2)})`);
+      s.ramps.forEach((r, j) => assert.ok(r <= o.ramps[j] + 1, `${v}: edge ${j} as sharp as the original's (${r} px against ${o.ramps[j]})`));
+    }
+  });
+}
+// Each page's picture made the size it is drawn, pixel for pixel, at every zoom step and window height (a box a
+// fraction of a pixel off its picture had the GPU stretch it by a pixel: every line soft, 2026-12-15)
+async function pixelForPixel(page, what) {
+  await sleep(700);
+  await page.evaluate(() => window.__rx.dump()); await sleep(150);
+  const { quads, sizes } = await page.evaluate(() => window.__rxDump);
+  assert.ok(quads.length, `${what}: pages drawn`);
+  for (const [i, w, h] of quads) { const s = sizes[i]; if (s) assert.deepEqual([s[0], s[1]], [w, h], `${what}: page ${i + 1}'s picture the size it is drawn`); }
+}
+test('the strip and single page under the experimental engine: each page\'s picture drawn pixel for pixel at every zoom step and window height', { skip: !chromePath() }, async (t) => {
+  await seedAlign();
+  const strip = await reader(t, { gid: BIG, extra: { 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.37' } });
+  for (let k = 0; k < 6; k++) { await pixelForPixel(strip, `the strip, zoom step ${k}`); await strip.keyboard.down('Control'); await strip.keyboard.press('Equal'); await strip.keyboard.up('Control'); }
+  const single = await reader(t, { gid: BIG });
+  for (const h of [900, 887, 873, 861]) { await single.setViewport({ width: 1280, height: h }); await pixelForPixel(single, `single page, a window ${h} px high`); }
+});
+
+// Text on, the pages loaded around the one read as near as the text's budget lets them be to text off's, and no
+// pages let go as the strip stops (the owner, 2026-12-15: with translate or study on the bar showed fewer pages
+// loaded, and pages loaded and unloaded in spikes as scrolling started or stopped)
+const TXL = '1790000000977', NTXL = 30;
+async function seedTextLong() {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async ({ gid, n }) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const png = async (colour) => { const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 800, 1150); return c.convertToBlob({ type: 'image/png' }); };
+    const pg = await png('#c84'), bg = await png('#4a4');
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X long text fixture' }, numPages: n, translated: true });
+    for (let k = 1; k <= n; k++) {
+      await api.pages.put(gid, k, pg);
+      await api.derived.putStudy(gid, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Hello ${k}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } }] });
+    }
+  }, { gid: TXL, n: NTXL });
+  await page.close();
+}
+async function rangeOf(t, view) {
+  const page = await reader(t, { gid: TXL, view, extra: { 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
+  await page.mouse.move(640, 450);
+  for (let k = 0; k < 8; k++) { await page.mouse.wheel({ deltaY: 300 }); await sleep(60); }
+  const stop = await page.evaluate(() => performance.now());
+  await sleep(1500);
+  return page.evaluate((stop) => {
+    const r = window.__rx, list = r.loaded ? r.loaded.split(',').map((x) => +x + 1) : [];
+    // pages let go within a second of stopping
+    let gone = 0, prev = null;
+    for (const [t, , l] of r.loadLog) { const s = new Set(l ? l.split(',') : []); if (prev && t > stop && t < stop + 1000) for (const p of prev) if (!s.has(p)) gone++; prev = s; }
+    return { cur: r.cur, ahead: list.filter((p) => p > r.cur).length, behind: list.filter((p) => p < r.cur).length, gone };
+  }, stop);
+}
+test('the strip with a translation\'s text or study on, under the experimental engine: pages loaded ahead near text off\'s, none let go as it stops', { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  const off = await rangeOf(t, 'off');
+  for (const view of ['translate', 'study']) {
+    const on = await rangeOf(t, view);
+    assert.ok(on.ahead >= Math.min(off.ahead, 2) && on.ahead >= off.ahead - 4, `${view}: ${on.ahead} pages loaded ahead, text off ${off.ahead}`);
+    assert.ok(on.behind >= 1, `${view}: pages behind kept (${on.behind})`);
+    assert.equal(on.gone, 0, `${view}: no page let go as the strip stops`);
+  }
+});
+
+// The advanced settings (plans/reader-engine-x.md §3b) in the reader's own settings, as in Settings → Reader:
+// decode threads, the pages' GPU memory and their files' RAM; one chosen is kept and taken as the next gallery opens
+test('the experimental engine\'s advanced settings in the reader\'s settings: a larger GPU budget chosen is taken as the next gallery opens', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { extra: { 'shiori-reader-pin': '1', 'shiori:readerEngineXMemory': '8' } });
+  const auto = await page.evaluate(() => window.__rx.budget.textureBytes / 2 ** 20);
+  await page.click('#readerSettingsBtn');
+  await until(page, () => !!document.querySelector('[role="tab"][data-rs-tab="display"]'), null, { what: 'the dialog' });
+  await page.$eval('[role="tab"][data-rs-tab="display"]', (el) => el.click());
+  await until(page, () => !!document.getElementById('readerEngineXGpu') && !!document.getElementById('readerEngineXRam') && !!document.getElementById('readerEngineXThreads'), null, { what: 'the three settings' });
+  await page.$eval('#readerEngineXGpu', (el) => el.scrollIntoView({ block: 'center' }));
+  await page.click('#readerEngineXGpu');
+  await until(page, () => document.querySelectorAll('[data-slot="select-list"][data-open] [role="option"]').length > 1, null, { what: 'its choices' });
+  await sleep(400);   // (unrolled: a press as it opens is the opening press's)
+  const choice = await page.evaluate(() => { const o = document.querySelectorAll('[data-slot="select-list"][data-open] [role="option"]')[1]; const r = o.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, mb: parseInt(o.textContent, 10) }; });
+  await page.mouse.click(choice.x, choice.y);
+  await until(page, () => /^\d+$/.test(localStorage.getItem('shiori:readerEngineXGpu') || ''), null, { what: 'kept' });
+  assert.ok(choice.mb > auto, `a choice above Automatic's ${auto} MB (${choice.mb})`);
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => !!window.__rx, null, { what: 'the engine again' });
+  assert.equal(await page.evaluate(() => window.__rx.budget.textureBytes / 2 ** 20), choice.mb);
+  await page.evaluate(() => localStorage.removeItem('shiori:readerEngineXGpu'));
 });
