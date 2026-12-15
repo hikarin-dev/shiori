@@ -7,7 +7,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
 
-const GID = '1790000000971', TR = '1790000000972', ST = '1790000000973', N = 8, LONG = '1790000000974', NL = 60;
+const GID = '1790000000971', TR = '1790000000972', ST = '1790000000973', N = 8, LONG = '1790000000974', NL = 60, BIG = '1790000000975';
 let server, origin, browser;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -17,7 +17,7 @@ before(async () => {
   browser = await launch();
   const page = await openPage(browser, origin);
   await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
-  await page.evaluate(async ({ GID, TR, ST, N, LONG, NL }) => {
+  await page.evaluate(async ({ GID, TR, ST, N, LONG, NL, BIG }) => {
     const api = await import('/app/js/api.js');
     const png = async (colour) => {
       const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
@@ -43,9 +43,12 @@ before(async () => {
       ] });
     }
     // a longer gallery, its pages in turns of colour, for the strip moved through
+    // pages larger than a phone shows them, for a pinch drawn sharp
+    await api.meta.put({ galleryId: BIG, title: { english: 'Engine X large pages fixture' }, numPages: 4 });
+    { const c = new OffscreenCanvas(2400, 3450), g = c.getContext('2d'); g.fillStyle = '#c84'; g.fillRect(0, 0, 2400, 3450); const b = await c.convertToBlob({ type: 'image/png' }); for (let n = 1; n <= 4; n++) await api.pages.put(BIG, n, b); }
     await api.meta.put({ galleryId: LONG, title: { english: 'Engine X long fixture' }, numPages: NL });
     for (let n = 1; n <= NL; n++) await api.pages.put(LONG, n, await png(['#c84', '#8c4', '#48c'][n % 3]));
-  }, { GID, TR, ST, N, LONG, NL });
+  }, { GID, TR, ST, N, LONG, NL, BIG });
   await page.close();
 });
 
@@ -241,6 +244,65 @@ for (const [name, extra, tier] of [
     assert.ok(await runsX(page), 'still the experimental engine');
   });
 }
+
+// (round 7) a touch screen (emulated: a phone's size, touch, a coarse pointer): the experimental engine reads it as the
+// reader's own does, never handing it over: a tap on the page's right or left half turns it, a long press opens the
+// page menu, a pinch zooms what is seen (the pages drawn sharp at the zoom, the canvas over what is seen) and a swipe
+// in the strip scrolls it through its pages
+async function touchReader(t, mode, gid = GID) {
+  const page = await reader(t, { gid, extra: { 'shiori:readerMode': JSON.stringify(mode), ...(mode === 'strip' ? { 'shiori:readerFitMode': '"width"' } : {}) } });
+  await page.setViewport({ width: 412, height: 860, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => matchMedia('(pointer: coarse)').matches && document.documentElement.classList.contains('reader-engine-x') && !!window.__rx?.drawn(window.__rx.cur), null, { what: 'drawn by the experimental engine, on touch' });
+  return page;
+}
+test('a touch screen under the experimental engine, single page: taps turn, a long press opens the page menu, a pinch zooms sharp', { skip: !chromePath() }, async (t) => {
+  const page = await touchReader(t, 'single', BIG);
+  const cdp = await page.createCDPSession();
+  const box = await page.evaluate(() => __rx.pages()[0]);
+  const mid = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  const at = await page.evaluate(() => __rx.cur);
+  await page.touchscreen.tap(box.x + box.w * 0.8, mid.y);
+  await until(page, (n) => __rx.cur === n + 1, at, { what: 'a tap on the right half turns on' });
+  await page.touchscreen.tap(box.x + box.w * 0.2, mid.y);
+  await until(page, (n) => __rx.cur === n, at, { what: 'a tap on the left half turns back' });
+  // (a long press: the browser's contextmenu, which headless Chrome doesn't make of a held touch; sent as it comes)
+  await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2 })), mid);
+  await until(page, () => [...document.querySelectorAll('[role="menuitem"]')].some((m) => /Page properties/.test(m.textContent)), null, { what: 'the page menu on a long press' });
+  await page.keyboard.press('Escape');
+  await until(page, () => !document.querySelector('[role="menuitem"]'), null, { what: 'the menu closed' });
+  // (the page's picture before: its shown size)
+  const texOf = async () => { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); return until(page, () => window.__rxDump?.sizes?.[__rx.cur - 1], null, { what: 'its picture\'s size' }); };
+  const before = await texOf();
+  // two fingers moved apart (headless Chrome zooms on these, not on a synthesized pinch)
+  const tp = (d) => [{ x: mid.x - d, y: mid.y, id: 1 }, { x: mid.x + d, y: mid.y, id: 2 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: tp(30) });
+  for (let k = 1; k <= 12; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: tp(30 + k * 5) }); await new Promise((r) => setTimeout(r, 16)); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  const zoom = await until(page, () => visualViewport.scale > 1.3 && { k: visualViewport.scale, x: visualViewport.offsetLeft, y: visualViewport.offsetTop, w: parseFloat(document.querySelector('.rx-canvas').style.width), l: parseFloat(document.querySelector('.rx-canvas').style.left), t: parseFloat(document.querySelector('.rx-canvas').style.top), vw: innerWidth }, null, { what: 'pinch-zoomed' });
+  assert.ok(Math.abs(zoom.w - zoom.vw / zoom.k) < 2 && Math.abs(zoom.l - zoom.x) < 1 && Math.abs(zoom.t - zoom.y) < 1, `the canvas covers what is seen (${JSON.stringify(zoom)})`);
+  // drawn sharp: the page's picture made again at the zoom (its size times it)
+  // (never past the page's own 2400 px)
+  const want = Math.min(2400, before[0] * zoom.k);
+  let after = before;
+  for (const end = Date.now() + 10000; Date.now() < end && after[0] < want * 0.95; await new Promise((r) => setTimeout(r, 300))) after = await texOf();
+  assert.ok(Math.abs(after[0] - want) <= want * 0.05, `the page's picture ${before} -> ${after} at ${zoom.k.toFixed(2)}x`);
+  assert.equal(await page.evaluate(() => __rx.cur), at, 'no page turned by the pinch');
+  assert.ok(await runsX(page), 'still the experimental engine');
+  await cdp.detach();
+});
+test('a touch screen under the experimental engine, the strip: a swipe scrolls it through its pages', { skip: !chromePath() }, async (t) => {
+  const page = await touchReader(t, 'strip');
+  const from = await page.evaluate(() => __rx.cur);
+  const ys = [];
+  for (let k = 0; k < 3; k++) {
+    await page.touchscreen.touchStart(200, 760);
+    for (let j = 1; j <= 12; j++) { await page.touchscreen.touchMove(200, 760 - j * 50); ys.push(await page.evaluate(() => scrollY)); }
+    await page.touchscreen.touchEnd();
+  }
+  await until(page, (n) => __rx.cur > n && __rx.drawn(__rx.cur), from, { what: 'a later page drawn after swipes' });
+  assert.ok(ys.every((y, k) => !k || y >= ys[k - 1]), `the document follows the finger, never pulled back (${ys})`);
+});
 
 test('a translation shown as an image: the experimental engine draws the translated picture itself', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { gid: TR, view: 'translate' });

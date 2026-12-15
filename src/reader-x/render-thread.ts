@@ -131,6 +131,8 @@ export function renderThread(scope: Scope, onMain = false) {
   }
   let view: View;
   let dpr = 1, count = 0, dims: (Dim | undefined)[] = [];
+  // pinch-zoomed (engine.ts pinched): what is seen of the window, from (x, y) at k times; drawn at dpr × k
+  let pz = { x: 0, y: 0, k: 1 }, res = 1;
   let ground = [0, 0, 0], card = [0.2, 0.2, 0.2], dim = 0;
   let S: Strip | null = null, SP: number[][] = [];
   let P: Page[] = [];
@@ -139,7 +141,7 @@ export function renderThread(scope: Scope, onMain = false) {
   let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1;
   let probe = false, stopped = false, hidden = false;
   // The camera: strip, a world y; page modes, a spread and a y within it. `t*`: where it is going.
-  const cam = { y: 0, ty: 0, s: 0, x: 0, smooth: false };   // (x: a spread wider than the window panned across)
+  const cam = { y: 0, ty: 0, s: 0, x: 0, smooth: false, exact: false };   // (x: a spread wider than the window panned across)
   // How fast it moves (strip: px a second; page modes: spreads a second), signed, and when it last moved.
   let vel = 0, lastMove = 0;
   // A glide (a page step, a jump, the wheel): the current engine's _glideStripTo, a critically damped spring at
@@ -160,6 +162,7 @@ export function renderThread(scope: Scope, onMain = false) {
   const PACE_LAG = 50, PACE_CATCH = 120;
   let inGap = 16;   // ms between the run's moves, as they come
   function pace(dt: number): boolean {
+    if (cam.exact) return false;   // (the document scrolled by the browser, a touch's pan: the camera is where it is)
     const rem = cam.ty - cam.y, v = Math.abs(vel) / 1000, now = performance.now();
     if (!S || !v || track.length < 2 || now - lastMove > 150 || Math.sign(rem) !== Math.sign(vel) || Math.abs(rem) > v * 250) return false;
     // (it keeps two input intervals behind, so input coming unevenly, two at once then none, still moves it evenly;
@@ -192,7 +195,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // The size a page's picture is kept at: its box in device pixels, never more than the page itself.
   function target(i: number) {
     const b = pageBox(view, dims[i]);
-    let tw = Math.max(1, Math.round(b.w * dpr)), th = Math.max(1, Math.round(b.h * dpr));
+    let tw = Math.max(1, Math.round(b.w * res)), th = Math.max(1, Math.round(b.h * res));
     const d = dims[i];
     if (d && (tw > d.w || th > d.h)) { tw = d.w; th = d.h; }
     const k = be ? Math.min(1, be.maxDim / Math.max(tw, th)) : 1;
@@ -204,15 +207,15 @@ export function renderThread(scope: Scope, onMain = false) {
   function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
     const out: Quad[] = [];
     const top = view.top, H = view.vh;
-    const px = (v: number) => Math.round(v * dpr);
+    const px = (v: number) => Math.round((v - pz.x) * res), py = (v: number) => Math.round((v - pz.y) * res);
     if (S) {
       if (!count) return out;
       for (let i = rowAt(S, Math.max(0, y - top)); i < count; i++) {
         const sy = top + S.y[i] - y;
         if (sy >= H) break;
         if (sy + S.h[i] <= 0) continue;
-        const x0 = px((view.vw - S.w[i]) / 2), y0 = px(sy);
-        out.push({ x: x0, y: y0, w: px((view.vw + S.w[i]) / 2) - x0, h: px(sy + S.h[i]) - y0, tex: shows(i) ? P[i].tex : null, text: TX.get(i), i } as Quad & { i: number });
+        const x0 = px((view.vw - S.w[i]) / 2), y0 = py(sy);
+        out.push({ x: x0, y: y0, w: px((view.vw + S.w[i]) / 2) - x0, h: py(sy + S.h[i]) - y0, tex: shows(i) ? P[i].tex : null, text: TX.get(i), i } as Quad & { i: number });
       }
       return out;
     }
@@ -220,8 +223,8 @@ export function renderThread(scope: Scope, onMain = false) {
     if (!sp) return out;
     const { boxes } = spreadBoxes(view, sp, dims, cam.x);
     for (const b of boxes) {
-      const x0 = px(b.x), y0 = px(top + b.y - y);
-      out.push({ x: x0, y: y0, w: px(b.x + b.w) - x0, h: px(top + b.y - y + b.h) - y0, tex: shows(b.i) ? P[b.i].tex : null, text: TX.get(b.i), i: b.i } as Quad & { i: number });
+      const x0 = px(b.x), y0 = py(top + b.y - y);
+      out.push({ x: x0, y: y0, w: px(b.x + b.w) - x0, h: py(top + b.y - y + b.h) - y0, tex: shows(b.i) ? P[b.i].tex : null, text: TX.get(b.i), i: b.i } as Quad & { i: number });
     }
     return out;
   }
@@ -716,7 +719,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'init': {
         synced = !!m.synced; gtext = !!m.gtext; picKey = m.pic || 'o'; viewKey = m.key || 'off'; if (gtext && !m.text) needText = new Set();
         canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
-        view = m.view; dpr = m.dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
+        view = m.view; dpr = m.dpr; res = dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
         ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none' || m.backend === 'fail'; noDraw = m.backend === 'fail'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
         P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
         for (const i of m.absent || []) absent.add(i);
@@ -732,7 +735,7 @@ export function renderThread(scope: Scope, onMain = false) {
       }
       case 'view': {
         const resized = m.view.vw !== view.vw || m.view.vh !== view.vh || m.dpr !== dpr;
-        view = m.view; dpr = m.dpr;
+        view = m.view; dpr = m.dpr; pz = m.pz || { x: 0, y: 0, k: 1 }; res = dpr * pz.k;
         if (resized) be?.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
         relayout(); dirty = true; kick();
         break;
@@ -752,9 +755,9 @@ export function renderThread(scope: Scope, onMain = false) {
           lastMove = now;
         }
         if (m.smooth && cam.y === cam.ty) glideFirst = true;   // a glide from rest: its first frame counts as 1/60 s
-        cam.ty = m.ty; cam.smooth = !!m.smooth; cam.x = m.x || 0;
+        cam.ty = m.ty; cam.smooth = !!m.smooth; cam.exact = !!m.exact; cam.x = m.x || 0;
         if (m.s !== cam.s) { cam.s = m.s; cam.y = m.ty; }
-        if (cam.y === cam.ty || (!m.smooth && !(S && step && pace(0)))) { cam.y = m.ty; camV = 0; }
+        if (cam.y === cam.ty || m.exact || (!m.smooth && !(S && step && pace(0)))) { cam.y = m.ty; camV = 0; }
         dirty = true; kick();
         break;
       }
@@ -819,7 +822,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
       case 'dump': post({ type: 'dump', state: { flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady.has(idxOf(q)), !!TX.get(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), txt: [...textReady].join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
-        tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT } }); break;
+        tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT } }); break;
       case 'stop': {
         stopped = true;
         for (const u of uploads.splice(0)) u.image.close();

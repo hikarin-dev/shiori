@@ -181,7 +181,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     document.body.classList.toggle('reader-page-rtl', rtl);
     html.style.setProperty('--zoom-inv', String(1 / (devicePixelRatio || 1)));
     V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count);
-    canvas.style.width = textCanvas.style.width = `${V.vw}px`; canvas.style.height = textCanvas.style.height = `${V.vh}px`;
+    textCanvas.style.width = `${V.vw}px`; textCanvas.style.height = `${V.vh}px`; placeCanvas();
     // (gtext: the text layers take their pages' new sizes once a zoom settles, painted again at it; the
     // pictures before stay drawn, scaled with their pages, until then)
     if (layers && gtext) { clearTimeout(sizeTimer); sizeTimer = window.setTimeout(() => textNear(true), 100); }
@@ -193,7 +193,22 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const onCard = () => !S && !!SP[spread] && !SP[spread].length;
   const pageAtCam = () => (S ? stripPage(V, S, camY) : lead(spread));
 
-  function sendView() { worker?.postMessage({ type: 'view', view: V, dpr: devicePixelRatio || 1 }); }
+  function sendView() { worker?.postMessage({ type: 'view', view: V, dpr: devicePixelRatio || 1, pz: pinched() }); }
+  // ── Pinch-zoomed (a touch screen's pinch, the browser's own zoom of what is shown, as in the current engine): the
+  // canvas covers what is seen of the window, at the screen's pixels, so the pages are drawn sharp at the zoom
+  // (each kept at its shown size times the zoom, never more than its own) rather than the window's picture enlarged;
+  // its pixels are as many as unzoomed. The text over the pages is the browser's, zoomed by it.
+  const vv = window.visualViewport;
+  const pinched = () => (vv && vv.scale > 1.001 ? { x: vv.offsetLeft, y: vv.offsetTop, k: vv.scale } : { x: 0, y: 0, k: 1 });
+  function placeCanvas() {
+    const p = pinched();
+    canvas.style.left = `${p.x}px`; canvas.style.top = `${p.y}px`;
+    canvas.style.width = `${V.vw / p.k}px`; canvas.style.height = `${V.vh / p.k}px`;
+  }
+  let pinchK = 1;
+  const onPinch = () => { const p = pinched(); if (p.k === 1 && pinchK === 1) return; pinchK = p.k; placeCanvas(); sendView(); };
+  vv?.addEventListener('resize', onPinch, { signal });
+  vv?.addEventListener('scroll', onPinch, { signal });
   // (smoothly: a step or a jump, which glides where smooth page scrolling is on; 'wheel': the wheel's own
   // scrolling, which the browser eases whatever that setting says, in the current engine)
   // ── The window's own scroll, standing for the camera: the document is as tall (and, a spread zoomed past the
@@ -254,16 +269,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!worker || (Math.abs(scrollY - wantY) <= 1.5 && Math.abs(scrollX - wantX) <= 1.5)) return;
     wantY = scrollY; wantX = scrollX;
     camY = scrollY; camX = scrollX - overAcross() / 2;
-    sendCam();
+    sendCam(false, true);
   }, { passive: true, signal });
   let sentY = 0, sentS = 0;
-  function sendCam(smoothly: boolean | 'wheel' = false) {
+  // (exact: the browser scrolled the document, a scrollbar dragged or a touch's pan: the camera goes there at once)
+  function sendCam(smoothly: boolean | 'wheel' = false, exact = false) {
     pickY = null;   // (another move: the pages no longer glide to a clicked thumb)
     camY = Math.max(0, Math.min(scrollMax(), camY));
     if (camY > sentY || spread !== sentS) sn.movedOn();   // (an unpinned top bar goes as the pages move on)
     sentY = camY; sentS = spread;
     const glide = smoothly === true && smooth && !reducedMotion();
-    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide });
+    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide, exact });
     html.classList.toggle('reader-strip-gliding', !!S && glide);   // (the strip gliding to a page, as the current engine marks it)
     sizeDoc();
     const page = pageAtCam();
@@ -1411,7 +1427,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const canvas = document.createElement('canvas');
   canvas.className = 'rx-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  canvas.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px;z-index:0;display:block;touch-action:none`;
+  canvas.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px;z-index:0;display:block;touch-action:manipulation`;   // (a touch pans the document, which moves the camera, and pinches; no wait for a double tap)
   // (gtext) the pages' text layers are this canvas's drawable children, over the pages' canvas and drawing nothing
   // of its own: the browser paints each layer for it, and its picture is drawn by the text worker, whose canvas this
   // is (a layer's picture is drawn only by the canvas it is a child of), off the render thread. Placed at rest for
@@ -1526,7 +1542,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         break;
       }
       case 'log': if (probing) probeLog.push(m.buf); break;
-      case 'dump': if (probing) (globalThis as any).__rxDump = m.state; break;
+      case 'dump': if (probing || (globalThis as any).__rxTest) (globalThis as any).__rxDump = m.state; break;
     }
   }
 
