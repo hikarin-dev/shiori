@@ -532,7 +532,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const relaid = (anchor = cur) => {
     const i = S ? rowAt(S, camY) : -1, f = S && anchor === cur ? (camY - S.y[i]) / Math.max(1, S.h[i]) : null;
     relayout(); sendView();
-    if (S && f !== null) { camY = S.y[i] + f * S.h[i]; sendCam(); } else goTo(anchor);
+    if (S && f !== null) {
+      camY = S.y[i] + f * S.h[i]; sendCam();
+      // the document scrolled to the camera in the same task as it is resized (sendCam), not when the render thread
+      // tells where it is: the scrollbar's thumb would show the new length at the old place for a frame or two, a
+      // jump and back
+      shownAt({ y: camY, x: camX, s: spread });
+    } else goTo(anchor);
     update(); syncZoom();
   };
   // the size the pages show at, as a zoom: fitted, the size the fit gives the current page, as the current engine's
