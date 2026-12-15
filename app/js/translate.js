@@ -24,7 +24,7 @@ import { translateResume, jobsPending } from './platform.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
 import { getCapabilities } from './capabilities.js';
 import { BENCHMARK_LOCK } from './benchmark-core.js';
-import { TRANSLATE_SERVER } from './translate-server.js';
+import { TRANSLATE_SERVER, DEV_TRANSLATE_SERVER } from './translate-server.js';
 import {
   buildConfig, migrateTranslateSettings, languageTag, batchCap, unavailableChoices, stageOf,
 } from './translate-config.js';
@@ -58,7 +58,7 @@ export function serverUrlFromSettings(ts) {
 // nothing of a service for a feature they haven't set up. Explicit actions (Check, Save,
 // translating) still use the default — there the request is something the user just asked for.
 export function hasConfiguredServer(ts) {
-  return typeof ts?.serverUrl === 'string' && ts.serverUrl.trim() !== '';
+  return (typeof ts?.serverUrl === 'string' && ts.serverUrl.trim() !== '') || !!DEV_TRANSLATE_SERVER;
 }
 
 // Remote/shared servers can require a shared access token; it rides as a header on every
