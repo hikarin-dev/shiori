@@ -123,3 +123,40 @@ for (const c of CASES) {
     assert.deepEqual(wrong, []);
   });
 }
+
+// E (the owner, 2026-12-15): a zoom step moves the scrollbar in the same frame as the pages, with no jump and back.
+// The document was resized with the new zoom but scrolled to the camera a frame or two later: the drawn thumb showed
+// the new length at the old place (64.5 -> 75 -> 64.5 px). Each animation frame after a step: the thumb moves at most
+// once, one way, and the window's scroll moves in the frame the document's length does.
+// (the drawn bar's thumb is measured by OverlayScrollbars' observers a frame after the scroll: scrollbar.js measures it
+// with the scroll when the length changed, in both engines)
+for (const x of [true, false]) for (const custom of [true, false]) {
+  test(`the strip under ${x ? 'engine X' : 'the reader\'s own engine'}, ${custom ? 'the drawn scrollbar' : 'the window\'s scrollbar'}: a zoom step moves the scrollbar once, with the pages`, { skip: !chromePath() }, async (t) => {
+    const page = await open(t, 1, { x, mode: 'strip', bar: 'bottom', custom });
+    await page.keyboard.press('End'); await sleep(300);
+    for (let k = 0; k < 4; k++) { await page.keyboard.press('PageUp'); await sleep(120); }
+    await sleep(800);
+    await page.mouse.move(1000, 500);
+    const wrong = [];
+    for (const key of ['Minus', 'Minus', 'Equal']) {
+      await page.evaluate(() => {
+        const w = globalThis; w.__zs = [];
+        const tick = () => { const th = document.querySelector('.page-scrollbar .scrollbar-thumb'); w.__zs.push([scrollY, document.documentElement.scrollHeight, th ? th.getBoundingClientRect().top : null]); if (w.__zs.length < 40) requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      });
+      await sleep(50);
+      await page.keyboard.press(key);
+      await sleep(900);
+      const zs = await page.evaluate(() => globalThis.__zs);
+      if (custom && zs.some((z) => z[2] === null)) { wrong.push(`${key}: no drawn thumb`); continue; }
+      // (the length changed and the scroll not in the same frame; the thumb going one way and back)
+      for (let k = 1; k < zs.length; k++) if (zs[k][1] !== zs[k - 1][1] && zs[k][0] === zs[k - 1][0] && zs[k][0] > 0) wrong.push(`${key}: frame ${k}, the length ${zs[k - 1][1]} -> ${zs[k][1]} with the scroll left at ${zs[k][0]}`);
+      if (custom) {
+        const dirs = [];
+        for (let k = 1; k < zs.length; k++) { const d = Math.sign(Math.round(zs[k][2] - zs[k - 1][2])); if (d && d !== dirs.at(-1)) dirs.push(d); }
+        if (dirs.length > 1) wrong.push(`${key}: the thumb went ${zs.map((z) => z[2].toFixed(1)).filter((v, k, a) => v !== a[k - 1]).join(' -> ')}`);
+      }
+    }
+    assert.deepEqual(wrong, []);
+  });
+}

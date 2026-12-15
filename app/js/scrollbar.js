@@ -122,6 +122,14 @@ function installCustomScrollbars() {
     host.append(overlay);
     el.prepend(host);
     thumb.classList.add('scrollbar-thumb');
+    // Scrolled as its length changed, in one task (a page zoomed in the reader): the thumb measured again with the
+    // scroll, not a frame later by OverlayScrollbars' own observers, which drew the new place on the old length
+    // first (a jump and back).
+    let length = el.scrollHeight;
+    (page ? window : el).addEventListener('scroll', () => {
+      const h = el.scrollHeight;
+      if (h !== length) { length = h; instance.update(true); }
+    }, { passive: true, signal });
     const bar = { el, host, overlay, instance, page, timer: 0 };
     bars.set(el, bar);
 
