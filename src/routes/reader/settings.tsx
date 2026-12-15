@@ -514,7 +514,8 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
         <BoundSwitch pick={(v) => v.debugLoaded} id="readerDebugLoaded" label={t('rd.debug_loaded')} tip={t('rd.debug_loaded_desc')} onChange={act.debugLoaded} />
         <BoundSwitch pick={(v) => v.displaySize} id="readerDisplaySize" label={t('rd.debug_display_size')} tip={t('rd.debug_display_size_desc')} onChange={act.displaySize} />
       </Section>
-      <Section title={t('set.experimental')}>
+      {/* not on a touch screen, where the sheet would grow to the whole window: there it is Settings → Reader's */}
+      <Section title={t('set.experimental')} className="pointer-coarse:hidden">
         <BoundSwitch pick={(v) => v.engineX} id="readerEngineX" label={t('set.engine_x')} tip={t('set.engine_x_desc')} onChange={act.engineX} />
       </Section>
     </>
