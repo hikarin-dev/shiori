@@ -67,7 +67,7 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {} } = 
     localStorage.setItem('shiori:readerProgressPosition', '"bottom"');
     localStorage.setItem('shiori-reader-pin', '0');
     localStorage.setItem('shiori:readerDim', '0');
-    localStorage.removeItem('shiori:readerEngineXBackend');
+    localStorage.removeItem('shiori:readerEngineXBackend'); localStorage.removeItem('shiori:readerEngineXThread'); localStorage.removeItem('shiori:readerEngineXDecoder');
     for (const [k, v] of Object.entries(o.extra)) localStorage.setItem(k, v);
     // the text layers over the pages shown: synced (.rx-layers, hidden off screen) or painted into the canvas (gtext:
     // the canvas's own children, placed for the pointer at rest)
@@ -93,10 +93,10 @@ async function middle(page) {
   }, shot);
 }
 
-// (handed over: no GPU in a worker, which hands the gallery to the reader's own engine)
+// (handed over: no way to draw at all (a test knob), which hands the gallery to the reader's own engine)
 for (const [nav, handed] of [['top', false], ['side', false], ['side', true]]) {
   test(`${nav === 'side' ? 'the side' : 'the top'} navigation${handed ? ', handed to the reader\'s own engine' : ''}: the reader's settings show the experimental engine on, as Settings has it`, { skip: !chromePath() }, async (t) => {
-    const page = await reader(t, { nav, extra: { 'shiori-reader-pin': '1', ...(handed ? { 'shiori:readerEngineXBackend': '"none"' } : {}) } });   // (the top bar pinned: its button on screen)
+    const page = await reader(t, { nav, extra: { 'shiori-reader-pin': '1', ...(handed ? { 'shiori:readerEngineXBackend': '"fail"' } : {}) } });   // (the top bar pinned: its button on screen)
     if (handed) {
       await until(page, () => !document.documentElement.classList.contains('reader-engine-x') && getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'handed over' });
     }
@@ -207,6 +207,40 @@ test('with WebGL2 alone (no WebGPU), the experimental engine draws the page', { 
   const px = await middle(page);
   assert.ok(px && Math.abs(px[0] - 0xcc) < 12 && Math.abs(px[1] - 0x88) < 12 && Math.abs(px[2] - 0x44) < 12, `the page's colour at the middle: ${px}`);
 });
+
+// (round 7) the best way the browser allows, never the reader's own engine: the render thread in a worker, else on the
+// page (no canvas handed to a worker); WebGPU, else WebGL2, else the 2D canvas; ImageDecoder, else createImageBitmap.
+// Each draws the page, turns to the next, and (a GPU) has its context lost and rebuilt, the page drawn again.
+for (const [name, extra, tier] of [
+  ['the render thread on the page, WebGPU', { 'shiori:readerEngineXThread': '"main"' }, /^webgpu\/page$/],
+  ['the render thread on the page, WebGL2', { 'shiori:readerEngineXThread': '"main"', 'shiori:readerEngineXBackend': '"webgl2"' }, /^webgl2\/page$/],
+  ['the render thread on the page, no GPU: a 2D canvas', { 'shiori:readerEngineXThread': '"main"', 'shiori:readerEngineXBackend': '"none"' }, /^canvas2d\/page$/],
+  ['the render worker with no GPU: a 2D canvas', { 'shiori:readerEngineXBackend': '"none"' }, /^canvas2d\/worker$/],
+  ['pages decoded by createImageBitmap alone (no ImageDecoder)', { 'shiori:readerEngineXDecoder': '"bitmap"' }, /^webgpu\/worker$/],
+  ['WebGL2 in the worker', { 'shiori:readerEngineXBackend': '"webgl2"' }, /^webgl2\/worker$/],
+]) {
+  test(`a capability tier: ${name}, under the experimental engine, draws and turns pages${/canvas2d/.test(tier.source) ? '' : ', and rebuilds a lost GPU'}`, { skip: !chromePath() }, async (t) => {
+    const page = await reader(t, { extra });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    await until(page, () => window.__rx?.tier && !window.__rx.tier.startsWith('/'), null, { what: 'its renderer' });
+    assert.match(await page.evaluate(() => window.__rx.tier), tier);
+    await until(page, () => __rx.drawn(2), null, { what: 'page 2 drawn' });
+    const px = await middle(page);
+    assert.ok(px && Math.abs(px[0] - 0xcc) < 12 && Math.abs(px[1] - 0x88) < 12 && Math.abs(px[2] - 0x44) < 12, `the page's colour at the middle: ${px}`);
+    await page.keyboard.press('ArrowRight');
+    await until(page, () => __rx.cur === 3 && __rx.drawn(3), null, { what: 'page 3 drawn' });
+    if (/canvas2d/.test(tier.source)) return;
+    await page.evaluate(() => __rx.lose());
+    await until(page, () => __rx.losses >= 1, null, { what: 'the GPU lost' });
+    let again = null;
+    for (const end = Date.now() + 15000; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
+      again = await middle(page);
+      if (again && Math.abs(again[0] - 0xcc) < 12 && Math.abs(again[1] - 0x88) < 12) break;
+    }
+    assert.ok(again && Math.abs(again[0] - 0xcc) < 12 && Math.abs(again[1] - 0x88) < 12, `the page drawn again: ${again}`);
+    assert.ok(await runsX(page), 'still the experimental engine');
+  });
+}
 
 test('a translation shown as an image: the experimental engine draws the translated picture itself', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { gid: TR, view: 'translate' });

@@ -54,6 +54,28 @@ const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').match
 // (READER_DOCUMENT, the navigation's among them) and the title.
 // what views the gallery last open has, kept for the engine started again in another view (setView)
 let viewsOf: { gid: string; translatable: boolean; studyable: boolean } | null = null;
+// Where the render thread runs: a worker of its own (the canvas handed to it), else the page itself, where the
+// browser can't hand a canvas to a worker or the worker didn't start (kept for the page's life: a worker that
+// failed once fails again)
+let workerFailed = false;
+const onPage = () => workerFailed || typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== 'function' || localStorage.getItem('shiori:readerEngineXThread') === '"main"';
+// The render thread run on the page: its messages each way a task apart, as a worker's are
+async function renderOnPage(): Promise<Worker> {
+  const { renderThread } = await import('./render-thread');
+  let out: ((e: MessageEvent) => void) | null = null;
+  const scope = {
+    onmessage: null as ((e: MessageEvent) => void) | null,
+    postMessage: (m: unknown) => queueMicrotask(() => out?.({ data: m } as MessageEvent)),
+    requestAnimationFrame: (fn: (t: number) => void) => requestAnimationFrame(fn),
+  };
+  renderThread(scope, true);
+  return {
+    postMessage: (m: unknown) => queueMicrotask(() => scope.onmessage?.({ data: m } as MessageEvent)),
+    set onmessage(fn: ((e: MessageEvent) => void) | null) { out = fn; },
+    onerror: null,
+    terminate() { scope.onmessage = null; out = null; },
+  } as unknown as Worker;
+}
 function keepDocument() {
   const at = ([[document.documentElement, READER_DOCUMENT.html], [document.body, READER_DOCUMENT.body]] as const).map(([el, names]) => ({
     el, names, classes: names.classes.filter((c) => el.classList.contains(c)),
@@ -1237,12 +1259,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
   // a frame drawn: shown in the same task as its text is placed for it (on a 2D canvas: a bitmaprenderer's
   // canvas showed nothing in headless Chrome)
-  function drawn(m: { bmp: ImageBitmap; y: number; x: number; s: number; shown: number[] }) {
-    if (shown) {
+  function drawn(m: { bmp: ImageBitmap | null; y: number; x: number; s: number; shown: number[] }) {
+    if (shown && m.bmp) {
       if (canvas.width !== m.bmp.width || canvas.height !== m.bmp.height) { canvas.width = m.bmp.width; canvas.height = m.bmp.height; }
       shown.drawImage(m.bmp, 0, 0);
     }
-    m.bmp.close();
+    m.bmp?.close();
     worker?.postMessage({ type: 'shown' });
     last = { y: m.y, x: m.x || 0, s: m.s, shown: m.shown, drawn: [] };
     placeLayers();
@@ -1266,7 +1288,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // ── gtext: the browser paints each page's text layer (a drawable child of the canvas) once, as a picture
   // handed to the render worker, which draws it over its page in the same pass (layers.ts). The layers are
   // built for the pages near, as those change (never a frame's task), and placed for the pointer only at rest.
-  const gtext = typeof (HTMLCanvasElement.prototype as any).captureElementImage === 'function' && typeof OffscreenCanvasRenderingContext2D !== 'undefined'
+  const gtext = !onPage() && typeof (HTMLCanvasElement.prototype as any).captureElementImage === 'function' && typeof OffscreenCanvasRenderingContext2D !== 'undefined'
     && 'drawElementImage' in OffscreenCanvasRenderingContext2D.prototype && localStorage.getItem('shiori:readerEngineXText') !== '"dom"';   // (a test knob: the synced DOM text)
   let nearKey = '', placeTimer = 0, placed = false, recapture = false, inPlace = false, studyLists: unknown = null;
   function onScreen(y: number, s: number) {
@@ -1428,17 +1450,18 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function decoder(): MessagePort {
     const w = new Worker(new URL('./decode-worker.ts', import.meta.url), { type: 'module' });
     const ch = new MessageChannel();
-    w.postMessage({ port: ch.port1 }, [ch.port1]);
+    w.postMessage({ port: ch.port1, bitmap: localStorage.getItem('shiori:readerEngineXDecoder') === '"bitmap"' }, [ch.port1]);   // (a test knob: no ImageDecoder)
     decoders.push(w);
     return ch.port2;
   }
   // ── Stats for nerds (stats.ts): what the render thread reports, with the library's reads made here ──
+  let thread: 'worker' | 'page' = 'worker';
   let renderer = '', rendererAs = { kind: '', adapter: '', why: '' }, gpuLosses = 0, lostWhy = '', gpuErr = '';
   // (the Renderer row: what draws, and why it isn't WebGPU where it isn't: the override, WebGPU's own error, or the
   // GPU lost and how often, with the browser's reason)
   function sayRenderer() {
-    const k = rendererAs.kind === 'webgpu' ? 'WebGPU' : 'WebGL2';
-    renderer = [`${k}${rendererAs.adapter ? ` · ${rendererAs.adapter}` : ''}`, rendererAs.why,
+    const k = ({ webgpu: 'WebGPU', webgl2: 'WebGL2', canvas2d: '2D canvas' } as Record<string, string>)[rendererAs.kind] || rendererAs.kind;
+    renderer = [`${k}${rendererAs.adapter ? ` · ${rendererAs.adapter}` : ''}${thread === 'page' ? ' · on the page' : ''}`, rendererAs.why,
       gpuLosses ? `lost ${gpuLosses}×${lostWhy ? ` (${lostWhy})` : ''}` : '', gpuErr ? `error: ${gpuErr}` : ''].filter(Boolean).join(' · ');
     syncStats();
   }
@@ -1478,7 +1501,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         sayRenderer();
         (globalThis as any).__rbCount?.('shown', cur + 1);
         break;
-      case 'fail': handOff('no GPU in a worker'); break;
+      case 'fail': handOff('no way to draw'); break;   // (not even a 2D canvas: gpu.ts)
       case 'gpuLost': (globalThis as any).__rxLost = m.losses; gpuLosses = m.losses; lostWhy = m.why || ''; console.warn('[reader] GPU lost:', lostWhy); sayRenderer(); break;   // (the worker builds a new device; the pages come back)
       case 'gpuBack': rendererAs = { ...rendererAs, kind: m.backend, why: m.why || '' }; sayRenderer(); break;
       case 'gpuError': gpuErr = m.why || ''; console.warn('[reader] GPU error:', gpuErr); sayRenderer(); break;
@@ -1509,7 +1532,6 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
 
   async function open() {
     if (!gid) { handOff('no gallery'); return; }
-    if (typeof canvas.transferControlToOffscreen !== 'function' || /firefox/i.test(navigator.userAgent) || matchMedia('(pointer: coarse)').matches) { handOff('this browser'); return; }
     $('tbGallery').textContent = `#${gid}`;
     const opening = takeOpening(gid, pageParam) || readOpening(gid, pageParam);
     if (!await opening.opened) { releaseOpening(opening); if (!stopped) handOff('not in the library'); return; }
@@ -1607,9 +1629,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // the threads
     const ports: MessagePort[] = [];
     for (let k = 0; k < B.threads; k++) ports.push(decoder());
-    worker = new Worker(new URL('./render-worker.ts', import.meta.url), { type: 'module' });
+    const main = onPage();
+    thread = main ? 'page' : 'worker';
+    worker = main ? await renderOnPage() : new Worker(new URL('./render-worker.ts', import.meta.url), { type: 'module' });
+    if (stopped) { worker.terminate(); worker = null; return; }
     worker.onmessage = onWorker;
-    worker.onerror = () => { if (!stopped) handOff('render worker failed'); };
+    // (a worker that didn't start: the engine started again with its render thread on the page)
+    if (!main) worker.onerror = () => { if (!stopped) { workerFailed = true; restart(); } };
     const start = cur;
     if (S) camY = S.y[start]; else { spread = spreadOf(SP, start); camY = 0; }
     cur = S ? stripPage(V, S, camY) : lead(spread);
@@ -1631,24 +1657,24 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       textWorker.postMessage({ port: ch.port1, canvas: tOff }, [ch.port1, tOff]);
       textPort = ch.port2;
     }
-    const off = sync ? null : canvas.transferControlToOffscreen();
+    const off = sync || main ? null : canvas.transferControlToOffscreen();
     if (gt && textOn) startLayers(o);
-    if (sync) {
+    if (sync && !main) {
       // sized as the frames will come before the first: a canvas resized as a frame is drawn showed it a frame late
       canvas.width = Math.max(1, Math.round(V.vw * (devicePixelRatio || 1))); canvas.height = Math.max(1, Math.round(V.vh * (devicePixelRatio || 1)));
       shown = canvas.getContext('2d', { alpha: false, desynchronized: false });
       shown!.fillStyle = `rgb(${ground.map((v) => Math.round(v * 255)).join(',')})`; shown!.fillRect(0, 0, canvas.width, canvas.height);
       startLayers(o);
-    }
-    worker.postMessage({ type: 'init', synced: sync, gtext: gt, pic: picOf(), key: keyOf(), text: textOn, canvas: off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
+    } else if (sync) startLayers(o);
+    worker.postMessage({ type: 'init', synced: sync, gtext: gt, pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
       // (text on: a screen's worth less, for the frame shown here: measured over the GPU cap without)
       textureBytes: sync ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
-      backend: ({ '"webgl2"': 'webgl2', '"none"': 'none' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', textPort }, [...(off ? [off] : []), ...ports, ...(textPort ? [textPort] : [])]);
+      backend: ({ '"webgl2"': 'webgl2', '"none"': 'none', '"fail"': 'fail' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', textPort }, [...(off ? [off] : []), ...ports, ...(textPort ? [textPort] : [])]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue / 100 });
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
-    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get mode() { return mode; }, log: probeLog, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
+    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get losses() { return gpuLosses; }, get mode() { return mode; }, log: probeLog, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
   }
   open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
 

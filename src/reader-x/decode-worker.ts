@@ -10,7 +10,8 @@ type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; ow?
 // A JPEG still more than this many times its box's area after the DCT's scaling is made its box's size here (below)
 const FIT_OVER = 1.5;
 type Decoder = { decode(o?: { frameIndex?: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } }>; close(): void };
-const ImageDecoderC = (globalThis as unknown as { ImageDecoder?: { new(init: object): Decoder; isTypeSupported(t: string): Promise<boolean> } }).ImageDecoder;
+// (where the browser has none, or a test asks for createImageBitmap alone: the main thread's `bitmap`)
+let ImageDecoderC = (globalThis as unknown as { ImageDecoder?: { new(init: object): Decoder; isTypeSupported(t: string): Promise<boolean> } }).ImageDecoder;
 
 // A file's type from its first bytes (the library keeps files whose own type may be missing or wrong).
 async function sniff(blob: Blob): Promise<string> {
@@ -86,6 +87,7 @@ let port: MessagePort | null = null;
 scope.onmessage = (e: MessageEvent) => {
   if (!e.data?.port) return;
   port = e.data.port as MessagePort;
+  if (e.data.bitmap) ImageDecoderC = undefined;
   port.onmessage = async (m: MessageEvent) => {
     const j = m.data as Job;
     const t0 = performance.now();

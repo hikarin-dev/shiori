@@ -514,8 +514,7 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
         <BoundSwitch pick={(v) => v.debugLoaded} id="readerDebugLoaded" label={t('rd.debug_loaded')} tip={t('rd.debug_loaded_desc')} onChange={act.debugLoaded} />
         <BoundSwitch pick={(v) => v.displaySize} id="readerDisplaySize" label={t('rd.debug_display_size')} tip={t('rd.debug_display_size_desc')} onChange={act.displaySize} />
       </Section>
-      {/* not on a touch screen, where the experimental engine always hands over to the reader's own */}
-      <Section title={t('set.experimental')} className="pointer-coarse:hidden">
+      <Section title={t('set.experimental')}>
         <BoundSwitch pick={(v) => v.engineX} id="readerEngineX" label={t('set.engine_x')} tip={t('set.engine_x_desc')} onChange={act.engineX} />
       </Section>
     </>

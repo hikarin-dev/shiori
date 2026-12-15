@@ -1,14 +1,14 @@
-// reader-x/gpu.ts — engine X's two ways to the GPU, behind one face: WebGPU, else WebGL2. Each takes a decoded
-// page (a VideoFrame or an ImageBitmap) once, makes it the size it is shown with a Lanczos-3 filter in two
-// passes (across, then down: the quality the browser's own "high" resize has, done on the GPU), and keeps only
-// that; and draws a frame of quads: pages, and the placeholder colour where a page has no picture yet. Runs in
-// the render worker (an OffscreenCanvas).
+// reader-x/gpu.ts — engine X's ways to draw, behind one face: WebGPU, else WebGL2, else (no GPU) a 2D canvas.
+// Each takes a decoded page (a VideoFrame or an ImageBitmap) once, makes it the size it is shown (the GPU's ways
+// with a Lanczos-3 filter in two passes, across then down: the quality the browser's own "high" resize has, done
+// on the GPU), and keeps only that; and draws a frame of quads: pages, and the placeholder colour where a page
+// has no picture yet. Runs in the render thread (render-thread.ts): a worker's OffscreenCanvas, or the page's own canvas.
 
 export type Tex = { w: number; h: number; bytes: number; handle: unknown };
 // text: the page's text layer, drawn over it in the same pass (a picture of the page's own size, transparent but for its text)
 export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; text?: Tex | null };
 export interface Backend {
-  kind: 'webgpu' | 'webgl2';
+  kind: 'webgpu' | 'webgl2' | 'canvas2d';
   maxDim: number;
   adapter?: string;   // the GPU's maker and family, where the browser tells (stats for nerds)
   resize(w: number, h: number): void;
@@ -112,7 +112,7 @@ const PACK_WGSL = /* wgsl */ `
 
 // ── WebGPU ──
 // (why: told the reason it can't be had, for stats for nerds' Renderer row)
-export async function webgpu(canvas: OffscreenCanvas, { grey = true } = {}, why: (s: string) => void = () => {}): Promise<Backend | null> {
+export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey = true } = {}, why: (s: string) => void = () => {}): Promise<Backend | null> {
   const gpu = (navigator as unknown as { gpu?: any }).gpu;
   if (!gpu) { why('not in this browser'); return null; }
   let err = '';
@@ -340,7 +340,7 @@ void main() {
   o = vec4((acc / ws).rgb, 1.0);
 }`;
 
-export function webgl2(canvas: OffscreenCanvas): Backend | null {
+export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement): Backend | null {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false }) as WebGL2RenderingContext | null;
   if (!gl || gl.isContextLost()) return null;   // (lost: tried again once restored)
   const prog = (vs: string, fs: string) => {
@@ -436,5 +436,49 @@ export function webgl2(canvas: OffscreenCanvas): Backend | null {
     onLost(fn) { lostFn = fn; },
     destroy() { dead = true; (gl.getExtension('WEBGL_lose_context') as { loseContext(): void } | null)?.loseContext(); },
     loseForTest() { const x = gl.getExtension('WEBGL_lose_context') as { loseContext(): void; restoreContext(): void } | null; x?.loseContext(); setTimeout(() => x?.restoreContext(), 300); },
+  };
+}
+
+// No GPU context at all (none in the browser, or none given to this page): the pages drawn by the browser's own 2D
+// canvas, each kept as a canvas of its shown size (made at once, the browser's 'high' resize), drawn at their places.
+// Slower than the GPU's ways and with the browser's resize instead of Lanczos-3, but the pages show.
+export function canvas2d(canvas: OffscreenCanvas | HTMLCanvasElement): Backend | null {
+  const ctx = canvas.getContext('2d', { alpha: false }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+  if (!ctx) return null;
+  const surface = (w: number, h: number) => {
+    const c = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const g = c.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+    if (!g) throw new Error('out-of-memory');
+    g.imageSmoothingQuality = 'high';
+    return { c, g };
+  };
+  const rgb = (c: number[], k = 1) => `rgb(${c.slice(0, 3).map((v) => Math.round(v * k * 255)).join(',')})`;
+  return {
+    kind: 'canvas2d', maxDim: 16384, sync: true,
+    resize(w, h) { canvas.width = w; canvas.height = h; },
+    upload(src, sw, sh, dw, dh) {
+      const { c, g } = surface(dw, dh);
+      g.drawImage(src as CanvasImageSource, 0, 0, sw, sh, 0, 0, dw, dh);
+      return { w: dw, h: dh, bytes: dw * dh * 4, handle: c };
+    },
+    uploadText(bmp, w, h) {
+      if (w < 1 || h < 1) throw new Error(`text ${w}x${h}`);
+      const { c, g } = surface(w, h);
+      g.drawImage(bmp, 0, 0, w, h, 0, 0, w, h);
+      return { w, h, bytes: w * h * 4, handle: c };
+    },
+    free(t) { const c = t.handle as { width: number; height: number }; c.width = c.height = 0; },
+    draw(ground, card, quads, dim) {
+      ctx.imageSmoothingQuality = 'high';
+      ctx.fillStyle = rgb(ground); ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (const q of quads) {
+        if (q.tex) ctx.drawImage(q.tex.handle as CanvasImageSource, q.x, q.y, q.w, q.h);
+        else { ctx.fillStyle = rgb(card); ctx.fillRect(q.x, q.y, q.w, q.h); }
+        if (q.tex && q.text) ctx.drawImage(q.text.handle as CanvasImageSource, q.x, q.y, q.w, q.h);
+        if (dim > 0) { ctx.fillStyle = `rgba(0,0,0,${dim})`; ctx.fillRect(q.x, q.y, q.w, q.h); }
+      }
+    },
+    onLost() {},
+    destroy() {},
   };
 }
