@@ -22,6 +22,7 @@ scope.onmessage = (e: MessageEvent) => {
   } catch { /* (a picture the browser let go of, or no room: none; the page's text is asked again as it is built again) */ }
   im.close?.();
   out?.postMessage({ type: 'textBitmap', i: m.i, key: m.key, cap: m.cap, w: m.w, h: m.h, bmp }, bmp ? [bmp] : []);
+  (self as unknown as Worker).postMessage({ drawn: m.i });   // (drawing it placed it here for the pointer: engine.ts places it again)
 };
 
 export {};   // (a module: its names its own)

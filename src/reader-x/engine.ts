@@ -1319,8 +1319,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (textDir || textFast) { textDir = 0; textFast = false; textNear(); }   // (at rest: the pages either side again)
     const rects = new Map<number, Rect>();
     for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) rects.set(i, r); }
-    layers.place(rects); placed = true;
+    layers.place(rects); placed = true; placedRects = rects;
   }
+  let placedRects: Map<number, Rect> | null = null;
   // (the paint event lists every drawable child each time the canvas is painted, as the page scrolls or a layer is
   // added: some 9 layers taken again a frame, each drawn into a texture, and the GPU's time went on them rather than on
   // the pages. While moving a layer is taken when built and again only when it changes: its DOM (a new size, a balloon
@@ -1356,6 +1357,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         textWorker?.postMessage({ i, im, w, h, key: keyOf(), cap: ++caps }, [im]);
       } catch {}
     }
+  }
+  // (drawing a layer's picture in the text worker places the layer for the pointer where it was drawn, the text
+  // canvas's top left at its pixels' scale: at rest it is placed again where its page is, as each is drawn)
+  let replaceRaf = 0;
+  function onTextDrawn() {
+    if (!placed || replaceRaf) return;
+    replaceRaf = requestAnimationFrame(() => { replaceRaf = 0; if (placed && placedRects && !stopped) layers?.place(placedRects); });
   }
   // Translate (T, its buttons) and study mode (B): the engine started again in the view
   function setView(target: 'off' | 'translate' | 'study') {
@@ -1618,6 +1626,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       canvas.after(textCanvas);
       const tOff = textCanvas.transferControlToOffscreen();
       textWorker = new Worker(new URL('./text-worker.ts', import.meta.url), { type: 'module' });
+      textWorker.onmessage = onTextDrawn;
       const ch = new MessageChannel();
       textWorker.postMessage({ port: ch.port1, canvas: tOff }, [ch.port1, tOff]);
       textPort = ch.port2;

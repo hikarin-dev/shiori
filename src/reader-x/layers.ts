@@ -65,7 +65,7 @@ export function textLayers(o: {
     const wrap = document.createElement('div');
     wrap.className = 'page-wrap';
     wrap.dataset.feedbackPage = String(i + 1);
-    if (o.drawable) { wrap.setAttribute('drawable', ''); wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px;pointer-events:auto`; }   // (not hit until placed: place; its canvas takes no pointer itself)
+    if (o.drawable) { wrap.setAttribute('drawable', ''); wrap.classList.add('rx-unplaced'); wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px`; }   // (not hit until placed: place; its canvas takes no pointer itself)
     else wrap.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;visibility:hidden`;
     buildPageLayer(wrap, urls[i], { study: view.study, translateDisplay: view.display, mode: o.mode(), srcMeta: o.srcMeta(i), zones: null, pageW: o.pageW(i) });
     host.appendChild(wrap);
@@ -121,6 +121,9 @@ export function textLayers(o: {
     for (const [i, wrap] of wraps) {
       const r = rects?.get(i);
       try { if (r) c.updateElementGeometry(wrap, { canvasTransform: new DOMMatrix([1, 0, 0, 1, r.x, r.y]) }); else c.clearElementGeometry(wrap); } catch {}
+      // (Chrome 159 hits a drawable child over the whole canvas, where it is placed or not: the wrap itself never
+      // takes the pointer, only its balloons and text, and those only while placed: reader.css)
+      if (wrap.classList.contains('rx-unplaced') !== !r) wrap.classList.toggle('rx-unplaced', !r);
     }
   }
   // the wrap of page i (drawable: its picture asked for by the canvas's paint event)

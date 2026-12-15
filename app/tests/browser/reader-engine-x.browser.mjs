@@ -321,6 +321,37 @@ test('study mode under the experimental engine: balloons over the page, revealed
   assert.equal(await page.evaluate(() => localStorage.getItem('shiori:readerView')), '"off"');
 });
 
+// (round 7) a layer drawn into the canvas is placed for the pointer where its page is, and only there: Chrome 159 hits a
+// drawable child over the whole canvas, and drawing its picture places it at the text canvas's top left, so a balloon
+// of the page beside, or of a page not shown, took the pointer over the page shown
+for (const mode of ['single', 'double']) {
+  test(`study mode under the experimental engine, ${mode} page: the pointer finds each balloon of the pages shown, after turns, and nothing of a page beside the pages`, { skip: !chromePath() }, async (t) => {
+    const page = await reader(t, { gid: ST, view: 'study', extra: { 'shiori:readerMode': JSON.stringify(mode) } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    if (!(await page.evaluate(() => !!document.querySelector('.rx-text-canvas')))) return t.skip('no HTML-in-canvas here');
+    for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft']) {
+      await page.keyboard.press(key);
+      await page.mouse.move(640, 450); await page.mouse.move(650, 460);
+      await until(page, () => {
+        const wraps = [...document.querySelectorAll('.rx-text-canvas > .page-wrap:not(.rx-unplaced)')];
+        const boxes = wraps.flatMap((w) => [...w.querySelectorAll('.bubble-box')].map((b) => [w, b]));
+        if (!boxes.length) return false;
+        for (const [w, b] of boxes) {
+          const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          if (!e?.closest('.bubble-box') || e.closest('.page-wrap') !== w) return false;
+        }
+        return true;
+      }, null, { what: `each balloon shown hit at its place (${key})` });
+      const beside = await page.evaluate(() => {
+        const xs = [...document.querySelectorAll('.rx-text-canvas > .page-wrap:not(.rx-unplaced)')].map((w) => w.getBoundingClientRect());
+        const left = Math.min(...xs.map((r) => r.left)), right = Math.max(...xs.map((r) => r.right));
+        return [left - 8, right + 8].filter((x) => x > 0 && x < innerWidth).map((x) => document.elementFromPoint(x, innerHeight / 2)?.closest('.page-wrap')?.dataset.feedbackPage || '');
+      });
+      assert.ok(beside.every((s) => !s), `nothing of a page's text beside the pages (${beside})`);
+    }
+  });
+}
+
 // (round 6) original, translation and study switched in place, where the browser draws HTML into a canvas: the
 // engine isn't started again (its canvas stays), and no look at the page while switching finds it blank
 test('views switch in place under the experimental engine: original, translation and study, never a blank page', { skip: !chromePath() }, async (t) => {

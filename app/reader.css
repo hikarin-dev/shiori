@@ -536,6 +536,8 @@ body.reader-fit-height #stripView > .page-wrap {
 .rx-spinners { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
 /* The experimental engine's chapter cards in the strip (src/reader-x/engine.ts placeCards): under a chapter's
    last page, in the room its layout leaves. */
+.rx-text-canvas > .page-wrap { pointer-events: none; }
+.rx-text-canvas > .page-wrap.rx-unplaced * { pointer-events: none !important; }
 .rx-cards { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
 .rx-divider { position: absolute; left: 0; right: 0; box-sizing: border-box; align-items: center; }
 
