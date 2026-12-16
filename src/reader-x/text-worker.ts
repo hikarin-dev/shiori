@@ -22,16 +22,19 @@ function drawOne() {
   for (const c of waiting.values()) if (!m || c.d < m.d) m = c;   // (the page nearest the one read first: those on screen)
   if (!m) return;
   waiting.delete(m.i);
-  let bmp: ImageBitmap | null = null;
+  let bmp: ImageBitmap | null = null, ms: number[] = [];
   try {
     // (grown to the largest asked, never shrunk: the picture is its top left w × h, taken from the bitmap)
     if (canvas!.width < m.w || canvas!.height < m.h) { canvas!.width = Math.max(canvas!.width, m.w); canvas!.height = Math.max(canvas!.height, m.h); }
+    const t0 = performance.now();
     ctx!.drawElementImage(m.im, 0, 0, m.w, m.h);
+    const t1 = performance.now();
     bmp = canvas!.transferToImageBitmap();
+    ms = [t1 - t0, performance.now() - t1, m.w, m.h];
   } catch { /* (a picture the browser let go of, or no room: none; the page's text is asked again as it is built again) */ }
   m.im.close?.();
   out?.postMessage({ type: 'textBitmap', i: m.i, key: m.key, cap: m.cap, w: m.w, h: m.h, same: m.same, bmp }, bmp ? [bmp] : []);
-  (self as unknown as Worker).postMessage({ drawn: m.i });   // (drawing it placed it here for the pointer: engine.ts places it again)
+  (self as unknown as Worker).postMessage({ drawn: m.i, ms });   // (drawing it placed it here for the pointer: engine.ts places it again)
   later();
 }
 // (the next drawn after the messages come meanwhile: a newer capture of a page waiting takes its place)

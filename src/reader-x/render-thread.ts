@@ -427,15 +427,19 @@ export function renderThread(scope: Scope, onMain = false) {
     // (a text whose page's picture isn't held and that the main thread no longer wants: never drawn into its
     // picture, let go at once (an opening page's, 13 MB, stayed for good))
     for (const i of [...TX.keys()]) if (!shown.has(i) && !P[i]?.tex && !textWant.includes(i)) dropText(i);
-    const txt = textBytes();
+    // (and the pictures and texts of pages being read again (R): a page or two for a moment, as a page shown
+    // merged comes to rest; never a page ahead let go for them)
+    let rb = 0;
+    for (const r of R.values()) rb += (r.next?.bytes || 0) + (r.tnext?.bytes || 0);
+    const txt = textBytes() + rb;
     if (texBytes - txt - keptBytes - reserve > pageBudget()) {
       const keep = new Set([...shown, ...order.slice(0, 4), ...rested]);
       const held = P.map((_, i) => i).filter((i) => P[i].tex && !keep.has(i)).sort((a, b) => distance(b) - distance(a));
       for (const i of held) { if (texBytes - txt - keptBytes - reserve <= pageBudget()) break; drop(i); }
     }
     // the text pictures within their own budget: the farthest let go, never those on screen
-    if (txt > textBudget * budgetShare) {
-      let over = txt - textBudget * budgetShare;
+    if (txt - rb > textBudget * budgetShare) {
+      let over = txt - rb - textBudget * budgetShare;
       // (first those the main thread no longer wants, farthest first; then the wanted from the end of its list)
       // (and of the wanted, those whose page's picture isn't in before those whose is: drawn into it (merged) next,
       // they cost nothing more; those waiting for their picture would hold the text budget till it came)
@@ -478,7 +482,7 @@ export function renderThread(scope: Scope, onMain = false) {
   function onTextBitmap(m: { i: number; key: string; cap: number; w: number; h: number; same?: boolean; bmp: ImageBitmap | null }) {
     textStats.got++;
     if (!m.bmp) { textStats.none++; return; }
-    if (m.same && merged.has(m.i) && !R.has(m.i)) { textStats.same++; m.bmp.close(); return; }   // (in its picture already)
+    if (m.same && merged.has(m.i) && !R.has(m.i) && !onScreenNow.some((q) => idxOf(q) === m.i)) { textStats.same++; m.bmp.close(); return; }   // (in its picture already)
     if (m.key !== viewKey || m.cap <= (textCut.get(m.i) ?? 0)) { if (m.key !== viewKey) { textStats.otherView++; textStats.lastKey = m.key; } else textStats.cut++; m.bmp.close(); return; }   // (kept before the GPU is had: uploaded once it is)
     textQ.get(m.i)?.bmp.close();
     textQ.set(m.i, { bmp: m.bmp, w: m.w, h: m.h });
@@ -504,8 +508,11 @@ export function renderThread(scope: Scope, onMain = false) {
       }, () => { textStats.failed++; }).finally(() => bmp.close());
     }
   }
+  const moving = () => vel !== 0 || cam.y !== cam.ty;
   function mergeSome(quads: Quad[]) {
-    const on = new Set([...quads, ...onScreenNow].map(idxOf));
+    // (moving, those on screen too: no pointer on them, and the text budget kept for the pages whose text is on its
+    // way; at rest they are read again with their text apart (texted))
+    const on = moving() ? new Set<number>() : new Set([...quads, ...onScreenNow].map(idxOf));
     let n = 0;
     for (const [i, t] of TX) {
       if (n >= MERGE_A_FRAME) break;
@@ -697,7 +704,10 @@ export function renderThread(scope: Scope, onMain = false) {
     for (let i = 0; i < P.length; i++) if (P[i].tex && shows(i)) loaded += (loaded ? ',' : '') + i;
     if (loaded !== lastLoaded) { lastLoaded = loaded; post({ type: 'loaded', list: loaded }); }
     // the pages whose text picture is held, told as that changes (the main thread builds no text for them again)
-    const texted = gtext ? [...TX.keys(), ...[...merged].filter((i) => !R.get(i)?.text || R.get(i)!.tnext)].sort((a, b) => a - b).join(',') : '';
+    // (a merged page on screen at rest isn't told: its text is taken again, and it is read again with its text apart,
+    // for the pointer)
+    const restOn = moving() ? null : new Set(onScreenNow.map(idxOf));
+    const texted = gtext ? [...TX.keys(), ...[...merged].filter((i) => (!R.get(i)?.text || R.get(i)!.tnext) && !(restOn?.has(i) && !R.has(i)))].sort((a, b) => a - b).join(',') : '';
     // (and those whose picture is held without their text: bare, built next as the budget for pages holds them)
     let bare = '';
     if (gtext && viewKey !== 'off') for (let i = 0; i < P.length; i++) if (P[i].tex && !textReady.has(i) && !R.has(i) && !TX.has(i)) bare += (bare ? ',' : '') + i;

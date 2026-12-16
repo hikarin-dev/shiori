@@ -17,9 +17,9 @@ export const CEILING = { processMB: 1470, gpuMB: 800 } as const;
 // large as the page) have a budget of their own, and the pages' is less: both 96 MB had the GPU process at 804-879 MB
 // moving (heavy-text fixture, strip and double page, 2026-12-15), past the ceiling; pages 64 and text 72 kept it to
 // 778-822. Since a page off screen has its text drawn into its picture (render-thread.ts merged), the text held apart
-// is only that of the pages on screen and those just built: of the GPU budget G (96 MB automatic), the pages G with
-// text on or off, the text apart 0.4 G.
-const TEXTURE_MB = 96, FILES_MB = 128, TEXT_SHARE = 0.4, TEXT_PAGES_SHARE = 1;
+// is only that of the pages on screen at rest and, moving, of those whose text is on its way before their picture:
+// of the GPU budget G (96 MB automatic), the pages G with text on or off, the text apart half of G.
+const TEXTURE_MB = 96, FILES_MB = 128, TEXT_SHARE = 0.5, TEXT_PAGES_SHARE = 1;
 // Advanced settings (Settings → Reader, the reader's settings; plans/reader-engine-x.md §3b): the GPU's budget for the
 // pages and the RAM's for their files, Automatic or the person's own, up to a ceiling: the GPU's what the ceiling
 // above leaves past a blank reader's GPU process (some 400 MB) and its own pictures in flight; the RAM's an eighth

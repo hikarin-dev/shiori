@@ -1335,7 +1335,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       host: gtext ? textCanvas : layerHost, gids: series ? chs.map((c) => c.id) : [gid], urls, view: { study: studyOn, display }, mode: () => mode, srcMeta: (i) => (series ? chs[chAt(i)]?.meta : meta), prefs: saved,
       pageW: (i) => dims[i]?.w || 0, box: (i) => boxOf(i, 0, S ? 0 : spreadOf(SP, i)),
       tell: (need, ready) => worker?.postMessage({ type: 'text', need, ready }), again: gtext ? () => textNear(true) : placeLayers, moving: () => !!textDir,
-      ...(gtext ? { drawable: textCanvas, built: (i: number) => builtAt.set(i, performance.now()),
+      ...(gtext ? { drawable: textCanvas, built: (i: number) => { builtAt.set(i, performance.now()); if (probing) stage(i, 0); },
         // (they come with its file; read here where it brought none: a view switched in place whose picture was kept,
         // or study pictures let go on leaving study mode)
         pictures: (i: number) => (async () => { try { await readingP.get(i); if (!picturesMissing(urls[i])) return; const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['studyBg', 'texts'] : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated')); if (rec && !stopped) notePictures(urls[i], rec); } catch {} })() } : {}),
@@ -1366,8 +1366,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const textured = new Set<number>();   // the pages whose text picture the render worker holds (its 'texted')
   let bare = new Set<number>();   // and those whose picture it holds without their text
   const builtAt = new Map<number, number>();
+  // (probing: each page's text on its way, ms: built, taken, drawn by the text worker, held by the render worker)
+  const stages: [number, number[]][] = [], stageOf = new Map<number, number[]>(), drawMs: number[][] = [];
+  const stage = (i: number, k: number) => { if (k === 0) { const s = [performance.now(), 0, 0, 0]; stageOf.set(i, s); stages.push([i, s]); } else { const s = stageOf.get(i); if (s && !s[k]) s[k] = performance.now(); } };
   const retaken = new Map<number, number>();   // (at most once a second a page: retake)
-  const TEXT_BUILD_MS = 70, TEXT_MIN_SHOW = 50, TEXT_IN_LINE = 3;
+  const TEXT_BUILD_MS = 70, TEXT_MIN_SHOW = 50, TEXT_IN_LINE = 3, TEXT_HORIZON_MS = 1500;
   let textLat = 150, textRate = 0, textDir = 0, readDir = 1;
   const edgeOf = (list: number[], dir: number) => (dir > 0 ? Math.max(...list) : Math.min(...list));
   // how many pages' text the budget holds, of the size page i is shown at
@@ -1416,15 +1419,21 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     }
     for (let k = 1; want.length < fits && inBook(edgeOf(shownNow, textDir) + k * textDir); k++) want.push(edgeOf(shownNow, textDir) + k * textDir);
     further(textDir);
+    // (and on past them, the pages coming within TEXT_HORIZON_MS: fast, those within reach pass before their text
+    // can be in (35k px/s, the strip: none was built), so the text is built for pages further on, in before their
+    // picture is (a page's text waits for it in the render worker, then is drawn into it))
+    const cands = [...shownNow].sort((a, b) => (a - b) * textDir).concat(want.slice(shownNow.length));
+    for (let i = edgeOf(want, textDir) + textDir; inBook(i) && textWindow(i).arrive <= TEXT_HORIZON_MS; i += textDir) cands.push(i);
     const wraps = layers?.wraps() || new Map();
     const build: number[] = [];
     let j = 0;
-    for (const i of [...shownNow].sort((a, b) => (a - b) * textDir).concat(want.slice(shownNow.length))) {
+    for (const i of cands) {
       if (j >= TEXT_IN_LINE) break;
       if (!open(i)) continue;
-      if (wraps.has(i)) { build.push(i); j++; continue; }   // (in line: kept till its text is in)
-      const { leave } = textWindow(i);
-      if (j * TEXT_BUILD_MS + textLat <= leave - TEXT_MIN_SHOW) { build.push(i); j++; }
+      const take = wraps.has(i) || j * TEXT_BUILD_MS + textLat <= textWindow(i).leave - TEXT_MIN_SHOW;   // (in line: kept till its text is in)
+      if (!take) continue;
+      build.push(i); j++;
+      if (!want.includes(i)) want.push(i);   // (its text kept by the render worker till its picture comes)
     }
     return { build, keep, want };
   }
@@ -1460,6 +1469,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function texted(list: string) {
     const now = performance.now(), next = new Set(list ? list.split(',').map(Number) : []);
     if (probing) textLog.push([now, cur, list]);
+    if (probing) for (const i of next) if (!textured.has(i)) stage(i, 3);
     for (const i of next) if (!textured.has(i) && builtAt.has(i)) { textLat = textLat * 0.8 + (now - builtAt.get(i)!) * 0.2; builtAt.delete(i); }
     // (a text let go while its layer is still built and it is to be built: taken again; those only kept near are not,
     // as the budget let them go)
@@ -1544,14 +1554,16 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         if (!(w > 0 && h > 0)) continue;
         const fit = Math.min(1, gpuMaxDim / w, gpuMaxDim / h); w = Math.floor(w * fit); h = Math.floor(h * fit);
         const im = (textCanvas as any).captureElementImage(el);
-        textWorker?.postMessage({ i, im, w, h, key: keyOf(), cap: ++caps, d: Math.abs(i - cur), same }, [im]);   // (d: the nearest drawn first)
+        textWorker?.postMessage({ i, im, w, h, key: keyOf(), cap: ++caps, d: Math.abs(i - cur), same }, [im]);
+        if (probing) stage(i, 1);   // (d: the nearest drawn first)
       } catch {}
     }
   }
   // (drawing a layer's picture in the text worker places the layer for the pointer where it was drawn, the text
   // canvas's top left at its pixels' scale: at rest it is placed again where its page is, as each is drawn)
   let replaceRaf = 0;
-  function onTextDrawn() {
+  function onTextDrawn(e: MessageEvent) {
+    if (probing) { stage(e.data?.drawn, 2); drawMs.push(e.data?.ms); }
     if (!placed || replaceRaf) return;
     replaceRaf = requestAnimationFrame(() => { replaceRaf = 0; if (placed && placedRects && !stopped) layers?.place(placedRects); });
   }
@@ -1865,7 +1877,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
-    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])], caps }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
+    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, stages, drawMs, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])], caps }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
   }
   open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
 
