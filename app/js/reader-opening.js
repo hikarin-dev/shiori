@@ -210,7 +210,9 @@ let stopWatching = null;
 export function releaseOpening(opening) {
   if (!opening || opening.dropped) return;
   opening.dropped = true;
-  if (opening.img) { opening.img.src = ''; opening.img = null; }
+  // (its picture let go once its decode has settled: a decode under way when the src was cleared never settled, and
+  // kept the <img> and what waited on it, one a reader visit under the experimental engine, which takes none)
+  if (opening.img) { const img = opening.img; opening.img = null; void opening.decoded?.finally(() => { img.src = ''; }); }
   if (opening.src) { URL.revokeObjectURL(opening.src); opening.src = ''; }
 }
 

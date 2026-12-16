@@ -1455,15 +1455,22 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // the budget, or drawn into its picture and wanted again: its picture read sharper, a translation come): taken
   // again, as its layer is kept near and nothing in it changes. (At most once a second a page: a text on its way is
   // in within some 150 ms; never a loop with the budget, the pages built being those it holds.)
+  let retakeTimer = 0;
+  signal.addEventListener('abort', () => clearTimeout(retakeTimer));
   function retake(build: number[]) {
     const now = performance.now(), wraps = layers?.wraps();
-    let again = false;
+    let again = false, later = false;
     for (const i of build) {
       const w = wraps?.get(i);
-      if (!w || textured.has(i) || !captured.has(w) || changed.has(w) || now - (retaken.get(i) ?? -1e9) < 1000) continue;
+      if (!w || textured.has(i)) continue;
+      // (one marked changed waits for a paint that may not come: nothing of it looks different; and one built but
+      // never taken, a second on: its first paint went by while it waited (a face, a picture))
+      if (now - (retaken.get(i) ?? builtAt.get(i) ?? -1e9) < 1000) { later = true; continue; }
       changed.add(w); due.add(w); retaken.set(i, now); again = true;   // (due: a paint asked for lists only what changed in it)
     }
     if (again) (textCanvas as any).requestPaint?.();
+    // (at rest nothing else comes to look again)
+    if ((later || again) && !retakeTimer) retakeTimer = window.setTimeout(() => { retakeTimer = 0; if (!stopped) textNear(true); }, 1000);
   }
   // the pages whose text the render worker holds, told as that changes: the latency of each newly in measured
   function texted(list: string) {

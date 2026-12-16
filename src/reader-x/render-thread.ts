@@ -29,7 +29,7 @@ export function renderThread(scope: Scope, onMain = false) {
 
   type Page = { tex: Tex | null; busy: boolean; blob: Blob | null; asked: boolean; used: number };
   type Port = { port: MessagePort; job: { id: number; i: number; tw: number; th: number; at: number; blobMs: number; bytes: number } | null };
-  type Done = { i: number; image: { close(): void }; w: number; h: number; tw: number; th: number };
+  type Done = { i: number; image: { close(): void }; w: number; h: number; tw: number; th: number; at?: number };
 
   let be: Backend | null = null;
   let canvas: OffscreenCanvas | HTMLCanvasElement;
@@ -456,6 +456,7 @@ export function renderThread(scope: Scope, onMain = false) {
     if (merged.delete(i)) textReady.delete(i);
     const t = P[i].tex;
     if (!t) return;
+    if (probe) evictLog.push([i, performance.timeOrigin + performance.now(), S ? rowAt(S, cam.y) : cam.s, P.filter((p) => p.tex).length, Math.round(vel), Math.round(texBytes / 2 ** 20), Math.round(pageBudget() / 2 ** 20)]);
     P[i].tex = null; texBytes -= t.bytes;
     be?.free(t);
   }
@@ -468,7 +469,8 @@ export function renderThread(scope: Scope, onMain = false) {
   // it is drawn, and a shorter one: a 20 ms batch after each frame let one frame in three be drawn, and single page at
   // 35k px/s painted 53-58 pages a second against WebGPU's 147 (heavy-text fixture, 2026-12-15).
   const UPLOAD_SYNC_MS = 8;
-  const UPT = { n: 0, ms: 0, px: 0 };   // (dump: uploads, their time, their pixels)
+  const UPT = { n: 0, ms: 0, px: 0 };
+  const putLog: number[][] = [], evictLog: number[][] = [];   // (probing: each page put on the GPU [page, when, its decode's start], and let go [page, when])   // (dump: uploads, their time, their pixels)
   // ── Text layers (gtext), put on the GPU in the frame before it is drawn ──
   // Each page's layer, painted by the browser and drawn into a picture by the text worker (text-worker.ts), comes
   // here through its port. A page's text is painted again as its outlines are traced and its faces come: only the
@@ -577,6 +579,7 @@ export function renderThread(scope: Scope, onMain = false) {
       if (merged.has(u.i)) { R.set(u.i, { pic: true, text: true, next: tex, tnext: null }); texBytes += tex.bytes; dirty = true; continue; }   // (sharper: its text drawn again at it)
       drop(u.i);
       P[u.i].tex = tex; texBytes += tex.bytes; P[u.i].used = performance.now();
+      if (probe) putLog.push([u.i, performance.timeOrigin + performance.now(), u.at ?? 0]);
       dirty = true;
     }
     uploadMs = uploadMs * 0.8 + (performance.now() - t0) * 0.2;
@@ -641,7 +644,7 @@ export function renderThread(scope: Scope, onMain = false) {
     latency = latency * 0.8 + (performance.now() - job.at + 8) * 0.2;
     if (!dims[job.i] && m.ow && m.oh) post({ type: 'dims', i: job.i, w: m.ow, h: m.oh });
     if (m.ow && m.oh) { let o = ownSize.get(picKey); if (!o) ownSize.set(picKey, o = new Map()); o.set(job.i, { w: m.ow, h: m.oh }); }
-    uploads.push({ i: job.i, image: m.image, w: m.w, h: m.h, tw: job.tw, th: job.th });
+    uploads.push({ i: job.i, image: m.image, w: m.w, h: m.h, tw: job.tw, th: job.th, at: performance.timeOrigin + job.at });
     kick();
   }
 
@@ -857,7 +860,12 @@ export function renderThread(scope: Scope, onMain = false) {
           track.push([now, S ? cam.ty : cam.s]);
           while (track.length > 1 && now - track[0][0] > 250) track.shift();
           const [t0, p0] = track[0], span = now - t0;
-          vel = span >= 30 ? (pos - p0) / span * 1000 : Math.sign(step) * Math.max(Math.abs(vel), Math.abs(step) / 16 * 1000);
+          // (page modes, a jump of more than a spread from rest (a press on the bar, a key to the end) is a jump, not a
+          // pace: read as 16 ms of turning (some 3,000 spreads a second), it sent the decodes past the gallery's end
+          // and the spread pressed waited 200 ms for the camera to count as stopped (a cold far press ~310 ms))
+          const jump = !S && track.length === 1 && Math.abs(step) > 1;
+          vel = jump ? 0 : span >= 30 ? (pos - p0) / span * 1000 : Math.sign(step) * Math.max(Math.abs(vel), Math.abs(step) / 16 * 1000);
+          if (jump) wentDir = Math.sign(step);
           lastMove = now;
         }
         if (m.smooth && cam.y === cam.ty) glideFirst = true;   // a glide from rest: its first frame counts as 1/60 s
@@ -929,7 +937,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'untext': for (const i of m.list) { dropText(i); textCut.set(i, m.cap || 0); } dirty = true; kick(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { mixed, merged: [...merged].join(','), R: [...R].map(([i, r]) => [i, r.pic, r.text, !!r.next, !!r.tnext]), textStats, keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`).concat([...keptText].map(([k, m]) => `t-${k}:${[...m.keys()]}`)), flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady.has(idxOf(q)), !!TX.get(idxOf(q)) || merged.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), txt: [...textReady].join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, evictLog, mixed, merged: [...merged].join(','), R: [...R].map(([i, r]) => [i, r.pic, r.text, !!r.next, !!r.tnext]), textStats, keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`).concat([...keptText].map(([k, m]) => `t-${k}:${[...m.keys()]}`)), flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady.has(idxOf(q)), !!TX.get(idxOf(q)) || merged.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), txt: [...textReady].join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, textQ: [...textQ.keys()], textCut: [...textCut], txs: [...TX].map(([i, t]) => [i, t.w, t.h, t.bytes]), textBudget: textBudget * budgetShare, textWant, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;

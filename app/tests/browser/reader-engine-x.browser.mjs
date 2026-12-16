@@ -717,6 +717,23 @@ for (const mode of ['single', 'double']) {
   });
 }
 
+// (item 4, 2026-12-17) a cold far press in page modes took ~310 ms against the current engine's 80-160: the jump, from
+// rest, was read as 16 ms of turning (thousands of spreads a second), the decodes aimed past the gallery's end until
+// the camera counted as stopped 200 ms later. Pressed far from rest, the camera isn't moving, and the spread pressed
+// is the first asked.
+for (const mode of ['single', 'double']) {
+  test(`a far press from rest, ${mode} page under the experimental engine: read as a jump, the spread pressed decoded first`, { skip: !chromePath() }, async (t) => {
+    const page = await reader(t, { gid: LONG, extra: { 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerEngineXMemory': '8' } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    await until(page, () => __rx.drawn(__rx.cur), null, { what: 'the page drawn' });
+    await sleep(800);
+    await page.evaluate(() => { window.__rxDump = null; __rx.goTo(45); __rx.dump(); });
+    const d = await until(page, () => window.__rxDump && { vel: window.__rxDump.vel, order: window.__rxDump.want.order.slice(0, 2) }, null, { what: 'the dump' });
+    assert.equal(d.vel, 0, 'not moving');
+    assert.ok(d.order.includes(44), `page 45 asked first (${d.order.map((i) => i + 1)})`);
+  });
+}
+
 // A small machine (simulated: shiori:readerEngineXMemory 2 GB, a quarter of the budgets) with WebGL2 alone: the strip
 // run through to its end and back draws its pages, with no error, inside the smaller budget.
 test('a small machine\'s budget with WebGL2 alone: the strip run through and back draws its pages, within the budget', { skip: !chromePath() }, async (t) => {
