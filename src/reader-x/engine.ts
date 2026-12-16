@@ -1364,16 +1364,16 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // NEAR behind, as many as the text budget holds. A text once in stays in the render worker (its own budget) when its
   // DOM goes: a page passed and come back to is not built again.
   const textured = new Set<number>();   // the pages whose text picture the render worker holds (its 'texted')
+  let bare = new Set<number>();   // and those whose picture it holds without their text
   const builtAt = new Map<number, number>();
-  let toBuild = new Set<number>();
-  const retaken = new Map<number, number>();   // (at most once in 2 s a page: never a loop with the budget)
+  const retaken = new Map<number, number>();   // (at most once a second a page: retake)
   const TEXT_BUILD_MS = 70, TEXT_MIN_SHOW = 50, TEXT_IN_LINE = 3;
   let textLat = 150, textRate = 0, textDir = 0, readDir = 1;
   const edgeOf = (list: number[], dir: number) => (dir > 0 ? Math.max(...list) : Math.min(...list));
   // how many pages' text the budget holds, of the size page i is shown at
   function textFits(i: number) {
     const b = boxOf(i, 0, S ? 0 : spreadOf(SP, i)), px = b ? b.w * b.h * (devicePixelRatio || 1) ** 2 * 4 : 0;
-    return px > 0 ? Math.max(2, Math.floor(B.textBytes * 0.85 / px)) : 8;   // (a margin: a layer's picture may be a little larger than its page)
+    return px > 0 ? Math.max(2, Math.floor(B.textPageBytes * 0.85 / px)) : 8;   // (a margin: a layer's picture may be a little larger than its page)
   }
   // when page i comes on screen and leaves it, in ms from now, the camera moving `textRate` pages a second
   function textWindow(i: number) {
@@ -1398,16 +1398,24 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const inBook = (i: number) => i >= 0 && i < count;
     const fits = Math.max(shownNow.length, textFits(shownNow[0]));
     const want = [...shownNow];
+    // (past those the budget holds at the page's full size, the pages on from them whose picture the render worker
+    // holds without their text: a page with its text drawn into its picture costs what it does without (a grey one a
+    // quarter), so the pages ahead with text reach as far as those without)
+    const further = (dir: number) => {
+      for (let i = edgeOf(want, dir) + dir; inBook(i) && (bare.has(i) || textured.has(i)); i += dir) if (bare.has(i)) want.push(i);
+    };
     if (!textDir) {
       const behind: number[] = [];
       for (let k = 1; k <= NEAR; k++) { const i = edgeOf(shownNow, -readDir) - k * readDir; if (inBook(i)) behind.push(i); }
       for (let k = 1; want.length < fits - behind.length && inBook(edgeOf(shownNow, readDir) + k * readDir); k++) want.push(edgeOf(shownNow, readDir) + k * readDir);
       want.push(...behind.slice(0, Math.max(0, fits - want.length)));
+      further(readDir);
       // (and those on screen whose layer isn't built, their text held: built for the pointer)
       const wraps = layers?.wraps() || new Map();
       return { build: want.filter((i) => open(i) || (shownNow.includes(i) && !wraps.has(i))), keep, want };
     }
     for (let k = 1; want.length < fits && inBook(edgeOf(shownNow, textDir) + k * textDir); k++) want.push(edgeOf(shownNow, textDir) + k * textDir);
+    further(textDir);
     const wraps = layers?.wraps() || new Map();
     const build: number[] = [];
     let j = 0;
@@ -1424,14 +1432,29 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!layers) return;
     const { build, keep, want } = textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]);
     const key = `${build.join(',')}|${keep.join(',')}|${want.join(',')}`;
+    retake(build);
     if (!force && key === nearKey) return;
-    nearKey = key; toBuild = new Set(build);
+    nearKey = key;
     worker?.postMessage({ type: 'textWant', list: want });
     // (the pages shown first: a layer sized again is one a frame)
     const shownRects = new Map<number, Rect>();
     for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) shownRects.set(i, r); }
     layers.frame(shownRects, build, keep);
     if (placed) placeAtRest();   // (at rest: those built now placed too)
+  }
+  // A page to build whose layer is built and was taken, but whose text the render worker doesn't hold (let go for
+  // the budget, or drawn into its picture and wanted again: its picture read sharper, a translation come): taken
+  // again, as its layer is kept near and nothing in it changes. (At most once a second a page: a text on its way is
+  // in within some 150 ms; never a loop with the budget, the pages built being those it holds.)
+  function retake(build: number[]) {
+    const now = performance.now(), wraps = layers?.wraps();
+    let again = false;
+    for (const i of build) {
+      const w = wraps?.get(i);
+      if (!w || textured.has(i) || !captured.has(w) || changed.has(w) || now - (retaken.get(i) ?? -1e9) < 1000) continue;
+      changed.add(w); due.add(w); retaken.set(i, now); again = true;   // (due: a paint asked for lists only what changed in it)
+    }
+    if (again) (textCanvas as any).requestPaint?.();
   }
   // the pages whose text the render worker holds, told as that changes: the latency of each newly in measured
   function texted(list: string) {
@@ -1440,10 +1463,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     for (const i of next) if (!textured.has(i) && builtAt.has(i)) { textLat = textLat * 0.8 + (now - builtAt.get(i)!) * 0.2; builtAt.delete(i); }
     // (a text let go while its layer is still built and it is to be built: taken again; those only kept near are not,
     // as the budget let them go)
-    let again = false;
-    for (const i of textured) if (!next.has(i) && toBuild.has(i) && now - (retaken.get(i) ?? -1e9) > 2000) { const w = layers?.wraps().get(i); if (w) { changed.add(w); again = true; retaken.set(i, now); } }
     textured.clear(); for (const i of next) textured.add(i);
-    if (again) (textCanvas as any).requestPaint?.();
     textNear();
   }
   function textAt(m: { y: number; x: number; s: number; ss?: number; v?: number }) {
@@ -1511,6 +1531,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         for (const im of waits) if (!decoding.has(im)) { decoding.add(im); void im.decode().catch(() => {}).then(() => { decoded.add(im); if (!stopped && el.isConnected) { due.add(el); (textCanvas as any).requestPaint?.(); } }); }
         continue;
       }
+      // (same: a layer built again whose text the render worker holds, nothing in it changed since: a page whose text
+      // is drawn into its picture keeps it, never read again for it (each page come on screen at rest is built again
+      // for the pointer))
+      const same = !captured.has(el) && textured.has(i);
       captured.add(el); changed.delete(el);
       try {
         // at its wrap's box in the canvas's pixels (the browser's own size for it, getElementImageDefaultSize, is at
@@ -1520,7 +1544,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         if (!(w > 0 && h > 0)) continue;
         const fit = Math.min(1, gpuMaxDim / w, gpuMaxDim / h); w = Math.floor(w * fit); h = Math.floor(h * fit);
         const im = (textCanvas as any).captureElementImage(el);
-        textWorker?.postMessage({ i, im, w, h, key: keyOf(), cap: ++caps, d: Math.abs(i - cur) }, [im]);   // (d: the nearest drawn first)
+        textWorker?.postMessage({ i, im, w, h, key: keyOf(), cap: ++caps, d: Math.abs(i - cur), same }, [im]);   // (d: the nearest drawn first)
       } catch {}
     }
   }
@@ -1654,7 +1678,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'gpuError': gpuErr = m.why || ''; console.warn('[reader] GPU error:', gpuErr); sayRenderer(); break;
       case 'want': want = m.list; pumpFiles(); break;
       case 'loaded': showLoaded(m.list); break;
-      case 'texted': texted(m.list); break;
+      case 'texted': bare = new Set(m.bare ? m.bare.split(',').map(Number) : []); texted(m.list); break;
       case 'frame': drawn(m); break;
       case 'at': shownAt(m); if (gtext) textAt(m); break;
       case 'textLost': recapture = true; (textCanvas as any).requestPaint?.(); break;

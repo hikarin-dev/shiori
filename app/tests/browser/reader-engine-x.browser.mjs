@@ -950,7 +950,7 @@ async function seedTextLong() {
   await page.close();
 }
 async function rangeOf(t, view) {
-  const page = await reader(t, { gid: TXL, view, extra: { 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
+  const page = await reader(t, { gid: TXL, view, extra: { 'shiori:readerEngineXMemory': '2', 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
   await page.mouse.move(640, 450);
   for (let k = 0; k < 8; k++) { await page.mouse.wheel({ deltaY: 300 }); await sleep(60); }
   const stop = await page.evaluate(() => performance.now());
@@ -959,8 +959,9 @@ async function rangeOf(t, view) {
     const r = window.__rx, list = r.loaded ? r.loaded.split(',').map((x) => +x + 1) : [];
     // pages let go within a second of stopping
     let gone = 0, prev = null;
-    for (const [t, , l] of r.loadLog) { const s = new Set(l ? l.split(',') : []); if (prev && t > stop && t < stop + 1000) for (const p of prev) if (!s.has(p)) gone++; prev = s; }
-    return { cur: r.cur, ahead: list.filter((p) => p > r.cur).length, behind: list.filter((p) => p < r.cur).length, gone };
+    const goneList = [];
+    for (const [t, , l] of r.loadLog) { const s = new Set(l ? l.split(',') : []); if (prev && t > stop && t < stop + 1000) for (const p of prev) if (!s.has(p)) { gone++; goneList.push(`${+p + 1} at ${Math.round(t - stop)} ms`); } prev = s; }
+    return { cur: r.cur, ahead: list.filter((p) => p > r.cur).length, behind: list.filter((p) => p < r.cur).length, gone, goneList, list };
   }, stop);
 }
 test('the strip with a translation\'s text or study on, under the experimental engine: pages loaded ahead near text off\'s, none let go as it stops', { skip: !chromePath() }, async (t) => {
@@ -970,7 +971,7 @@ test('the strip with a translation\'s text or study on, under the experimental e
     const on = await rangeOf(t, view);
     assert.ok(on.ahead >= Math.min(off.ahead, 2) && on.ahead >= off.ahead - 4, `${view}: ${on.ahead} pages loaded ahead, text off ${off.ahead}`);
     assert.ok(on.behind >= 1, `${view}: pages behind kept (${on.behind})`);
-    assert.equal(on.gone, 0, `${view}: no page let go as the strip stops`);
+    assert.equal(on.gone, 0, `${view}: no page let go as the strip stops (${on.goneList}; at ${on.cur}, loaded ${on.list})`);
   }
 });
 
@@ -1110,3 +1111,50 @@ test('a zoom step with a translation\'s text on, under the experimental engine: 
   assert.ok(per.some(([, s]) => s > 0), 'layers sized again');
   assert.deepEqual(per.filter(([a, s]) => a > 1 || s > 1), [], 'at most one layer built and one sized again a frame');
 });
+
+// Text memory (2026-12-17): a page off screen has its text drawn into its picture (render-thread.ts merged), so the
+// pages ahead with text cost what they do without. Come back on screen, the merged page looks as it did with its
+// text laid over it (WebGPU and WebGL2: the merge draws the right way up, its text where it was).
+for (const backend of ['webgpu', 'webgl2']) {
+  test(`a translation's text drawn into its page's picture off screen, ${backend}: the page looks the same back on screen`, { skip: !chromePath() }, async (t) => {
+    await seedTextLong();
+    const page = await reader(t, { gid: TXL, extra: { 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerView': '"translate"', 'shiori:readerTranslateDisplay': '"text"', 'shiori:readerEngineXMemory': '8', 'shiori:readerEngineXBackend': JSON.stringify(backend) } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
+    const shot = () => page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+    const mergedNow = async () => { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); return until(page, () => window.__rxDump && window.__rxDump.merged.split(',').filter(Boolean).map(Number), null, { what: 'the dump' }); };
+    await page.evaluate(() => __rx.goTo(10));
+    await until(page, () => __rx.drawn(10) && __rx.textPlan.textured.includes(9), null, { what: 'page 10 with its text' });
+    await sleep(1500);
+    const a = await shot();
+    await page.evaluate(() => __rx.goTo(16));
+    await until(page, () => __rx.drawn(16), null, { what: 'page 16' }).catch(async (e) => { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); await sleep(300); throw new Error(`${e.message} ${JSON.stringify(await page.evaluate(() => { const d = window.__rxDump; return { cur: __rx.cur, drawn: __rx.drawnList(), shows: d.shows, merged: d.merged, R: d.R, tex: d.texP, blobs: d.blobs, jobs: d.jobs, uploads: d.uploads, want: d.want, sizes: [d.sizes[14], d.sizes[15]], textStats: d.textStats }; }))}`); });
+    await sleep(1500);
+    const m = await mergedNow();
+    assert.ok(m.includes(9), `page 10, off screen, its text drawn into its picture (merged: ${m.map((i) => i + 1)}; ${JSON.stringify(await page.evaluate(() => { const d = window.__rxDump; return { tex: d.texP, txt: d.txt, txs: d.txs.map((x) => x[0]), sizes: d.sizes[9], textStats: d.textStats, budget: d.textBudget }; }))})`);
+    await page.evaluate(() => __rx.goTo(10));
+    await until(page, () => __rx.drawn(10), null, { what: 'page 10 again' });
+    const b = await shot(), still = await mergedNow();
+    const diff = await page.evaluate(async (a, b) => {
+      const px = async (s) => { const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${s}`)).blob()); const o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); o.drawImage(bmp, 0, 0); return o.getImageData(0, 0, bmp.width, bmp.height).data; };
+      const x = await px(a), y = await px(b);
+      // (the text: dark pixels across the page's green, row by row between its first and last green pixel)
+      const W = 1280, green = (d, p) => d[p + 1] > 140 && d[p] < 110;
+      const dark = (d) => {
+        let n = 0;
+        for (let r = 0; r < d.length / 4 / W; r++) {
+          let a = -1, b = -1;
+          for (let c = 0; c < W; c++) if (green(d, (r * W + c) * 4)) { if (a < 0) a = c; b = c; }
+          for (let c = a + 1; a >= 0 && c < b; c++) { const p = (r * W + c) * 4; if (d[p] + d[p + 1] + d[p + 2] < 150) n++; }
+        }
+        return n;
+      };
+      let off = 0;
+      for (let p = 0; p < x.length; p += 4) if (Math.abs(x[p] - y[p]) > 40 || Math.abs(x[p + 1] - y[p + 1]) > 40 || Math.abs(x[p + 2] - y[p + 2]) > 40) off++;
+      return { off, darkA: dark(x), darkB: dark(y), n: x.length / 4 };
+    }, a, b);
+    t.diagnostic(`page 10 shown ${still.includes(9) ? 'merged' : 'read again'}: ${JSON.stringify(diff)}`);
+    assert.ok(diff.darkA > 200, `its text drawn at first (${diff.darkA} dark pixels)`);
+    assert.ok(diff.darkB > diff.darkA * 0.8 && diff.off < diff.n * 0.003, `back on screen as it was: ${diff.off} pixels apart, text ${diff.darkB} dark pixels against ${diff.darkA}`);
+  });
+}

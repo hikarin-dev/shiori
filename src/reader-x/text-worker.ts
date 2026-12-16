@@ -12,7 +12,7 @@ let out: MessagePort | null = null, canvas: OffscreenCanvas | null = null, ctx: 
 // Taken faster than drawn (a page a frame, against 30-80 ms to draw one), the captures wait here, the newest of each
 // page only, and those of a view left let go as one of the next comes: never drawn behind a backlog of what no
 // longer shows (a thousand captures behind, a switched view's text came seconds late).
-type Cap = { i: number; im: { close?(): void }; w: number; h: number; key: string; cap: number; d: number };
+type Cap = { i: number; im: { close?(): void }; w: number; h: number; key: string; cap: number; d: number; same?: boolean };
 const waiting = new Map<number, Cap>();
 let key = '', draining = false;
 
@@ -30,7 +30,7 @@ function drawOne() {
     bmp = canvas!.transferToImageBitmap();
   } catch { /* (a picture the browser let go of, or no room: none; the page's text is asked again as it is built again) */ }
   m.im.close?.();
-  out?.postMessage({ type: 'textBitmap', i: m.i, key: m.key, cap: m.cap, w: m.w, h: m.h, bmp }, bmp ? [bmp] : []);
+  out?.postMessage({ type: 'textBitmap', i: m.i, key: m.key, cap: m.cap, w: m.w, h: m.h, same: m.same, bmp }, bmp ? [bmp] : []);
   (self as unknown as Worker).postMessage({ drawn: m.i });   // (drawing it placed it here for the pointer: engine.ts places it again)
   later();
 }
@@ -45,7 +45,7 @@ scope.onmessage = (e: MessageEvent) => {
   if (view !== key) { key = view; for (const w of waiting.values()) w.im.close?.(); waiting.clear(); }
   if (m.view) return;
   const old = waiting.get(c.i);
-  if (old) old.im.close?.();
+  if (old) { old.im.close?.(); c.same = c.same && old.same; }   // (a change waiting is still a change)
   waiting.set(c.i, c);
   later();
 };

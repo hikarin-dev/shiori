@@ -18,6 +18,9 @@ export interface Backend {
   // A page's text layer, drawn by the text worker (text-worker.ts): kept as it is, its alpha straight (the draw
   // multiplies it in); at once (WebGL2) or once the GPU's queue has it (WebGPU). Throws when there is no room.
   uploadText(bmp: ImageBitmap, w: number, h: number): Tex | Promise<Tex>;   // (the bitmap's top left w × h)
+  // A page's picture with its text drawn over it, as a frame draws them at the picture's size: one page's texture,
+  // for a page off screen (its text held in a quarter to a half the memory: none of its own). Throws as uploads do.
+  merge(pic: Tex, text: Tex): Tex;
   free(t: Tex): void;
   draw(ground: number[], card: number[], quads: Quad[], dim: number): void;
   // Called once if the device is lost (with the browser's reason), the backend is dead after it.
@@ -151,6 +154,16 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
     vertex: { module: drawMod, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
     fragment: { module: drawMod, entryPoint: 'fs', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] } });
   const quadU = device.createBuffer({ size: STRIDE * MAX_QUADS, usage: U.UNIFORM | U.COPY_DST });
+  // (merge: the same draw into a page's own texture, its own uniforms)
+  const mergePipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [drawLayout] }),
+    vertex: { module: drawMod, entryPoint: 'vs' }, fragment: { module: drawMod, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] }, primitive: { topology: 'triangle-list' } });
+  const mergeTextPipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [drawLayout] }),
+    vertex: { module: drawMod, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
+    fragment: { module: drawMod, entryPoint: 'fs', targets: [{ format: 'rgba8unorm', blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] } });
+  const mergeU = device.createBuffer({ size: STRIDE * 2, usage: U.UNIFORM | U.COPY_DST });
+  const mergeData = new Float32Array(STRIDE / 2);
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const blank = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST });
   const groupFor = (view: any) => device.createBindGroup({ layout: drawLayout, entries: [
@@ -262,6 +275,27 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       const bad = await device.popErrorScope(), oom = await device.popErrorScope();
       if (oom || bad) { tex.destroy(); throw new Error(oom ? 'out-of-memory' : `gpu: ${bad.message}`); }
       return { w, h, bytes: w * h * 4, handle: { tex, group: groupFor(tex.createView()), grey: false, text: true } };   // (text: never pooled as a page's)
+    },
+    merge(pic, text) {
+      const ph = pic.handle as any, th = text.handle as any;
+      const out = take(pic.w, pic.h) || device.createTexture({ size: [pic.w, pic.h], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.RENDER_ATTACHMENT | T.COPY_DST });
+      const o = STRIDE / 4;
+      mergeData.fill(0);
+      mergeData.set([-1, 1, 1, -1, 0, 0, 0, 1, 0, 1, ph.grey ? 1 : 0, 0]);
+      mergeData.set([-1, 1, 1, -1, 0, 0, 0, 1, 0, 1, 0, 1], o);
+      device.queue.writeBuffer(mergeU, 0, mergeData);
+      const groupOf = (view: any) => device.createBindGroup({ layout: drawLayout, entries: [
+        { binding: 0, resource: { buffer: mergeU, size: 64 } }, { binding: 1, resource: view }, { binding: 2, resource: sampler }] });
+      const enc = device.createCommandEncoder();
+      const p = enc.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+      p.setPipeline(mergePipe); p.setBindGroup(0, groupOf(ph.tex.createView()), [0]); p.draw(6);
+      p.setPipeline(mergeTextPipe); p.setBindGroup(0, groupOf(th.tex.createView()), [STRIDE]); p.draw(6);
+      p.end();
+      device.queue.submit([enc.finish()]);
+      // (a grey page with grey text kept in a quarter, as a page is)
+      const t: Tex = { w: pic.w, h: pic.h, bytes: pic.w * pic.h * 4, handle: { tex: out, group: groupFor(out.createView()), grey: false } };
+      if (grey) greyen(t);
+      return t;
     },
     draw(ground, card, quads, dim) {
       if (dead) return;
@@ -408,6 +442,29 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement): Backend | n
       if (err) { gl.deleteTexture(t); throw new Error(err === gl.OUT_OF_MEMORY ? 'out-of-memory' : `upload ${err}`); }
       return { w, h, bytes: w * h * 4, handle: t };
     },
+    merge(pic, text) {
+      gl.getError();
+      const out = tex(pic.w, pic.h, gl.RGBA8);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, out, 0);
+      gl.viewport(0, 0, pic.w, pic.h);
+      gl.useProgram(draw);
+      gl.uniform1i(d.t, 0); gl.activeTexture(gl.TEXTURE0);
+      // (drawn into a texture its rows come out flipped from the screen's: the rectangle turned upside down)
+      gl.uniform4f(d.rect, -1, -1, 1, 1);
+      gl.uniform3f(d.mode, 0, 1, 0);
+      gl.bindTexture(gl.TEXTURE_2D, pic.handle as WebGLTexture);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform3f(d.mode, 0, 1, 1);
+      gl.bindTexture(gl.TEXTURE_2D, text.handle as WebGLTexture);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.disable(gl.BLEND);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const err = gl.getError();
+      if (err) { gl.deleteTexture(out); throw new Error(err === gl.OUT_OF_MEMORY ? 'out-of-memory' : `merge ${err}`); }
+      return { w: pic.w, h: pic.h, bytes: pic.w * pic.h * 4, handle: out };
+    },
     free(t) { gl.deleteTexture(t.handle as WebGLTexture); },
     draw(ground, card, quads, dim) {
       if (dead) return;
@@ -466,6 +523,12 @@ export function canvas2d(canvas: OffscreenCanvas | HTMLCanvasElement): Backend |
       const { c, g } = surface(w, h);
       g.drawImage(bmp, 0, 0, w, h, 0, 0, w, h);
       return { w, h, bytes: w * h * 4, handle: c };
+    },
+    merge(pic, text) {
+      const c = new OffscreenCanvas(pic.w, pic.h), x = c.getContext('2d')!;
+      x.drawImage(pic.handle as CanvasImageSource, 0, 0, pic.w, pic.h);
+      x.drawImage(text.handle as CanvasImageSource, 0, 0, pic.w, pic.h);
+      return { w: pic.w, h: pic.h, bytes: pic.w * pic.h * 4, handle: c };
     },
     free(t) { const c = t.handle as { width: number; height: number }; c.width = c.height = 0; },
     draw(ground, card, quads, dim) {
