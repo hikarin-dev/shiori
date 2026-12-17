@@ -543,7 +543,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // (the current engine's _stripLine), the same page elsewhere
   const relaid = (anchor = cur) => {
     const i = S ? rowAt(S, camY) : -1, f = S && anchor === cur ? (camY - S.y[i]) / Math.max(1, S.h[i]) : null;
-    relayout(); sendView();
+    relayout();
+    // (the text of the pages shown read at their new size before the render thread draws them at it: drawn first at
+    // the old size's places scaled, it moved up to a device px some 50 ms into the zoom, where the current engine's
+    // text goes to its new place once)
+    if (layers) {
+      const rects = new Map<number, Rect>();
+      for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) rects.set(i, r); }
+      const sized = layers.size(rects);
+      if (sized.length) { worker?.postMessage({ type: 'hold' }); for (const i of sized) dueScene(i); cancelAnimationFrame(sceneRaf); sceneRaf = 0; readScenes(); }
+    }
+    sendView();
     if (S && f !== null) {
       camY = S.y[i] + f * S.h[i]; sendCam();
       // the document scrolled to the camera in the same task as it is resized (sendCam), not when the render thread
@@ -1606,7 +1616,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     setStat('grey', `${s.greyPct}%`);
     setStat('page', `${s.page} / ${s.count} · ${t('stats.resident', { n: s.resident })}`);
     setStat('gpu', `${mb(s.texMB)} / ${mb(s.texBudgetMB)} MB`);
-    setStat('gpu_text', s.textBudgetMB ? `${mb(s.textMB)} / ${mb(s.textBudgetMB)} MB` : '–');
+    setStat('gpu_text', s.textBudgetMB ? `${mb(s.textMB)} / ${mb(s.textBudgetMB)} MB · ${s.glyphs}` : '–');   // (the atlas's texels holding fields, and how many)
     setStat('ram', `${mb(s.fileMB)} / ${mb(s.fileBudgetMB)} MB · ${s.files}`);
     setStat('decoders', `${s.busy} / ${s.threads}`);
     setStat('queue', `${s.queued} · ${s.uploads}`);

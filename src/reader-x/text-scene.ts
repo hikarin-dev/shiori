@@ -63,6 +63,36 @@ function card() {
   el.remove();
   return cardLook;
 }
+// How a face shapes a word: whether it changes a letter by its neighbours (contextual alternates: a lettered face's
+// "I" in "DID" takes its serifs), and the pairs it joins into one glyph (ligatures: "fi"), found once a face by
+// drawing words whole and a letter at a time (each where the whole word's shaping put it) and comparing. A word of a
+// face that changes no letter, with none of its pairs, is drawn a glyph at a time, each glyph once for every word:
+// a gallery's words share a few dozen of them.
+type Shaping = { context: boolean; joins: string[] };
+const shapings = new Map<string, Shaping>();
+const SAMPLE = ['DID', 'III', 'LLEE', 'OOSS', 'TTAA', 'RRNN', 'MMWW', 'eell', 'oossa', 'ttnn', 'did', 'Wait!'];
+const PAIRS = ['fi', 'fl', 'ff', 'ft', 'fj', 'fb', 'fh', 'fk', 'Th', 'st', 'ct', 'tt'];
+let probeCtx: OffscreenCanvasRenderingContext2D | null = null;
+function differs(font: string, word: string): boolean {
+  const c = probeCtx ??= new OffscreenCanvas(REF * 8, REF * 2).getContext('2d', { willReadFrequently: true })!;
+  const W = c.canvas.width, H = c.canvas.height, y = REF * 1.3;
+  const shot = (whole: boolean) => {
+    c.clearRect(0, 0, W, H); c.font = font; c.fillStyle = '#000';
+    if (whole) c.fillText(word, 8, y);
+    else { let at = 0; for (const ch of word) { c.fillText(ch, 8 + c.measureText(word.slice(0, at)).width, y); at += ch.length; } }
+    return c.getImageData(0, 0, W, H).data;
+  };
+  const a = shot(true), b = shot(false);
+  for (let i = 3; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 128) return true;
+  return false;
+}
+function shaping(font: string): Shaping {
+  let s = shapings.get(font);
+  if (s) return s;
+  s = { context: SAMPLE.some((w) => differs(font, w)), joins: PAIRS.filter((p) => differs(font, p)) };
+  if (document.fonts.check(font, SAMPLE.join(''))) shapings.set(font, s);   // (a face not in yet: asked again)
+  return s;
+}
 const advances = new Map<string, number>();
 function advance(font: string, ch: string) {
   const k = glyphKey(font, ch);
@@ -133,13 +163,21 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
       // letter; an upright letter in a column (CJK, kana) on its own; a word broken across lines, in two.
       const text = node.data, upright = (raw: string) => vertical && (cs.textOrientation === 'upright' || (cs.textOrientation !== 'sideways' && UPRIGHT.test(raw)));
       let word = '', first: DOMRect | null = null, lineAt = 0;
-      const flush = () => {
-        if (!word || !first) { word = ''; first = null; return; }
-        const r = first, ch = transform(word, how);
-        if (!vertical) put(font, ch, r.left, r.top + drop(cs), px, 0, 1, fill, ow, oc);
+      const letters: [string, DOMRect][] = [], shape = shaping(font), base = vertical ? 0 : drop(cs);
+      // (each glyph where the browser put its letter, or the word whole where the face shapes it as a whole)
+      const at = (s: string, r: DOMRect) => {
+        if (!vertical) put(font, s, r.left, r.top + base, px, 0, 1, fill, ow, oc);
         // sideways (a quarter turn clockwise): its baseline down the column, its em box centred on it
-        else put(font, ch, r.left + r.width / 2 - (fb.asc - fb.desc) / 2 * k, r.top, px, 1, 1, fill, ow, oc);
-        word = ''; first = null;
+        else put(font, s, r.left + r.width / 2 - (fb.asc - fb.desc) / 2 * k, r.top, px, 1, 1, fill, ow, oc);
+      };
+      const flush = () => {
+        if (word && first) {
+          const ch = transform(word, how);
+          const whole = shape.context || shape.joins.some((p) => ch.includes(p)) || letters.some(([s, r]) => !(r.width || r.height) || transform(s, how).length !== s.length);
+          if (whole) at(ch, first);
+          else for (const [s, r] of letters) at(transform(s, how), r);
+        }
+        word = ''; first = null; letters.length = 0;
       };
       for (let i = 0; i < text.length;) {
         const cp = text.codePointAt(i)!, n = cp > 0xffff ? 2 : 1, raw = text.slice(i, i + n);
@@ -157,7 +195,7 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
         // (a letter joined into a ligature has no box of its own: it goes with the word)
         if (first && (r.width || r.height) && Math.abs(line - lineAt) > px / 2) flush();
         if (!first) { if (!r.width && !r.height) continue; first = r; lineAt = line; }
-        word += raw;
+        word += raw; letters.push([raw, r]);
       }
       flush();
     }

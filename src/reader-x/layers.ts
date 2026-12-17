@@ -114,6 +114,20 @@ export function textLayers(o: {
     if (changed) tell();
   }
 
+  // The wraps of `rects` sized to them now, their text's scale with them (reader-layers.js sets it as the wrap is next
+  // laid out): a zoom's pages shown, their text read at the new size before they are drawn at it. Those sized.
+  function size(rects: Map<number, Rect>) {
+    const out: number[] = [];
+    for (const [i, r] of rects) {
+      const wrap = wraps.get(i), s = wrap?.style, was = s && parseFloat(s.width);
+      if (!wrap || !s || !was || s.width === `${r.w}px`) continue;
+      s.width = `${r.w}px`; s.height = `${r.h}px`;
+      const layer = wrap.querySelector<HTMLElement>('.bubble-layer'), k = layer && parseFloat(layer.style.getPropertyValue('--pgscale'));
+      if (layer && k) layer.style.setProperty('--pgscale', String(k * r.w / was));
+      out.push(i);
+    }
+    return out;
+  }
   // At rest: each wrap placed where its page is drawn, for the pointer, selection and feedback; moving (null): none
   // takes the pointer (its place kept: nothing of it is seen)
   function place(rects: Map<number, Rect> | null) {
@@ -132,7 +146,7 @@ export function textLayers(o: {
     return list.filter((i) => need?.has(i));
   }
   return {
-    load, frame, place, pageOf, refresh, wraps: () => wraps, buildMs: () => buildMs,
+    load, frame, size, place, pageOf, refresh, wraps: () => wraps, buildMs: () => buildMs,
     stop() {
       stopped = true;
       for (const [i, wrap] of wraps) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); }

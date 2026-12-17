@@ -1,17 +1,35 @@
 // reader-x/glyphs.ts — the pages' text as the GPU draws it: each glyph once, as a signed distance field (a texel's
-// distance to the glyph's edge, kept SPREAD texels either side), drawn by the glyph worker at REF px a em; and a
-// page's text as its glyphs' places, read once from the text's own layout (text-scene.ts). The render thread draws
-// a page's glyphs over it in the same pass, by the same camera: a field is sharp at any size, so nothing is drawn
-// again for a zoom, and the outline is the same field at a second distance (the stroke's half width, in px).
+// distance to the glyph's edge, kept `range` texels either side), drawn by the glyph worker by the browser's own
+// rasterizer; and a page's text as its glyphs' places, read once from the text's own layout (text-scene.ts). The
+// render thread draws a page's glyphs over it in the same pass, by the same camera, and the outline is the same field
+// at a second distance (the stroke's half width, in px: the DOM's outline is a stroke with round joins, a true
+// distance). A field is drawn at a size of its own, a tier: the one of TIERS nearest the size its glyph shows at,
+// magnified 1.5 times at most (a field magnified more shows its edges waving: 4 times, at a title's size); with room for its
+// outline (its spread: SPREAD_EM, the first at or above the outline's half width), so an outline never reaches past
+// its field (past it, its glyph's whole cell took the outline's colour).
 
-export const REF = 64;      // (the em glyphs are drawn at, px: a field from it keeps the lettered faces' corners at the sizes pages show text at)
-export const SPREAD = 12;   // (texels of distance either side of an edge: an outline up to 0.19 em wide outside a glyph)
-const PAD = SPREAD + 2;
+export const REF = 64;      // (the size a scene names its faces at, px: a tier's font is that font at the tier's size)
+export const SPREAD = 12;   // (the shaders' unit of range, texels: a glyph's own range is given as its px a texel × range / SPREAD)
+export const TIERS = [64, 128, 256, 512];
+export const SPREAD_EM = [0.19, 0.3, 0.45, 0.65];   // (an outline's half width, ems; wider ones are drawn at 0.65)
+// (the atlas's side, texels: 16 MB at most, each glyph's fields kept once for every word (heavytext's 16 pages,
+// zoomed: 163 fields, 3.3 MB), the longest undrawn let go when full; a sixth of the pages' GPU budget at most, its
+// share taken from theirs while text is on, a power of two from 1024)
+export const ATLAS = 4096;
+export const atlasFor = (textureBytes: number) => Math.max(1024, Math.min(ATLAS, 2 ** Math.floor(Math.log2(Math.sqrt(textureBytes / 6)))));
+export const FIELD_MOST = 768;   // (a field's side at most, texels: a tier that would draw one larger isn't used for it)
 
-// A glyph asked for: its key (glyphKey), as `font` (a CSS font at REF px) draws `ch`
+// A glyph asked for: its key (glyphKey), as `font` (a CSS font at REF px) draws `ch`; its field asked for at a tier,
+// with `range` texels of distance either side of its edge (tierKey)
 export const glyphKey = (font: string, ch: string) => `${font}\u0001${ch}`;
+export const tierKey = (tier: number, range: number, key: string) => `${tier}\u0002${range}\u0002${key}`;
+// (a tier key's font, at its tier's size)
+export function tierFont(tk: string) {
+  const a = tk.indexOf('\u0002'), b = tk.indexOf('\u0002', a + 1), key = tk.slice(b + 1);
+  return { tier: +tk.slice(0, a), range: +tk.slice(a + 1, b), key, font: key.slice(0, key.indexOf('\u0001')).replace(` ${REF}px `, ` ${tk.slice(0, a)}px `), ch: key.slice(key.indexOf('\u0001') + 1) };
+}
 // What the glyph worker gives back: the field (w × h, one byte a texel, 128 the edge, more inside), and where its cell's
-// top left is from the pen (REF px, y down); no data for a glyph with nothing to draw (a space)
+// top left is from the pen (its tier's px, y down); no data for a glyph with nothing to draw (a space)
 export type GlyphBits = { key: string; w: number; h: number; ox: number; oy: number; data: Uint8Array | null };
 
 // A page's text (text-scene.ts): its glyphs, each GLYPH floats, in the page's width (1 = the page's width), y down
@@ -31,7 +49,7 @@ export type Scene = { keys: string[]; g: Float32Array; pics?: Pic[]; cards?: Flo
 // The field of a glyph drawn white on clear (`rgba`, w × h): Felzenszwalb's distance transform, each pixel's own
 // coverage taken as its distance from the edge within it (as Mapbox's TinySDF does).
 const INF = 1e20;
-export function field(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array {
+export function field(rgba: Uint8ClampedArray, w: number, h: number, range: number): Uint8Array {
   const n = w * h, outer = new Float64Array(n), inner = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const a = rgba[i * 4 + 3] / 255;
@@ -43,7 +61,7 @@ export function field(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array
   const out = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const d = Math.sqrt(outer[i]) - Math.sqrt(inner[i]);   // (texels, outside positive)
-    out[i] = Math.max(0, Math.min(255, Math.round(255 * (0.5 - d / (2 * SPREAD)))));
+    out[i] = Math.max(0, Math.min(255, Math.round(255 * (0.5 - d / (2 * range)))));
   }
   return out;
 }
@@ -66,20 +84,22 @@ function edt1(g: Float64Array, at: number, stride: number, n: number, f: Float64
   }
 }
 
-// A glyph drawn on `ctx` (a 2D context of a canvas at least as large) and made a field
+// A glyph drawn on `ctx` (a 2D context of a canvas at least as large) and made a field, as its tier key asks
 export function glyphBits(ctx: OffscreenCanvasRenderingContext2D, key: string): GlyphBits {
-  const cut = key.indexOf('\u0001'), font = key.slice(0, cut), ch = key.slice(cut + 1);
+  const { font, ch, range } = tierFont(key), PAD = range + 2;
   ctx.font = font;
   const m = ctx.measureText(ch);
-  const left = m.actualBoundingBoxLeft, asc = m.actualBoundingBoxAscent;
-  const gw = Math.ceil(left + m.actualBoundingBoxRight), gh = Math.ceil(asc + m.actualBoundingBoxDescent);
+  // (the pen on a whole pixel: the canvas sets a glyph's origin on its pixel grid, a fraction of a pixel off where
+  // it was asked, by up to half a texel at a tier above the size the text shows at, half a px on screen)
+  const left = Math.ceil(m.actualBoundingBoxLeft), asc = Math.ceil(m.actualBoundingBoxAscent);
+  const gw = left + Math.ceil(m.actualBoundingBoxRight), gh = asc + Math.ceil(m.actualBoundingBoxDescent);
   if (!(gw > 0 && gh > 0)) return { key, w: 0, h: 0, ox: 0, oy: 0, data: null };
   const w = gw + 2 * PAD, h = gh + 2 * PAD;
   if (ctx.canvas.width < w || ctx.canvas.height < h) { ctx.canvas.width = Math.max(ctx.canvas.width, w); ctx.canvas.height = Math.max(ctx.canvas.height, h); ctx.font = font; }
   ctx.clearRect(0, 0, w, h);
   ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
   ctx.fillText(ch, PAD + left, PAD + asc);
-  const data = field(ctx.getImageData(0, 0, w, h).data, w, h);
+  const data = field(ctx.getImageData(0, 0, w, h).data, w, h, range);
   return { key, w, h, ox: -(PAD + left), oy: -(PAD + asc), data };
 }
 

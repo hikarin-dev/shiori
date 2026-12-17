@@ -4,7 +4,7 @@
 // on the GPU), and keeps only that; and draws a frame of quads: pages, and the placeholder colour where a page
 // has no picture yet, each page's text over it in the same pass (glyphs.ts). Runs in the render thread
 // (render-thread.ts): a worker's OffscreenCanvas, or the page's own canvas.
-import { SPREAD } from './glyphs';
+import { SPREAD, ATLAS } from './glyphs';
 
 export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: string };   // (of: the picture or the view it was made for)
 // glyphs: the page's text, [first, count) of the frame's glyph instances, drawn over it and cut to it; over: what goes
@@ -181,7 +181,7 @@ const PACK_WGSL = /* wgsl */ `
 
 // ── WebGPU ──
 // (why: told the reason it can't be had, for stats for nerds' Renderer row)
-export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey = true } = {}, why: (s: string) => void = () => {}): Promise<Backend | null> {
+export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey = true, atlas: side = ATLAS } = {}, why: (s: string) => void = () => {}): Promise<Backend | null> {
   const gpu = (navigator as unknown as { gpu?: any }).gpu;
   if (!gpu) { why('not in this browser'); return null; }
   let err = '';
@@ -223,7 +223,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
     fragment: { module: overMod, entryPoint: 'fs', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] } });
   const quadU = device.createBuffer({ size: STRIDE * MAX_QUADS, usage: U.UNIFORM | U.COPY_DST });
   // the text: glyph instances over the atlas, blended over the pages (premultiplied)
-  const atlasSize = Math.min(4096, maxDim);
+  const atlasSize = Math.min(side, maxDim);
   const atlas = device.createTexture({ size: [atlasSize, atlasSize], format: 'r8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST });
   const glyphMod = device.createShaderModule({ code: GLYPH_WGSL });
   const f32 = (n: number) => `float32x${n}`;
@@ -479,7 +479,7 @@ void main() {
   o = vec4((acc / ws).rgb, 1.0);
 }`;
 
-export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement): Backend | null {
+export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS): Backend | null {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false }) as WebGL2RenderingContext | null;
   if (!gl || gl.isContextLost()) return null;   // (lost: tried again once restored)
   const prog = (vs: string, fs: string) => {
@@ -505,7 +505,7 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement): Backend | n
   const maxDim = Math.min(16384, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
   // the text: the atlas (one byte a texel) and the glyph instances' buffer, in a vertex array of their own
   const g = { size: loc(glyph, 'u_size'), spread: loc(glyph, 'u_spread'), t: loc(glyph, 'u_t') };
-  const atlasSize = Math.min(4096, maxDim);
+  const atlasSize = Math.min(side, maxDim);
   const atlas = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, atlas);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, atlasSize, atlasSize);

@@ -2,7 +2,7 @@
 // render thread asks for those its pages' text needs (over its port) and puts them in its atlas as they come. The
 // faces are the page's own, told by the main thread (text-scene.ts faceSources): a worker has none of the
 // document's web fonts.
-import { glyphBits, addFace, type GlyphBits, type Face } from './glyphs';
+import { glyphBits, addFace, tierFont, type GlyphBits, type Face } from './glyphs';
 
 const scope = self as unknown as { fonts: FontFaceSet; onmessage: ((e: MessageEvent) => void) | null };
 const ctx = new OffscreenCanvas(256, 256).getContext('2d', { willReadFrequently: true })!;
@@ -17,10 +17,10 @@ function add(f: Face) {
 async function draw(keys: string[]): Promise<GlyphBits[]> {
   await Promise.all(loading);
   const byFont = new Map<string, string[]>();
-  for (const k of keys) { const font = k.slice(0, k.indexOf('\u0001')); (byFont.get(font) || byFont.set(font, []).get(font)!).push(k); }
+  for (const k of keys) { const font = tierFont(k).font; (byFont.get(font) || byFont.set(font, []).get(font)!).push(k); }
   const out: GlyphBits[] = [];
   for (const [font, ks] of byFont) {
-    await scope.fonts.load(font, ks.map((k) => k.slice(k.indexOf('\u0001') + 1)).join('')).catch(() => {});
+    await scope.fonts.load(font, ks.map((k) => tierFont(k).ch).join('')).catch(() => {});
     for (const k of ks) out.push(glyphBits(ctx, k));
   }
   return out;

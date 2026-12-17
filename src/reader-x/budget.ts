@@ -13,7 +13,7 @@
 // until 2026-12-14: the GPU process then reached 802 MB moving; at 96 it keeps to 703–781.
 export const BASELINE = { processMB: 1175, gpuMB: 637, cpuCores: 0.57 } as const;
 export const CEILING = { processMB: 1470, gpuMB: 800 } as const;
-// (a view's text costs the GPU only its glyphs' atlas, 16 MB at most (render-thread.ts): the pages keep their whole budget)
+// (a view's text costs the GPU its glyphs' atlas, 16 MB (glyphs.ts ATLAS): taken from the pages' budget while it is on)
 const TEXTURE_MB = 96, FILES_MB = 128;
 // Advanced settings (Settings → Reader, the reader's settings; plans/reader-engine-x.md §3b): the GPU's budget for the
 // pages and the RAM's for their files, Automatic or the person's own, up to a ceiling: the GPU's what the ceiling

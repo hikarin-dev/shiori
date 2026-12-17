@@ -15,7 +15,7 @@
 // Running out of budget, a failed allocation or a lost device shrinks what is kept, never stops the pages:
 // a page without its picture shows the reader's card colour, as the current engine's does.
 import { webgpu, webgl2, canvas2d, GLYPH_F, type Backend, type Tex, type Quad, type Over } from './gpu';
-import { CARD, GLYPH, REF, addFace, type Scene, type GlyphBits, type Face, type Pic } from './glyphs';
+import { CARD, GLYPH, REF, SPREAD, atlasFor, SPREAD_EM, TIERS, FIELD_MOST, tierKey, tierFont, addFace, type Scene, type GlyphBits, type Face, type Pic } from './glyphs';
 import { headerSize } from '@lib/page-size.js';
 import { strip, rowAt, spreads, spreadBoxes, pageBox, room, stripPage, type View, type Dim, type Strip } from './layout';
 
@@ -46,22 +46,63 @@ export function renderThread(scope: Scope, onMain = false) {
   type Q = Quad & { i: number; sc?: Scene | null; t: number[] };
   let scenes = new Map<number, Scene>();
   const keptScenes = new Map<string, Map<number, Scene>>();   // (the views left's, by view: a switch back has them at once)
-  // The glyphs: fields (glyphs.ts) drawn by the glyph worker, packed in the backend's atlas in shelves; let go all
-  // at once when it is full (asked again as the pages shown need them) or the device is lost. A 'fill' backend (the
-  // 2D canvas) draws each from its face instead: a page is ready once its faces are in.
-  const glyphAt = new Map<string, { u0: number; v0: number; u1: number; v1: number; ox: number; oy: number; w: number; h: number } | null>();
+  // The glyphs: fields (glyphs.ts) drawn by the glyph worker, each at its tier and spread, packed in the backend's
+  // atlas in shelves. A glyph is drawn from the field nearest its own tier there is (a lower one magnified, a higher one
+  // shrunk) while its own is on its way; a page is ready once each of its glyphs has one. The atlas full, the shelves
+  // longest undrawn are let go (never one drawn in the last frames: the pages on screen keep their glyphs), and a
+  // field with no room left is asked at the tier below. All are let go with the device. A 'fill' backend (the 2D
+  // canvas) draws each from its face instead: a page is ready once its faces are in.
+  type Shelf = { y: number; h: number; x: number; used: number; keys: string[] };
+  type Ent = { u0: number; v0: number; u1: number; v1: number; ox: number; oy: number; w: number; h: number; tier: number; range: number; spread: number; shelf: Shelf };
+  const glyphAt = new Map<string, Ent>();   // (by tier key)
+  const held = new Map<string, Ent[]>();    // (by glyph key: its fields there are)
+  const blank = new Set<string>();          // (glyph keys with nothing to draw: a space)
+  const noRoom = new Set<string>();         // (tier keys that found no room: asked a tier below till a shelf is let go)
+  const starved = new Set<string>();        // (glyph keys with no room even at the first tier: their pages drawn without them meanwhile)
+  let shelves: Shelf[] = [], shelfTop = 0, frameNo = 0, evictions = 0, asks: string[] = [];
+  let missing = 0, missingFrames = 0;   // (probing: frames drawn with a glyph of their pages missing, its field not had)
   const askedGlyphs = new Set<string>();
   const glyphWork = { ms: 0, n: 0 };   // (the glyph worker's time drawing fields, and how many: the dump's)
-  let glyphPort: MessagePort | null = null, atlasGen = 1, shelfX = 0, shelfY = 0, shelfH = 0;
-  const readyIn = new WeakMap<Scene, number>();   // (a scene found whole, in this atlas's generation)
+  let glyphPort: MessagePort | null = null;
+  const readyIn = new WeakMap<Scene, number>();   // (a scene found whole, since the last shelf let go)
   const facesIn = new WeakSet<Scene>(), facesAsked = new WeakSet<Scene>();
   // A page's text is ready once its glyphs are, and its layer's pictures (study mode: a balloon revealed)
   function textReady(i: number, sc = scenes.get(i)) {
     if (!sc || !be) return false;
     const p = picsReady(i, sc);
-    return glyphsReady(sc) && p;
+    return glyphsReady(i, sc) && p;
   }
-  function glyphsReady(sc: Scene) {
+  // (an outline's half width in ems, and a px to spare for its edge's shading: the spread it is drawn with)
+  const spreadFor = (needEm: number) => { let s = 0; while (s < SPREAD_EM.length - 1 && SPREAD_EM[s] < needEm) s++; return s; };
+  // (the tier nearest the size it shows at, magnified at most MAGNIFY times: a field magnified more shows its edges
+  // waving; shrunk more, its shape is another size's, whose rasterizer fitted it to another pixel grid (hinting): the
+  // first tier at 70 px an em matched the page's own text within 0.3 px, the second shrunk was 0.5 px off)
+  const MAGNIFY = 1.5;
+  function tierFor(emPx: number, spread: number, key: string) {
+    const most = (FIELD_MOST - 4) / (1 + 2 * SPREAD_EM[spread]);
+    let k = 0;
+    while (k < TIERS.length - 1 && TIERS[k] * MAGNIFY < emPx && TIERS[k + 1] <= most) k++;
+    while (k > 0 && noRoom.size && noRoom.has(tierKey(TIERS[k], Math.ceil(SPREAD_EM[spread] * TIERS[k]), key))) k--;
+    return TIERS[k];
+  }
+  // The field to draw a glyph key with at `emPx` (its em on screen, device px) and an outline of `needEm`; its own
+  // asked for if it isn't the one
+  function pick(key: string, emPx: number, needEm: number): Ent | null {
+    const spread = spreadFor(needEm > 0 ? needEm + 1.5 / Math.max(1, emPx) : 0), tier = tierFor(emPx, spread, key);
+    let best: Ent | null = null, rank = Infinity, own = false;
+    for (const e of held.get(key) || []) {
+      const r = (e.spread >= spread ? 0 : 1000) + (e.tier >= tier ? e.tier / tier : 100 + tier / e.tier);
+      if (r < rank) { rank = r; best = e; }
+      if (e.tier === tier && e.spread >= spread) own = true;
+    }
+    if (!own) {
+      const tk = tierKey(tier, Math.ceil(SPREAD_EM[spread] * tier), key);
+      if (!askedGlyphs.has(tk) && !noRoom.has(tk)) { askedGlyphs.add(tk); asks.push(tk); }   // (none asked again till room is made)
+    }
+    return best;
+  }
+  function sendAsks() { if (asks.length && glyphPort) glyphPort.postMessage({ keys: asks }); asks = []; }
+  function glyphsReady(i: number, sc: Scene) {
     if (!be) return false;
     if (be.text === 'fill') {
       if (facesIn.has(sc)) return true;
@@ -73,31 +114,78 @@ export function renderThread(scope: Scope, onMain = false) {
       }
       return false;
     }
-    if (readyIn.get(sc) === atlasGen) return true;
-    const miss = sc.keys.filter((k) => !glyphAt.has(k));
-    if (!miss.length) { readyIn.set(sc, atlasGen); return true; }
-    const ask = miss.filter((k) => !askedGlyphs.has(k));
-    if (ask.length && glyphPort) { for (const k of ask) askedGlyphs.add(k); glyphPort.postMessage({ keys: ask }); }
-    return false;
+    if (readyIn.get(sc) === evictions) return true;
+    const g = sc.g, tw = target(i).tw;
+    let ok = true;
+    for (let o = 0; o < g.length; o += GLYPH) {
+      const key = sc.keys[g[o]];
+      if (blank.has(key) || starved.has(key)) continue;
+      if (held.get(key)?.length) continue;
+      ok = false;
+      pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3]);
+    }
+    sendAsks();
+    if (ok) readyIn.set(sc, evictions);
+    return ok;
+  }
+  function letGo(sh: Shelf) {
+    for (const tk of sh.keys) {
+      const e = glyphAt.get(tk);
+      glyphAt.delete(tk);
+      const key = tierFont(tk).key, list = held.get(key);
+      if (list && e) { const k = list.indexOf(e); if (k >= 0) list.splice(k, 1); if (!list.length) held.delete(key); }
+    }
+    sh.keys = []; sh.x = 0; evictions++; noRoom.clear(); starved.clear();
+    if (probe) textEv.push([performance.timeOrigin + performance.now(), 'shelf', sh.y, sh.h]);
+  }
+  // (a shelf with room for a field w × h: one of about its height, a new one, or the neighbouring shelves longest
+  // undrawn (none drawn in the last frames) let go and made one as tall as it needs: shelves are by height, a field
+  // taller than any let go found no room though most of the atlas was undrawn)
+  function shelfFor(w: number, h: number, A: number): Shelf | null {
+    const hh = Math.ceil(h / 8) * 8;
+    let best: Shelf | null = null;
+    for (const sh of shelves) if (sh.h >= hh && sh.h <= hh * 1.5 + 8 && sh.x + w <= A && (!best || sh.h < best.h)) best = sh;
+    if (best) return best;
+    if (shelfTop + hh <= A) { best = { y: shelfTop, h: hh, x: 0, used: frameNo, keys: [] }; shelves.push(best); shelfTop += hh + 1; return best; }
+    for (const sh of shelves) if (sh.h >= hh && sh.x + w <= A && (!best || sh.h < best.h)) best = sh;   // (a taller one's room)
+    if (best) return best;
+    let run: number[] | null = null, runAge = Infinity;
+    for (let a = 0; a < shelves.length; a++) {
+      let age = -Infinity;
+      for (let b = a; b < shelves.length && frameNo - shelves[b].used > 2; b++) {
+        age = Math.max(age, shelves[b].used);
+        const last = b === shelves.length - 1, tall = (last ? A : shelves[b + 1].y - 1) - shelves[a].y;
+        if (tall >= hh) { if (age < runAge || (age === runAge && run && b - a < run[1] - run[0])) { runAge = age; run = [a, b, last ? hh : tall]; } break; }
+      }
+    }
+    if (!run) return null;
+    const [a, b, tall] = run;
+    for (let k = a; k <= b; k++) letGo(shelves[k]);
+    best = { y: shelves[a].y, h: tall, x: 0, used: frameNo, keys: [] };
+    if (b === shelves.length - 1) shelfTop = best.y + tall + 1;
+    shelves.splice(a, b - a + 1, best);
+    return best;
   }
   function onGlyphs(list: GlyphBits[]) {
     if (!be || be.text !== 'field') return;
     const A = be.atlasSize;
     for (const g of list) {
       askedGlyphs.delete(g.key);
-      if (!g.data) { glyphAt.set(g.key, null); continue; }
-      if (shelfX + g.w > A) { shelfX = 0; shelfY += shelfH + 1; shelfH = 0; }
-      if (shelfY + g.h > A) {   // (full: every glyph let go, asked again as the pages shown need them)
-        glyphAt.clear(); atlasGen++; shelfX = 0; shelfY = 0; shelfH = 0;
-        if (probe) textEv.push([performance.timeOrigin + performance.now(), 'atlas', atlasGen]);
-      }
-      be.atlasPut(shelfX, shelfY, g.w, g.h, g.data);
-      glyphAt.set(g.key, { u0: shelfX / A, v0: shelfY / A, u1: (shelfX + g.w) / A, v1: (shelfY + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h });
-      shelfX += g.w + 1; shelfH = Math.max(shelfH, g.h);
+      const t = tierFont(g.key);
+      if (!g.data) { blank.add(t.key); continue; }
+      if (glyphAt.has(g.key)) continue;
+      const sh = shelfFor(g.w + 1, g.h, A);
+      if (!sh) { noRoom.add(g.key); if (t.tier === TIERS[0]) starved.add(t.key); if (probe) textEv.push([performance.timeOrigin + performance.now(), 'noroom', t.tier]); continue; }   // (asked at the tier below as it is next drawn)
+      be.atlasPut(sh.x, sh.y, g.w, g.h, g.data);
+      const e: Ent = { u0: sh.x / A, v0: sh.y / A, u1: (sh.x + g.w) / A, v1: (sh.y + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h, tier: t.tier, range: t.range, spread: SPREAD_EM.findIndex((v) => Math.ceil(v * t.tier) >= t.range), shelf: sh };
+      glyphAt.set(g.key, e); sh.keys.push(g.key); sh.x += g.w + 1; sh.used = frameNo;
+      (held.get(t.key) || held.set(t.key, []).get(t.key)!).push(e);
     }
     dirty = true; kick();
   }
-  function forgetGlyphs() { glyphAt.clear(); askedGlyphs.clear(); atlasGen++; shelfX = 0; shelfY = 0; shelfH = 0; }
+  function forgetGlyphs() { glyphAt.clear(); held.clear(); blank.clear(); noRoom.clear(); starved.clear(); askedGlyphs.clear(); shelves = []; shelfTop = 0; evictions++; }
+  // (the atlas's texels holding fields, MB: the stats')
+  const atlasUsed = () => shelves.reduce((a, sh) => a + sh.x * sh.h, 0) / 2 ** 20;
   // A study layer's pictures (Scene pics: a balloon revealed, its patch of the clean page and its lettered text), each
   // its part of the page, read and decoded here (createImageBitmap: off this thread) at the size its page is drawn, cut
   // to that part (a page's picture of 8 MP for a balloon's patch is not kept); on the GPU while drawn, let go
@@ -160,9 +248,13 @@ export function renderThread(scope: Scope, onMain = false) {
   }
   // The frame's glyph instances (gpu.ts GLYPH_F floats each), for the pages it draws: each page's outlines, then its
   // glyphs, placed by its quad (its page's box in device px; a scene is in the page's width)
-  let glyphBuf = new Float32Array(GLYPH_F * 4096), glyphN = 0;
+  let glyphBuf = new Float32Array(GLYPH_F * 4096), glyphN = 0, picked: (Ent | null)[] = [];
   function glyphsFor(quads: Q[]): { inst: Float32Array; keys: string[] | null } {
-    glyphN = 0;
+    try { return glyphsOf(quads); } finally { sendAsks(); }
+  }
+  function glyphsOf(quads: Q[]): { inst: Float32Array; keys: string[] | null } {
+    glyphN = 0; frameNo++;
+    if (probe && missing) { missingFrames++; missing = 0; }
     const fill = be?.text === 'fill', keys: string[] = [], keyIdx = new Map<string, number>(), lit = 1 - dim;
     for (const q of quads) {
       const sc = q.sc;
@@ -171,27 +263,38 @@ export function renderThread(scope: Scope, onMain = false) {
       q.over = oversOf(q, sc);
       const g = sc.g, n = g.length / GLYPH, [X0, Y0, W] = q.t, from = glyphN;
       if ((glyphN + 2 * n) * GLYPH_F > glyphBuf.length) { const b = new Float32Array(2 ** Math.ceil(Math.log2((glyphN + 2 * n) * GLYPH_F))); b.set(glyphBuf.subarray(0, glyphN * GLYPH_F)); glyphBuf = b; }
+      // (each glyph's field: at its tier, or the nearest there is till that comes; its shelf kept as drawn)
+      if (!fill) {
+        picked.length = n;
+        for (let j = 0; j < n; j++) {
+          const o = j * GLYPH, e = picked[j] = pick(sc.keys[g[o]], g[o + 3] * W, g[o + 10] / g[o + 3]);
+          if (e) e.shelf.used = frameNo; else if (probe && !blank.has(sc.keys[g[o]])) missing++;
+        }
+      }
       for (const pass of [0, 1]) for (let j = 0; j < n; j++) {
         const o = j * GLYPH, ow = g[o + 10];
         if (pass === 0 && !(ow > 0)) continue;
         const key = sc.keys[g[o]];
-        const px = X0 + g[o + 1] * W, py = Math.round(Y0 + g[o + 2] * W), sc1 = g[o + 3] * W / REF, turn = g[o + 4], sx = g[o + 5];
-        const c = pass === 0 ? o + 11 : o + 6, grow = pass === 0 ? ow * W : 0, b = glyphN * GLYPH_F;
+        const px = X0 + g[o + 1] * W, py = Math.round(Y0 + g[o + 2] * W), turn = g[o + 4], sx = g[o + 5];
+        const c = pass === 0 ? o + 11 : o + 6, b = glyphN * GLYPH_F;
+        let grow = pass === 0 ? ow * W : 0;
         if (fill) {
+          const sc1 = g[o + 3] * W / REF;
           let ki = keyIdx.get(key);
           if (ki == null) { ki = keys.length; keys.push(key); keyIdx.set(key, ki); }
           glyphBuf.set([ki, px, py, sc1, turn, sx, g[c] * lit, g[c + 1] * lit, g[c + 2] * lit, g[c + 3], grow], b);
           glyphN++; continue;
         }
-        const at = glyphAt.get(key);
-        if (!at) continue;   // (nothing to draw: a space)
+        const at = picked[j];
+        if (!at) continue;   // (nothing to draw: a space; or its field not in yet, its page drawn before)
         // (the cell's axes: across and down, a quarter turn clockwise for a sideways glyph)
-        const ex = turn ? 0 : 1, ey = turn ? 1 : 0, dx = turn ? -1 : 0, dy = turn ? 0 : 1, k = sc1 * sx;
+        const sc1 = g[o + 3] * W / at.tier, ex = turn ? 0 : 1, ey = turn ? 1 : 0, dx = turn ? -1 : 0, dy = turn ? 0 : 1, k = sc1 * sx, pt = Math.min(sc1, k);
+        grow = Math.min(grow, at.range * pt - 1);   // (an outline no wider than its field: a field of a smaller spread, till its own is in)
         glyphBuf[b] = px + at.ox * k * ex + at.oy * sc1 * dx; glyphBuf[b + 1] = py + at.ox * k * ey + at.oy * sc1 * dy;
         glyphBuf[b + 2] = at.w * k * ex; glyphBuf[b + 3] = at.w * k * ey; glyphBuf[b + 4] = at.h * sc1 * dx; glyphBuf[b + 5] = at.h * sc1 * dy;
         glyphBuf[b + 6] = at.u0; glyphBuf[b + 7] = at.v0; glyphBuf[b + 8] = at.u1; glyphBuf[b + 9] = at.v1;
         glyphBuf[b + 10] = g[c] * lit; glyphBuf[b + 11] = g[c + 1] * lit; glyphBuf[b + 12] = g[c + 2] * lit; glyphBuf[b + 13] = g[c + 3];
-        glyphBuf[b + 14] = Math.min(sc1, k); glyphBuf[b + 15] = grow;
+        glyphBuf[b + 14] = pt * at.range / SPREAD; glyphBuf[b + 15] = grow;   // (px a texel, in the shaders' unit of range)
         glyphN++;
       }
       q.glyphs = [from, glyphN - from];
@@ -303,7 +406,7 @@ export function renderThread(scope: Scope, onMain = false) {
   const uploads: Done[] = [];
   let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1;
   // (the pages' budget: less with a text view on, whose text pictures have their own (budget.ts))
-  const pageBudget = () => texBudget * budgetShare;
+  const pageBudget = () => (texBudget - (be?.text === 'field' && viewKey !== 'off' ? be.atlasSize ** 2 : 0)) * budgetShare;   // (the atlas's share taken while text is on)
   let probe = false, stopped = false, hidden = false;
   // The camera: strip, a world y; page modes, a spread and a y within it. `t*`: where it is going.
   const cam = { y: 0, ty: 0, s: 0, x: 0, smooth: false, exact: false };   // (x: a spread wider than the window panned across)
@@ -609,7 +712,7 @@ export function renderThread(scope: Scope, onMain = false) {
     if (probe && was && m.key === viewKey) {   // (a page's text read again: how far its glyphs moved, in thousandths of its width)
       let d = 0; const n = Math.min(was.g.length, m.g.length);
       for (let o = 0; o + GLYPH <= n; o += GLYPH) d = Math.max(d, Math.abs(was.g[o + 1] - m.g[o + 1]), Math.abs(was.g[o + 2] - m.g[o + 2]), Math.abs(was.g[o + 3] - m.g[o + 3]));
-      textEv.push([performance.timeOrigin + performance.now(), 'scene', m.i, was.g.length === m.g.length ? Math.round(d * 1e5) / 100 : -1, m.keys.filter((k) => !glyphAt.has(k)).length]);
+      textEv.push([performance.timeOrigin + performance.now(), 'scene', m.i, was.g.length === m.g.length ? Math.round(d * 1e5) / 100 : -1, m.keys.filter((k) => !held.has(k) && !blank.has(k)).length]);
     }
     map.set(m.i, sc);
     if (m.key === viewKey) { stale.delete(m.i); textReady(m.i, sc); dirty = true; kick(); }
@@ -727,7 +830,7 @@ export function renderThread(scope: Scope, onMain = false) {
   }
 
   // ── The frame loop: runs while something moves or is on its way, then sleeps until told otherwise ──
-  let raf = 0, last = 0, dirty = true, uploading = false;
+  let raf = 0, last = 0, dirty = true, uploading = false, viewDue = 0;
   let logBuf: number[] = [], lastLog = 0, lastLoaded = '';
   function kick() { if (!raf && !stopped) raf = scope.requestAnimationFrame(frame); }
   function frame(t: number) {
@@ -750,7 +853,8 @@ export function renderThread(scope: Scope, onMain = false) {
     if (ss !== shownS) { shownS = ss; dirty = true; }
     const quads = onScreen(cam.y, ss);
     if (flip) dirty = true;
-    if (dirty && !inFlight && !heldBack(ss)) {
+    if (viewDue && performance.now() > viewDue) viewDue = 0;
+    if (dirty && !inFlight && !heldBack(ss) && !viewDue) {
       const fq = flipped(quads as Q[]);
       const text = glyphsFor(fq);
       be.draw(ground, card, fq, dim, text.inst, text.keys); dirty = false; onScreenNow = fq;
@@ -844,7 +948,7 @@ export function renderThread(scope: Scope, onMain = false) {
     post({ type: 'stats', s: {
       fps: ST.frames.length, p50: q(0.5), p95: q(0.95), slow: dts.filter((d) => d > 20).length,
       painted: painted.size, passed: passed.size, missed, unseen, greyFrames, greyPct: all ? Math.round(grey / all * 100) : 0, page: page + 1, count, resident, files,
-      texMB: (texBytes - keptBytes) / 2 ** 20, texBudgetMB: pageBudget() / 2 ** 20, textMB: be?.text === 'field' && viewKey !== 'off' ? be.atlasSize ** 2 / 2 ** 20 : 0, textBudgetMB: 0, fileMB: fileBytes / 2 ** 20, fileBudgetMB: fileBudget * budgetShare / 2 ** 20,
+      texMB: (texBytes - keptBytes) / 2 ** 20, texBudgetMB: pageBudget() / 2 ** 20, textMB: be?.text === 'field' && viewKey !== 'off' ? atlasUsed() : 0, textBudgetMB: be?.text === 'field' && viewKey !== 'off' ? be.atlasSize ** 2 / 2 ** 20 : 0, glyphs: glyphAt.size, fileMB: fileBytes / 2 ** 20, fileBudgetMB: fileBudget * budgetShare / 2 ** 20,
       busy: ports.filter((p) => p.job).length, threads: ports.length, queued, uploads: uploads.length,
       decodes: ST.decodes.length, formats: Object.fromEntries(Object.entries(ST.formats).map(([k, v]) => [k, Math.round(v.ms / v.n)])),
       drops: ST.drops.length, uploadMs: Math.round(uploadMs * 10) / 10, vel: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel, aim: aim + 1,
@@ -858,7 +962,7 @@ export function renderThread(scope: Scope, onMain = false) {
   let why = '', errors = 0, gpuTaken = false;
   async function start(): Promise<boolean> {
     let gpuWhy = '';
-    be = noGpu ? null : (onlyGl ? null : await webgpu(canvas, { grey: greyOn }, (s) => { gpuWhy = s; }).catch((e) => { gpuWhy = String(e?.message || e); return null; })) || (() => { try { return webgl2(canvas); } catch { return null; } })();
+    be = noGpu ? null : (onlyGl ? null : await webgpu(canvas, { grey: greyOn, atlas: atlasFor(texBudget) }, (s) => { gpuWhy = s; }).catch((e) => { gpuWhy = String(e?.message || e); return null; })) || (() => { try { return webgl2(canvas, atlasFor(texBudget)); } catch { return null; } })();
     // (no GPU context: the browser's 2D canvas, the last way, never handed over; a canvas that took a GPU context
     // can't take a 2D one, so only where none was taken)
     if (!be && !gpuTaken && !noDraw) be = (() => { try { return canvas2d(canvas); } catch { return null; } })();
@@ -911,7 +1015,9 @@ export function renderThread(scope: Scope, onMain = false) {
         if (ok) kick();
         break;
       }
+      case 'hold': viewDue = performance.now() + 100; break;   // (scenes at a new size come first, then the view: drawn together)
       case 'view': {
+        viewDue = 0;
         const resized = m.view.vw !== view.vw || m.view.vh !== view.vh || m.dpr !== dpr;
         view = m.view; dpr = m.dpr; pz = m.pz || { x: 0, y: 0, k: 1 }; res = dpr * pz.k;
         if (resized) be?.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
@@ -1011,7 +1117,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, atlasGen, glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, evictions, missingFrames, atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;
