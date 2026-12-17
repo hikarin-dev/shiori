@@ -343,6 +343,8 @@ export function renderThread(scope: Scope, onMain = false) {
       uploads.splice(0).forEach((u) => u.image.close());
       askedAt.clear(); lastWant = '';
     }
+    for (const [i, sc] of nextScene) scenes.set(i, sc);
+    nextScene.clear();
     keptScenes.set(viewKey, scenes); stale.clear();
     scenes = keptScenes.get(m.key) || new Map();
     keptScenes.delete(m.key);
@@ -708,9 +710,14 @@ export function renderThread(scope: Scope, onMain = false) {
   // A page's text (text-scene.ts), read by the main thread from its layer: kept by its view; its glyphs asked for as
   // it is to be drawn (textReady)
   const stale = new Set<number>();   // (pages whose text is being read again, a translation come in: shown till then, not told held)
+  // (a page's text read again (its layer built again, a picture or a face come in, a new size) while the one before is
+  // drawn: the one before stays till the new one's glyphs and pictures are in, then it is swapped in. Put in at once,
+  // the page went blank for the frames its pictures took: the whole screen for 1-2 frames as translate came on)
+  const nextScene = new Map<number, Scene>();
+  function sceneIn() { for (const [i, sc] of nextScene) if (textReady(i, sc)) { nextScene.delete(i); scenes.set(i, sc); dirty = true; } }
   function onScene(m: { i: number; key: string; keys: string[]; g: Float32Array | null; pics?: Pic[]; cards?: Float32Array }) {
     const map = m.key === viewKey ? scenes : (keptScenes.get(m.key) || keptScenes.set(m.key, new Map()).get(m.key)!);
-    if (!m.g) { map.delete(m.i); dirty = true; kick(); return; }
+    if (!m.g) { map.delete(m.i); if (m.key === viewKey) nextScene.delete(m.i); dirty = true; kick(); return; }
     const sc: Scene = { keys: m.keys, g: m.g, pics: m.pics, cards: m.cards };
     sceneView.set(sc, m.key);
     const was = map.get(m.i);
@@ -719,6 +726,8 @@ export function renderThread(scope: Scope, onMain = false) {
       for (let o = 0; o + GLYPH <= n; o += GLYPH) d = Math.max(d, Math.abs(was.g[o + 1] - m.g[o + 1]), Math.abs(was.g[o + 2] - m.g[o + 2]), Math.abs(was.g[o + 3] - m.g[o + 3]));
       textEv.push([performance.timeOrigin + performance.now(), 'scene', m.i, was.g.length === m.g.length ? Math.round(d * 1e5) / 100 : -1, m.keys.filter((k) => !held.has(k) && !blank.has(k)).length]);
     }
+    if (m.key === viewKey && was && textReady(m.i, was) && !textReady(m.i, sc)) { nextScene.set(m.i, sc); stale.delete(m.i); kick(); return; }
+    if (m.key === viewKey) nextScene.delete(m.i);
     map.set(m.i, sc);
     if (probe && m.key === viewKey) sceneLog.push(m.i, performance.timeOrigin + performance.now());
     if (m.key === viewKey) { stale.delete(m.i); textReady(m.i, sc); dirty = true; kick(); }
@@ -855,6 +864,7 @@ export function renderThread(scope: Scope, onMain = false) {
     if (performance.now() - lastMove > 200 && vel) { vel = 0; }
     schedule();
     if (!uploading && uploads.length) { uploading = true; uploadSome().finally(() => { uploading = false; kick(); }); }
+    if (nextScene.size) sceneIn();
     const ss = shownSpread();
     if (ss !== shownS) { shownS = ss; dirty = true; }
     const quads = onScreen(cam.y, ss);
@@ -862,6 +872,7 @@ export function renderThread(scope: Scope, onMain = false) {
     if (viewDue && performance.now() > viewDue) viewDue = 0;
     if (dirty && !inFlight && !heldBack(ss) && !viewDue) {
       const fq = flipped(quads as Q[]);
+      if (probe && fq.length && !fq.some((q) => q.tex)) textEv.push([performance.timeOrigin + performance.now(), 'blank', picKey, viewKey, flip && { ...flip, left: Math.round(flip.until - performance.now()) }, [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`).join(' '), fq.map((q) => idxOf(q)).join(','), quads.map((q) => `${idxOf(q)}${P[idxOf(q)].tex ? 't' : ''}${shows(idxOf(q)) ? 's' : ''}`).join(',')]);
       const text = glyphsFor(fq);
       be.draw(ground, card, fq, dim, text.inst, text.keys); dirty = false; onScreenNow = fq;
       if (probe) noteMixed(fq);
@@ -1129,7 +1140,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
       case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, evictions, missingFrames, atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
-        tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
+        tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), busy: P.map((p, i) => (p.busy ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;
         for (const u of uploads.splice(0)) u.image.close();
