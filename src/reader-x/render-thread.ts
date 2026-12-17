@@ -104,6 +104,13 @@ export function renderThread(scope: Scope, onMain = false) {
     return best;
   }
   function sendAsks() { if (asks.length && glyphPort) glyphPort.postMessage({ keys: asks }); asks = []; }
+  // (fields asked for, and kept from being let go, only for the pages within GLYPHS_NEAR of the screen: asked for every
+  // page whose text was read (read ahead from the opening, some 200) and every page with its picture in, a
+  // translation's lettered words (a field a word, some thousands of words) filled the atlas many times over; the
+  // fields of the pages on screen, not drawn while not all in, were the longest undrawn and let go for pages far off,
+  // asked again, let go again: the pages on screen never had their text and were never shown, at rest too (the
+  // owner's "pages not appearing", 2026-12-18))
+  const GLYPHS_NEAR = 3;
   function glyphsReady(i: number, sc: Scene) {
     if (!be) return false;
     if (be.text === 'fill') {
@@ -117,14 +124,15 @@ export function renderThread(scope: Scope, onMain = false) {
       return false;
     }
     if (readyIn.get(sc) === evictions) return true;
-    const g = sc.g, tw = target(i).tw;
+    const g = sc.g, tw = target(i).tw, near = distance(i) <= GLYPHS_NEAR;
     let ok = true;
     for (let o = 0; o < g.length; o += GLYPH) {
       const key = sc.keys[g[o]];
       if (blank.has(key) || starved.has(key)) continue;
-      if (held.get(key)?.length) continue;
+      const has = held.get(key);
+      if (has?.length) { if (near) for (const e of has) e.shelf.used = frameNo; continue; }
       ok = false;
-      pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3]);
+      if (near) pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3]);
     }
     sendAsks();
     if (ok) readyIn.set(sc, evictions);

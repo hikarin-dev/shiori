@@ -1390,3 +1390,35 @@ test('a page whose file can\'t be decoded under the experimental engine: read ag
   await sleep(800);
   assert.deepEqual(await middle(page), [204, 136, 68], 'the next page shown');
 });
+
+test('a translation\'s text of many different glyphs under the experimental engine: the pages on screen get their text, fields asked only for the pages near', { skip: !chromePath() }, async (t) => {
+  const WORDS = '1790000000977', NW = 40;
+  {
+    const page = await openPage(browser, origin);
+    await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+    await page.evaluate(async ({ WORDS, NW }) => {
+      const api = await import('/app/js/api.js');
+      if (await api.meta.get(WORDS)) return;
+      const png = async (colour) => { const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 800, 1150); return c.convertToBlob({ type: 'image/png' }); };
+      const pg = await png('#c84'), bg = await png('#4a4');
+      await api.meta.put({ galleryId: WORDS, title: { english: 'Engine X many glyphs fixture' }, numPages: NW, translated: true });
+      for (let k = 1; k <= NW; k++) {
+        await api.pages.put(WORDS, k, pg);
+        // (each page its own 24 characters: a field each, some 960 in all, as a translation's words in a lettered face)
+        const tr = [0, 1].map((l) => Array.from({ length: 12 }, (_, j) => String.fromCodePoint(0x4e00 + (k * 24 + l * 12 + j) * 7)).join('')).join(' ');
+        await api.derived.putStudy(WORDS, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.05, y: 0.1, w: 0.9, h: 0.2 }, region: { x: 0.05, y: 0.1, w: 0.9, h: 0.2 }, tr, src: 'やあ', style: { fontSize: 56, fg: [0, 0, 0] } }] });
+      }
+    }, { WORDS, NW });
+    await page.close();
+  }
+  const page = await reader(t, { gid: WORDS, view: 'translate', extra: { 'shiori:readerEngineXMemory': '2', 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1', 'shiori:readerTranslateDisplay': '"text"' } });
+  assert.equal(await runsX(page), true);
+  await sleep(4000);   // (the text of the pages ahead read meanwhile, from the opening)
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const d = await until(page, () => window.__rxDump && { shows: window.__rxDump.shows, n: window.__rxDump.glyphWork.n, evictions: window.__rxDump.evictions, atlas: window.__rxDump.atlasMB, reads: __rx.textPlan.reads }, null, { what: 'the dump' });
+  t.diagnostic(JSON.stringify(d));
+  assert.ok(d.shows.length && d.shows.every(([, shows, tex, text]) => shows && tex && text), `the pages on screen shown with their text (${JSON.stringify(d.shows)})`);
+  // (asked for every page whose text was read, the fields filled the atlas over and over: thousands drawn, the pages on
+  // screen never whole)
+  assert.ok(d.n <= 8 * 24 && d.evictions === 0, `fields drawn for the pages near only (${d.n} drawn, ${d.evictions} let go)`);
+});
