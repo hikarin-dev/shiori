@@ -367,6 +367,9 @@ export function renderThread(scope: Scope, onMain = false) {
     keptScenes.set(viewKey, scenes); stale.clear();
     scenes = keptScenes.get(m.key) || new Map();
     keptScenes.delete(m.key);
+    // (a page's text kept from a size since left (a zoom since): not taken, the view before held for it till it is read
+    // again at this one. Taken, its lines showed a device px off for some 80 ms, then moved to their place)
+    for (const [i, sc] of scenes) if (sc.w && Math.abs(sc.w - boxW(i)) > 0.5) scenes.delete(i);
     flip = { pic: picKey, key: viewKey, until: performance.now() + FLIP_MS };
     picKey = m.pic; viewKey = m.key; picOfView.set(viewKey, picKey);
     needText = m.text ? null : new Set();   // (text: which pages have it is told once the new layers know)
@@ -488,8 +491,10 @@ export function renderThread(scope: Scope, onMain = false) {
   }
   // The size a page's picture is kept at: its box in device pixels, never more than the page itself.
   const ownSize = new Map<string, Map<number, Dim>>();   // (each view's picture's own size, a page, as decoded)
+  const boxOf = (i: number) => (S && S.h[i] ? { w: S.w[i], h: S.h[i] } : pageBox(view, dims[i]));   // (a strip row: its own, its edges rounded)
+  const boxW = (i: number) => boxOf(i).w;
   function target(i: number) {
-    const b = S && S.h[i] ? { w: S.w[i], h: S.h[i] } : pageBox(view, dims[i]);   // (a strip row: its own, its edges rounded)
+    const b = boxOf(i);
     let tw = Math.max(1, Math.round(b.w * res)), th = Math.max(1, Math.round(b.h * res));
     // (a picture smaller than its box is kept its own size, made larger only as it is drawn: once, as the browser
     // does; made its page's size first (or its box's shape), then drawn larger, a translation's clean page of fewer
@@ -734,10 +739,10 @@ export function renderThread(scope: Scope, onMain = false) {
   // the page went blank for the frames its pictures took: the whole screen for 1-2 frames as translate came on)
   const nextScene = new Map<number, Scene>();
   function sceneIn() { for (const [i, sc] of nextScene) if (textReady(i, sc)) { nextScene.delete(i); scenes.set(i, sc); dirty = true; } }
-  function onScene(m: { i: number; key: string; keys: string[]; g: Float32Array | null; pics?: Pic[]; cards?: Float32Array }) {
+  function onScene(m: { i: number; key: string; keys: string[]; g: Float32Array | null; pics?: Pic[]; cards?: Float32Array; w?: number }) {
     const map = m.key === viewKey ? scenes : (keptScenes.get(m.key) || keptScenes.set(m.key, new Map()).get(m.key)!);
     if (!m.g) { map.delete(m.i); if (m.key === viewKey) nextScene.delete(m.i); dirty = true; kick(); return; }
-    const sc: Scene = { keys: m.keys, g: m.g, pics: m.pics, cards: m.cards };
+    const sc: Scene = { keys: m.keys, g: m.g, pics: m.pics, cards: m.cards, w: m.w };
     sceneView.set(sc, m.key);
     const was = map.get(m.i);
     if (probe && was && m.key === viewKey) {   // (a page's text read again: how far its glyphs moved, in thousandths of its width)

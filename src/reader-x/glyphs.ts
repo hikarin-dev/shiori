@@ -44,7 +44,9 @@ export const GLYPH = 15;
 // r g b a], lengths in the page's width.
 export const CARD = 20;
 export type Pic = { url: string; r: number[] };
-export type Scene = { keys: string[]; g: Float32Array; pics?: Pic[]; cards?: Float32Array };
+// (w: the width, CSS px, of the box its page's text was laid out in: the text's lines fall on whole pixels of that
+// size, so a scene read at another size is up to a device px off at this one)
+export type Scene = { keys: string[]; g: Float32Array; pics?: Pic[]; cards?: Float32Array; w?: number };
 
 // The field of a glyph drawn white on clear (`rgba`, w × h): Felzenszwalb's distance transform, each pixel's own
 // coverage taken as its distance from the edge within it (as Mapbox's TinySDF does).

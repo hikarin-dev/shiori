@@ -261,7 +261,7 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
     const r = el.getBoundingClientRect(), [rad, f0, f1, f2, f3, rw, r0, r1, r2, r3, dy, blur, d0, d1, d2, d3] = card();
     cards.push((r.left - L) / W, (r.top - T) / W, r.width / W, r.height / W, rad / W, f0, f1, f2, f3, rw / W, r0, r1, r2, r3, dy / W, blur / W, d0, d1, d2, d3);
   }
-  const sc: Scene = { keys, g: new Float32Array(out) };
+  const sc: Scene = { keys, g: new Float32Array(out), w: parseFloat(wrap.style.width) || W };
   if (pics.length) sc.pics = pics;
   if (cards.length) sc.cards = new Float32Array(cards);
   return sc;

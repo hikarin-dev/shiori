@@ -1586,7 +1586,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       const fresh = new Set<string>();
       for (const k of sc.keys) for (const f of familiesOf(k.slice(0, k.indexOf('\u0001')))) if (!facesSent.has(f)) { facesSent.add(f); fresh.add(f); }
       if (fresh.size) { const faces = faceSources(fresh); if (faces.length) { glyphWorker?.postMessage({ faces }); worker?.postMessage({ type: 'faces', faces }); } }
-      worker?.postMessage({ type: 'scene', i, key: keyOf(), keys: sc.keys, g: sc.g, pics: sc.pics, cards: sc.cards }, [sc.g.buffer, ...(sc.cards ? [sc.cards.buffer] : [])]);
+      worker?.postMessage({ type: 'scene', i, key: keyOf(), keys: sc.keys, g: sc.g, pics: sc.pics, cards: sc.cards, w: sc.w }, [sc.g.buffer, ...(sc.cards ? [sc.cards.buffer] : [])]);
       if (probing) stage(i, 1);
     }
     if (sceneDue.size) sceneRaf = requestAnimationFrame(readScenes);
