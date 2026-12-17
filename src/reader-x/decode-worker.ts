@@ -8,7 +8,7 @@ import { headerSize } from '@lib/page-size.js';
 
 const scope = self as unknown as { onmessage: ((e: MessageEvent) => void) | null };
 
-type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number };
+type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; shrink?: boolean };
 // A JPEG still more than this many times its box's area after the DCT's scaling is made its box's size here (below)
 const FIT_OVER = 1.5;
 type Decoder = { decode(o?: { frameIndex?: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } }>; close(): void };
@@ -64,10 +64,14 @@ async function decode(j: Job): Promise<{ image: unknown; w: number; h: number; h
     try {
       const { image } = await dec.decode({ frameIndex: 0 });
       const iw = image.displayWidth, ih = image.displayHeight;
-      // Well over its box after the DCT's scaling, made its box's size here ('high', as the rest): handed to the GPU
-      // at its own size, Chrome holds a copy of the page so large on its way there (in the GPU process, a few dozen
-      // while the pages move: some 650 MB of 2.3 MP pages in the strip, measured), and the GPU's own pass between.
-      if (j.tw > 0 && j.th > 0 && iw * ih > FIT_OVER * j.tw * j.th && j.tw <= j.maxDim && j.th <= j.maxDim) {
+      // Well over its box after the DCT's scaling, in the strip: made its box's size here ('high', as the rest): handed
+      // to the GPU at its own size, Chrome holds a copy of the page so large on its way there (in the GPU process, a few
+      // dozen while the pages move: some 650 MB of 2.3 MP pages in the strip, measured), and the GPU's own pass between.
+      // (not in the page modes: 'high' is a soft cubic, and a page shown at fit, made its size here, was 0.93-0.96 as
+      // sharp as the current engine's; made its size by the GPU's Lanczos-3 it is 1.12-1.21, without moire on the dot
+      // screens, and the page modes' memory moving stays as it was (x-bench mj8/mj28 single and double at 45k, 2026-12-17);
+      // in the strip the GPU's footprint went from 416-505 MB to 840-906)
+      if (j.shrink && j.tw > 0 && j.th > 0 && iw * ih > FIT_OVER * j.tw * j.th && j.tw <= j.maxDim && j.th <= j.maxDim) {
         const small = await createImageBitmap(image as unknown as ImageBitmapSource, { resizeWidth: j.tw, resizeHeight: j.th, resizeQuality: 'high' });
         image.close();
         return { image: small, w: j.tw, h: j.th, how: 'id-fit', ow: full?.w ?? iw, oh: full?.h ?? ih };

@@ -405,7 +405,7 @@ export function renderThread(scope: Scope, onMain = false) {
       held += bytes;
       P[i].busy = true;
       port.job = { id: ++jobId, i, tw, th, at: performance.now(), blobMs: 0, bytes };
-      port.port.postMessage({ id: jobId, blob: P[i].blob, tw, th, maxDim: be.maxDim });
+      port.port.postMessage({ id: jobId, blob: P[i].blob, tw, th, maxDim: be.maxDim, shrink: !!S });
     }
     tuneBusy();
     keepWithin(order, files);

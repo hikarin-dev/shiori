@@ -184,7 +184,16 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // the room a page scrollbar takes, kept while there is none (scrollbar.js, document.css's body): the pages' width is
   // the body's, as in the reader's own engine, so they stand where they did whether a scrollbar shows or not
   const gutter = () => parseFloat(html.style.getPropertyValue('--page-scrollbar-gap')) || 0;
-  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: (html.clientWidth || innerWidth) - gutter(), vh: innerHeight, top: top(), bottom: barAt() === 'bottom' ? line() : 0,
+  // (the window's size as CSS lays the pages out, to the fraction: innerHeight and clientWidth are whole CSS px, and at
+  // a pixel ratio of 1.25 a page fitted to the height came out 0.3 px larger than the reader's own (100vh, 100%);
+  // the height is a 100vh box's, scrollbars in as 100vh has them (the visual viewport's leaves a scrollbar out))
+  const vhProbe = document.createElement('div');
+  vhProbe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:100vh;visibility:hidden;pointer-events:none';
+  document.body.appendChild(vhProbe);
+  signal.addEventListener('abort', () => vhProbe.remove());
+  const exactW = () => html.getBoundingClientRect().width || html.clientWidth || innerWidth;
+  const exactH = () => vhProbe.getBoundingClientRect().height || innerHeight;
+  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: exactW() - gutter(), vh: exactH(), top: top(), bottom: barAt() === 'bottom' ? line() : 0,
     left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio, dpr: devicePixelRatio || 1,
     ...(series ? { chapters: chs.map((c) => c.start), cards: cards && mode !== 'strip', divider: (cards || !!scoped) && mode === 'strip' ? dividerH() : 0 } : {}) });
   let V = viewOf();
@@ -247,7 +256,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (w !== docW) { docW = w; scroller.style.width = `${w}px`; }
     // a scrollbar came or went: the width the pages have (once in a while: a strip fitted to the width that a
     // scrollbar makes too short to scroll would otherwise come and go for ever)
-    if ((html.clientWidth || innerWidth) !== V.vw && performance.now() - widthAt > 500) { widthAt = performance.now(); later(() => relaid(), 0); }
+    if (Math.abs(exactW() - gutter() - V.vw) > 0.01 && performance.now() - widthAt > 500) { widthAt = performance.now(); later(() => relaid(), 0); }
   }
   function shownAt(m: { y: number; x: number; s: number }) {
     wantY = Math.round(m.y); wantX = Math.round(m.x + overAcross() / 2);
