@@ -459,6 +459,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let want: number[] = [];
   const reading = new Set<number>();
   const READS = 4;
+  // (files sent, counted; each page's last by its count: a list asked for before its file came (the render thread
+  // tells how many it had, got) isn't read again, nor one asked for again as it was being read. Over the desktop
+  // library's link, where a read takes 10-170 ms, every page's file was read twice)
+  let filesSent = 0;
+  const sentAt = new Map<number, number>();
   const readLog: [number, number][] = [];   // files read: when, bytes (stats for nerds' library read speed)
   const readingP = new Map<number, Promise<unknown>>();   // (a page's file being read: its study pictures come with it)
   function pumpFiles() {
@@ -470,7 +475,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       const pic = picOf();   // (the picture this view shows: a file read for a view since left is let go)
       const p = readFile(i);
       readingP.set(i, p);
-      p.then((blob) => { reading.delete(i); readingP.delete(i); if (blob) readLog.push([performance.now(), blob.size]); if (!stopped) { worker?.postMessage({ type: 'file', i, blob, pic }); pumpFiles(); } });
+      p.then((blob) => { reading.delete(i); readingP.delete(i); if (blob) readLog.push([performance.now(), blob.size]); if (!stopped) { sentAt.set(i, ++filesSent); want = want.filter((k) => k !== i); worker?.postMessage({ type: 'file', i, blob, pic }); pumpFiles(); } });
     }
   }
   // (until the gallery is open, the view asked for last: a press on T, B or their buttons as the engine starts
@@ -1710,7 +1715,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'gpuLost': (globalThis as any).__rxLost = m.losses; gpuLosses = m.losses; lostWhy = m.why || ''; console.warn('[reader] GPU lost:', lostWhy); sayRenderer(); break;   // (the worker builds a new device; the pages come back)
       case 'gpuBack': rendererAs = { ...rendererAs, kind: m.backend, why: m.why || '' }; sayRenderer(); break;
       case 'gpuError': gpuErr = m.why || ''; console.warn('[reader] GPU error:', gpuErr); sayRenderer(); break;
-      case 'want': want = m.list; pumpFiles(); break;
+      case 'want': want = m.got == null ? m.list : m.list.filter((i: number) => !((sentAt.get(i) ?? 0) > m.got)); pumpFiles(); break;
       case 'loaded': showLoaded(m.list); break;
       case 'texted': texted(m.list); break;
       case 'at': shownAt(m); textAt(m); break;

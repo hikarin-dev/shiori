@@ -408,7 +408,7 @@ export function renderThread(scope: Scope, onMain = false) {
   let P: Page[] = [];
   const ports: Port[] = [];
   const uploads: Done[] = [];
-  let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1;
+  let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1, filesGot = 0;
   // (the pages' budget: less with a text view on, whose text pictures have their own (budget.ts))
   // (while text is on, the text's share taken: the atlas, and the text layers' own tiles in the GPU process, the
   // window's size and half again (the browser paints them at rest, their text unseen, for selection and the pointer:
@@ -639,7 +639,7 @@ export function renderThread(scope: Scope, onMain = false) {
     // files: ask for those not held, in order (the main thread drops what it no longer finds asked)
     const ask = files.filter((i) => !P[i].blob && (P[i].fails || 0) < BAD_FILE);
     const key = ask.join(',');
-    if (key !== lastWant) { lastWant = key; post({ type: 'want', list: ask }); }
+    if (key !== lastWant) { lastWant = key; post({ type: 'want', list: ask, got: filesGot }); }
     const now = performance.now();
     for (const i of askedAt.keys()) if (!ask.includes(i)) askedAt.delete(i);   // let go by the main thread
     for (const i of ask) { if (!askedAt.has(i)) askedAt.set(i, now); P[i].asked = true; }
@@ -1085,6 +1085,7 @@ export function renderThread(scope: Scope, onMain = false) {
         break;
       }
       case 'file': {
+        filesGot++; lastWant = '';   // (the list told again with its count: a page left out as on its way is asked again if it is still wanted)
         const p = P[m.i];
         if (!p) break;
         p.asked = false;
