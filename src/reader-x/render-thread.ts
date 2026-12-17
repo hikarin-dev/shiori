@@ -64,6 +64,12 @@ export function renderThread(scope: Scope, onMain = false) {
   let shelves: Shelf[] = [], shelfTop = 0, frameNo = 0, evictions = 0, asks: string[] = [];
   let missing = 0, missingFrames = 0;   // (probing: frames drawn with a glyph of their pages missing, its field not had)
   const askedGlyphs = new Set<string>();
+  // (the pages on screen, this frame: only their fields may let others go. A page near but off screen has its fields
+  // placed only where there is room: let others go for it, two such pages let each other's go, asked again, without
+  // end (some 2000 fields drawn at rest, 2026-12-18). Its fields that found no room wait, not asked again, till a
+  // shelf is let go)
+  let screenIdx = new Set<number>();
+  const mayEvict = new Set<string>(), waiting = new Set<string>();
   const glyphWork = { ms: 0, n: 0 };   // (the glyph worker's time drawing fields, and how many: the dump's)
   let glyphPort: MessagePort | null = null;
   const readyIn = new WeakMap<Scene, number>();   // (a scene found whole, since the last shelf let go)
@@ -89,7 +95,7 @@ export function renderThread(scope: Scope, onMain = false) {
   }
   // The field to draw a glyph key with at `emPx` (its em on screen, device px) and an outline of `needEm`; its own
   // asked for if it isn't the one
-  function pick(key: string, emPx: number, needEm: number): Ent | null {
+  function pick(key: string, emPx: number, needEm: number, evicts = true): Ent | null {
     const spread = spreadFor(needEm > 0 ? needEm + 1.5 / Math.max(1, emPx) : 0), tier = tierFor(emPx, spread, key);
     let best: Ent | null = null, rank = Infinity, own = false;
     for (const e of held.get(key) || []) {
@@ -99,7 +105,8 @@ export function renderThread(scope: Scope, onMain = false) {
     }
     if (!own) {
       const tk = tierKey(tier, Math.ceil(SPREAD_EM[spread] * tier), key);
-      if (!askedGlyphs.has(tk) && !noRoom.has(tk)) { askedGlyphs.add(tk); asks.push(tk); }   // (none asked again till room is made)
+      if (evicts) { mayEvict.add(tk); waiting.delete(tk); }   // (a page on screen: may let others go for it)
+      if (!askedGlyphs.has(tk) && !noRoom.has(tk) && !waiting.has(tk)) { askedGlyphs.add(tk); asks.push(tk); }   // (none asked again till room is made)
     }
     return best;
   }
@@ -132,7 +139,7 @@ export function renderThread(scope: Scope, onMain = false) {
       const has = held.get(key);
       if (has?.length) { if (near) for (const e of has) e.shelf.used = frameNo; continue; }
       ok = false;
-      if (near) pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3]);
+      if (near) pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3], screenIdx.has(i));
     }
     sendAsks();
     if (ok) readyIn.set(sc, evictions);
@@ -145,20 +152,20 @@ export function renderThread(scope: Scope, onMain = false) {
       const key = tierFont(tk).key, list = held.get(key);
       if (list && e) { const k = list.indexOf(e); if (k >= 0) list.splice(k, 1); if (!list.length) held.delete(key); }
     }
-    sh.keys = []; sh.x = 0; evictions++; noRoom.clear(); starved.clear();
+    sh.keys = []; sh.x = 0; evictions++; noRoom.clear(); starved.clear(); waiting.clear();
     if (probe) textEv.push([performance.timeOrigin + performance.now(), 'shelf', sh.y, sh.h]);
   }
   // (a shelf with room for a field w × h: one of about its height, a new one, or the neighbouring shelves longest
   // undrawn (none drawn in the last frames) let go and made one as tall as it needs: shelves are by height, a field
   // taller than any let go found no room though most of the atlas was undrawn)
-  function shelfFor(w: number, h: number, A: number): Shelf | null {
+  function shelfFor(w: number, h: number, A: number, evicts: boolean): Shelf | null {
     const hh = Math.ceil(h / 8) * 8;
     let best: Shelf | null = null;
     for (const sh of shelves) if (sh.h >= hh && sh.h <= hh * 1.5 + 8 && sh.x + w <= A && (!best || sh.h < best.h)) best = sh;
     if (best) return best;
     if (shelfTop + hh <= A) { best = { y: shelfTop, h: hh, x: 0, used: frameNo, keys: [] }; shelves.push(best); shelfTop += hh + 1; return best; }
     for (const sh of shelves) if (sh.h >= hh && sh.x + w <= A && (!best || sh.h < best.h)) best = sh;   // (a taller one's room)
-    if (best) return best;
+    if (best || !evicts) return best;
     let run: number[] | null = null, runAge = Infinity;
     for (let a = 0; a < shelves.length; a++) {
       let age = -Infinity;
@@ -182,9 +189,11 @@ export function renderThread(scope: Scope, onMain = false) {
     for (const g of list) {
       askedGlyphs.delete(g.key);
       const t = tierFont(g.key);
-      if (!g.data) { blank.add(t.key); continue; }
+      if (!g.data) { mayEvict.delete(g.key); blank.add(t.key); continue; }
       if (glyphAt.has(g.key)) continue;
-      const sh = shelfFor(g.w + 1, g.h, A);
+      const evicts = mayEvict.delete(g.key);
+      const sh = shelfFor(g.w + 1, g.h, A, evicts);
+      if (!sh && !evicts) { waiting.add(g.key); continue; }
       if (!sh) { noRoom.add(g.key); if (t.tier === TIERS[0]) starved.add(t.key); if (probe) textEv.push([performance.timeOrigin + performance.now(), 'noroom', t.tier]); continue; }   // (asked at the tier below as it is next drawn)
       be.atlasPut(sh.x, sh.y, g.w, g.h, g.data);
       const e: Ent = { u0: sh.x / A, v0: sh.y / A, u1: (sh.x + g.w) / A, v1: (sh.y + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h, tier: t.tier, range: t.range, spread: SPREAD_EM.findIndex((v) => Math.ceil(v * t.tier) >= t.range), shelf: sh };
@@ -193,7 +202,7 @@ export function renderThread(scope: Scope, onMain = false) {
     }
     dirty = true; kick();
   }
-  function forgetGlyphs() { glyphAt.clear(); held.clear(); blank.clear(); noRoom.clear(); starved.clear(); askedGlyphs.clear(); shelves = []; shelfTop = 0; evictions++; }
+  function forgetGlyphs() { glyphAt.clear(); held.clear(); blank.clear(); noRoom.clear(); starved.clear(); askedGlyphs.clear(); mayEvict.clear(); waiting.clear(); shelves = []; shelfTop = 0; evictions++; }
   // (the atlas's texels holding fields, MB: the stats')
   const atlasUsed = () => shelves.reduce((a, sh) => a + sh.x * sh.h, 0) / 2 ** 20;
   // A study layer's pictures (Scene pics: a balloon revealed, its patch of the clean page and its lettered text), each
@@ -886,6 +895,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const ss = shownSpread();
     if (ss !== shownS) { shownS = ss; dirty = true; }
     const quads = onScreen(cam.y, ss);
+    screenIdx = new Set(quads.map(idxOf));
     if (flip) dirty = true;
     if (viewDue && performance.now() > viewDue) viewDue = 0;
     if (dirty && !inFlight && !heldBack(ss) && !viewDue) {
