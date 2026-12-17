@@ -514,10 +514,16 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       // and its clean page besides took twice the reads, and the strip outran them)
       let rec = await api.pages.get(gidOf(i), numOf(i), urls[i], fieldsFor(i));
       if (rec && translated && !pageSource(rec, true, display)) rec = await api.pages.get(gidOf(i), numOf(i), urls[i], ['blob']);
+      const srcOf = (r: any) => r && (translated ? pageSource(r, true, display) || r.blob || r.dataUrl : (studyOn && studyClean() && r.studyBg) || (r.blob ?? r.dataUrl));
+      // (a library that sends only the pictures asked for (the desktop library's) has each other one as true: read
+      // before the page's study record was in (a view switched to as the gallery opens), the picture the view shows
+      // wasn't asked for, and true read as an address gave the page's HTML, a picture never decoded, the page grey
+      // for good (2026-12-17))
+      if (srcOf(rec) === true) rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['blob', 'studyBg', 'texts'] : ['translated', 'studyBg', 'blob']);
       if (rec && rec.translated == null && rec.studyBg == null) readPlain.add(i); else readPlain.delete(i);
       if (rec && textOn) notePictures(urls[i], rec);
-      const src = rec && (translated ? pageSource(rec, true, display) || rec.blob || rec.dataUrl : (studyOn && studyClean() && rec.studyBg) || (rec.blob ?? rec.dataUrl));
-      return src ? await imageToBlob(src) : null;
+      const src = srcOf(rec);
+      return src && src !== true ? await imageToBlob(src) : null;
     } catch { return null; }
   }
 

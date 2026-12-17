@@ -29,7 +29,9 @@ export type Scope = {
 export function renderThread(scope: Scope, onMain = false) {
   const post = (m: unknown, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
-  type Page = { tex: Tex | null; busy: boolean; blob: Blob | null; asked: boolean; used: number };
+  // (fails: its file's decodes failed in this view: read again once, then left (BAD_FILE), its placeholder shown)
+  type Page = { tex: Tex | null; busy: boolean; blob: Blob | null; asked: boolean; used: number; fails?: number };
+  const BAD_FILE = 2;
   type Port = { port: MessagePort; job: { id: number; i: number; tw: number; th: number; at: number; blobMs: number; bytes: number } | null };
   type Done = { i: number; image: { close(): void }; w: number; h: number; tw: number; th: number; at?: number };
 
@@ -335,7 +337,7 @@ export function renderThread(scope: Scope, onMain = false) {
         const t = P[i].tex; P[i].tex = null;
         if (t) { if (near(i)) { k.set(i, t); keptBytes += t.bytes; } else { texBytes -= t.bytes; be?.free(t); } }
         if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; }
-        P[i].asked = false; P[i].busy = false;
+        P[i].asked = false; P[i].busy = false; P[i].fails = 0;
       }
       const back = kept.get(m.pic);
       if (back) { for (const [i, t] of back) { P[i].tex = t; keptBytes -= t.bytes; } kept.delete(m.pic); }
@@ -635,7 +637,7 @@ export function renderThread(scope: Scope, onMain = false) {
     if (!be || !count) return;
     const { order, files } = wanted();
     // files: ask for those not held, in order (the main thread drops what it no longer finds asked)
-    const ask = files.filter((i) => !P[i].blob);
+    const ask = files.filter((i) => !P[i].blob && (P[i].fails || 0) < BAD_FILE);
     const key = ask.join(',');
     if (key !== lastWant) { lastWant = key; post({ type: 'want', list: ask }); }
     const now = performance.now();
@@ -832,7 +834,15 @@ export function renderThread(scope: Scope, onMain = false) {
     port.job = null;
     if (!job || job.id !== m.id) { m.image?.close(); return; }
     P[job.i].busy = false;
-    if (!m.ok || !m.image) { kick(); return; }
+    // a file that can't be decoded let go and read again, once: kept, it was decoded again every frame, a decode
+    // thread taken each time and its page grey for good (2026-12-17)
+    if (!m.ok || !m.image) {
+      const p = P[job.i];
+      if (probe) textEv.push([performance.timeOrigin + performance.now(), 'decodeFail', job.i, String((m as { error?: string }).error)]);
+      if (p.blob) { fileBytes -= p.blob.size; p.blob = null; }
+      p.asked = false; p.fails = (p.fails || 0) + 1; lastWant = '';
+      kick(); return;
+    }
     if (stopped) { m.image.close(); return; }
     tune.px += m.w * m.h; tuneBusy();
     if (statsOn) { const f = String((m as { type?: string }).type || 'image/?').replace('image/', ''); const s = ST.formats[f] ||= { n: 0, ms: 0 }; s.n++; s.ms += m.ms; ST.decodes.push(performance.now()); }

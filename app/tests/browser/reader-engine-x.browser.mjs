@@ -1361,3 +1361,32 @@ for (const backend of ['webgpu', 'webgl2', 'none']) {
     }
   });
 }
+
+test('a page whose file can\'t be decoded under the experimental engine: read again once, then left, the pages around shown', { skip: !chromePath() }, async (t) => {
+  const BAD = '1790000000976';
+  {
+    const page = await openPage(browser, origin);
+    await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+    await page.evaluate(async (BAD) => {
+      const api = await import('/app/js/api.js');
+      const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+      g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 1150);
+      const good = await c.convertToBlob({ type: 'image/png' });
+      // (its header whole, its picture cut off: its size read, its decode failing)
+      const cut = new Blob([await good.slice(0, 120).arrayBuffer()], { type: 'image/png' });
+      await api.meta.put({ galleryId: BAD, title: { english: 'Engine X bad file fixture' }, numPages: 4 });
+      for (let n = 1; n <= 4; n++) await api.pages.put(BAD, n, n === 2 ? cut : good);
+    }, BAD);
+    await page.close();
+  }
+  const page = await reader(t, { gid: BAD });
+  assert.equal(await runsX(page), true);
+  await sleep(2500);
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const fails = await until(page, () => window.__rxDump && window.__rxDump.textEv.filter((e) => e[1] === 'decodeFail' && e[2] === 1).length, null, { what: 'the dump' });
+  // (kept and decoded again every frame, it failed some 150 times in these 2.5 s, a decode thread taken each time)
+  assert.ok(fails >= 1 && fails <= 2, `its decode tried at most twice (${fails})`);
+  await page.keyboard.press('ArrowRight');
+  await sleep(800);
+  assert.deepEqual(await middle(page), [204, 136, 68], 'the next page shown');
+});
