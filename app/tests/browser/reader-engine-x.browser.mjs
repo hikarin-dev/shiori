@@ -1101,7 +1101,7 @@ test('views switched in place under the experimental engine: no frame shows one 
 // Text throughput (round 8): a zoom step with text on was a 230-280 ms task. Every text layer built was sized again at
 // once (each draws its texts' outlines again as it is) and a dozen were built in one frame (a call's limit, called
 // several times a frame). Now at most one layer is built and one sized again in each frame, the pages shown first.
-test('a zoom step with a translation\'s text on, under the experimental engine: one text layer built and one sized again a frame', { skip: !chromePath() }, async (t) => {
+test('a zoom step with a translation\'s text on, under the experimental engine: text layers built a frame as their measured cost fits (6 ms, one at least) and one sized again', { skip: !chromePath() }, async (t) => {
   await seedTextLong();
   const page = await reader(t, { gid: TXL, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
   assert.ok(await runsX(page), 'the experimental engine draws');
@@ -1112,13 +1112,14 @@ test('a zoom step with a translation\'s text on, under the experimental engine: 
     const w = globalThis, c = document.querySelector('.rx-layers');
     w.__per = []; let added = 0, sized = 0;
     new MutationObserver((list) => { for (const r of list) { if (r.type === 'childList') added += [...r.addedNodes].filter((n) => n.classList?.contains('page-wrap')).length; else if (r.target.parentElement === c && r.oldValue && !r.oldValue.includes(r.target.style.width)) sized++; } }).observe(c, { childList: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true, subtree: true });
-    const tick = () => { w.__per.push([added, sized]); added = 0; sized = 0; if (w.__per.length < 90) requestAnimationFrame(tick); };
+    const tick = () => { w.__per.push([added, sized, globalThis.__rx.textPlan.buildMs]); added = 0; sized = 0; if (w.__per.length < 90) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   });
   for (const key of ['Minus', 'Minus', 'Equal']) { await page.keyboard.down('Control'); await page.keyboard.press(key); await page.keyboard.up('Control'); await sleep(450); }
   const per = await page.evaluate(() => globalThis.__per);
   assert.ok(per.some(([, s]) => s > 0), 'layers sized again');
-  assert.deepEqual(per.filter(([a, s]) => a > 1 || s > 1), [], 'at most one layer built and one sized again a frame');
+  // (layers.ts: as many built a frame as fit in 6 ms by their measured cost, at least one; the cost read before and after)
+  assert.deepEqual(per.filter(([a, s, ms], k) => a > Math.max(1, Math.floor(6 / Math.min(ms, per[k - 1]?.[2] ?? ms))) || s > 1), [], 'layers built within the budget of their frame, and at most one sized again a frame');
 });
 
 // Text kept (2026-12-17): a page's text is its glyphs' places (a few KB) and the glyphs, each once, in one atlas the
@@ -1257,3 +1258,68 @@ test('a translation\'s text under the experimental engine, zoomed and scrolled f
   t.diagnostic(`${lines.length} frames, ${all.length} lines, height ${(h * 100).toFixed(2)}% of the page's width`);
   assert.deepEqual(bad.slice(0, 5), [], `${bad.length} lines doubled or stretched`);
 });
+
+// Study mode's pictures and cards drawn by the GPU with the page (2026-12-17): a balloon revealed shows its patch of
+// the clean page under its text, and a balloon of a page with no clean page its text on a card (white, its ring and
+// shadow) over the original; the layer's own pictures and cards unseen. WebGPU, WebGL2 and the 2D canvas.
+const STC = '1790000000979';
+async function seedNoBg() {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async (gid) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 1150);
+    const pg = await c.convertToBlob({ type: 'image/png' });
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X cards fixture' }, numPages: 3, translated: true });
+    for (let k = 1; k <= 3; k++) {
+      await api.pages.put(gid, k, pg);
+      await api.derived.putStudy(gid, k, { page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Hello ${k}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } }] });
+    }
+  }, STC);
+  await page.close();
+}
+const colourAt = async (page, pts) => {
+  const b64 = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+  return page.evaluate(async (b64, pts) => {
+    const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); o.drawImage(bmp, 0, 0);
+    return pts.map(([x, y]) => [...o.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)]);
+  }, b64, pts);
+};
+for (const backend of ['webgpu', 'webgl2', 'none']) {
+  test(`study mode under the experimental engine, ${backend === 'none' ? 'no GPU' : backend}: a balloon revealed shows its patch of the clean page and its text; with no clean page, its text on a card`, { skip: !chromePath() }, async (t) => {
+    await seedNoBg();
+    for (const [gid, card] of [[ST, false], [STC, true]]) {
+      // (study's own settings at their defaults: another test's stay in the browser)
+      const page = await reader(t, { gid, view: 'study', extra: { 'shiori:readerEngineXBackend': JSON.stringify(backend), 'shiori:readerStudyOriginal': '"image"', 'shiori:readerStudyDisplay': '"hardcoded_images"' } });
+      assert.ok(await runsX(page), 'the experimental engine draws');
+      await until(page, () => window.__shownWraps().some((w) => w.querySelector('.bubble-box')), null, { what: 'a balloon' });
+      const box = await page.evaluate(() => __rx.box(__rx.cur));
+      const at = (fx, fy) => [box.x + box.w * fx, box.y + box.h * fy];
+      // (the region's corner, inside the patch (or the card: a card is the text's box, here the region), away from the
+      // text; the page below the region; the card's middle row, left of the text; left of the region, outside both)
+      const pts = [at(0.16, 0.16), at(0.5, 0.6), at(0.17, 0.25), at(0.1, 0.25)];
+      const before = await colourAt(page, pts);
+      await (await page.evaluateHandle(() => window.__shownWraps().map((w) => w.querySelector('.bubble-box')).find(Boolean))).click();
+      await until(page, () => !!document.querySelector('.page-wrap .bubble-box.revealed'), null, { what: 'revealed' });
+      await page.mouse.move(5, 450);
+      // (its picture read and drawn: within a few frames, at most a few seconds on a busy machine)
+      const t0 = Date.now(); let after;
+      do { await sleep(200); after = await colourAt(page, pts); } while (Date.now() - t0 < 6000 && !(card ? after[0][0] > 235 : after[0][1] > 150));
+      t.diagnostic(`shown after ${Date.now() - t0} ms`);
+      const dark = await inkAt(page, { x: Math.floor(box.x + box.w * 0.2), y: Math.floor(box.y + box.h * 0.2), width: Math.floor(box.w * 0.6), height: Math.floor(box.h * 0.1) });
+      t.diagnostic(`${card ? 'card' : 'patch'}: before ${JSON.stringify(before)} after ${JSON.stringify(after)} ink ${Math.round(dark.m)}`);
+      const orange = (c) => c[0] > 180 && c[1] > 110 && c[1] < 150 && c[2] < 90, green = (c) => c[1] > 150 && c[0] < 90 && c[2] < 90;
+      assert.ok(orange(before[0]) && orange(before[1]), `the original before (${JSON.stringify(before)})`);
+      assert.ok(orange(after[1]), `the page below the balloon still its original (${after[1]})`);
+      if (!card) assert.ok(green(after[0]), `the patch of the clean page in the balloon's region (${after[0]})`);
+      else {
+        assert.ok(after[0].every((v) => v > 235) && after[2].every((v) => v > 235), `the card's white (${after[0]}, ${after[2]})`);
+        assert.ok(orange(after[3]), `outside the card, the original (${after[3]})`);
+      }
+      // (text drawn over the patch or the card: dark, as the GPU draws it; the card's ink over white counted as dark too)
+      assert.ok(dark.m > 1500, `its text drawn (${Math.round(dark.m)})`);
+    }
+  });
+}

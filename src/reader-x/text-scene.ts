@@ -3,7 +3,7 @@
 // (reader.css .rx-layers), and each glyph is placed where the browser put it, its face, size and colours as set, its
 // outline's width as the layer's own. Read again only when the layer changes (a balloon revealed, a face come in, a
 // new size); the DOM stays for selection, the pointer and feedback.
-import { REF, glyphKey, type Scene } from './glyphs';
+import { REF, glyphKey, type Pic, type Scene } from './glyphs';
 import { studyFaceList } from '@lib/study-fonts.js';
 
 const meas = document.createElement('canvas').getContext('2d')!;
@@ -41,6 +41,27 @@ function drop(cs: CSSStyleDeclaration) {
     drops.set(k, d);
   }
   return d;
+}
+// A card's look (reader.css .study-text.boxed: unseen in the layer, drawn by the GPU), read off one out of the layer:
+// its fill, corner, ring and drop shadow (box-shadow's spread-only shadow taken as the ring)
+let cardLook: number[] | null = null;
+function card() {
+  if (cardLook) return cardLook;
+  if (!dropHost?.isConnected) drop(getComputedStyle(document.body));
+  const el = document.createElement('div');
+  el.className = 'study-text boxed';
+  dropHost!.append(el);
+  const cs = getComputedStyle(el), radius = parseFloat(cs.borderTopLeftRadius) || 0;
+  let ring = [0, 0, 0, 0, 0], drop_ = [0, 0, 0, 0, 0, 0];
+  // (each shadow: its colour, then x, y, blur, spread, as the browser gives them)
+  for (const m of cs.boxShadow.matchAll(/(rgba?\([^)]*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/g)) {
+    const c = rgba(m[1]), [x, y, blur, spread] = m.slice(2).map(Number);
+    if (!x && !y && !blur && spread > 0) ring = [spread, ...c];
+    else drop_ = [y, blur, ...c];
+  }
+  cardLook = [radius, ...rgba(cs.backgroundColor), ...ring, ...drop_];
+  el.remove();
+  return cardLook;
 }
 const advances = new Map<string, number>();
 function advance(font: string, ch: string) {
@@ -141,7 +162,33 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
       flush();
     }
   }
-  return { keys, g: new Float32Array(out) };
+  // its pictures (study mode: a balloon revealed, its patch of the clean page and its lettered text), and its cards
+  const pics: Pic[] = [], cards: number[] = [];
+  const pct = (v: string) => (parseFloat(v) || 0) / 100;
+  for (const img of wrap.querySelectorAll<HTMLImageElement>('img.study-layer-img')) {
+    if (img.classList.contains('study-page-bg') || !img.src || !img.checkVisibility()) continue;
+    const inset = /inset\(([^)]*)\)/.exec(img.style.clipPath)?.[1].trim().split(/\s+/).map(pct);
+    let r = [0, 0, 1, 1];
+    if (inset?.length === 4) r = [inset[3], inset[0], 1 - inset[3] - inset[1], 1 - inset[0] - inset[2]];
+    else {
+      // (a balloon's lettered text, a picture of the whole page: kept as its balloon's part, with room for its outline)
+      const box = img.dataset.feedbackIndex != null ? wrap.querySelector<HTMLElement>(`.bubble-box[data-feedback-index="${img.dataset.feedbackIndex}"]`) : null;
+      if (box) {
+        const P = 0.04, x = pct(box.style.left) - P, y = pct(box.style.top) - P;
+        r = [Math.max(0, x), Math.max(0, y), Math.min(1, x + pct(box.style.width) + 2 * P) - Math.max(0, x), Math.min(1, y + pct(box.style.height) + 2 * P) - Math.max(0, y)];
+      }
+    }
+    if (r[2] > 0 && r[3] > 0) pics.push({ url: img.src, r });
+  }
+  for (const el of wrap.querySelectorAll<HTMLElement>('.study-text.boxed')) {
+    if (!el.checkVisibility()) continue;
+    const r = el.getBoundingClientRect(), [rad, f0, f1, f2, f3, rw, r0, r1, r2, r3, dy, blur, d0, d1, d2, d3] = card();
+    cards.push((r.left - L) / W, (r.top - T) / W, r.width / W, r.height / W, rad / W, f0, f1, f2, f3, rw / W, r0, r1, r2, r3, dy / W, blur / W, d0, d1, d2, d3);
+  }
+  const sc: Scene = { keys, g: new Float32Array(out) };
+  if (pics.length) sc.pics = pics;
+  if (cards.length) sc.cards = new Float32Array(cards);
+  return sc;
 }
 
 // The faces `families` (as a CSS font-family lists them) are drawn in, as a worker can load them: the page's

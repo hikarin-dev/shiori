@@ -7,8 +7,12 @@
 import { SPREAD } from './glyphs';
 
 export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: string };   // (of: the picture or the view it was made for)
-// glyphs: the page's text, [first, count) of the frame's glyph instances, drawn over it and cut to it
-export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; glyphs?: [number, number] };
+// glyphs: the page's text, [first, count) of the frame's glyph instances, drawn over it and cut to it; over: what goes
+// between the page and its text (a study layer's pictures and cards), cut to it as well
+export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; glyphs?: [number, number]; over?: Over[] };
+// A picture over a page (its part of the page, its own alpha), or a card (text set on a card): in device px, the
+// card's look [corner radius, fill r g b a, ring width, ring r g b a, shadow's drop, blur, its r g b a]
+export type Over = { x: number; y: number; w: number; h: number; tex?: Tex; card?: number[] };
 // A glyph instance, GLYPH_F floats: 'field' backends, [x, y of the cell's top left, its across (x, y), its down (x, y),
 // its atlas u0 v0 u1 v1, colour r g b a (dimmed), px a texel, px grown (an outline's half width)]; 'fill' (the 2D
 // canvas), [key's index, pen x, y, px a REF px, turn, x scale, r g b a, px grown, …]. A page's outlines come before
@@ -19,8 +23,9 @@ export interface Backend {
   maxDim: number;
   adapter?: string;   // the GPU's maker and family, where the browser tells (stats for nerds)
   resize(w: number, h: number): void;
-  // `src` decoded at sw×sh, kept at dw×dh. Throws when the GPU has no room (the caller shrinks its budget).
-  upload(src: unknown, sw: number, sh: number, dw: number, dh: number): Promise<Tex> | Tex;
+  // `src` decoded at sw×sh, kept at dw×dh. Throws when the GPU has no room (the caller shrinks its budget). alpha: a
+  // picture with see-through parts (an Over's), kept as it is (never as one grey channel)
+  upload(src: unknown, sw: number, sh: number, dw: number, dh: number, alpha?: boolean): Promise<Tex> | Tex;
   sync?: boolean;   // (its uploads are done when upload returns: the worker uploads in the frame, before drawing)
   // How it draws text: 'field', glyphs from the atlas (atlasSize², one byte a texel, filled by atlasPut); 'fill', each
   // glyph drawn by the canvas from its face (`keys`, the instances' glyphs)
@@ -96,7 +101,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
   return select(pic, vec4f(q.color.rgb * q.mode.y, 1.0), q.mode.x > 0.5);
 }`;
 
-const STRIDE = 256, MAX_QUADS = 64;
+const STRIDE = 256, MAX_QUADS = 256;
 
 // A glyph: its cell, made of the instance's corner and axes, its field read from the atlas; covered where the field
 // says the pixel's centre is inside the edge (or within the outline's half width), by the pixel's own share
@@ -121,6 +126,39 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   let a = clamp((f - 0.5) * 2.0 * u.spread * v.p.x + v.p.y + 0.5, 0.0, 1.0) * v.c.a;
   return vec4f(v.c.rgb * a, a);
 }`;
+
+// What goes over a page under its text (Over): a picture, its own alpha; or a card, a rounded box with a ring and a
+// drop shadow outside it (as CSS's box-shadow: a Gaussian of half the blur), each by its distance from the box's edge.
+const OVER_FS = /* wgsl */ `
+fn rbox(p: vec2f, h: vec2f, r: f32) -> f32 { let d = abs(p) - h + vec2f(r); return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0) - r; }
+fn erf(x: f32) -> f32 { let a = x * x; return sign(x) * sqrt(1.0 - exp(-a * (1.2732395 + 0.147 * a) / (1.0 + 0.147 * a))); }
+@fragment fn fs(v: VO) -> @location(0) vec4f {
+  let c = textureSample(t, s, v.uv);
+  let lit = q.mode.y;
+  if (q.mode.x < 0.5) { return vec4f(c.rgb * lit * c.a, c.a); }
+  let hs = q.box.zw * 0.5;
+  let at = v.p.xy - q.box.xy - hs;
+  let r = min(q.pad.x, min(hs.x, hs.y));
+  let inside = clamp(0.5 - rbox(at, hs, r), 0.0, 1.0);
+  let sg = q.pad.w * 0.5;
+  let ds = rbox(at - vec2f(0.0, q.pad.z), hs, r);
+  let sc = select(clamp(0.5 - ds, 0.0, 1.0), 0.5 - 0.5 * erf(ds / (max(sg, 1e-3) * 1.4142136)), sg > 0.0) * q.shadow.a * (1.0 - inside);
+  var o = vec4f(q.shadow.rgb * sc, sc);
+  let rc = clamp(0.5 - rbox(at, hs + vec2f(q.pad.y), r + q.pad.y), 0.0, 1.0) * (1.0 - inside) * q.ring.a * step(0.001, q.pad.y);
+  o = vec4f(q.ring.rgb * rc, rc) + o * (1.0 - rc);
+  let fc = inside * q.color.a;
+  o = vec4f(q.color.rgb * fc, fc) + o * (1.0 - fc);
+  return vec4f(o.rgb * lit, o.a);
+}`;
+// The uniforms of an Over (its shader's Q: rect, color, mode, pad, box, ring, shadow), 28 floats from `at`
+function overUniforms(out: Float32Array, at: number, o: Over, W: number, H: number, lit: number) {
+  let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
+  const c = o.card;
+  if (c) { const m = c[10] + Math.abs(c[11]) * 1.5 + c[5] + 1; x0 -= m; y0 -= m; x1 += m; y1 += m; }   // (room for its ring and shadow)
+  out.set([x0 / W * 2 - 1, 1 - y0 / H * 2, x1 / W * 2 - 1, 1 - y1 / H * 2], at);
+  if (!c) { out.set([0, 0, 0, 0, 0, lit, 0, 0], at + 4); return; }
+  out.set([c[1], c[2], c[3], c[4], 1, lit, 0, 0, c[0], c[5], c[10], c[11], o.x, o.y, o.w, o.h, c[6], c[7], c[8], c[9], c[12], c[13], c[14], c[15]], at + 4);
+}
 
 // Whether a page is grey: one flag set by any pixel whose channels differ (more than a step of rounding).
 const GREY_WGSL = /* wgsl */ `
@@ -171,12 +209,18 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
 
   const drawMod = device.createShaderModule({ code: DRAW_WGSL });
   const drawLayout = device.createBindGroupLayout({ entries: [
-    { binding: 0, visibility: S.VERTEX | S.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 64 } },
+    { binding: 0, visibility: S.VERTEX | S.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 112 } },
     { binding: 1, visibility: S.FRAGMENT, texture: {} },
     { binding: 2, visibility: S.FRAGMENT, sampler: {} }] });
   const drawPipe = device.createRenderPipeline({
     layout: device.createPipelineLayout({ bindGroupLayouts: [drawLayout] }),
     vertex: { module: drawMod, entryPoint: 'vs' }, fragment: { module: drawMod, entryPoint: 'fs', targets: [{ format }] }, primitive: { topology: 'triangle-list' } });
+  // (what goes over a page: DRAW_WGSL's quad, its uniforms longer, blended)
+  const overMod = device.createShaderModule({ code: DRAW_WGSL.replace('pad: vec4f };', 'pad: vec4f, box: vec4f, ring: vec4f, shadow: vec4f };').replace(/@fragment[\s\S]*$/, OVER_FS) });
+  const overPipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [drawLayout] }),
+    vertex: { module: overMod, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
+    fragment: { module: overMod, entryPoint: 'fs', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] } });
   const quadU = device.createBuffer({ size: STRIDE * MAX_QUADS, usage: U.UNIFORM | U.COPY_DST });
   // the text: glyph instances over the atlas, blended over the pages (premultiplied)
   const atlasSize = Math.min(4096, maxDim);
@@ -195,7 +239,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const blank = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST });
   const groupFor = (view: any) => device.createBindGroup({ layout: drawLayout, entries: [
-    { binding: 0, resource: { buffer: quadU, size: 64 } }, { binding: 1, resource: view }, { binding: 2, resource: sampler }] });
+    { binding: 0, resource: { buffer: quadU, size: 112 } }, { binding: 1, resource: view }, { binding: 2, resource: sampler }] });
   const blankGroup = groupFor(blank.createView());
   glyphGroup = device.createBindGroup({ layout: glyphPipe.getBindGroupLayout(0), entries: [
     { binding: 0, resource: { buffer: glyphU } }, { binding: 1, resource: atlas.createView() }, { binding: 2, resource: sampler }] });
@@ -264,7 +308,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
   return {
     kind: 'webgpu', maxDim, adapter: [adapter.info?.vendor, adapter.info?.architecture].filter(Boolean).join(' '),
     resize(w, h) { canvas.width = w; canvas.height = h; },
-    async upload(src, sw, sh, dw, dh) {
+    async upload(src, sw, sh, dw, dh, alpha) {
       device.pushErrorScope('out-of-memory');
       device.pushErrorScope('validation');
       const usage = T.TEXTURE_BINDING | T.RENDER_ATTACHMENT;
@@ -287,7 +331,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       const bad = await device.popErrorScope(), oom = await device.popErrorScope();
       if (oom || bad) { out.destroy(); throw new Error(oom ? 'out-of-memory' : `gpu: ${bad.message}`); }
       const t: Tex = { w: dw, h: dh, bytes: dw * dh * 4, handle: { tex: out, group: groupFor(out.createView()), grey: false } };
-      if (grey) greyen(t);
+      if (grey && !alpha) greyen(t);
       return t;
     },
     free(t) {
@@ -306,7 +350,15 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
         quadData[o + 4] = card[0]; quadData[o + 5] = card[1]; quadData[o + 6] = card[2]; quadData[o + 7] = 1;
         quadData[o + 8] = q.tex ? 0 : 1; quadData[o + 9] = 1 - dim; quadData[o + 10] = q.tex && (q.tex.handle as any).grey ? 1 : 0; quadData[o + 11] = 0;
       }
-      if (n) device.queue.writeBuffer(quadU, 0, quadData, 0, n * STRIDE / 4);
+      // (what goes over the pages: their slots after the pages', as many as there is room for)
+      let slots = n;
+      const overAt: number[][] = [];
+      for (let k = 0; k < n; k++) {
+        const at: number[] = [];
+        for (const o of (quads[k].tex && quads[k].over) || []) { if (slots >= MAX_QUADS) break; overUniforms(quadData, slots * STRIDE / 4, o, W, H, 1 - dim); at.push(slots++); }
+        overAt.push(at);
+      }
+      if (slots) device.queue.writeBuffer(quadU, 0, quadData, 0, slots * STRIDE / 4);
       // the frame's glyphs, in a buffer kept (grown to the most a frame has had)
       const gl = glyphs.length;
       if (gl) {
@@ -323,11 +375,14 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
         p.draw(6);
         // its text, in the same pass, by the same camera: it can't drift from its page; cut to the page, as the
         // reader's own layer cuts it (reader.css .bubble-layer)
-        const g = q.glyphs;
-        if (!q.tex || !g || !g[1] || !gl) continue;
+        const g = q.glyphs, ov = overAt[k];
+        if (!q.tex || ((!g || !g[1] || !gl) && !ov.length)) continue;
         const x0 = Math.max(0, q.x), y0 = Math.max(0, q.y), x1 = Math.min(W, q.x + q.w), y1 = Math.min(H, q.y + q.h);
         if (x1 <= x0 || y1 <= y0) continue;
         p.setScissorRect(x0, y0, x1 - x0, y1 - y0);
+        if (ov.length) p.setPipeline(overPipe);
+        ov.forEach((slot, j) => { const t = q.over![j].tex; p.setBindGroup(0, t ? (t.handle as any).group : blankGroup, [slot * STRIDE]); p.draw(6); });
+        if (!g || !g[1] || !gl) { p.setScissorRect(0, 0, W, H); continue; }
         p.setPipeline(glyphPipe);
         p.setBindGroup(0, glyphGroup);
         p.setVertexBuffer(0, glyphBuf);
@@ -360,6 +415,27 @@ uniform sampler2D u_t; uniform vec4 u_color; uniform vec3 u_mode; in vec2 v_uv; 
 void main() {
   vec4 c = u_mode.x > 0.5 ? u_color : texture(u_t, v_uv);
   o = vec4(c.rgb * u_mode.y, 1.0);
+}`;
+// (OVER_FS's, in GLSL: drawn by GL_VS's quad)
+const GL_OVER_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_t; uniform vec4 u_color; uniform vec4 u_mode; uniform vec4 u_pad; uniform vec4 u_box; uniform vec4 u_ring; uniform vec4 u_shadow; uniform float u_h;
+in vec2 v_uv; out vec4 o;
+float rbox(vec2 p, vec2 h, float r) { vec2 d = abs(p) - h + vec2(r); return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0) - r; }
+float erf1(float x) { float a = x * x; return sign(x) * sqrt(1.0 - exp(-a * (1.2732395 + 0.147 * a) / (1.0 + 0.147 * a))); }
+void main() {
+  float lit = u_mode.y;
+  if (u_mode.x < 0.5) { vec4 c = texture(u_t, v_uv); o = vec4(c.rgb * lit * c.a, c.a); return; }
+  vec2 hs = u_box.zw * 0.5, at = vec2(gl_FragCoord.x, u_h - gl_FragCoord.y) - u_box.xy - hs;
+  float r = min(u_pad.x, min(hs.x, hs.y)), inside = clamp(0.5 - rbox(at, hs, r), 0.0, 1.0), sg = u_pad.w * 0.5;
+  float ds = rbox(at - vec2(0.0, u_pad.z), hs, r);
+  float sc = (sg > 0.0 ? 0.5 - 0.5 * erf1(ds / (sg * 1.4142136)) : clamp(0.5 - ds, 0.0, 1.0)) * u_shadow.a * (1.0 - inside);
+  vec4 c = vec4(u_shadow.rgb * sc, sc);
+  float rc = clamp(0.5 - rbox(at, hs + vec2(u_pad.y), r + u_pad.y), 0.0, 1.0) * (1.0 - inside) * u_ring.a * step(0.001, u_pad.y);
+  c = vec4(u_ring.rgb * rc, rc) + c * (1.0 - rc);
+  float fc = inside * u_color.a;
+  c = vec4(u_color.rgb * fc, fc) + c * (1.0 - fc);
+  o = vec4(c.rgb * lit, c.a);
 }`;
 // (GLYPH_WGSL's, in GLSL)
 const GL_GLYPH_VS = `#version 300 es
@@ -417,8 +493,10 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement): Backend | n
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'link');
     return p;
   };
-  const draw = prog(GL_VS, GL_FS), lz = prog(GL_LZ_VS, GL_LZ_FS), glyph = prog(GL_GLYPH_VS, GL_GLYPH_FS);
+  const draw = prog(GL_VS, GL_FS), lz = prog(GL_LZ_VS, GL_LZ_FS), glyph = prog(GL_GLYPH_VS, GL_GLYPH_FS), over = prog(GL_VS, GL_OVER_FS);
   const loc = (p: WebGLProgram, n: string) => gl.getUniformLocation(p, n);
+  const ov = Object.fromEntries(['rect', 'color', 'mode', 'pad', 'box', 'ring', 'shadow', 't', 'h'].map((n) => [n, loc(over, `u_${n}`)]));
+  const ou = new Float32Array(28);
   const d = { rect: loc(draw, 'u_rect'), color: loc(draw, 'u_color'), mode: loc(draw, 'u_mode'), t: loc(draw, 'u_t') };
   const l = { src: loc(lz, 'u_src'), dir: loc(lz, 'u_dir'), scale: loc(lz, 'u_scale'), t: loc(lz, 'u_t') };
   const half = !!gl.getExtension('EXT_color_buffer_float');
@@ -459,7 +537,7 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement): Backend | n
   return {
     kind: 'webgl2', maxDim, sync: true,
     resize(w, h) { canvas.width = w; canvas.height = h; },
-    upload(src, sw, sh, dw, dh) {
+    upload(src, sw, sh, dw, dh) {   // (a picture with see-through parts is kept as it is too)
       const full = tex(sw, sh, gl.RGBA8);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sw, sh, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
@@ -499,20 +577,32 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement): Backend | n
         gl.uniform3f(d.mode, q.tex ? 0 : 1, 1 - dim, 0);
         gl.bindTexture(gl.TEXTURE_2D, q.tex ? q.tex.handle as WebGLTexture : null);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
-        // its text, in the same pass, by the same camera, cut to its page (GPU y up: the scissor from the bottom)
-        const gq = q.glyphs;
-        if (!q.tex || !gq || !gq[1] || !glyphs.length) continue;
+        // what goes over it, then its text, in the same pass, by the same camera, cut to its page (GPU y up: the
+        // scissor from the bottom)
+        const gq = q.glyphs, os = q.over || [], text = !!(gq && gq[1] && glyphs.length);
+        if (!q.tex || (!text && !os.length)) continue;
         const x0 = Math.max(0, q.x), y0 = Math.max(0, q.y), x1 = Math.min(W, q.x + q.w), y1 = Math.min(H, q.y + q.h);
         if (x1 <= x0 || y1 <= y0) continue;
         gl.enable(gl.SCISSOR_TEST); gl.scissor(x0, H - y1, x1 - x0, y1 - y0);
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        if (os.length) {
+          gl.useProgram(over); gl.uniform1i(ov.t, 0); gl.uniform1f(ov.h, H);
+          for (const o of os) {
+            overUniforms(ou, 0, o, W, H, 1 - dim);
+            ['rect', 'color', 'mode', 'pad', 'box', 'ring', 'shadow'].forEach((n, j) => gl.uniform4fv(ov[n], ou.subarray(j * 4, j * 4 + 4)));
+            gl.bindTexture(gl.TEXTURE_2D, o.tex ? o.tex.handle as WebGLTexture : null);
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+          }
+        }
+        if (text) {
         gl.useProgram(glyph); gl.bindVertexArray(gvao);
         gl.uniform2f(g.size, W, H); gl.uniform1f(g.spread, SPREAD); gl.uniform1i(g.t, 0);
         gl.bindTexture(gl.TEXTURE_2D, atlas);
         // (each instance's attributes from its own offset: drawArraysInstanced has no first instance)
         gl.bindBuffer(gl.ARRAY_BUFFER, gbuf);
         for (const [at, , off] of [[0, 2, 0], [1, 2, 8], [2, 2, 16], [3, 4, 24], [4, 4, 40], [5, 2, 56]]) gl.vertexAttribPointer(at, [2, 2, 2, 4, 4, 2][at], gl.FLOAT, false, GLYPH_F * 4, off + gq[0] * GLYPH_F * 4);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, gq[1]);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, gq![1]);
+        }
         gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
         gl.bindVertexArray(vao); gl.useProgram(draw);
         gl.uniform1i(d.t, 0); gl.uniform4f(d.color, card[0], card[1], card[2], 1);
@@ -554,14 +644,24 @@ export function canvas2d(canvas: OffscreenCanvas | HTMLCanvasElement): Backend |
       for (const q of quads) {
         if (q.tex) ctx.drawImage(q.tex.handle as CanvasImageSource, q.x, q.y, q.w, q.h);
         else { ctx.fillStyle = rgb(card); ctx.fillRect(q.x, q.y, q.w, q.h); }
-        // its text, each glyph from its face (the render thread holds the page's faces), cut to the page; an
-        // outline a round-joined stroke under every glyph (its instances come first)
-        const gq = q.glyphs;
-        if (q.tex && gq && gq[1] && keys) {
+        // what goes over it (its pictures; its cards, with the canvas's own shadow), then its text, each glyph from its
+        // face (the render thread holds the page's faces), cut to the page; an outline a round-joined stroke under
+        // every glyph (its instances come first)
+        const gq = q.glyphs, text = !!(gq && gq[1] && keys);
+        if (q.tex && (text || q.over)) {
           ctx.save();
           ctx.beginPath(); ctx.rect(q.x, q.y, q.w, q.h); ctx.clip();
+          for (const o of q.over || []) {
+            if (o.tex) { ctx.drawImage(o.tex.handle as CanvasImageSource, o.x, o.y, o.w, o.h); continue; }
+            const c = o.card!, rgba = (j: number) => `rgba(${[0, 1, 2].map((k) => Math.round(c[j + k] * 255)).join(',')},${c[j + 3]})`;
+            ctx.save();
+            ctx.shadowColor = rgba(12); ctx.shadowBlur = c[11]; ctx.shadowOffsetY = c[10];
+            ctx.beginPath(); ctx.roundRect(o.x, o.y, o.w, o.h, c[0]); ctx.fillStyle = rgba(1); ctx.fill();
+            ctx.restore();
+            if (c[5] > 0) { ctx.beginPath(); ctx.roundRect(o.x - c[5] / 2, o.y - c[5] / 2, o.w + c[5], o.h + c[5], c[0] + c[5] / 2); ctx.lineWidth = c[5]; ctx.strokeStyle = rgba(6); ctx.stroke(); }
+          }
           ctx.lineJoin = 'round'; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
-          for (let k = gq[0]; k < gq[0] + gq[1]; k++) {
+          for (let k = text ? gq![0] : 0; text && k < gq![0] + gq![1]; k++) {
             const o = k * GLYPH_F, key = keys[glyphs[o]], cut = key.indexOf('\u0001');
             const sc = glyphs[o + 3], sx = glyphs[o + 5], grow = glyphs[o + 10];
             if (glyphs[o + 4]) ctx.setTransform(0, sc * sx, -sc, 0, glyphs[o + 1], glyphs[o + 2]); else ctx.setTransform(sc * sx, 0, 0, sc, glyphs[o + 1], glyphs[o + 2]);

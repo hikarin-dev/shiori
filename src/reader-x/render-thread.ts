@@ -14,8 +14,9 @@
 //   - the GPU's pages within their budget, the farthest from the camera let go first (behind before ahead).
 // Running out of budget, a failed allocation or a lost device shrinks what is kept, never stops the pages:
 // a page without its picture shows the reader's card colour, as the current engine's does.
-import { webgpu, webgl2, canvas2d, GLYPH_F, type Backend, type Tex, type Quad } from './gpu';
-import { GLYPH, REF, addFace, type Scene, type GlyphBits, type Face } from './glyphs';
+import { webgpu, webgl2, canvas2d, GLYPH_F, type Backend, type Tex, type Quad, type Over } from './gpu';
+import { CARD, GLYPH, REF, addFace, type Scene, type GlyphBits, type Face, type Pic } from './glyphs';
+import { headerSize } from '@lib/page-size.js';
 import { strip, rowAt, spreads, spreadBoxes, pageBox, room, stripPage, type View, type Dim, type Strip } from './layout';
 
 // Where it runs: a worker of its own (render-worker.ts), or the page itself (engine.ts, where a canvas can't be
@@ -50,11 +51,18 @@ export function renderThread(scope: Scope, onMain = false) {
   // 2D canvas) draws each from its face instead: a page is ready once its faces are in.
   const glyphAt = new Map<string, { u0: number; v0: number; u1: number; v1: number; ox: number; oy: number; w: number; h: number } | null>();
   const askedGlyphs = new Set<string>();
+  const glyphWork = { ms: 0, n: 0 };   // (the glyph worker's time drawing fields, and how many: the dump's)
   let glyphPort: MessagePort | null = null, atlasGen = 1, shelfX = 0, shelfY = 0, shelfH = 0;
   const readyIn = new WeakMap<Scene, number>();   // (a scene found whole, in this atlas's generation)
   const facesIn = new WeakSet<Scene>(), facesAsked = new WeakSet<Scene>();
+  // A page's text is ready once its glyphs are, and its layer's pictures (study mode: a balloon revealed)
   function textReady(i: number, sc = scenes.get(i)) {
     if (!sc || !be) return false;
+    const p = picsReady(i, sc);
+    return glyphsReady(sc) && p;
+  }
+  function glyphsReady(sc: Scene) {
+    if (!be) return false;
     if (be.text === 'fill') {
       if (facesIn.has(sc)) return true;
       if (!facesAsked.has(sc)) {
@@ -81,6 +89,7 @@ export function renderThread(scope: Scope, onMain = false) {
       if (shelfX + g.w > A) { shelfX = 0; shelfY += shelfH + 1; shelfH = 0; }
       if (shelfY + g.h > A) {   // (full: every glyph let go, asked again as the pages shown need them)
         glyphAt.clear(); atlasGen++; shelfX = 0; shelfY = 0; shelfH = 0;
+        if (probe) textEv.push([performance.timeOrigin + performance.now(), 'atlas', atlasGen]);
       }
       be.atlasPut(shelfX, shelfY, g.w, g.h, g.data);
       glyphAt.set(g.key, { u0: shelfX / A, v0: shelfY / A, u1: (shelfX + g.w) / A, v1: (shelfY + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h });
@@ -89,6 +98,66 @@ export function renderThread(scope: Scope, onMain = false) {
     dirty = true; kick();
   }
   function forgetGlyphs() { glyphAt.clear(); askedGlyphs.clear(); atlasGen++; shelfX = 0; shelfY = 0; shelfH = 0; }
+  // A study layer's pictures (Scene pics: a balloon revealed, its patch of the clean page and its lettered text), each
+  // its part of the page, read and decoded here (createImageBitmap: off this thread) at the size its page is drawn, cut
+  // to that part (a page's picture of 8 MP for a balloon's patch is not kept); on the GPU while drawn, let go
+  // PIC_IDLE_MS after
+  type PicT = { tex: Tex | null; r: number[]; pw: number; busy: boolean; failed: boolean; used: number };
+  const pics = new Map<string, PicT>(), PIC_IDLE_MS = 3000;
+  const picId = (p: Pic) => `${p.url}#${p.r.join(',')}`;
+  function picsReady(i: number, sc: Scene) {
+    if (!sc.pics) return true;
+    const pw = target(i).tw, now = performance.now();
+    let ok = true;
+    for (const p of sc.pics) {
+      const id = picId(p);
+      let e = pics.get(id);
+      if (!e) pics.set(id, e = { tex: null, r: p.r, pw: 0, busy: false, failed: false, used: now });
+      e.used = now;
+      if (e.failed) continue;
+      if (!e.tex) ok = false;
+      if (!e.busy && (!e.tex || pw > e.pw * 1.25)) void loadPic(p, e, pw);   // (made larger as its page is)
+    }
+    return ok;
+  }
+  async function loadPic(p: Pic, e: PicT, pw: number) {
+    const b = be;
+    if (!b) return;
+    e.busy = true;
+    try {
+      const blob = await (await fetch(p.url)).blob();
+      let own = headerSize(new Uint8Array(await blob.slice(0, 4096).arrayBuffer())) as Dim | null, whole: ImageBitmap | null = null;
+      if (!own?.w) { whole = await createImageBitmap(blob); own = { w: whole.width, h: whole.height }; }   // (its size not in its header)
+      const x0 = Math.floor(p.r[0] * own.w), y0 = Math.floor(p.r[1] * own.h);
+      const x1 = Math.min(own.w, Math.ceil((p.r[0] + p.r[2]) * own.w)), y1 = Math.min(own.h, Math.ceil((p.r[1] + p.r[3]) * own.h));
+      const k = Math.min(1, pw / own.w), w = Math.max(1, Math.round((x1 - x0) * k)), h = Math.max(1, Math.round((y1 - y0) * k));
+      const bmp = await createImageBitmap(whole || blob, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+      whole?.close();
+      if (be !== b || stopped) { bmp.close(); return; }
+      const pr = b.upload(bmp, w, h, w, h, true);
+      bmp.close();
+      const t = pr instanceof Promise ? await pr : pr;
+      if (be !== b || stopped) return;   // (its backend lost meanwhile: the texture went with it)
+      if (e.tex) { texBytes -= e.tex.bytes; b.free(e.tex); }
+      e.tex = t; e.pw = pw; e.r = [x0 / own.w, y0 / own.h, (x1 - x0) / own.w, (y1 - y0) / own.h]; texBytes += t.bytes;
+    } catch { e.failed = true; }   // (its address gone, or no room: the page drawn without it)
+    e.busy = false; dirty = true; kick();
+  }
+  function sweepPics() {
+    const now = performance.now();
+    for (const [id, e] of pics) if (!e.busy && now - e.used > PIC_IDLE_MS) { if (e.tex) { texBytes -= e.tex.bytes; be?.free(e.tex); } pics.delete(id); }
+  }
+  // What goes over a page under its text: its pictures, on its picture's pixels; its cards, where its text is
+  function oversOf(q: Q, sc: Scene): Over[] | undefined {
+    const out: Over[] = [];
+    for (const p of sc.pics || []) { const e = pics.get(picId(p)); if (e?.tex) out.push({ x: q.x + e.r[0] * q.w, y: q.y + e.r[1] * q.h, w: e.r[2] * q.w, h: e.r[3] * q.h, tex: e.tex }); }
+    const c = sc.cards, [X0, Y0, W] = q.t;
+    for (let o = 0; c && o < c.length; o += CARD) {
+      out.push({ x: X0 + c[o] * W, y: Y0 + c[o + 1] * W, w: c[o + 2] * W, h: c[o + 3] * W,
+        card: [c[o + 4] * W, c[o + 5], c[o + 6], c[o + 7], c[o + 8], c[o + 9] * W, c[o + 10], c[o + 11], c[o + 12], c[o + 13], c[o + 14] * W, c[o + 15] * W, c[o + 16], c[o + 17], c[o + 18], c[o + 19]] });
+    }
+    return out.length ? out : undefined;
+  }
   // The frame's glyph instances (gpu.ts GLYPH_F floats each), for the pages it draws: each page's outlines, then its
   // glyphs, placed by its quad (its page's box in device px; a scene is in the page's width)
   let glyphBuf = new Float32Array(GLYPH_F * 4096), glyphN = 0;
@@ -97,8 +166,9 @@ export function renderThread(scope: Scope, onMain = false) {
     const fill = be?.text === 'fill', keys: string[] = [], keyIdx = new Map<string, number>(), lit = 1 - dim;
     for (const q of quads) {
       const sc = q.sc;
-      q.glyphs = undefined;
+      q.glyphs = undefined; q.over = undefined;
       if (!q.tex || !sc || !textReady(q.i, sc)) continue;
+      q.over = oversOf(q, sc);
       const g = sc.g, n = g.length / GLYPH, [X0, Y0, W] = q.t, from = glyphN;
       if ((glyphN + 2 * n) * GLYPH_F > glyphBuf.length) { const b = new Float32Array(2 ** Math.ceil(Math.log2((glyphN + 2 * n) * GLYPH_F))); b.set(glyphBuf.subarray(0, glyphN * GLYPH_F)); glyphBuf = b; }
       for (const pass of [0, 1]) for (let j = 0; j < n; j++) {
@@ -524,16 +594,23 @@ export function renderThread(scope: Scope, onMain = false) {
   // 35k px/s painted 53-58 pages a second against WebGPU's 147 (heavy-text fixture, 2026-12-15).
   const UPLOAD_SYNC_MS = 8;
   const UPT = { n: 0, ms: 0, px: 0 };
+  const textEv: unknown[][] = [];   // (probing: the atlas let go, a page's text read again)
   const putLog: number[][] = [], evictLog: number[][] = [];   // (probing: each page put on the GPU [page, when, its decode's start], and let go [page, when])   // (dump: uploads, their time, their pixels)
 
   // A page's text (text-scene.ts), read by the main thread from its layer: kept by its view; its glyphs asked for as
   // it is to be drawn (textReady)
   const stale = new Set<number>();   // (pages whose text is being read again, a translation come in: shown till then, not told held)
-  function onScene(m: { i: number; key: string; keys: string[]; g: Float32Array | null }) {
+  function onScene(m: { i: number; key: string; keys: string[]; g: Float32Array | null; pics?: Pic[]; cards?: Float32Array }) {
     const map = m.key === viewKey ? scenes : (keptScenes.get(m.key) || keptScenes.set(m.key, new Map()).get(m.key)!);
     if (!m.g) { map.delete(m.i); dirty = true; kick(); return; }
-    const sc: Scene = { keys: m.keys, g: m.g };
+    const sc: Scene = { keys: m.keys, g: m.g, pics: m.pics, cards: m.cards };
     sceneView.set(sc, m.key);
+    const was = map.get(m.i);
+    if (probe && was && m.key === viewKey) {   // (a page's text read again: how far its glyphs moved, in thousandths of its width)
+      let d = 0; const n = Math.min(was.g.length, m.g.length);
+      for (let o = 0; o + GLYPH <= n; o += GLYPH) d = Math.max(d, Math.abs(was.g[o + 1] - m.g[o + 1]), Math.abs(was.g[o + 2] - m.g[o + 2]), Math.abs(was.g[o + 3] - m.g[o + 3]));
+      textEv.push([performance.timeOrigin + performance.now(), 'scene', m.i, was.g.length === m.g.length ? Math.round(d * 1e5) / 100 : -1, m.keys.filter((k) => !glyphAt.has(k)).length]);
+    }
     map.set(m.i, sc);
     if (m.key === viewKey) { stale.delete(m.i); textReady(m.i, sc); dirty = true; kick(); }
   }
@@ -656,6 +733,7 @@ export function renderThread(scope: Scope, onMain = false) {
   function frame(t: number) {
     raf = 0;
     if (stopped || !be) return;
+    if (pics.size) sweepPics();
     const dt = last ? Math.min(100, t - last) : 16;
     last = t;
     frameMs = frameMs * 0.9 + Math.max(4, Math.min(50, dt)) * 0.1;
@@ -794,7 +872,7 @@ export function renderThread(scope: Scope, onMain = false) {
     be.onSaved?.((_t, bytes) => { texBytes -= bytes; kick(); });   // a grey page kept in a quarter: room for more
     be.onLost((lostWhy) => {
       for (const p of P) p.tex = null;
-      kept.clear(); flip = null; forgetGlyphs();   // (the glyphs drawn again into the new atlas, as asked)
+      kept.clear(); flip = null; forgetGlyphs(); pics.clear();   // (the glyphs drawn again into the new atlas, as asked; the pictures read again)
       texBytes = 0; keptBytes = 0; uploads.splice(0).forEach((u) => u.image.close());
       be = null;
       losses++; post({ type: 'gpuLost', losses, why: lostWhy });
@@ -824,7 +902,7 @@ export function renderThread(scope: Scope, onMain = false) {
         P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
         for (const i of m.absent || []) absent.add(i);
         addPorts(m.ports);
-        if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => onGlyphs(e.data.glyphs); }
+        if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => { glyphWork.ms += e.data.ms || 0; glyphWork.n += e.data.glyphs.length; onGlyphs(e.data.glyphs); }; }
         tune.max = m.adapt || 0;
         cam.y = cam.ty = m.cam.y; cam.s = m.cam.s;
         relayout();
@@ -933,7 +1011,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, evictLog, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, atlasGen, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, atlasGen, glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;

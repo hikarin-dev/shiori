@@ -32,8 +32,8 @@ scope.onmessage = (e: MessageEvent) => {
   if (m.port) {
     const port = m.port as MessagePort;
     port.onmessage = async (q: MessageEvent) => {
-      const glyphs = await draw(q.data.keys);
-      port.postMessage({ glyphs }, glyphs.flatMap((g) => (g.data ? [g.data.buffer] : [])));
+      const t0 = performance.now(), glyphs = await draw(q.data.keys);
+      port.postMessage({ glyphs, ms: performance.now() - t0 }, glyphs.flatMap((g) => (g.data ? [g.data.buffer] : [])));
     };
   }
 };

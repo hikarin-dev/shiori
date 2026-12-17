@@ -196,7 +196,12 @@ const NEAR = 1.5;   // screens above and below the screen
 let _outlined = null, _outlineIds = 0, _nearby = null;
 let _traced = new WeakSet();    // texts with an outline
 let _waiting = new WeakSet();   // texts away from the screen whose outline is to be drawn once near
+// Whether texts' outlines are drawn here: not where the text is drawn from its layout by another (the experimental
+// engine draws each outline from its width, --outline-w)
+let _tracing = true;
+export function _setOutlineTracing(on) { _tracing = on; }
 function _traceOutline(content) {
+  if (!_tracing) return;
   if (!_outlined && typeof ResizeObserver === 'function') {
     _outlined = new ResizeObserver(entries => _drawOutlines(entries.flatMap(({ target }) => {
       if (target.isConnected) return [target.parentNode];

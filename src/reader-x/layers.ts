@@ -8,14 +8,16 @@
 // learnt, a zoom, a resize) keeps them: each wrap takes its page's new size, and its text scales with it
 // (_syncLayerScale).
 import { buildPageLayer } from '@lib/reader-layers.js';
-import { studyFor, loadStudyRecords, setStudyPrefs, startStudy, stopStudy, picturesMissing, facesReady, _removeWrapBubbleLayer, _setStudyTextSelectable } from '@lib/reader-study.js';
+import { studyFor, loadStudyRecords, setStudyPrefs, startStudy, stopStudy, picturesMissing, facesReady, _removeWrapBubbleLayer, _setStudyTextSelectable, _setOutlineTracing } from '@lib/reader-study.js';
 import { translationView } from '@lib/page-image.js';
 import type { Mode } from './layout';
 
 export type TextView = { study: boolean; display: 'image' | 'text' };
 type Rect = { x: number; y: number; w: number; h: number };
 export const NEAR = 2;           // pages either side of those shown whose layers are built ahead
-const BUILDS_A_FRAME = 1; // (a layer is some DOM, 50-80 ms of the main thread for a page of translated text: one a frame's task)
+// (layers built a frame: as many as fit in BUILD_FRAME_MS by their measured cost, at least one. A layer is some DOM, a
+// few ms for a page of translated text now its outlines are the GPU's (they were most of its 50-80 ms))
+const BUILD_FRAME_MS = 6;
 // (a layer sized again (a zoom step) draws its texts' outlines again, some 1 ms each: 7 pages of balloons at once were a
 // 260 ms task. One a frame, the pages shown first; the rest keep their text's picture, scaled, until theirs comes)
 const RESIZES_A_FRAME = 1;
@@ -34,9 +36,11 @@ export function textLayers(o: {
   const wraps = new Map<number, HTMLDivElement>();
   const waiting = new Set<number>();   // faces on their way
   let need: Set<number> | null = null, stopped = false, more = false, builtIn = 0, sizedIn = 0;
+  let buildMs = 20;   // (a layer's build and its first layout, ms: an average leaning on the latest)
   setStudyPrefs({ display: o.prefs.readerStudyDisplay === 'text' ? 'text' : 'hardcoded_images', original: o.prefs.readerStudyOriginal === 'text' ? 'text' : 'image',
     srcFont: o.prefs.readerStudySrcFont === 'kiwi' ? 'kiwi' : 'yasashisa', furigana: o.prefs.readerFurigana === 'on' });
   startStudy();
+  _setOutlineTracing(false);   // (each outline drawn by the GPU from its width: the layer's own never drawn)
   if (view.study) document.body.classList.add('study-mode');
   // study text is selectable only while Ctrl is held, as in the current engine (engine.ts's keys): at rest a
   // balloon hovers as its outline alone, the text's own ring kept for Ctrl
@@ -91,7 +95,7 @@ export function textLayers(o: {
       // (a frame's share built: the rest on the next, whether or not anything moves meanwhile)
       // (counted by the frame, not by the call: called several times in a frame, it built a dozen layers in one, and their
       // outlines, drawn as each first took its scale, laid the page out again for each: a 230 ms task after a zoom step)
-      if (builtIn >= BUILDS_A_FRAME) { again(); break; }
+      if (builtIn && builtIn * buildMs + buildMs > BUILD_FRAME_MS) { again(); break; }
       if (picturesMissing(urls[i])) {   // its pictures come with its file (engine.ts readFile), or are read for it
         const read = o.pictures?.(i);
         if (read) { waiting.add(i); read.finally(() => { waiting.delete(i); if (!stopped) o.again(); }); }
@@ -101,7 +105,10 @@ export function textLayers(o: {
       if (faces) { waiting.add(i); faces.then(() => { waiting.delete(i); if (!stopped) o.again(); }); continue; }
       const r = o.box(i);
       if (!r) continue;
+      const t0 = performance.now();
       build(i, r); changed = true;
+      void wraps.get(i)?.offsetWidth;   // (its layout now, counted in its cost, as it would be in the frame's)
+      buildMs = buildMs * 0.8 + (performance.now() - t0) * 0.2;
       if (!builtIn++) requestAnimationFrame(() => { builtIn = 0; });
     }
     if (changed) tell();
@@ -125,12 +132,12 @@ export function textLayers(o: {
     return list.filter((i) => need?.has(i));
   }
   return {
-    load, frame, place, pageOf, refresh, wraps: () => wraps,
+    load, frame, place, pageOf, refresh, wraps: () => wraps, buildMs: () => buildMs,
     stop() {
       stopped = true;
       for (const [i, wrap] of wraps) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); }
       wraps.clear();
-      stopStudy();
+      stopStudy(); _setOutlineTracing(true);
       document.body.classList.remove('study-mode');
       _setStudyTextSelectable(false);
     },

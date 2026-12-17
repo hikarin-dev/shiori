@@ -1346,7 +1346,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // Which pages' text is built, and when (reader spec §3: a page with text shows only with its text, at any speed;
   // the render worker holds it grey until then). A layer is 50-80 ms of the main thread for a page of translated text,
   // so one is built a frame. Moving: the pages ahead whose text can be in before they leave the screen, nearest first:
-  // the j-th build in line is in after j builds (TEXT_BUILD_MS each) and the text's own latency (textLat, measured from
+  // the j-th build in line is in after j builds (each its measured cost, layers.ts buildMs) and the text's own latency (textLat, measured from
   // a layer built to its text held by the render thread); a page the camera passes before then is not built (it
   // shows grey, counted). At rest: those on screen (built again for the pointer), then TEXT_AHEAD ahead in the way last
   // read and NEAR behind. A text once in stays in the render thread (some KB a page) when its DOM goes: a page passed
@@ -1357,7 +1357,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const stages: [number, number[]][] = [], stageOf = new Map<number, number[]>(), drawMs: number[][] = [];
   const stage = (i: number, k: number) => { if (k === 0) { const s = [performance.now(), 0, 0, 0]; stageOf.set(i, s); stages.push([i, s]); } else { const s = stageOf.get(i); if (s && !s[k]) s[k] = performance.now(); } };
   const retaken = new Map<number, number>();   // (at most once a second a page: retake)
-  const TEXT_BUILD_MS = 70, TEXT_MIN_SHOW = 50, TEXT_IN_LINE = 3, TEXT_HORIZON_MS = 1500, TEXT_AHEAD = 6;
+  const TEXT_MIN_SHOW = 50, TEXT_IN_LINE = 6, TEXT_HORIZON_MS = 1500, TEXT_AHEAD = 6;
   let textLat = 150, textRate = 0, textDir = 0, readDir = 1;
   const edgeOf = (list: number[], dir: number) => (dir > 0 ? Math.max(...list) : Math.min(...list));
   // when page i comes on screen and leaves it, in ms from now, the camera moving `textRate` pages a second
@@ -1397,13 +1397,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // picture is (a page's text waits for it in the render thread))
     const cands = [...shownNow].sort((a, b) => (a - b) * textDir).concat(want.slice(shownNow.length));
     for (let i = edgeOf(want, textDir) + textDir; inBook(i) && textWindow(i).arrive <= TEXT_HORIZON_MS; i += textDir) cands.push(i);
-    const wraps = layers?.wraps() || new Map();
+    const wraps = layers?.wraps() || new Map(), buildMs = Math.max(layers?.buildMs() ?? 20, 1000 / 60 / 4);
     const build: number[] = [];
     let j = 0;
     for (const i of cands) {
       if (j >= TEXT_IN_LINE) break;
       if (!open(i)) continue;
-      const take = wraps.has(i) || j * TEXT_BUILD_MS + textLat <= textWindow(i).leave - TEXT_MIN_SHOW;   // (in line: kept till its text is in)
+      const take = wraps.has(i) || j * buildMs + textLat <= textWindow(i).leave - TEXT_MIN_SHOW;   // (in line: kept till its text is in)
       if (!take) continue;
       build.push(i); j++;
       if (!want.includes(i)) want.push(i);   // (its text kept by the render worker till its picture comes)
@@ -1495,13 +1495,15 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       const u = new Uint32Array(sc.g.buffer);
       for (let k = 0; k < u.length; k++) h = Math.imul(h ^ u[k], 16777619);
       for (const k of sc.keys) for (let c = 0; c < k.length; c++) h = Math.imul(h ^ k.charCodeAt(c), 16777619);
+      for (const v of sc.cards ? new Uint32Array(sc.cards.buffer) : []) h = Math.imul(h ^ v, 16777619);
+      for (const p of sc.pics || []) for (const c of `${p.url} ${p.r.join(' ')}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
       const id = `${keyOf()}:${i}`;
       if (sentScene.get(id) === h) continue;
       sentScene.set(id, h);
       const fresh = new Set<string>();
       for (const k of sc.keys) for (const f of familiesOf(k.slice(0, k.indexOf('\u0001')))) if (!facesSent.has(f)) { facesSent.add(f); fresh.add(f); }
       if (fresh.size) { const faces = faceSources(fresh); if (faces.length) { glyphWorker?.postMessage({ faces }); worker?.postMessage({ type: 'faces', faces }); } }
-      worker?.postMessage({ type: 'scene', i, key: keyOf(), keys: sc.keys, g: sc.g }, [sc.g.buffer]);
+      worker?.postMessage({ type: 'scene', i, key: keyOf(), keys: sc.keys, g: sc.g, pics: sc.pics, cards: sc.cards }, [sc.g.buffer, ...(sc.cards ? [sc.cards.buffer] : [])]);
       if (probing) stage(i, 1);
     }
     if (sceneDue.size) sceneRaf = requestAnimationFrame(readScenes);
@@ -1803,7 +1805,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
-    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, stages, drawMs, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, reads: sceneReads, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])] }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
+    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, stages, drawMs, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, reads: sceneReads, buildMs: layers?.buildMs() ?? 0, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])] }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
   }
   open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
 

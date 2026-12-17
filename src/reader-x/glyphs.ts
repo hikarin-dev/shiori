@@ -19,7 +19,14 @@ export type GlyphBits = { key: string; w: number; h: number; ox: number; oy: num
 // glyph in a column), x scale (text set upright in a column, squeezed), fill r g b a, outline half width (0: none),
 // outline r g b a]. Outlines go under every glyph of the page (all are drawn first).
 export const GLYPH = 15;
-export type Scene = { keys: string[]; g: Float32Array };
+// Besides its glyphs, a study layer's pictures and cards, drawn under them: `pics`, each a picture of the layer (a
+// clean page's patch, a balloon's lettered text) as its part `r` of the page [x, y, w, h] (fractions of the page's
+// width and height), in the layer's order; `cards`, CARD floats each, a balloon's text set on a card (reader.css
+// .study-text.boxed): [x, y, w, h, corner radius, fill r g b a, ring width, ring r g b a, shadow's drop, blur, its
+// r g b a], lengths in the page's width.
+export const CARD = 20;
+export type Pic = { url: string; r: number[] };
+export type Scene = { keys: string[]; g: Float32Array; pics?: Pic[]; cards?: Float32Array };
 
 // The field of a glyph drawn white on clear (`rgba`, w × h): Felzenszwalb's distance transform, each pixel's own
 // coverage taken as its distance from the edge within it (as Mapbox's TinySDF does).
