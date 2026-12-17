@@ -406,7 +406,12 @@ export function renderThread(scope: Scope, onMain = false) {
   const uploads: Done[] = [];
   let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1;
   // (the pages' budget: less with a text view on, whose text pictures have their own (budget.ts))
-  const pageBudget = () => (texBudget - (be?.text === 'field' && viewKey !== 'off' ? be.atlasSize ** 2 : 0)) * budgetShare;   // (the atlas's share taken while text is on)
+  // (while text is on, the text's share taken: the atlas, and the text layers' own tiles in the GPU process, the
+  // window's size and half again (the browser paints them at rest, their text unseen, for selection and the pointer:
+  // 23 MB at 2560x1440). With the atlas alone taken, double page at 35-45k px/s reached 803-815 MB with text against
+  // 782 without, the ceiling 800)
+  const textShare = () => (be?.text === 'field' && viewKey !== 'off' ? be.atlasSize ** 2 + view.vw * view.vh * dpr * dpr * 4 * 1.5 : 0);
+  const pageBudget = () => (texBudget - textShare()) * budgetShare;
   let probe = false, stopped = false, hidden = false;
   // The camera: strip, a world y; page modes, a spread and a y within it. `t*`: where it is going.
   const cam = { y: 0, ty: 0, s: 0, x: 0, smooth: false, exact: false };   // (x: a spread wider than the window panned across)
@@ -697,7 +702,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // 35k px/s painted 53-58 pages a second against WebGPU's 147 (heavy-text fixture, 2026-12-15).
   const UPLOAD_SYNC_MS = 8;
   const UPT = { n: 0, ms: 0, px: 0 };
-  const textEv: unknown[][] = [];   // (probing: the atlas let go, a page's text read again)
+  const textEv: unknown[][] = [], sceneLog: number[] = [];   // (probing: the atlas let go, a page's text read again)
   const putLog: number[][] = [], evictLog: number[][] = [];   // (probing: each page put on the GPU [page, when, its decode's start], and let go [page, when])   // (dump: uploads, their time, their pixels)
 
   // A page's text (text-scene.ts), read by the main thread from its layer: kept by its view; its glyphs asked for as
@@ -715,6 +720,7 @@ export function renderThread(scope: Scope, onMain = false) {
       textEv.push([performance.timeOrigin + performance.now(), 'scene', m.i, was.g.length === m.g.length ? Math.round(d * 1e5) / 100 : -1, m.keys.filter((k) => !held.has(k) && !blank.has(k)).length]);
     }
     map.set(m.i, sc);
+    if (probe && m.key === viewKey) sceneLog.push(m.i, performance.timeOrigin + performance.now());
     if (m.key === viewKey) { stale.delete(m.i); textReady(m.i, sc); dirty = true; kick(); }
   }
   async function uploadSome() {
@@ -880,8 +886,13 @@ export function renderThread(scope: Scope, onMain = false) {
     }
     // where the camera is shown (the main thread's scrollbar and the bar's band follow it as it glides)
     // (ss: the spread drawn, which a page mode holds while the one turned to isn't ready: its text is kept; v: pages
-  // (spreads) a second)
-    if (cam.y !== toldY || cam.x !== toldX || cam.s !== toldS || ss !== toldSS) { toldY = cam.y; toldX = cam.x; toldS = cam.s; toldSS = ss; post({ type: 'at', y: cam.y, x: cam.x, s: cam.s, ss, v: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel }); }
+  // (spreads) a second; pics: moving, with text over the pages, those whose pictures are on their way, nearest first:
+  // their text is built for them, as a page shows only with both)
+    if (cam.y !== toldY || cam.x !== toldX || cam.s !== toldS || ss !== toldSS) {
+      toldY = cam.y; toldX = cam.x; toldS = cam.s; toldSS = ss;
+      const pics = vel && !(needText && !needText.size) ? wanted().order : undefined;
+      post({ type: 'at', y: cam.y, x: cam.x, s: cam.s, ss, v: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel, pics });
+    }
     // the pages drawn now or drawn as soon as they're on screen (the bar's debug view), told the frame they change
     const busy = ports.some((p) => p.job) || uploads.length || uploading;
     const going = cam.y !== cam.ty || busy || dirty || vel || (probe && logBuf.length) || statsOn;
@@ -1117,7 +1128,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, evictions, missingFrames, atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, evictions, missingFrames, atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;

@@ -1037,6 +1037,44 @@ for (const mode of ['strip', 'single', 'double']) {
   });
 }
 
+// The speed bar (2026-12-17): with a page's text read only as it came, the main thread (a layer's layout and its read,
+// some 10 ms a heavy page) held a fast turn to half text off's pages painted. At rest from the opening on, the text of
+// the pages further on is read in background tasks, a few layers at a time, each layer's DOM let go once its text is
+// in: soon every page of a 30-page gallery has its text, with no more layers kept than those around the one read.
+for (const mode of ['strip', 'single', 'double']) {
+  test(`a translation's text under the experimental engine, ${mode === 'strip' ? 'the strip' : `${mode} page`}: read ahead at rest from the opening, its layers let go`, { skip: !chromePath() }, async (t) => {
+    await seedTextLong();
+    const page = await reader(t, { gid: TXL, view: 'translate', extra: { 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': mode === 'strip' ? '"off"' : '"height"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    await until(page, (n) => window.__rx.textPlan.textured.length >= n, NTXL, { what: 'every page\'s text', timeout: 8000 });
+    await sleep(500);
+    const plan = await page.evaluate(() => ({ wraps: __rx.textPlan.wraps.length, idle: __rx.textPlan.idle.length }));
+    assert.equal(plan.idle, 0, 'none still on its way');
+    assert.ok(plan.wraps <= 8, `${plan.wraps} layers kept at rest`);
+  });
+}
+
+// A line's words read a box a word, each glyph placed from the word's start by the face's own widths (text-scene.ts
+// offsetsOf), where a box a letter was read: in a face that changes no letter by its neighbours (so drawn a glyph at
+// a time), every glyph where the box a letter puts it, within a twentieth of a device px
+test('a translation\'s text under the experimental engine: each glyph placed from its word\'s box where its own box puts it', { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  const page = await reader(t, { gid: TXL, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  await until(page, () => window.__rx.textPlan.textured.includes(0), null, { what: 'page 1\'s text' });
+  await page.addStyleTag({ content: '.study-text, .study-text * { font-family: Georgia, serif !important }' });
+  await sleep(600);
+  const r = await page.evaluate(() => {
+    const a = __rx.scene(1, false), l = __rx.scene(1, true), W = document.querySelector('.rx-layers .page-wrap').getBoundingClientRect().width;
+    let worst = 0;
+    for (let o = 0; o < a.g.length; o += 15) worst = Math.max(worst, Math.abs(a.g[o + 1] - l.g[o + 1]) * W * devicePixelRatio, Math.abs(a.g[o + 2] - l.g[o + 2]) * W * devicePixelRatio);
+    return { n: a.g.length / 15, same: a.g.length === l.g.length && a.keys.join() === l.keys.join(), worst, words: a.keys.filter((k) => [...k.slice(k.indexOf('\u0001') + 1)].length > 1).length };
+  });
+  assert.ok(r.n >= 5 && r.same, `the same glyphs both ways (${r.n})`);
+  assert.equal(r.words, 0, 'drawn a glyph at a time');
+  assert.ok(r.worst < 0.05, `each glyph within ${r.worst.toFixed(3)} device px of its own box's place`);
+});
+
 // (study mode's clean pictures large, slow to decode as a large page's are: 24 MP, in noise)
 const TXB = '1790000000978', NTXB = 4;
 async function seedTextBig() {

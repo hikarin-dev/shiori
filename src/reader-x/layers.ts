@@ -69,6 +69,10 @@ export function textLayers(o: {
     wrap.classList.add('rx-unplaced');
     wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px`;
     buildPageLayer(wrap, urls[i], { study: view.study, translateDisplay: view.display, mode: o.mode(), srcMeta: o.srcMeta(i), zones: null, pageW: o.pageW(i) });
+    // (its text's scale set now, from the box it is built in: left to the layer's resize observer, as the current
+    // engine leaves it, the text was laid out twice, at no scale and then at its own)
+    const layer = wrap.querySelector<HTMLElement>('.bubble-layer'), pw = o.pageW(i);
+    if (layer && pw > 0 && !layer.style.getPropertyValue('--pgscale')) layer.style.setProperty('--pgscale', String(r.w / pw));
     host.appendChild(wrap);
     wraps.set(i, wrap);
     o.built?.(i);
@@ -146,7 +150,7 @@ export function textLayers(o: {
     return list.filter((i) => need?.has(i));
   }
   return {
-    load, frame, size, place, pageOf, refresh, wraps: () => wraps, buildMs: () => buildMs,
+    load, frame, size, place, pageOf, refresh, wraps: () => wraps, buildMs: () => buildMs, needs: (i: number) => !!need?.has(i),
     stop() {
       stopped = true;
       for (const [i, wrap] of wraps) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); }

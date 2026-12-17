@@ -100,6 +100,24 @@ function advance(font: string, ch: string) {
   if (a == null) { meas.font = font; a = meas.measureText(ch).width; advances.set(k, a); }
   return a;
 }
+// Where each glyph of a word starts, from the word's own start, in REF px: the width of the word up to and including
+// it, less its own advance (a pair's kerning is the first glyph's: the width up to it alone would lack it). The browser
+// shapes a word as canvas does, at a scale of its size: a word's glyphs placed from these and the word's box land where
+// the browser put each (within a hundredth of a px), at a fifth of the reads of a box a letter.
+const offsets = new Map<string, number[]>();
+function offsetsOf(font: string, word: string, glyphs: string[]) {
+  const k = glyphKey(font, word);
+  let o = offsets.get(k);
+  if (!o) {
+    if (offsets.size > 20000) offsets.clear();
+    meas.font = font;
+    o = [];
+    let at = 0;
+    for (const g of glyphs) { at += g.length; o.push(meas.measureText(word.slice(0, at)).width - advance(font, g)); }
+    offsets.set(k, o);
+  }
+  return o;
+}
 const colours = new Map<string, number[]>();
 function rgba(css: string): number[] {
   let c = colours.get(css);
@@ -164,6 +182,12 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
       const text = node.data, upright = (raw: string) => vertical && (cs.textOrientation === 'upright' || (cs.textOrientation !== 'sideways' && UPRIGHT.test(raw)));
       let word = '', first: DOMRect | null = null, lineAt = 0;
       const letters: [string, DOMRect][] = [], shape = shaping(font), base = vertical ? 0 : drop(cs);
+      // (a line's words read a box a word, each glyph placed from the word's start (offsetsOf): the box a letter was
+      // most of a page's read, some 1000 reads of 4 us. A word whose box isn't one (broken across lines), text spaced
+      // or shaped by rules of its own, right to left or in a column: a box a letter)
+      const byWord = !vertical && !(globalThis as any).__rxLetters && cs.direction !== 'rtl' && (cs.letterSpacing === 'normal' || !parseFloat(cs.letterSpacing))
+        && cs.fontFeatureSettings === 'normal' && cs.fontVariantLigatures === 'normal' && cs.fontVariantCaps === 'normal';
+      const zs = byWord ? box.width / (parseFloat(wrap.style.width) || box.width) : 1;   // (the wrap's own scale on screen, if any)
       // (each glyph where the browser put its letter, or the word whole where the face shapes it as a whole)
       const at = (s: string, r: DOMRect) => {
         if (!vertical) put(font, s, r.left, r.top + base, px, 0, 1, fill, ow, oc);
@@ -179,10 +203,24 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
         }
         word = ''; first = null; letters.length = 0;
       };
+      const SPACE = /\s|[​-‍﻿]/;
       for (let i = 0; i < text.length;) {
         const cp = text.codePointAt(i)!, n = cp > 0xffff ? 2 : 1, raw = text.slice(i, i + n);
         const at = i; i += n;
-        if (/\s|[​-‍﻿]/.test(raw)) { flush(); continue; }
+        if (SPACE.test(raw)) { flush(); continue; }
+        if (byWord && !first) {
+          let end = i;
+          while (end < text.length && !SPACE.test(text[end])) end++;
+          range.setStart(node, at); range.setEnd(node, end);
+          const rs = range.getClientRects(), R = rs[0];
+          if (rs.length === 1 && R.width > 0) {
+            const src = text.slice(at, end), ch = transform(src, how), glyphs = [...ch];
+            if (shape.context || shape.joins.some((p) => ch.includes(p)) || ch.length !== src.length) put(font, ch, R.left, R.top + base, px, 0, 1, fill, ow, oc);
+            else { const o = offsetsOf(font, ch, glyphs); glyphs.forEach((g, j) => put(font, g, R.left + o[j] * k * zs, R.top + base, px, 0, 1, fill, ow, oc)); }
+            i = end;
+            continue;
+          }
+        }
         range.setStart(node, at); range.setEnd(node, at + n);
         const r = range.getBoundingClientRect();
         if (upright(raw)) {
