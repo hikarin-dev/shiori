@@ -505,6 +505,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const { source, overlay } = translationView(study, display);
     return source === 'translated' ? ['translated'] : source === 'bg' ? (overlay === 'images' ? ['studyBg', 'texts'] : ['studyBg']) : ['blob'];
   }
+  // The pictures a page's text layer shows, of its record: a translation's text set as text over its clean page
+  // shows none (the clean page is the page's own picture here), so none is kept for it nor read for it (layers.ts)
+  function layerPictures(i: number, rec: any) {
+    const study = !studyOn && translated ? studyFor(urls[i]) : null;
+    return study && translationView(study, display).overlay !== 'images' ? { studyBg: null, bubbles: [] } : rec;
+  }
   async function readFile(i: number): Promise<Blob | null> {
     if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
     try {
@@ -521,7 +527,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       // for good (2026-12-17))
       if (srcOf(rec) === true) rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['blob', 'studyBg', 'texts'] : ['translated', 'studyBg', 'blob']);
       if (rec && rec.translated == null && rec.studyBg == null) readPlain.add(i); else readPlain.delete(i);
-      if (rec && textOn) notePictures(urls[i], rec);
+      if (rec && textOn) notePictures(urls[i], layerPictures(i, rec));
       const src = srcOf(rec);
       return src && src !== true ? await imageToBlob(src) : null;
     } catch { return null; }
@@ -1345,7 +1351,19 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       built: (i: number) => { builtAt.set(i, performance.now()); if (probing) stage(i, 0); dueScene(i); },
       // (they come with its file; read here where it brought none: a view switched in place whose picture was kept,
       // or study pictures let go on leaving study mode)
-      pictures: (i: number) => (async () => { try { await readingP.get(i); if (!picturesMissing(urls[i])) return; const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['studyBg', 'texts'] : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated')); if (rec && !stopped) notePictures(urls[i], rec); } catch {} })(),
+      // (a translation's text over its clean page shows none: noted at once, no read. Read for each page, the clean
+      // pages of a whole gallery came over the desktop library's link as its text was read ahead, 75 MB, the pages'
+      // own reads behind them)
+      pictures: (i: number) => (async () => {
+        try {
+          await readingP.get(i);
+          if (!picturesMissing(urls[i])) return;
+          const none = layerPictures(i, null);
+          if (none) { notePictures(urls[i], none); return; }
+          const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['studyBg', 'texts'] : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated'));
+          if (rec && !stopped) notePictures(urls[i], rec);
+        } catch {}
+      })(),
     });
     layers.load(o.study || null);
     if (o.study) studyLists = o.study;
