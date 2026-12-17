@@ -72,11 +72,9 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {} } = 
     localStorage.setItem('shiori:readerDim', '0');
     localStorage.removeItem('shiori:readerEngineXBackend'); localStorage.removeItem('shiori:readerEngineXThread'); localStorage.removeItem('shiori:readerEngineXDecoder');
     for (const [k, v] of Object.entries(o.extra)) localStorage.setItem(k, v);
-    // the text layers over the pages shown: synced (.rx-layers, hidden off screen) or painted into the canvas (gtext:
-    // the canvas's own children, placed for the pointer at rest)
-    window.__shownWraps = () => [...document.querySelectorAll('.rx-layers .page-wrap, .rx-text-canvas > .page-wrap')]
-      // (a drawn text layer is placed for the pointer by the canvas (updateElementGeometry), cleared while moving)
-      .filter((w) => (w.parentElement.classList.contains('rx-layers') ? w.style.visibility !== 'hidden' : !w.parentElement.getElementTransform(w).isIdentity));
+    // the text layers over the pages shown (.rx-layers: unseen, the GPU draws their text; placed where their pages are
+    // at rest, for the pointer)
+    window.__shownWraps = () => [...document.querySelectorAll('.rx-layers > .page-wrap:not(.rx-unplaced)')];
   }, { nav, view, extra });
   await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
   await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none'
@@ -417,19 +415,17 @@ test('study mode under the experimental engine: balloons over the page, revealed
   assert.equal(await page.evaluate(() => localStorage.getItem('shiori:readerView')), '"off"');
 });
 
-// (round 7) a layer drawn into the canvas is placed for the pointer where its page is, and only there: Chrome 159 hits a
-// drawable child over the whole canvas, and drawing its picture places it at the text canvas's top left, so a balloon
-// of the page beside, or of a page not shown, took the pointer over the page shown
+// (round 7) a text layer is placed for the pointer where its page is, and only there: a balloon of the page beside, or
+// of a page not shown, never takes the pointer over the page shown
 for (const mode of ['single', 'double']) {
   test(`study mode under the experimental engine, ${mode} page: the pointer finds each balloon of the pages shown, after turns, and nothing of a page beside the pages`, { skip: !chromePath() }, async (t) => {
     const page = await reader(t, { gid: ST, view: 'study', extra: { 'shiori:readerMode': JSON.stringify(mode) } });
     assert.ok(await runsX(page), 'the experimental engine draws');
-    if (!(await page.evaluate(() => !!document.querySelector('.rx-text-canvas')))) return t.skip('no HTML-in-canvas here');
     for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft']) {
       await page.keyboard.press(key);
       await page.mouse.move(640, 450); await page.mouse.move(650, 460);
       await until(page, () => {
-        const wraps = [...document.querySelectorAll('.rx-text-canvas > .page-wrap:not(.rx-unplaced)')];
+        const wraps = [...document.querySelectorAll('.rx-layers > .page-wrap:not(.rx-unplaced)')];
         const boxes = wraps.flatMap((w) => [...w.querySelectorAll('.bubble-box')].map((b) => [w, b]));
         if (!boxes.length) return false;
         for (const [w, b] of boxes) {
@@ -439,7 +435,7 @@ for (const mode of ['single', 'double']) {
         return true;
       }, null, { what: `each balloon shown hit at its place (${key})` });
       const beside = await page.evaluate(() => {
-        const xs = [...document.querySelectorAll('.rx-text-canvas > .page-wrap:not(.rx-unplaced)')].map((w) => w.getBoundingClientRect());
+        const xs = [...document.querySelectorAll('.rx-layers > .page-wrap:not(.rx-unplaced)')].map((w) => w.getBoundingClientRect());
         const left = Math.min(...xs.map((r) => r.left)), right = Math.max(...xs.map((r) => r.right));
         return [left - 8, right + 8].filter((x) => x > 0 && x < innerWidth).map((x) => document.elementFromPoint(x, innerHeight / 2)?.closest('.page-wrap')?.dataset.feedbackPage || '');
       });
@@ -453,7 +449,6 @@ for (const mode of ['single', 'double']) {
 test('views switch in place under the experimental engine: original, translation and study, never a blank page', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { gid: ST, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
   assert.ok(await runsX(page), 'the experimental engine draws');
-  if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
   await until(page, () => window.__shownWraps().some((w) => /Hello 2/.test(w.textContent)), null, { what: 'page 2\'s text' });
   await page.evaluate(() => { window.__canvasBefore = document.querySelector('.rx-canvas'); });
   const blank = (c) => c[0] < 40 && c[1] < 40 && c[2] < 45;   // (the ground or a page's card: no picture)
@@ -605,7 +600,7 @@ test('a series under the experimental engine, read as one strip: the chapter\'s 
 
 test('a series in a translation view under the experimental engine: each chapter\'s text over its pages, the view turned off in place', { skip: !chromePath() }, async (t) => {
   const page = await seriesReader(t, { at: [SER[1], 2], mode: 'single', view: 'translate' });
-  await page.evaluate(() => { window.__shownWraps = () => [...document.querySelectorAll('.rx-layers .page-wrap, .rx-text-canvas > .page-wrap')].filter((w) => (w.parentElement.classList.contains('rx-layers') ? w.style.visibility !== 'hidden' : !w.parentElement.getElementTransform(w).isIdentity)); });
+  await page.evaluate(() => { window.__shownWraps = () => [...document.querySelectorAll('.rx-layers > .page-wrap:not(.rx-unplaced)')]; });
   await until(page, () => window.__shownWraps().some((w) => /Ch2 p2/.test(w.textContent)), null, { what: 'chapter 2\'s page 2 text' });
   await page.keyboard.press(']');
   await until(page, () => window.__shownWraps().some((w) => /Ch3 p1/.test(w.textContent)), null, { what: 'chapter 3\'s text' });
@@ -1025,7 +1020,6 @@ for (const mode of ['strip', 'single', 'double']) {
     await seedTextLong();
     const page = await reader(t, { gid: TXL, extra: { 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': mode === 'strip' ? '"off"' : '"height"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"', 'shiori:readerEngineXMemory': '2' } });
     assert.ok(await runsX(page), 'the experimental engine draws');
-    if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
     await page.evaluate(() => __rx.goTo(22));
     await until(page, () => __rx.cur >= 21 && __rx.drawn(__rx.cur), null, { what: 'page 22 drawn' });
     await sleep(1200);
@@ -1038,7 +1032,7 @@ for (const mode of ['strip', 'single', 'double']) {
     const around = [-1, 0, 1, 2].map((d) => after.cur - 1 + d);
     const missing = around.filter((i) => !after.loaded.includes(i) || !after.textured.includes(i)).map((i) => i + 1);
     assert.deepEqual(missing, [], `the pages around page ${after.cur} with the translation and its text (loaded ${after.loaded.map((i) => i + 1)}, text ${after.textured.map((i) => i + 1)})`);
-    const caps = await page.evaluate(async () => { const a = __rx.textPlan.caps; await new Promise((r) => setTimeout(r, 2000)); return __rx.textPlan.caps - a; });
+    const caps = await page.evaluate(async () => { const a = __rx.textPlan.reads; await new Promise((r) => setTimeout(r, 2000)); return __rx.textPlan.reads - a; });
     assert.ok(caps <= 6, `at rest, ${caps} layers taken again in 2 s`);
   });
 }
@@ -1074,7 +1068,6 @@ test('views switched in place under the experimental engine: no frame shows one 
   await seedTextBig();
   const page = await reader(t, { gid: TXB, extra: { 'shiori:readerTranslateDisplay': '"text"', 'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"' } });
   assert.ok(await runsX(page), 'the experimental engine draws');
-  if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
   await until(page, () => __rx.drawn(__rx.cur), null, { what: 'the page drawn' });
   const cdp = await page.createCDPSession();
   const frames = [];
@@ -1112,12 +1105,11 @@ test('a zoom step with a translation\'s text on, under the experimental engine: 
   await seedTextLong();
   const page = await reader(t, { gid: TXL, view: 'translate', extra: { 'shiori:readerTranslateDisplay': '"text"' } });
   assert.ok(await runsX(page), 'the experimental engine draws');
-  if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
   await until(page, () => __rx.textPlan.wraps.length >= 3, null, { what: 'the layers near built' });
   await sleep(1500);
   await page.mouse.move(640, 450);
   await page.evaluate(() => {
-    const w = globalThis, c = document.querySelector('.rx-text-canvas');
+    const w = globalThis, c = document.querySelector('.rx-layers');
     w.__per = []; let added = 0, sized = 0;
     new MutationObserver((list) => { for (const r of list) { if (r.type === 'childList') added += [...r.addedNodes].filter((n) => n.classList?.contains('page-wrap')).length; else if (r.target.parentElement === c && r.oldValue && !r.oldValue.includes(r.target.style.width)) sized++; } }).observe(c, { childList: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true, subtree: true });
     const tick = () => { w.__per.push([added, sized]); added = 0; sized = 0; if (w.__per.length < 90) requestAnimationFrame(tick); };
@@ -1129,29 +1121,25 @@ test('a zoom step with a translation\'s text on, under the experimental engine: 
   assert.deepEqual(per.filter(([a, s]) => a > 1 || s > 1), [], 'at most one layer built and one sized again a frame');
 });
 
-// Text memory (2026-12-17): a page off screen has its text drawn into its picture (render-thread.ts merged), so the
-// pages ahead with text cost what they do without. Come back on screen, the merged page looks as it did with its
-// text laid over it (WebGPU and WebGL2: the merge draws the right way up, its text where it was).
+// Text kept (2026-12-17): a page's text is its glyphs' places (a few KB) and the glyphs, each once, in one atlas the
+// GPU holds; a page left and come back to draws its text again from them, as it was (WebGPU and WebGL2).
 for (const backend of ['webgpu', 'webgl2']) {
-  test(`a translation's text drawn into its page's picture off screen, ${backend}: the page looks the same back on screen`, { skip: !chromePath() }, async (t) => {
+  test(`a translation's text drawn by the GPU, ${backend}: a page left and come back to looks the same`, { skip: !chromePath() }, async (t) => {
     await seedTextLong();
     const page = await reader(t, { gid: TXL, extra: { 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerView': '"translate"', 'shiori:readerTranslateDisplay': '"text"', 'shiori:readerEngineXMemory': '8', 'shiori:readerEngineXBackend': JSON.stringify(backend) } });
     assert.ok(await runsX(page), 'the experimental engine draws');
-    if (!(await page.evaluate(() => typeof HTMLCanvasElement.prototype.captureElementImage === 'function'))) { t.skip('no HTML-in-canvas'); return; }
     const shot = () => page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
-    const mergedNow = async () => { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); return until(page, () => window.__rxDump && window.__rxDump.merged.split(',').filter(Boolean).map(Number), null, { what: 'the dump' }); };
     await page.evaluate(() => __rx.goTo(10));
     await until(page, () => __rx.drawn(10) && __rx.textPlan.textured.includes(9), null, { what: 'page 10 with its text' });
     await sleep(1500);
     const a = await shot();
     await page.evaluate(() => __rx.goTo(16));
-    await until(page, () => __rx.drawn(16), null, { what: 'page 16' }).catch(async (e) => { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); await sleep(300); throw new Error(`${e.message} ${JSON.stringify(await page.evaluate(() => { const d = window.__rxDump; return { cur: __rx.cur, drawn: __rx.drawnList(), shows: d.shows, merged: d.merged, R: d.R, tex: d.texP, blobs: d.blobs, jobs: d.jobs, uploads: d.uploads, want: d.want, sizes: [d.sizes[14], d.sizes[15]], textStats: d.textStats }; }))}`); });
+    await until(page, () => __rx.drawn(16), null, { what: 'page 16' });
     await sleep(1500);
-    const m = await mergedNow();
-    assert.ok(m.includes(9), `page 10, off screen, its text drawn into its picture (merged: ${m.map((i) => i + 1)}; ${JSON.stringify(await page.evaluate(() => { const d = window.__rxDump; return { tex: d.texP, txt: d.txt, txs: d.txs.map((x) => x[0]), sizes: d.sizes[9], textStats: d.textStats, budget: d.textBudget }; }))})`);
     await page.evaluate(() => __rx.goTo(10));
     await until(page, () => __rx.drawn(10), null, { what: 'page 10 again' });
-    const b = await shot(), still = await mergedNow();
+    await sleep(1500);
+    const b = await shot();
     const diff = await page.evaluate(async (a, b) => {
       const px = async (s) => { const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${s}`)).blob()); const o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); o.drawImage(bmp, 0, 0); return o.getImageData(0, 0, bmp.width, bmp.height).data; };
       const x = await px(a), y = await px(b);
@@ -1170,8 +1158,102 @@ for (const backend of ['webgpu', 'webgl2']) {
       for (let p = 0; p < x.length; p += 4) if (Math.abs(x[p] - y[p]) > 40 || Math.abs(x[p + 1] - y[p + 1]) > 40 || Math.abs(x[p + 2] - y[p + 2]) > 40) off++;
       return { off, darkA: dark(x), darkB: dark(y), n: x.length / 4 };
     }, a, b);
-    t.diagnostic(`page 10 shown ${still.includes(9) ? 'merged' : 'read again'}: ${JSON.stringify(diff)}`);
+    t.diagnostic(JSON.stringify(diff));
     assert.ok(diff.darkA > 200, `its text drawn at first (${diff.darkA} dark pixels)`);
     assert.ok(diff.darkB > diff.darkA * 0.8 && diff.off < diff.n * 0.003, `back on screen as it was: ${diff.off} pixels apart, text ${diff.darkB} dark pixels against ${diff.darkA}`);
   });
 }
+
+// GPU text (the owner, 2026-12-17: in translate and study, zooming or scrolling showed the text twice, a sharp copy over
+// a smeared one, and flickered). The text is drawn by the GPU with its page, from the glyphs' places read off its
+// layer: where the reader's own engine draws it (its ink within half a pixel of the same place in its layout, at
+// three sizes), and in every frame while zoomed and scrolled, each line of text once, at its size.
+const inkAt = async (page, clip) => {
+  const b64 = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });   // (the window, cut here: a clip is the document's)
+  return page.evaluate(async (b64, c) => {
+    const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const o = new OffscreenCanvas(c.width, c.height).getContext('2d'); o.drawImage(bmp, -c.x, -c.y);
+    const d = o.getImageData(0, 0, c.width, c.height).data;
+    let m = 0, mx = 0, my = 0;   // (darkness over the page's green, the text's white outline left out)
+    for (let p = 0; p < d.length; p += 4) { const w = Math.max(0, 150 - d[p + 1]); if (!w || d[p] > 150) continue; const i = p / 4; m += w; mx += w * (i % c.width); my += w * Math.floor(i / c.width); }
+    return { m, x: mx / m, y: my / m };
+  }, b64, clip);
+};
+test('a translation\'s text under the experimental engine is drawn where the reader\'s own engine draws it, at three sizes', { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  const at = {};
+  for (const x of [false, true]) {
+    for (const zoom of [0.5, 0.8, 1.1]) {
+      const page = await reader(t, { gid: TXL, view: 'translate', extra: { 'shiori:readerEngineX': String(x), 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': String(zoom), 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
+      assert.equal(await runsX(page), x);
+      await page.mouse.move(5, 450);
+      const sel = x ? '.rx-layers > .page-wrap:not(.rx-unplaced) .study-text' : '.page-wrap .study-text';
+      // (page 2's balloon, wholly in the window; its text's box in its layout, as each engine lays it out)
+      const box = await until(page, (sel) => {
+        for (const el of document.querySelectorAll(sel)) { const r = el.getBoundingClientRect(); if (/Hello 2$/.test(el.textContent.trim()) && r.width > 20 && r.height > 10 && r.top > 60 && r.bottom < innerHeight - 20) return { x: r.left, y: r.top, w: r.width, h: r.height }; }
+        return null;
+      }, sel, { what: 'a balloon\'s text' });
+      await sleep(1200);
+      const clip = { x: Math.floor(box.x) - 12, y: Math.floor(box.y) - 12, width: Math.ceil(box.w) + 24, height: Math.ceil(box.h) + 24 };
+      const ink = await inkAt(page, clip);
+      assert.ok(ink.m > 2000, `text drawn (${x ? 'X' : 'own'}, ${zoom}: ${ink.m})`);
+      at[`${x}:${zoom}`] = { dx: clip.x + ink.x - box.x, dy: clip.y + ink.y - box.y, m: ink.m };
+    }
+  }
+  for (const zoom of [0.5, 0.8, 1.1]) {
+    const a = at[`false:${zoom}`], b = at[`true:${zoom}`];
+    t.diagnostic(`zoom ${zoom}: ink off by ${(b.dx - a.dx).toFixed(2)}, ${(b.dy - a.dy).toFixed(2)} px, ink ${(b.m / a.m).toFixed(3)}×`);
+    assert.ok(Math.abs(b.dx - a.dx) <= 0.5 && Math.abs(b.dy - a.dy) <= 0.5, `zoom ${zoom}: the text within half a pixel of the reader's own (${(b.dx - a.dx).toFixed(2)}, ${(b.dy - a.dy).toFixed(2)})`);
+    assert.ok(Math.abs(b.m / a.m - 1) < 0.15, `zoom ${zoom}: as much ink (${(b.m / a.m).toFixed(3)}×)`);
+  }
+});
+
+test('a translation\'s text under the experimental engine, zoomed and scrolled fast: every frame shows each line once, at its size', { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  const page = await reader(t, { gid: TXL, view: 'translate', extra: { 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  await until(page, () => __rx.textPlan.textured.length >= 3, null, { what: 'the text of the pages shown' });
+  await sleep(1000);
+  const cdp = await page.createCDPSession(), frames = [];
+  cdp.on('Page.screencastFrame', async (e) => { frames.push(e.data); try { await cdp.send('Page.screencastFrameAck', { sessionId: e.sessionId }); } catch {} });
+  await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1, maxWidth: 1280, maxHeight: 900 });
+  await page.mouse.move(640, 450);
+  for (const key of ['Equal', 'Equal', 'Minus', 'Minus']) { await page.keyboard.down('Control'); await page.keyboard.press(key); await page.keyboard.up('Control'); await sleep(250); }
+  for (let k = 0; k < 16; k++) { await page.mouse.wheel({ deltaY: k < 8 ? 900 : -900 }); await sleep(30); }
+  await sleep(800);
+  await cdp.send('Page.stopScreencast'); await cdp.detach();
+  // each frame: each line of text (dark rows across the page's green), its width and height for the page's width
+  const lines = await page.evaluate(async (frames) => {
+    const out = [];
+    for (const b64 of frames) {
+      const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+      const W = bmp.width, H = bmp.height, o = new OffscreenCanvas(W, H).getContext('2d'); o.drawImage(bmp, 0, 0);
+      const d = o.getImageData(0, 0, W, H).data, row = [], green = [];
+      let gl = W, gr = -1;
+      for (let y = 0; y < H; y++) {
+        let a = -1, b = -1, l = -1, r = -1;
+        for (let x = 0; x < W; x++) { const p = (y * W + x) * 4; if (d[p + 1] > 140 && d[p] < 110 && d[p + 2] < 110) { if (l < 0) l = x; r = x; } }
+        if (l >= 0) { gl = Math.min(gl, l); gr = Math.max(gr, r); }
+        green.push(l >= 0);
+        for (let x = l + 1; l >= 0 && x < r; x++) { const p = (y * W + x) * 4; if (d[p] + d[p + 1] + d[p + 2] < 150) { if (a < 0) a = x; b = x; } }   // (on the page only)
+        row.push(a < 0 ? null : [a, b]);
+      }
+      const pw = gr - gl + 1, found = [];
+      for (let y = 0; y < H;) {
+        if (!row[y]) { y++; continue; }
+        const y0 = y; let l = W, r = 0;
+        while (y < H && row[y]) { l = Math.min(l, row[y][0]); r = Math.max(r, row[y][1]); y++; }
+        if (green[y0 - 1] && green[y] && pw > 100) found.push([(r - l + 1) / pw, (y - y0) / pw]);   // (a line cut by the window's edge left out)
+      }
+      out.push(found);
+    }
+    return out;
+  }, frames);
+  const all = lines.flat();
+  assert.ok(lines.length > 30 && all.length > 30, `${lines.length} frames, ${all.length} lines of text`);
+  // (each line: "Hello N", one or two digits: its width for the page's width one of two, its height one)
+  const hs = all.map((l) => l[1]).sort((a, b) => a - b), h = hs[hs.length >> 1];
+  const bad = all.filter(([w, hh]) => Math.abs(hh - h) > h * 0.12 + 2 / 640 || w > 0.6);
+  t.diagnostic(`${lines.length} frames, ${all.length} lines, height ${(h * 100).toFixed(2)}% of the page's width`);
+  assert.deepEqual(bad.slice(0, 5), [], `${bad.length} lines doubled or stretched`);
+});

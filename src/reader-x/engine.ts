@@ -33,6 +33,7 @@ import { READER_DOCUMENT } from '@lib/reader.js';
 import { sideNav } from './side-nav';
 import { SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from '@lib/reader-icons.js';
 import { textLayers, NEAR } from './layers';
+import { sceneOf, faceSources, familiesOf } from './text-scene';
 import { thumbStrip, type BarPress } from './thumbs';
 import { notePictures } from '@lib/reader-study.js';
 import { t } from '@lib/i18n.js';
@@ -206,10 +207,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     document.body.classList.toggle('reader-page-rtl', rtl);
     html.style.setProperty('--zoom-inv', String(1 / (devicePixelRatio || 1)));
     V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count);
-    textCanvas.style.width = `${V.vw}px`; textCanvas.style.height = `${V.vh}px`; placeCanvas();
-    // (gtext: the text layers take their pages' new sizes once a zoom settles, painted again at it; the
-    // pictures before stay drawn, scaled with their pages, until then)
-    if (layers && gtext) { clearTimeout(sizeTimer); sizeTimer = window.setTimeout(() => textNear(true), 100); }
+    placeCanvas();
+    // (the text layers take their pages' new sizes once a zoom settles; their text, drawn by the render thread from
+    // the page's own measure, scales with its page meanwhile and never waits for them)
+    if (layers) { clearTimeout(sizeTimer); sizeTimer = window.setTimeout(() => textNear(true), 100); }
   };
   let sizeTimer = 0;
   const scrollMax = () => (S ? stripMax(V, S) : spreadBoxes(V, SP[spread] || [], dims).scroll);
@@ -486,7 +487,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   showView(askedView);
   let translated = askedView === 'translate', studyOn = askedView === 'study', textOn = false, display: 'image' | 'text' = 'image';   // the translation view, its pictures (text over the page hands over still)
   // the picture a view shows (original, translated, the clean page under a translation's text), and the view
-  const picOf = () => (translated ? (display === 'text' ? 'c' : 't') : 'o');
+  // (study mode with both sides as text: its balloons over the clean page, as the current engine's study-page-bg)
+  const studyClean = () => saved.readerStudyOriginal === 'text' && saved.readerStudyDisplay === 'text';
+  const picOf = () => (translated ? (display === 'text' ? 'c' : 't') : studyOn && studyClean() ? 'c' : 'o');
   const keyOf = () => (studyOn ? 'study' : translated ? `tr-${display}` : 'off');
   // a page's own picture, for its thumbnail
   async function readOriginal(i: number): Promise<Blob | null> {
@@ -513,7 +516,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       if (rec && translated && !pageSource(rec, true, display)) rec = await api.pages.get(gidOf(i), numOf(i), urls[i], ['blob']);
       if (rec && rec.translated == null && rec.studyBg == null) readPlain.add(i); else readPlain.delete(i);
       if (rec && textOn) notePictures(urls[i], rec);
-      const src = rec && (translated ? pageSource(rec, true, display) || rec.blob || rec.dataUrl : rec.blob ?? rec.dataUrl);
+      const src = rec && (translated ? pageSource(rec, true, display) || rec.blob || rec.dataUrl : (studyOn && studyClean() && rec.studyBg) || (rec.blob ?? rec.dataUrl));
       return src ? await imageToBlob(src) : null;
     } catch { return null; }
   }
@@ -1179,8 +1182,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // what changes on screen: the picture in the translation view (its original until now), the text where the view
     // lays one and the page's layer is built (those near); the views left keep none of these pages
     const texted = new Set(layers ? layers.refresh(done) : []);
-    worker?.postMessage({ type: 'refresh', list: done.map((i) => ({ i, pic: translated, text: gtext && textOn && texted.has(i) })) });
-    if (layers) { if (gtext) textNear(true); else placeLayers(); }
+    for (const i of texted) textured.delete(i);   // (its text read again, the old shown till the new comes)
+    worker?.postMessage({ type: 'refresh', list: done.map((i) => ({ i, pic: translated, text: textOn && texted.has(i) })) });
+    if (layers) textNear(true);
   }
   const dropJobs = platform.jobs.subscribe((event: any) => {
     if (event?.kind !== 'translate' || !ownGid(String(event.gid))) return;
@@ -1193,13 +1197,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     else return;
     pageJob = -1;
   });
-  // (the element under the pointer as its events found it: a text layer the canvas draws (gtext) is hit by the pointer's
-  // events, placed by the canvas, but not by elementFromPoint)
-  let pointer: { x: number; y: number; el: Element | null } | null = null;
-  window.addEventListener('pointermove', (e) => { pointer = { x: e.clientX, y: e.clientY, el: e.target as Element }; }, { passive: true, signal });
+  let pointer: { x: number; y: number } | null = null;
+  window.addEventListener('pointermove', (e) => { pointer = { x: e.clientX, y: e.clientY }; }, { passive: true, signal });
   function hoveredFeedback() {
     if (!studyOn || !pointer) return;
-    const hit = feedbackTarget(gtext && layers ? pointer.el : document.elementFromPoint(pointer.x, pointer.y));
+    const hit = feedbackTarget(document.elementFromPoint(pointer.x, pointer.y));
     if (!hit) return;
     const i = Number(hit.wrap.dataset.feedbackPage) - 1, study = studyFor(urls[i]);
     if (!study?.bubbles[hit.index]) return;
@@ -1299,7 +1301,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   window.addEventListener('wheel', (e) => { if (autoRaf && saved.readerAutoPauseOnUp !== false && e.deltaY < 0 && !e.ctrlKey && !overDialog(e.target)) setAuto(false); }, { capture: true, passive: true, signal });
 
   // ── Text over the pages (layers.ts): a translation or study mode ──
-  let layers: ReturnType<typeof textLayers> | null = null, shown: CanvasRenderingContext2D | null = null;
+  let layers: ReturnType<typeof textLayers> | null = null;
   const layerHost = document.createElement('div');
   layerHost.className = 'rx-layers';
   layerHost.style.cssText = 'position:fixed;inset:0;z-index:1;overflow:hidden;pointer-events:none';
@@ -1318,46 +1320,23 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (S) around(cur); else for (let k = spread - 1; k <= spread + 1; k++) for (const i of SP[k] || []) around(i);
     return [...out];
   }
-  function placeLayers() {
-    if (!layers) return;
-    const rects = new Map<number, Rect>();
-    for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) rects.set(i, r); }
-    layers.frame(rects, nearPages(last.shown));
-  }
-  // a frame drawn: shown in the same task as its text is placed for it (on a 2D canvas: a bitmaprenderer's
-  // canvas showed nothing in headless Chrome)
-  function drawn(m: { bmp: ImageBitmap | null; y: number; x: number; s: number; shown: number[] }) {
-    if (shown && m.bmp) {
-      if (canvas.width !== m.bmp.width || canvas.height !== m.bmp.height) { canvas.width = m.bmp.width; canvas.height = m.bmp.height; }
-      shown.drawImage(m.bmp, 0, 0);
-    }
-    m.bmp?.close();
-    worker?.postMessage({ type: 'shown' });
-    last = { y: m.y, x: m.x || 0, s: m.s, shown: m.shown, drawn: [] };
-    placeLayers();
-    // the first page shown: the loading screen goes a frame later (the canvas's first picture showed a frame late)
-    if (m.shown.length && loadingScreen.style.display !== 'none') requestAnimationFrame(() => requestAnimationFrame(() => { if (!stopped) loadingScreen.style.display = 'none'; }));
-  }
   function startLayers(o: any) {
-    if (!gtext) viewport.appendChild(layerHost);
+    viewport.appendChild(layerHost);
     layers = textLayers({
-      host: gtext ? textCanvas : layerHost, gids: series ? chs.map((c) => c.id) : [gid], urls, view: { study: studyOn, display }, mode: () => mode, srcMeta: (i) => (series ? chs[chAt(i)]?.meta : meta), prefs: saved,
+      host: layerHost, gids: series ? chs.map((c) => c.id) : [gid], urls, view: { study: studyOn, display }, mode: () => mode, srcMeta: (i) => (series ? chs[chAt(i)]?.meta : meta), prefs: saved,
       pageW: (i) => dims[i]?.w || 0, box: (i) => boxOf(i, 0, S ? 0 : spreadOf(SP, i)),
-      tell: (need, ready) => worker?.postMessage({ type: 'text', need, ready }), again: gtext ? () => textNear(true) : placeLayers, moving: () => !!textDir,
-      ...(gtext ? { drawable: textCanvas, built: (i: number) => { builtAt.set(i, performance.now()); if (probing) stage(i, 0); },
-        // (they come with its file; read here where it brought none: a view switched in place whose picture was kept,
-        // or study pictures let go on leaving study mode)
-        pictures: (i: number) => (async () => { try { await readingP.get(i); if (!picturesMissing(urls[i])) return; const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['studyBg', 'texts'] : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated')); if (rec && !stopped) notePictures(urls[i], rec); } catch {} })() } : {}),
+      tell: (need, ready) => worker?.postMessage({ type: 'text', need, ready }), again: () => textNear(true), moving: () => !!textDir,
+      built: (i: number) => { builtAt.set(i, performance.now()); if (probing) stage(i, 0); dueScene(i); },
+      // (they come with its file; read here where it brought none: a view switched in place whose picture was kept,
+      // or study pictures let go on leaving study mode)
+      pictures: (i: number) => (async () => { try { await readingP.get(i); if (!picturesMissing(urls[i])) return; const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['studyBg', 'texts'] : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated')); if (rec && !stopped) notePictures(urls[i], rec); } catch {} })(),
     });
     layers.load(o.study || null);
     if (o.study) studyLists = o.study;
   }
-  // ── gtext: the browser paints each page's text layer (a drawable child of the canvas) once, as a picture
-  // handed to the render worker, which draws it over its page in the same pass (layers.ts). The layers are
-  // built for the pages near, as those change (never a frame's task), and placed for the pointer only at rest.
-  const gtext = !onPage() && typeof (HTMLCanvasElement.prototype as any).captureElementImage === 'function' && typeof OffscreenCanvasRenderingContext2D !== 'undefined'
-    && 'drawElementImage' in OffscreenCanvasRenderingContext2D.prototype && localStorage.getItem('shiori:readerEngineXText') !== '"dom"';   // (a test knob: the synced DOM text)
-  let nearKey = '', placeTimer = 0, placed = false, recapture = false, inPlace = false, studyLists: unknown = null;
+  // The layers are built for the pages near, as those change (never a frame's task), read for their text
+  // (readScenes), and placed for the pointer only at rest.
+  let nearKey = '', placeTimer = 0, placed = false, inPlace = false, studyLists: unknown = null;
   function onScreen(y: number, s: number) {
     if (!S) return SP[s] || [];
     const out: number[] = [];
@@ -1368,25 +1347,19 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // the render worker holds it grey until then). A layer is 50-80 ms of the main thread for a page of translated text,
   // so one is built a frame. Moving: the pages ahead whose text can be in before they leave the screen, nearest first:
   // the j-th build in line is in after j builds (TEXT_BUILD_MS each) and the text's own latency (textLat, measured from
-  // a layer built to its picture held by the render worker); a page the camera passes before then is not built (it
-  // shows grey, counted). At rest: those on screen (built again for the pointer), then ahead in the way last read and
-  // NEAR behind, as many as the text budget holds. A text once in stays in the render worker (its own budget) when its
-  // DOM goes: a page passed and come back to is not built again.
-  const textured = new Set<number>();   // the pages whose text picture the render worker holds (its 'texted')
-  let bare = new Set<number>();   // and those whose picture it holds without their text
+  // a layer built to its text held by the render thread); a page the camera passes before then is not built (it
+  // shows grey, counted). At rest: those on screen (built again for the pointer), then TEXT_AHEAD ahead in the way last
+  // read and NEAR behind. A text once in stays in the render thread (some KB a page) when its DOM goes: a page passed
+  // and come back to is not built again.
+  const textured = new Set<number>();   // the pages whose text the render thread holds (its 'texted')
   const builtAt = new Map<number, number>();
-  // (probing: each page's text on its way, ms: built, taken, drawn by the text worker, held by the render worker)
+  // (probing: each page's text on its way, ms: built, read and sent, -, held by the render thread)
   const stages: [number, number[]][] = [], stageOf = new Map<number, number[]>(), drawMs: number[][] = [];
   const stage = (i: number, k: number) => { if (k === 0) { const s = [performance.now(), 0, 0, 0]; stageOf.set(i, s); stages.push([i, s]); } else { const s = stageOf.get(i); if (s && !s[k]) s[k] = performance.now(); } };
   const retaken = new Map<number, number>();   // (at most once a second a page: retake)
-  const TEXT_BUILD_MS = 70, TEXT_MIN_SHOW = 50, TEXT_IN_LINE = 3, TEXT_HORIZON_MS = 1500;
+  const TEXT_BUILD_MS = 70, TEXT_MIN_SHOW = 50, TEXT_IN_LINE = 3, TEXT_HORIZON_MS = 1500, TEXT_AHEAD = 6;
   let textLat = 150, textRate = 0, textDir = 0, readDir = 1;
   const edgeOf = (list: number[], dir: number) => (dir > 0 ? Math.max(...list) : Math.min(...list));
-  // how many pages' text the budget holds, of the size page i is shown at
-  function textFits(i: number) {
-    const b = boxOf(i, 0, S ? 0 : spreadOf(SP, i)), px = b ? b.w * b.h * (devicePixelRatio || 1) ** 2 * 4 : 0;
-    return px > 0 ? Math.max(2, Math.floor(B.textPageBytes * 0.85 / px)) : 8;   // (a margin: a layer's picture may be a little larger than its page)
-  }
   // when page i comes on screen and leaves it, in ms from now, the camera moving `textRate` pages a second
   function textWindow(i: number) {
     const r = Math.max(0.01, Math.abs(textRate));
@@ -1400,37 +1373,28 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     return { arrive: k / r * 1000, leave: (k + 1) / r * 1000 };
   }
   // (keep: the layers kept built besides those to build: NEAR around those on screen, for the pointer at rest and the
-  // next turn; a layer let go keeps its text's picture. want: the texts the render worker keeps first, as many as the budget holds: those on
-  // screen, then the pages ahead (and NEAR behind at rest), held or not; a page is built only within it, so no text
-  // is built that the budget lets go, nor one held let go for it)
+  // next turn; a layer let go keeps its text in the render thread. want: those on screen, then the pages ahead (and NEAR
+  // behind at rest), held or not)
   function textPages(shownNow: number[]): { build: number[]; keep: number[]; want: number[] } {
     const keep = nearPages(shownNow);
     if (!shownNow.length) return { build: keep, keep, want: keep };
     const open = (i: number) => !textured.has(i);
     const inBook = (i: number) => i >= 0 && i < count;
-    const fits = Math.max(shownNow.length, textFits(shownNow[0]));
+    const fits = shownNow.length + TEXT_AHEAD;
     const want = [...shownNow];
-    // (past those the budget holds at the page's full size, the pages on from them whose picture the render worker
-    // holds without their text: a page with its text drawn into its picture costs what it does without (a grey one a
-    // quarter), so the pages ahead with text reach as far as those without)
-    const further = (dir: number) => {
-      for (let i = edgeOf(want, dir) + dir; inBook(i) && (bare.has(i) || textured.has(i)); i += dir) if (bare.has(i)) want.push(i);
-    };
     if (!textDir) {
       const behind: number[] = [];
       for (let k = 1; k <= NEAR; k++) { const i = edgeOf(shownNow, -readDir) - k * readDir; if (inBook(i)) behind.push(i); }
       for (let k = 1; want.length < fits - behind.length && inBook(edgeOf(shownNow, readDir) + k * readDir); k++) want.push(edgeOf(shownNow, readDir) + k * readDir);
       want.push(...behind.slice(0, Math.max(0, fits - want.length)));
-      further(readDir);
       // (and those on screen whose layer isn't built, their text held: built for the pointer)
       const wraps = layers?.wraps() || new Map();
       return { build: want.filter((i) => open(i) || (shownNow.includes(i) && !wraps.has(i))), keep, want };
     }
     for (let k = 1; want.length < fits && inBook(edgeOf(shownNow, textDir) + k * textDir); k++) want.push(edgeOf(shownNow, textDir) + k * textDir);
-    further(textDir);
     // (and on past them, the pages coming within TEXT_HORIZON_MS: fast, those within reach pass before their text
     // can be in (35k px/s, the strip: none was built), so the text is built for pages further on, in before their
-    // picture is (a page's text waits for it in the render worker, then is drawn into it))
+    // picture is (a page's text waits for it in the render thread))
     const cands = [...shownNow].sort((a, b) => (a - b) * textDir).concat(want.slice(shownNow.length));
     for (let i = edgeOf(want, textDir) + textDir; inBook(i) && textWindow(i).arrive <= TEXT_HORIZON_MS; i += textDir) cands.push(i);
     const wraps = layers?.wraps() || new Map();
@@ -1453,35 +1417,28 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     retake(build);
     if (!force && key === nearKey) return;
     nearKey = key;
-    worker?.postMessage({ type: 'textWant', list: want });
     // (the pages shown first: a layer sized again is one a frame)
     const shownRects = new Map<number, Rect>();
     for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) shownRects.set(i, r); }
     layers.frame(shownRects, build, keep);
     if (placed) placeAtRest();   // (at rest: those built now placed too)
   }
-  // A page to build whose layer is built and was taken, but whose text the render worker doesn't hold (let go for
-  // the budget, or drawn into its picture and wanted again: its picture read sharper, a translation come): taken
-  // again, as its layer is kept near and nothing in it changes. (At most once a second a page: a text on its way is
-  // in within some 150 ms; never a loop with the budget, the pages built being those it holds.)
+  // A page to build whose layer is built but whose text the render thread doesn't hold (read before its faces or its
+  // scale were in, or the read let go as nothing changed): read again, at most once a second a page
   let retakeTimer = 0;
   signal.addEventListener('abort', () => clearTimeout(retakeTimer));
   function retake(build: number[]) {
     const now = performance.now(), wraps = layers?.wraps();
-    let again = false, later = false;
+    let later = false;
     for (const i of build) {
-      const w = wraps?.get(i);
-      if (!w || textured.has(i)) continue;
-      // (one marked changed waits for a paint that may not come: nothing of it looks different; and one built but
-      // never taken, a second on: its first paint went by while it waited (a face, a picture))
+      if (!wraps?.get(i) || textured.has(i)) continue;
       if (now - (retaken.get(i) ?? builtAt.get(i) ?? -1e9) < 1000) { later = true; continue; }
-      changed.add(w); due.add(w); retaken.set(i, now); again = true;   // (due: a paint asked for lists only what changed in it)
+      retaken.set(i, now); sentScene.delete(`${keyOf()}:${i}`); dueScene(i);
     }
-    if (again) (textCanvas as any).requestPaint?.();
     // (at rest nothing else comes to look again)
-    if ((later || again) && !retakeTimer) retakeTimer = window.setTimeout(() => { retakeTimer = 0; if (!stopped) textNear(true); }, 1000);
+    if (later && !retakeTimer) retakeTimer = window.setTimeout(() => { retakeTimer = 0; if (!stopped) textNear(true); }, 1000);
   }
-  // the pages whose text the render worker holds, told as that changes: the latency of each newly in measured
+  // the pages whose text the render thread holds, told as that changes: the latency of each newly in measured
   function texted(list: string) {
     const now = performance.now(), next = new Set(list ? list.split(',').map(Number) : []);
     if (probing) textLog.push([now, cur, list]);
@@ -1511,78 +1468,56 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (textDir) { textDir = 0; textRate = 0; textNear(); }   // (at rest: those on screen, then ahead)
     const rects = new Map<number, Rect>();
     for (const i of last.shown) { const r = boxOf(i, last.y, last.s, last.x); if (r) rects.set(i, r); }
-    layers.place(rects); placed = true; placedRects = rects;
+    layers.place(rects); placed = true;
   }
-  let placedRects: Map<number, Rect> | null = null;
-  // (the paint event lists every drawable child each time the canvas is painted, as the page scrolls or a layer is
-  // added: some 9 layers taken again a frame, each drawn into a texture, and the GPU's time went on them rather than on
-  // the pages. A layer is taken when built and again only when it changes: its DOM (a new size, a balloon revealed),
-  // a picture in it loaded, a font come in, and at rest what the pointer does on it (its hover is CSS's alone: the
-  // layers it goes in and out of, and the one text is selected in). Taken as the browser listed them at rest, each
-  // placing for the pointer painted the canvas again and took them all again: some 300 a second, at rest, for ever,
-  // and the text worker, behind by a thousand, drew a view left for seconds after a switch)
-  const captured = new WeakSet<Element>(), changed = new WeakSet<Element>();
-  // (a layer's pictures (a study page's clean picture, a balloon's) decoded before it is taken: taken without them, its
-  // text showed over the page's original for a frame, as a study page was opened)
-  // (then taken at the next paint, which lists only what changed in it: those waiting, `due`)
-  const decoded = new WeakSet<HTMLImageElement>(), decoding = new WeakSet<HTMLImageElement>(), due = new Set<Element>();
-  let fontsWait = false;
-  // (caps: each capture numbered, so one made before its page's text was let go is dropped when it comes)
-  let textWorker: Worker | null = null, caps = 0, gpuMaxDim = 8192;
-  const changedAt = (n: Node | null) => { const w = (n instanceof Element ? n : n?.parentElement)?.closest('.page-wrap'); if (w) changed.add(w); };
-  function watchLayers() {
-    const mo = new MutationObserver((list) => { for (const r of list) changedAt(r.target); });
-    mo.observe(textCanvas, { subtree: true, childList: true, attributes: true, characterData: true });
-    signal.addEventListener('abort', () => mo.disconnect());
-    textCanvas.addEventListener('load', (e) => changedAt(e.target as Node), { capture: true, signal });
-    const pointed = (e: Event) => { if (placed) { changedAt(e.target as Node); (textCanvas as any).requestPaint?.(); } };
-    textCanvas.addEventListener('pointerover', pointed, { capture: true, signal });
-    textCanvas.addEventListener('pointerout', pointed, { capture: true, signal });
-    document.addEventListener('selectionchange', () => { const n = document.getSelection()?.anchorNode; if (n && textCanvas.contains(n)) { changedAt(n); (textCanvas as any).requestPaint?.(); } }, { signal });
-    document.fonts?.addEventListener?.('loadingdone', () => { if (layers) for (const w of layers.wraps().values()) changed.add(w); }, { signal } as AddEventListenerOptions);
-  }
-  function onPaint(e: Event) {
-    const list: Element[] = recapture && layers ? [...layers.wraps().values()] : [...new Set([...((e as unknown as { changedElements?: Element[] }).changedElements || []), ...due])];
-    due.clear();
-    const all = recapture;
-    recapture = false;
-    for (const el of list) {
-      const i = layers ? layers.pageOf(el) : -1;
-      if (i < 0 || (!all && captured.has(el) && !changed.has(el))) continue;
-      // (nor while a font is coming in: taken in the fallback face, its text changed face a few frames later)
-      if (document.fonts?.status === 'loading') { changed.add(el); due.add(el); if (!fontsWait) { fontsWait = true; void document.fonts.ready.then(() => { fontsWait = false; if (!stopped) (textCanvas as any).requestPaint?.(); }); } continue; }
-      const waits = [...el.querySelectorAll('img')].filter((im) => !decoded.has(im));
-      if (waits.length) {   // (taken once they are decoded: the canvas painted again for it)
-        changed.add(el);
-        for (const im of waits) if (!decoding.has(im)) { decoding.add(im); void im.decode().catch(() => {}).then(() => { decoded.add(im); if (!stopped && el.isConnected) { due.add(el); (textCanvas as any).requestPaint?.(); } }); }
-        continue;
-      }
-      // (same: a layer built again whose text the render worker holds, nothing in it changed since: a page whose text
-      // is drawn into its picture keeps it, never read again for it (each page come on screen at rest is built again
-      // for the pointer))
-      const same = !captured.has(el) && textured.has(i);
-      captured.add(el); changed.delete(el);
-      try {
-        // at its wrap's box in the canvas's pixels (the browser's own size for it, getElementImageDefaultSize, is at
-        // times a frame behind), within what the GPU takes; drawn in the text worker, which hands it on
-        const s = (el as HTMLElement).style, k = Math.round(V.vw * (devicePixelRatio || 1)) / V.vw;
-        let w = Math.ceil(parseFloat(s.width) * k - 0.01), h = Math.ceil(parseFloat(s.height) * k - 0.01);
-        if (!(w > 0 && h > 0)) continue;
-        const fit = Math.min(1, gpuMaxDim / w, gpuMaxDim / h); w = Math.floor(w * fit); h = Math.floor(h * fit);
-        const im = (textCanvas as any).captureElementImage(el);
-        textWorker?.postMessage({ i, im, w, h, key: keyOf(), cap: ++caps, d: Math.abs(i - cur), same }, [im]);
-        if (probing) stage(i, 1);   // (d: the nearest drawn first)
-      } catch {}
+  // ── The text's scenes (text-scene.ts): each layer built is read once it has its scale and its faces, and again
+  // when it changes (a balloon revealed, a face come in, a new size), a few ms a frame; sent to the render thread,
+  // which draws it, its faces to the glyph worker (and to the render thread, where it draws from them) ──
+  const sceneDue = new Map<number, number>();   // (page → tries: one not ready is tried again each frame, some 2 s)
+  const sentScene = new Map<string, number>();   // (view:page → the last sent's hash: a scene read the same isn't sent again)
+  const facesSent = new Set<string>();
+  let sceneRaf = 0, glyphWorker: Worker | null = null, gpuMaxDim = 8192, sceneReads = 0;   // (sceneReads: layers read, for the tests)
+  const SCENE_MS = 6, SCENE_TRIES = 120;
+  function dueScene(i: number) { sceneDue.set(i, 0); if (!sceneRaf && !stopped) sceneRaf = requestAnimationFrame(readScenes); }
+  function readScenes() {
+    sceneRaf = 0;
+    if (!layers || stopped) return;
+    const t0 = performance.now(), wraps = layers.wraps();
+    // (nor while a face is coming in: read in the fallback, its text changed face a few frames later)
+    if (document.fonts?.status !== 'loading') for (const [i, tries] of sceneDue) {
+      if (performance.now() - t0 > SCENE_MS) break;
+      const w = wraps.get(i);
+      if (!w) { sceneDue.delete(i); continue; }
+      const sc = sceneOf(w);
+      if (!sc) { if (tries >= SCENE_TRIES) sceneDue.delete(i); else sceneDue.set(i, tries + 1); continue; }
+      sceneDue.delete(i); sceneReads++;
+      let h = 2166136261;   // (FNV-1a over its glyphs and keys)
+      const u = new Uint32Array(sc.g.buffer);
+      for (let k = 0; k < u.length; k++) h = Math.imul(h ^ u[k], 16777619);
+      for (const k of sc.keys) for (let c = 0; c < k.length; c++) h = Math.imul(h ^ k.charCodeAt(c), 16777619);
+      const id = `${keyOf()}:${i}`;
+      if (sentScene.get(id) === h) continue;
+      sentScene.set(id, h);
+      const fresh = new Set<string>();
+      for (const k of sc.keys) for (const f of familiesOf(k.slice(0, k.indexOf('\u0001')))) if (!facesSent.has(f)) { facesSent.add(f); fresh.add(f); }
+      if (fresh.size) { const faces = faceSources(fresh); if (faces.length) { glyphWorker?.postMessage({ faces }); worker?.postMessage({ type: 'faces', faces }); } }
+      worker?.postMessage({ type: 'scene', i, key: keyOf(), keys: sc.keys, g: sc.g }, [sc.g.buffer]);
+      if (probing) stage(i, 1);
     }
+    if (sceneDue.size) sceneRaf = requestAnimationFrame(readScenes);
   }
-  // (drawing a layer's picture in the text worker places the layer for the pointer where it was drawn, the text
-  // canvas's top left at its pixels' scale: at rest it is placed again where its page is, as each is drawn)
-  let replaceRaf = 0;
-  function onTextDrawn(e: MessageEvent) {
-    if (probing) { stage(e.data?.drawn, 2); drawMs.push(e.data?.ms); }
-    if (!placed || replaceRaf) return;
-    replaceRaf = requestAnimationFrame(() => { replaceRaf = 0; if (placed && placedRects && !stopped) layers?.place(placedRects); });
-  }
+  signal.addEventListener('abort', () => cancelAnimationFrame(sceneRaf));
+  // (what changes a layer: its DOM, a balloon revealed or a picture of it in; not its wrap placed or unplaced)
+  new MutationObserver((list) => {
+    if (!layers) return;
+    for (const r of list) {
+      const w = (r.target instanceof Element ? r.target : r.target.parentElement)?.closest('.page-wrap') as HTMLElement | null;
+      if (!w || (r.target === w && r.type === 'attributes')) continue;
+      const i = layers.pageOf(w);
+      if (i >= 0 && !sceneDue.has(i)) dueScene(i);
+    }
+  }).observe(layerHost, { subtree: true, childList: true, attributes: true, characterData: true });
+  document.fonts?.addEventListener?.('loadingdone', () => { if (layers) for (const i of layers.wraps().keys()) dueScene(i); }, { signal } as AddEventListenerOptions);
   // Translate (T, its buttons) and study mode (B): the engine started again in the view
   function setView(target: 'off' | 'translate' | 'study') {
     if (opened && target === 'translate' && !translatable) target = 'off';
@@ -1593,14 +1528,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     translated = target === 'translate'; studyOn = target === 'study'; showView(target);   // (its buttons say so at once, as the engine starts again in it)
     if (inPlace) switchView(); else restart();
   }
-  // A view switched in place (gtext): the render worker keeps showing the view before until the new one is ready
+  // A view switched in place: the render worker keeps showing the view before until the new one is ready
   // on every page on screen, then swaps in one frame; the new view's text layers built as they are at opening.
   function switchView() {
     textOn = translated || studyOn;
     worker?.postMessage({ type: 'showView', pic: picOf(), key: keyOf(), text: textOn });
-    textWorker?.postMessage({ view: keyOf() });   // (the captures of the view left, waiting there: let go)
     layers?.stop(); layers = null; nearKey = '';
-    if (textOn) { startLayers({ study: studyLists }); placed = true; textNear(true); }
+    if (textOn) { startLayers({ study: studyLists }); placed = true; textNear(true); } else layerHost.remove();
     syncSide(); update();
   }
 
@@ -1609,14 +1543,6 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   canvas.className = 'rx-canvas';
   canvas.setAttribute('aria-hidden', 'true');
   canvas.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px;z-index:0;display:block;touch-action:manipulation`;   // (a touch pans the document, which moves the camera, and pinches; no wait for a double tap)
-  // (gtext) the pages' text layers are this canvas's drawable children, over the pages' canvas and drawing nothing
-  // of its own: the browser paints each layer for it, and its picture is drawn by the text worker, whose canvas this
-  // is (a layer's picture is drawn only by the canvas it is a child of), off the render thread. Placed at rest for
-  // the pointer (layers.ts place), its layers alone take it.
-  const textCanvas = document.createElement('canvas');
-  textCanvas.className = 'rx-text-canvas';
-  textCanvas.setAttribute('aria-hidden', 'true');
-  textCanvas.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px;z-index:0;display:block;pointer-events:none`;
   const rgb = (css: string) => {
     const x = new OffscreenCanvas(1, 1).getContext('2d')!;
     x.fillStyle = '#000'; x.fillStyle = css; x.fillRect(0, 0, 1, 1);
@@ -1694,7 +1620,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (stopped) return;
     switch (m.type) {
       case 'ready':
-        if (!textOn || gtext) loadingScreen.style.display = 'none';   // (text on: once a page has shown, drawn)
+        loadingScreen.style.display = 'none';
         rendererAs = { kind: m.backend, adapter: m.adapter || '', why: m.why || '' }; gpuMaxDim = m.maxDim || gpuMaxDim;
         if (m.why) console.warn('[reader] WebGPU:', m.why);   // (the reasons, logged where a page's console shows them)
         sayRenderer();
@@ -1706,10 +1632,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'gpuError': gpuErr = m.why || ''; console.warn('[reader] GPU error:', gpuErr); sayRenderer(); break;
       case 'want': want = m.list; pumpFiles(); break;
       case 'loaded': showLoaded(m.list); break;
-      case 'texted': bare = new Set(m.bare ? m.bare.split(',').map(Number) : []); texted(m.list); break;
-      case 'frame': drawn(m); break;
-      case 'at': shownAt(m); if (gtext) textAt(m); break;
-      case 'textLost': recapture = true; (textCanvas as any).requestPaint?.(); break;
+      case 'texted': texted(m.list); break;
+      case 'at': shownAt(m); textAt(m); break;
       case 'drawn': drawnNow = m.list; break;
       case 'stats': showNumbers(m.s); if (probing || (globalThis as any).__rxTest) (globalThis as any).__rxStats = m.s; break;
       // Automatic decode threads: more while they make pages faster, one let go where it made them slower
@@ -1859,41 +1783,27 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (S) camY = S.y[start]; else { spread = spreadOf(SP, start); camY = 0; }
     cur = S ? stripPage(V, S, camY) : lead(spread);
     if (S && cur !== start) { camY = Math.max(0, S.y[start]); cur = start; }
-    // text over the pages: without gtext, frames come here as pictures, drawn as the layers are placed for them
-    // (layers.ts); gtext where the gallery has a translation or study layers: each layer painted by the browser,
-    // drawn in the text worker, uploaded by the render worker, and views switch in place; otherwise a view turned
-    // on starts the engine again
-    const gt = gtext && (textOn || translatable || studyable), sync = textOn && !gtext;
+    // text over the pages (a translation or study layers in the gallery): drawn by the render thread, its glyphs by a
+    // worker of their own (glyph-worker.ts); views switch in place
+    const gt = textOn || translatable || studyable;
     inPlace = gt;
-    let textPort: MessagePort | null = null;
+    let glyphPort: MessagePort | null = null;
     if (gt) {
-      textCanvas.setAttribute('content', 'drawable'); textCanvas.addEventListener('paint', onPaint, { signal }); watchLayers();
-      canvas.after(textCanvas);
-      const tOff = textCanvas.transferControlToOffscreen();
-      textWorker = new Worker(new URL('./text-worker.ts', import.meta.url), { type: 'module' });
-      textWorker.onmessage = onTextDrawn;
+      glyphWorker = new Worker(new URL('./glyph-worker.ts', import.meta.url), { type: 'module' });
       const ch = new MessageChannel();
-      textWorker.postMessage({ port: ch.port1, canvas: tOff }, [ch.port1, tOff]);
-      textPort = ch.port2;
+      glyphWorker.postMessage({ port: ch.port1 }, [ch.port1]);
+      glyphPort = ch.port2;
     }
-    const off = sync || main ? null : canvas.transferControlToOffscreen();
-    if (gt && textOn) startLayers(o);
-    if (sync && !main) {
-      // sized as the frames will come before the first: a canvas resized as a frame is drawn showed it a frame late
-      canvas.width = Math.max(1, Math.round(V.vw * (devicePixelRatio || 1))); canvas.height = Math.max(1, Math.round(V.vh * (devicePixelRatio || 1)));
-      shown = canvas.getContext('2d', { alpha: false, desynchronized: false });
-      shown!.fillStyle = `rgb(${ground.map((v) => Math.round(v * 255)).join(',')})`; shown!.fillRect(0, 0, canvas.width, canvas.height);
-      startLayers(o);
-    } else if (sync) startLayers(o);
-    worker.postMessage({ type: 'init', synced: sync, gtext: gt, pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
-      // (text on: a screen's worth less, for the frame shown here: measured over the GPU cap without)
-      textureBytes: sync ? Math.max(B.textureBytes / 3, B.textureBytes - innerWidth * innerHeight * (devicePixelRatio || 1) ** 2 * 4) : B.textureBytes, fileBytes: B.fileBytes, textBytes: B.textBytes, textPageBytes: B.textPageBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
-      backend: ({ '"webgl2"': 'webgl2', '"none"': 'none', '"fail"': 'fail' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', textPort }, [...(off ? [off] : []), ...ports, ...(textPort ? [textPort] : [])]);
+    const off = main ? null : canvas.transferControlToOffscreen();
+    if (textOn) startLayers(o);
+    worker.postMessage({ type: 'init', pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
+      textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
+      backend: ({ '"webgl2"': 'webgl2', '"none"': 'none', '"fail"': 'fail' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', glyphPort }, [...(off ? [off] : []), ...ports, ...(glyphPort ? [glyphPort] : [])]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue / 100 });
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
-    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, stages, drawMs, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])], caps }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
+    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, stages, drawMs, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, reads: sceneReads, textured: [...textured], wraps: [...(layers?.wraps().keys() || [])] }; }, budget: B, goTo: (n: number) => goTo(n - 1), dump: () => worker?.postMessage({ type: 'dump' }), lose: () => worker?.postMessage({ type: 'lose' }) };
   }
   open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
 
@@ -1914,8 +1824,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       worker = null;
       setTimeout(() => w?.terminate(), 200);   // (after it has let its GPU pictures go)
       for (const d of decoders) d.terminate();
-      textWorker?.terminate();
-      canvas.remove(); textCanvas.remove();
+      glyphWorker?.terminate();
+      canvas.remove();
       layers?.stop(); layerHost.remove(); clearTimeout(placeTimer); clearTimeout(sizeTimer);
       cancelAnimationFrame(autoRaf); autoBar.remove();
       dropJobs(); liveTimers.forEach((h) => clearTimeout(h)); closePageProperties(); closeFeedback(); clearPageStatus();

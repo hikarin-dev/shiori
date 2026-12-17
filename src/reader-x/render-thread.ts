@@ -14,7 +14,8 @@
 //   - the GPU's pages within their budget, the farthest from the camera let go first (behind before ahead).
 // Running out of budget, a failed allocation or a lost device shrinks what is kept, never stops the pages:
 // a page without its picture shows the reader's card colour, as the current engine's does.
-import { webgpu, webgl2, canvas2d, type Backend, type Tex, type Quad } from './gpu';
+import { webgpu, webgl2, canvas2d, GLYPH_F, type Backend, type Tex, type Quad } from './gpu';
+import { GLYPH, REF, addFace, type Scene, type GlyphBits, type Face } from './glyphs';
 import { strip, rowAt, spreads, spreadBoxes, pageBox, room, stripPage, type View, type Dim, type Strip } from './layout';
 
 // Where it runs: a worker of its own (render-worker.ts), or the page itself (engine.ts, where a canvas can't be
@@ -33,28 +34,102 @@ export function renderThread(scope: Scope, onMain = false) {
 
   let be: Backend | null = null;
   let canvas: OffscreenCanvas | HTMLCanvasElement;
-  // Text over the pages (a translation as text, study mode: reader-x/layers.ts): each frame goes to the main thread
-  // as a picture, shown there with the text layers placed for that very frame (synced), and a page that has text
-  // shows only once its text is built (spec §3): `needText` the pages with text (null: not known yet, all of them),
-  // `textReady` those whose text is built.
+  // Text over the pages (a translation as text, study mode): each page's text comes once as its glyphs' places
+  // (text-scene.ts, a Scene: some KB a page), kept by view for as long as the reader is open, and drawn over its page
+  // in the same pass, by the same camera (gpu.ts): it can't drift, stretch or be drawn twice, and is sharp at any
+  // zoom with nothing drawn again. A page that has text shows only once its scene and all its glyphs are in (spec §3):
+  // `needText` the pages with text (null: not known yet, all of them).
   let synced = false, needText: Set<number> | null = null, inFlight = false;   // (one frame on its way at a time: GPU memory)
-  const textReady = new Set<number>();
-  // Or (gtext, where the browser draws HTML into a canvas): each page's text layer comes here once as the browser
-  // painted it (an ElementImage of the canvas's own child), kept as a texture (TX) and drawn over its page in the same
-  // pass, so it moves with its page in every frame; a page with text shows once its text texture is in (textReady).
-  let gtext = false;
-  const TX = new Map<number, Tex>();
-  // A page off screen whose text is in is drawn with it into one picture (merged), its picture and text let go:
-  // it costs what the page alone did (a grey page with grey text kept in a quarter), so the pages ahead with their
-  // text are as many as without (pages ahead with text 8 MB each at 2560×1440 kept 5 within 72 MB). Its text
-  // changed (the pointer, a translation come) or its picture wanted sharper (a zoom): read again (R), the merged
-  // picture shown till both are in.
-  const merged = new Set<number>();
-  const MERGE_A_FRAME = 2;
-  function dropText(i: number) { if (merged.has(i)) drop(i); const t = TX.get(i); if (t) { TX.delete(i); texBytes -= t.bytes; be?.free(t); } textReady.delete(i); textQ.get(i)?.bmp.close(); textQ.delete(i); textSeq.set(i, (textSeq.get(i) || 0) + 1); }
-  function dropQueuedText() { for (const p of textQ.values()) p.bmp.close(); textQ.clear(); }
-  // Views switched in place (gtext): the pictures and text of the views left are kept for the pages near the screen
-  // (kept: by picture, original 'o', translated 't', clean 'c'; keptText: by view), so a switch back is a swap in the
+  // (t: its box unrounded, [x, y, w] in device px: its text placed as the browser places it, where the picture is put on
+  // whole pixels)
+  type Q = Quad & { i: number; sc?: Scene | null; t: number[] };
+  let scenes = new Map<number, Scene>();
+  const keptScenes = new Map<string, Map<number, Scene>>();   // (the views left's, by view: a switch back has them at once)
+  // The glyphs: fields (glyphs.ts) drawn by the glyph worker, packed in the backend's atlas in shelves; let go all
+  // at once when it is full (asked again as the pages shown need them) or the device is lost. A 'fill' backend (the
+  // 2D canvas) draws each from its face instead: a page is ready once its faces are in.
+  const glyphAt = new Map<string, { u0: number; v0: number; u1: number; v1: number; ox: number; oy: number; w: number; h: number } | null>();
+  const askedGlyphs = new Set<string>();
+  let glyphPort: MessagePort | null = null, atlasGen = 1, shelfX = 0, shelfY = 0, shelfH = 0;
+  const readyIn = new WeakMap<Scene, number>();   // (a scene found whole, in this atlas's generation)
+  const facesIn = new WeakSet<Scene>(), facesAsked = new WeakSet<Scene>();
+  function textReady(i: number, sc = scenes.get(i)) {
+    if (!sc || !be) return false;
+    if (be.text === 'fill') {
+      if (facesIn.has(sc)) return true;
+      if (!facesAsked.has(sc)) {
+        facesAsked.add(sc);
+        const fonts = ((globalThis as any).fonts || (globalThis as any).document?.fonts) as FontFaceSet | undefined, byFont = new Map<string, string>();
+        for (const k of sc.keys) { const c = k.indexOf('\u0001'); byFont.set(k.slice(0, c), (byFont.get(k.slice(0, c)) || '') + k.slice(c + 1)); }
+        void Promise.all([...byFont].map(([f, chs]) => fonts?.load(f, chs).catch(() => {}))).then(() => { facesIn.add(sc); dirty = true; kick(); });
+      }
+      return false;
+    }
+    if (readyIn.get(sc) === atlasGen) return true;
+    const miss = sc.keys.filter((k) => !glyphAt.has(k));
+    if (!miss.length) { readyIn.set(sc, atlasGen); return true; }
+    const ask = miss.filter((k) => !askedGlyphs.has(k));
+    if (ask.length && glyphPort) { for (const k of ask) askedGlyphs.add(k); glyphPort.postMessage({ keys: ask }); }
+    return false;
+  }
+  function onGlyphs(list: GlyphBits[]) {
+    if (!be || be.text !== 'field') return;
+    const A = be.atlasSize;
+    for (const g of list) {
+      askedGlyphs.delete(g.key);
+      if (!g.data) { glyphAt.set(g.key, null); continue; }
+      if (shelfX + g.w > A) { shelfX = 0; shelfY += shelfH + 1; shelfH = 0; }
+      if (shelfY + g.h > A) {   // (full: every glyph let go, asked again as the pages shown need them)
+        glyphAt.clear(); atlasGen++; shelfX = 0; shelfY = 0; shelfH = 0;
+      }
+      be.atlasPut(shelfX, shelfY, g.w, g.h, g.data);
+      glyphAt.set(g.key, { u0: shelfX / A, v0: shelfY / A, u1: (shelfX + g.w) / A, v1: (shelfY + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h });
+      shelfX += g.w + 1; shelfH = Math.max(shelfH, g.h);
+    }
+    dirty = true; kick();
+  }
+  function forgetGlyphs() { glyphAt.clear(); askedGlyphs.clear(); atlasGen++; shelfX = 0; shelfY = 0; shelfH = 0; }
+  // The frame's glyph instances (gpu.ts GLYPH_F floats each), for the pages it draws: each page's outlines, then its
+  // glyphs, placed by its quad (its page's box in device px; a scene is in the page's width)
+  let glyphBuf = new Float32Array(GLYPH_F * 4096), glyphN = 0;
+  function glyphsFor(quads: Q[]): { inst: Float32Array; keys: string[] | null } {
+    glyphN = 0;
+    const fill = be?.text === 'fill', keys: string[] = [], keyIdx = new Map<string, number>(), lit = 1 - dim;
+    for (const q of quads) {
+      const sc = q.sc;
+      q.glyphs = undefined;
+      if (!q.tex || !sc || !textReady(q.i, sc)) continue;
+      const g = sc.g, n = g.length / GLYPH, [X0, Y0, W] = q.t, from = glyphN;
+      if ((glyphN + 2 * n) * GLYPH_F > glyphBuf.length) { const b = new Float32Array(2 ** Math.ceil(Math.log2((glyphN + 2 * n) * GLYPH_F))); b.set(glyphBuf.subarray(0, glyphN * GLYPH_F)); glyphBuf = b; }
+      for (const pass of [0, 1]) for (let j = 0; j < n; j++) {
+        const o = j * GLYPH, ow = g[o + 10];
+        if (pass === 0 && !(ow > 0)) continue;
+        const key = sc.keys[g[o]];
+        const px = X0 + g[o + 1] * W, py = Math.round(Y0 + g[o + 2] * W), sc1 = g[o + 3] * W / REF, turn = g[o + 4], sx = g[o + 5];
+        const c = pass === 0 ? o + 11 : o + 6, grow = pass === 0 ? ow * W : 0, b = glyphN * GLYPH_F;
+        if (fill) {
+          let ki = keyIdx.get(key);
+          if (ki == null) { ki = keys.length; keys.push(key); keyIdx.set(key, ki); }
+          glyphBuf.set([ki, px, py, sc1, turn, sx, g[c] * lit, g[c + 1] * lit, g[c + 2] * lit, g[c + 3], grow], b);
+          glyphN++; continue;
+        }
+        const at = glyphAt.get(key);
+        if (!at) continue;   // (nothing to draw: a space)
+        // (the cell's axes: across and down, a quarter turn clockwise for a sideways glyph)
+        const ex = turn ? 0 : 1, ey = turn ? 1 : 0, dx = turn ? -1 : 0, dy = turn ? 0 : 1, k = sc1 * sx;
+        glyphBuf[b] = px + at.ox * k * ex + at.oy * sc1 * dx; glyphBuf[b + 1] = py + at.ox * k * ey + at.oy * sc1 * dy;
+        glyphBuf[b + 2] = at.w * k * ex; glyphBuf[b + 3] = at.w * k * ey; glyphBuf[b + 4] = at.h * sc1 * dx; glyphBuf[b + 5] = at.h * sc1 * dy;
+        glyphBuf[b + 6] = at.u0; glyphBuf[b + 7] = at.v0; glyphBuf[b + 8] = at.u1; glyphBuf[b + 9] = at.v1;
+        glyphBuf[b + 10] = g[c] * lit; glyphBuf[b + 11] = g[c + 1] * lit; glyphBuf[b + 12] = g[c + 2] * lit; glyphBuf[b + 13] = g[c + 3];
+        glyphBuf[b + 14] = Math.min(sc1, k); glyphBuf[b + 15] = grow;
+        glyphN++;
+      }
+      q.glyphs = [from, glyphN - from];
+    }
+    return { inst: glyphBuf.subarray(0, glyphN * GLYPH_F), keys: fill ? keys : null };
+  }
+  // Views switched in place: the pictures of the views left are kept for the pages near the screen (kept: by
+  // picture, original 'o', translated 't', clean 'c'; their text by view, keptScenes), so a switch back is a swap in the
   // next frame; and after a switch the screen goes on showing the view before, whole, until every page on it is
   // ready in the new one (flip), never a page blank or half the screen in each view.
   let picKey = 'o', viewKey = 'off';
@@ -62,10 +137,11 @@ export function renderThread(scope: Scope, onMain = false) {
   // mixed, for the tests: never one)
   const picOfView = new Map<string, string>();
   let mixed = 0;
-  function noteMixed(quads: Quad[]) {
-    for (const q of quads) if (q.tex && q.text && q.text.of && q.tex.of && picOfView.get(q.text.of) !== q.tex.of) { mixed++; return; }
+  const sceneView = new WeakMap<Scene, string>();
+  function noteMixed(quads: Q[]) {
+    for (const q of quads) if (q.tex && q.glyphs?.[1] && q.sc && q.tex.of && picOfView.get(sceneView.get(q.sc) || '') !== q.tex.of) { mixed++; return; }
   }
-  const kept = new Map<string, Map<number, Tex>>(), keptText = new Map<string, Map<number, Tex>>();
+  const kept = new Map<string, Map<number, Tex>>();
   let flip: { pic: string; key: string; until: number } | null = null;
   // (FLIP_MS: a stand-by for a view that never comes ready (its text never built): a page's text takes up to a second
   // or two after a switch, its layer built and drawn, and the view before was let go at 1.5 s, the pages on screen
@@ -79,7 +155,6 @@ export function renderThread(scope: Scope, onMain = false) {
   function setView(m: { pic: string; key: string; text: boolean }) {
     if (m.key === viewKey) return;
     const near = (i: number) => distance(i) <= KEEP_NEAR;
-    for (const i of [...merged]) { dropRefresh(i); drop(i); }   // (a page with this view's text in it: of no other view)
     // what this view showed, kept for the pages near; the new view's own, kept from before, taken back
     if (picKey !== m.pic) {
       const k = kept.get(picKey) || new Map<number, Tex>(); kept.set(picKey, k);
@@ -95,30 +170,28 @@ export function renderThread(scope: Scope, onMain = false) {
       uploads.splice(0).forEach((u) => u.image.close());
       askedAt.clear(); lastWant = '';
     }
-    const kt = keptText.get(viewKey) || new Map<number, Tex>(); keptText.set(viewKey, kt);
-    for (const [i, t] of TX) { if (near(i)) { kt.set(i, t); keptBytes += t.bytes; } else { texBytes -= t.bytes; be?.free(t); } }
-    TX.clear(); textReady.clear(); dropQueuedText();
-    const tb = keptText.get(m.key);
-    if (tb) { for (const [i, t] of tb) { TX.set(i, t); textReady.add(i); keptBytes -= t.bytes; } keptText.delete(m.key); }
+    keptScenes.set(viewKey, scenes); stale.clear();
+    scenes = keptScenes.get(m.key) || new Map();
+    keptScenes.delete(m.key);
     flip = { pic: picKey, key: viewKey, until: performance.now() + FLIP_MS };
     picKey = m.pic; viewKey = m.key; picOfView.set(viewKey, picKey);
     needText = m.text ? null : new Set();   // (text: which pages have it is told once the new layers know)
     dirty = true; kick();
   }
   // The view before, on screen until the new one is ready on every page there (flip)
-  function flipped(quads: Quad[]) {
+  function flipped(quads: Q[]): Q[] {
     if (!flip) return quads;
     const ready = quads.every((q) => shows(idxOf(q)));
     if (ready || performance.now() > flip.until) { flip = null; return quads; }
-    const op = kept.get(flip.pic), ot = keptText.get(flip.key);
+    const op = kept.get(flip.pic), os = keptScenes.get(flip.key);
     return quads.map((q) => {
       const i = idxOf(q), t = flip!.pic === picKey ? P[i].tex : op?.get(i);
-      return t ? { ...q, tex: t, text: ot?.get(i) ?? null } : q;
+      return t ? { ...q, tex: t, sc: os?.get(i) ?? null } : q;
     });
   }
   // kept views' textures: only for the pages near, the farthest let go first past their budget
   function pruneKept() {
-    const maps = [...kept.values(), ...keptText.values()];
+    const maps = [...kept.values()];
     for (const m of maps) for (const i of [...m.keys()]) if (distance(i) > KEEP_NEAR) freeKept(m, i);
     if (keptBytes <= warmBudget()) return;
     const all = maps.flatMap((m) => [...m.keys()].map((i) => [m, i] as const)).sort((a, b) => distance(b[1]) - distance(a[1]));
@@ -126,28 +199,27 @@ export function renderThread(scope: Scope, onMain = false) {
   }
   // pages still to come (a gallery downloading): their placeholder is what shows of them, at once, never held back for
   const absent = new Set<number>();
-  // Pages whose translation came while the gallery is read (a translation under way, R): each goes on showing what
-  // it showed, its picture and its text, until its new picture (pic) and its new text (text) are both in, then both
-  // are swapped in one frame (refreshed).
-  type Refresh = { pic: boolean; text: boolean; next: Tex | null; tnext: Tex | null };
+  // Pages whose translation came while the gallery is read (a translation under way, R): each goes on showing its
+  // picture until its new one is in, then it is swapped in (its text, read again, replaces the old as it comes).
+  type Refresh = { next: Tex | null };
   const R = new Map<number, Refresh>();
   // (a page with text waits for it at any speed, so it never shows without it (reader spec §3): the main thread builds
   // the text of the pages it can have in time (engine.ts textPages), the rest show grey; a text is never let go while
   // its page is on screen (keepWithin). A page drawn before kept no pass: drawn again after its text was let go off
   // screen, it showed without it)
-  const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (R.has(i) || !(synced || gtext) || !(needText ? needText.has(i) : true) || textReady.has(i));
+  const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (R.has(i) || !(needText ? needText.has(i) : true) || textReady(i));
   function refreshed(i: number) {
     const r = R.get(i);
-    if (!r || (r.pic && !r.next) || (r.text && !r.tnext)) return;
+    if (!r?.next) return;
     R.delete(i);
-    if (r.next) { const old = P[i].tex; if (old) { texBytes -= old.bytes; be?.free(old); } P[i].tex = r.next; P[i].used = performance.now(); merged.delete(i); }
-    if (r.tnext) { const old = TX.get(i); if (old && old !== r.tnext) { texBytes -= old.bytes; be?.free(old); } TX.set(i, r.tnext); textReady.add(i); }
+    const old = P[i].tex; if (old) { texBytes -= old.bytes; be?.free(old); }
+    P[i].tex = r.next; P[i].used = performance.now();
     dirty = true;
   }
   function dropRefresh(i: number) {
     const r = R.get(i);
     if (!r) return;
-    for (const t of [r.next, r.tnext]) if (t && t !== P[i]?.tex && t !== TX.get(i)) { texBytes -= t.bytes; be?.free(t); }
+    if (r.next && r.next !== P[i]?.tex) { texBytes -= r.next.bytes; be?.free(r.next); }
     R.delete(i);
   }
   let view: View;
@@ -159,12 +231,9 @@ export function renderThread(scope: Scope, onMain = false) {
   let P: Page[] = [];
   const ports: Port[] = [];
   const uploads: Done[] = [];
-  let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1, textBudget = 0, texTextBudget = 0;
+  let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1;
   // (the pages' budget: less with a text view on, whose text pictures have their own (budget.ts))
-  const pageBudget = () => (gtext && viewKey !== 'off' ? texTextBudget : texBudget) * budgetShare;
-  // (the text pictures held (TX): counted in texBytes, kept within textBudget, apart from the pages')
-  let textWant: number[] = [];   // the texts the main thread wants kept, in its order (engine.ts textPages)
-  const textBytes = () => { let b = 0; for (const t of TX.values()) b += t.bytes; return b; };
+  const pageBudget = () => texBudget * budgetShare;
   let probe = false, stopped = false, hidden = false;
   // The camera: strip, a world y; page modes, a spread and a y within it. `t*`: where it is going.
   const cam = { y: 0, ty: 0, s: 0, x: 0, smooth: false, exact: false };   // (x: a spread wider than the window panned across)
@@ -232,7 +301,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const k = be ? Math.min(1, be.maxDim / Math.max(tw, th)) : 1;
     return { tw: Math.max(1, Math.floor(tw * k)), th: Math.max(1, Math.floor(th * k)) };
   }
-  const sharp = (i: number) => { const r = R.get(i); if (r?.pic) return !!r.next; const t = P[i]?.tex; if (!t) return false; const g = target(i); return Math.abs(t.w - g.tw) <= 1 && Math.abs(t.h - g.th) <= 1; };
+  const sharp = (i: number) => { const r = R.get(i); if (r) return !!r.next; const t = P[i]?.tex; if (!t) return false; const g = target(i); return Math.abs(t.w - g.tw) <= 1 && Math.abs(t.h - g.th) <= 1; };
 
   // The pages on screen with the camera at (y, s): their quads in device pixels.
   function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
@@ -240,7 +309,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const top = view.top, H = view.vh;
     // (each box placed on the device's pixels and drawn its own size, whole device pixels (layout.ts sized): its
     // picture, made that size, is drawn pixel for pixel)
-    const px = (v: number) => Math.round((v - pz.x) * res), py = (v: number) => Math.round((v - pz.y) * res);
+    const ex = (v: number) => (v - pz.x) * res, ey = (v: number) => (v - pz.y) * res, px = (v: number) => Math.round(ex(v)), py = (v: number) => Math.round(ey(v));
     if (S) {
       if (!count) return out;
       for (let i = rowAt(S, Math.max(0, y - top)); i < count; i++) {
@@ -248,7 +317,7 @@ export function renderThread(scope: Scope, onMain = false) {
         if (sy >= H) break;
         if (sy + S.h[i] <= 0) continue;
         const x0 = px((view.vw - S.w[i]) / 2), y0 = py(sy);
-        out.push({ x: x0, y: y0, w: Math.round(S.w[i] * res), h: Math.round(S.h[i] * res), tex: shows(i) ? P[i].tex : null, text: TX.get(i), i } as Quad & { i: number });
+        out.push({ x: x0, y: y0, w: Math.round(S.w[i] * res), h: Math.round(S.h[i] * res), tex: shows(i) ? P[i].tex : null, sc: scenes.get(i), i, t: [ex((view.vw - S.w[i]) / 2), ey(sy), S.w[i] * res] } as Q);
       }
       return out;
     }
@@ -257,7 +326,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const { boxes } = spreadBoxes(view, sp, dims, cam.x);
     for (const b of boxes) {
       const x0 = px(b.x), y0 = py(top + b.y - y);
-      out.push({ x: x0, y: y0, w: Math.round(b.w * res), h: Math.round(b.h * res), tex: shows(b.i) ? P[b.i].tex : null, text: TX.get(b.i), i: b.i } as Quad & { i: number });
+      out.push({ x: x0, y: y0, w: Math.round(b.w * res), h: Math.round(b.h * res), tex: shows(b.i) ? P[b.i].tex : null, sc: scenes.get(b.i), i: b.i, t: [ex(b.x), ey(top + b.y - y), b.w * res] } as Q);
     }
     return out;
   }
@@ -424,27 +493,13 @@ export function renderThread(scope: Scope, onMain = false) {
     let reserve = 0;
     const rested = new Set<number>();
     for (const i of restPages()) { const t = P[i]?.tex; if (t && !shown.has(i)) { reserve += t.bytes; rested.add(i); } }
-    // (a text whose page's picture isn't held and that the main thread no longer wants: never drawn into its
-    // picture, let go at once (an opening page's, 13 MB, stayed for good))
-    for (const i of [...TX.keys()]) if (!shown.has(i) && !P[i]?.tex && !textWant.includes(i)) dropText(i);
-    // (and the pictures and texts of pages being read again (R): a page or two for a moment, as a page shown
-    // merged comes to rest; never a page ahead let go for them)
+    // (and the pictures of pages being read again (R): a page or two for a moment; never a page ahead let go for them)
     let rb = 0;
-    for (const r of R.values()) rb += (r.next?.bytes || 0) + (r.tnext?.bytes || 0);
-    const txt = textBytes() + rb;
-    if (texBytes - txt - keptBytes - reserve > pageBudget()) {
+    for (const r of R.values()) rb += r.next?.bytes || 0;
+    if (texBytes - rb - keptBytes - reserve > pageBudget()) {
       const keep = new Set([...shown, ...order.slice(0, 4), ...rested]);
       const held = P.map((_, i) => i).filter((i) => P[i].tex && !keep.has(i)).sort((a, b) => distance(b) - distance(a));
-      for (const i of held) { if (texBytes - txt - keptBytes - reserve <= pageBudget()) break; drop(i); }
-    }
-    // the text pictures within their own budget: the farthest let go, never those on screen
-    if (txt - rb > textBudget * budgetShare) {
-      let over = txt - rb - textBudget * budgetShare;
-      // (first those the main thread no longer wants, farthest first; then the wanted from the end of its list)
-      // (and of the wanted, those whose page's picture isn't in before those whose is: drawn into it (merged) next,
-      // they cost nothing more; those waiting for their picture would hold the text budget till it came)
-      const rank = (i: number) => { const k = textWant.indexOf(i); return k < 0 ? 1e6 + distance(i) : k + (P[i]?.tex && sharp(i) ? 0 : 1e5); };
-      for (const i of [...TX.keys()].filter((i) => !shown.has(i)).sort((a, b) => rank(b) - rank(a))) { if (over <= 0) break; over -= TX.get(i)!.bytes; dropText(i); }
+      for (const i of held) { if (texBytes - rb - keptBytes - reserve <= pageBudget()) break; drop(i); }
     }
     if (fileBytes > fileBudget * budgetShare) {
       const keep = new Set(files.slice(0, 8));
@@ -453,7 +508,6 @@ export function renderThread(scope: Scope, onMain = false) {
     }
   }
   function drop(i: number) {
-    if (merged.delete(i)) textReady.delete(i);
     const t = P[i].tex;
     if (!t) return;
     if (probe) evictLog.push([i, performance.timeOrigin + performance.now(), S ? rowAt(S, cam.y) : cam.s, P.filter((p) => p.tex).length, Math.round(vel), Math.round(texBytes / 2 ** 20), Math.round(pageBudget() / 2 ** 20)]);
@@ -471,69 +525,17 @@ export function renderThread(scope: Scope, onMain = false) {
   const UPLOAD_SYNC_MS = 8;
   const UPT = { n: 0, ms: 0, px: 0 };
   const putLog: number[][] = [], evictLog: number[][] = [];   // (probing: each page put on the GPU [page, when, its decode's start], and let go [page, when])   // (dump: uploads, their time, their pixels)
-  // ── Text layers (gtext), put on the GPU in the frame before it is drawn ──
-  // Each page's layer, painted by the browser and drawn into a picture by the text worker (text-worker.ts), comes
-  // here through its port. A page's text is painted again as its outlines are traced and its faces come: only the
-  // latest of each is uploaded, on screen first, up to TEXT_MS a frame. (Drawn here from the browser's paint, some
-  // 30 ms a page of translated text, a translation shown as text moved at some 15 frames a second, unevenly.)
-  const TEXT_MS = 6;
-  type TextPic = { bmp: ImageBitmap; w: number; h: number };   // (its picture: the bitmap's top left w × h)
-  const textQ = new Map<number, TextPic>(), textSeq = new Map<number, number>();   // (textSeq: a page's text let go, its uploads under way dropped)
-  const textCut = new Map<number, number>();   // (a page's text let go: the main thread's capture count then; those before it, dropped)
-  const textStats = { got: 0, none: 0, otherView: 0, cut: 0, failed: 0, put: 0, same: 0, lastKey: '' };   // (the dump's: what came of the texts drawn)
-  function onTextBitmap(m: { i: number; key: string; cap: number; w: number; h: number; same?: boolean; bmp: ImageBitmap | null }) {
-    textStats.got++;
-    if (!m.bmp) { textStats.none++; return; }
-    if (m.same && merged.has(m.i) && !R.has(m.i) && !onScreenNow.some((q) => idxOf(q) === m.i)) { textStats.same++; m.bmp.close(); return; }   // (in its picture already)
-    if (m.key !== viewKey || m.cap <= (textCut.get(m.i) ?? 0)) { if (m.key !== viewKey) { textStats.otherView++; textStats.lastKey = m.key; } else textStats.cut++; m.bmp.close(); return; }   // (kept before the GPU is had: uploaded once it is)
-    textQ.get(m.i)?.bmp.close();
-    textQ.set(m.i, { bmp: m.bmp, w: m.w, h: m.h });
-    dirty = true; kick();
-  }
-  function textSome(order: number[]) {
-    if (!textQ.size || !be) return;
-    const t0 = performance.now();
-    const rank = new Map<number, number>();
-    for (const i of order) if (!rank.has(i)) rank.set(i, rank.size);
-    const list = [...textQ.keys()].sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9));
-    for (const i of list) {
-      if (performance.now() - t0 >= TEXT_MS && performance.now() !== t0) break;
-      const { bmp, w, h } = textQ.get(i)!; textQ.delete(i);
-      const b = be, key = viewKey, seq = textSeq.get(i) || 0;
-      let up: Tex | Promise<Tex>;
-      try { up = b.uploadText(bmp, w, h); } catch { textStats.failed++; bmp.close(); continue; }   // (no room: the page waits, its text asked again as it is built again)
-      if (!(up instanceof Promise)) { bmp.close(); up.of = key; putText(i, up); dirty = true; continue; }
-      // (WebGPU: its errors told later; what was let go meanwhile is dropped)
-      void up.then((t) => {
-        if (be !== b || viewKey !== key || (textSeq.get(i) || 0) !== seq) { b.free(t); return; }
-        t.of = key; putText(i, t); dirty = true; kick();
-      }, () => { textStats.failed++; }).finally(() => bmp.close());
-    }
-  }
-  const moving = () => vel !== 0 || cam.y !== cam.ty;
-  function mergeSome(quads: Quad[]) {
-    // (moving, those on screen too: no pointer on them, and the text budget kept for the pages whose text is on its
-    // way; at rest they are read again with their text apart (texted))
-    const on = moving() ? new Set<number>() : new Set([...quads, ...onScreenNow].map(idxOf));
-    let n = 0;
-    for (const [i, t] of TX) {
-      if (n >= MERGE_A_FRAME) break;
-      const pic = P[i]?.tex;
-      if (on.has(i) || !pic || R.has(i) || textQ.has(i) || !textReady.has(i) || !sharp(i) || !be) continue;
-      let m: Tex;
-      try { m = be.merge(pic, t); } catch { continue; }
-      m.of = pic.of; n++;
-      TX.delete(i); texBytes -= t.bytes; be.free(t);
-      P[i].tex = m; texBytes += m.bytes - pic.bytes; be.free(pic);
-      merged.add(i);
-    }
-  }
-  function putText(i: number, t: Tex) {
-    const rf = R.get(i);
-    if (rf?.text) { if (rf.tnext) { texBytes -= rf.tnext.bytes; be?.free(rf.tnext); } rf.tnext = t; texBytes += t.bytes; refreshed(i); return; }
-    if (merged.has(i)) { R.set(i, { pic: true, text: true, next: null, tnext: t }); texBytes += t.bytes; lastWant = ''; textStats.put++; return; }   // (its picture read again: the merged one has the old text in it)
-    const old = TX.get(i); if (old) { texBytes -= old.bytes; be?.free(old); }
-    TX.set(i, t); texBytes += t.bytes; textReady.add(i); textStats.put++;
+
+  // A page's text (text-scene.ts), read by the main thread from its layer: kept by its view; its glyphs asked for as
+  // it is to be drawn (textReady)
+  const stale = new Set<number>();   // (pages whose text is being read again, a translation come in: shown till then, not told held)
+  function onScene(m: { i: number; key: string; keys: string[]; g: Float32Array | null }) {
+    const map = m.key === viewKey ? scenes : (keptScenes.get(m.key) || keptScenes.set(m.key, new Map()).get(m.key)!);
+    if (!m.g) { map.delete(m.i); dirty = true; kick(); return; }
+    const sc: Scene = { keys: m.keys, g: m.g };
+    sceneView.set(sc, m.key);
+    map.set(m.i, sc);
+    if (m.key === viewKey) { stale.delete(m.i); textReady(m.i, sc); dirty = true; kick(); }
   }
   async function uploadSome() {
     if (!be || !uploads.length) return;
@@ -575,8 +577,7 @@ export function renderThread(scope: Scope, onMain = false) {
       if (picKey !== pk) { be?.free(tex); continue; }
       tex.of = pk;
       const rf = R.get(u.i);
-      if (rf?.pic) { if (rf.next) { texBytes -= rf.next.bytes; be?.free(rf.next); } rf.next = tex; texBytes += tex.bytes; refreshed(u.i); dirty = true; continue; }
-      if (merged.has(u.i)) { R.set(u.i, { pic: true, text: true, next: tex, tnext: null }); texBytes += tex.bytes; dirty = true; continue; }   // (sharper: its text drawn again at it)
+      if (rf) { if (rf.next) { texBytes -= rf.next.bytes; be?.free(rf.next); } rf.next = tex; texBytes += tex.bytes; refreshed(u.i); dirty = true; continue; }
       drop(u.i);
       P[u.i].tex = tex; texBytes += tex.bytes; P[u.i].used = performance.now();
       if (probe) putLog.push([u.i, performance.timeOrigin + performance.now(), u.at ?? 0]);
@@ -669,13 +670,12 @@ export function renderThread(scope: Scope, onMain = false) {
     if (!uploading && uploads.length) { uploading = true; uploadSome().finally(() => { uploading = false; kick(); }); }
     const ss = shownSpread();
     if (ss !== shownS) { shownS = ss; dirty = true; }
-    if (textQ.size) textSome([...onScreen(cam.y, ss).map(idxOf), ...wanted().order]);
     const quads = onScreen(cam.y, ss);
-    if (gtext && viewKey !== 'off' && TX.size) mergeSome(quads);   // (a view switched: those off screen are the new view's)
     if (flip) dirty = true;
     if (dirty && !inFlight && !heldBack(ss)) {
-      const fq = flipped(quads);
-      be.draw(ground, card, fq, dim); dirty = false; onScreenNow = fq;
+      const fq = flipped(quads as Q[]);
+      const text = glyphsFor(fq);
+      be.draw(ground, card, fq, dim, text.inst, text.keys); dirty = false; onScreenNow = fq;
       if (probe) noteMixed(fq);
       if (statsOn) noteFrame(t, fq);
       // the pages this frame shows sharp (what a test or a bench reads as "shown")
@@ -693,7 +693,7 @@ export function renderThread(scope: Scope, onMain = false) {
       // (each frame: when, the camera (strip px, or the spread), and each page on screen as last drawn (a view's flip and
       // a spread held included): its picture's state, its text drawn)
       logBuf.push(performance.timeOrigin + performance.now(), onScreenNow.length, S ? cam.y : shownS);
-      for (const q of onScreenNow) { const i = idxOf(q); logBuf.push(i, q.tex ? (sharp(i) ? 2 : 1) : 0, q.tex && (q.text || merged.has(i)) ? 1 : 0); }
+      for (const q of onScreenNow) { const i = idxOf(q); logBuf.push(i, q.tex ? (sharp(i) ? 2 : 1) : 0, q.tex && q.glyphs ? 1 : 0); }
       if (t - lastLog > 250) { post({ type: 'log', buf: logBuf }); logBuf = []; lastLog = t; }
     }
     // where the camera is shown (the main thread's scrollbar and the bar's band follow it as it glides)
@@ -706,15 +706,9 @@ export function renderThread(scope: Scope, onMain = false) {
     let loaded = '';
     for (let i = 0; i < P.length; i++) if (P[i].tex && shows(i)) loaded += (loaded ? ',' : '') + i;
     if (loaded !== lastLoaded) { lastLoaded = loaded; post({ type: 'loaded', list: loaded }); }
-    // the pages whose text picture is held, told as that changes (the main thread builds no text for them again)
-    // (a merged page on screen at rest isn't told: its text is taken again, and it is read again with its text apart,
-    // for the pointer)
-    const restOn = moving() ? null : new Set(onScreenNow.map(idxOf));
-    const texted = gtext ? [...TX.keys(), ...[...merged].filter((i) => (!R.get(i)?.text || R.get(i)!.tnext) && !(restOn?.has(i) && !R.has(i)))].sort((a, b) => a - b).join(',') : '';
-    // (and those whose picture is held without their text: bare, built next as the budget for pages holds them)
-    let bare = '';
-    if (gtext && viewKey !== 'off') for (let i = 0; i < P.length; i++) if (P[i].tex && !textReady.has(i) && !R.has(i) && !TX.has(i)) bare += (bare ? ',' : '') + i;
-    if (texted + '|' + bare !== lastTexted) { lastTexted = texted + '|' + bare; post({ type: 'texted', list: texted, bare }); }
+    // the pages whose text is held, told as that changes (the main thread reads no text for them again)
+    const texted = [...scenes.keys()].filter((i) => !stale.has(i)).sort((a, b) => a - b).join(',');
+    if (texted !== lastTexted) { lastTexted = texted; post({ type: 'texted', list: texted }); }
     if (going) kick();
   }
   let toldY = -1, toldX = 0, toldS = -1, toldSS = -1, lastDrawn = '', lastTexted = '', onScreenNow: Quad[] = [];
@@ -772,7 +766,7 @@ export function renderThread(scope: Scope, onMain = false) {
     post({ type: 'stats', s: {
       fps: ST.frames.length, p50: q(0.5), p95: q(0.95), slow: dts.filter((d) => d > 20).length,
       painted: painted.size, passed: passed.size, missed, unseen, greyFrames, greyPct: all ? Math.round(grey / all * 100) : 0, page: page + 1, count, resident, files,
-      texMB: (texBytes - textBytes() - keptBytes) / 2 ** 20, texBudgetMB: pageBudget() / 2 ** 20, textMB: textBytes() / 2 ** 20, textBudgetMB: gtext && viewKey !== 'off' ? textBudget * budgetShare / 2 ** 20 : 0, fileMB: fileBytes / 2 ** 20, fileBudgetMB: fileBudget * budgetShare / 2 ** 20,
+      texMB: (texBytes - keptBytes) / 2 ** 20, texBudgetMB: pageBudget() / 2 ** 20, textMB: be?.text === 'field' && viewKey !== 'off' ? be.atlasSize ** 2 / 2 ** 20 : 0, textBudgetMB: 0, fileMB: fileBytes / 2 ** 20, fileBudgetMB: fileBudget * budgetShare / 2 ** 20,
       busy: ports.filter((p) => p.job).length, threads: ports.length, queued, uploads: uploads.length,
       decodes: ST.decodes.length, formats: Object.fromEntries(Object.entries(ST.formats).map(([k, v]) => [k, Math.round(v.ms / v.n)])),
       drops: ST.drops.length, uploadMs: Math.round(uploadMs * 10) / 10, vel: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel, aim: aim + 1,
@@ -800,8 +794,7 @@ export function renderThread(scope: Scope, onMain = false) {
     be.onSaved?.((_t, bytes) => { texBytes -= bytes; kick(); });   // a grey page kept in a quarter: room for more
     be.onLost((lostWhy) => {
       for (const p of P) p.tex = null;
-      merged.clear();
-      if (gtext) { TX.clear(); textReady.clear(); dropQueuedText(); kept.clear(); keptText.clear(); flip = null; post({ type: 'textLost' }); }   // (the main thread paints them again)
+      kept.clear(); flip = null; forgetGlyphs();   // (the glyphs drawn again into the new atlas, as asked)
       texBytes = 0; keptBytes = 0; uploads.splice(0).forEach((u) => u.image.close());
       be = null;
       losses++; post({ type: 'gpuLost', losses, why: lostWhy });
@@ -824,14 +817,14 @@ export function renderThread(scope: Scope, onMain = false) {
     const m = e.data;
     switch (m.type) {
       case 'init': {
-        synced = !!m.synced; gtext = !!m.gtext; picKey = m.pic || 'o'; viewKey = m.key || 'off'; picOfView.set(viewKey, picKey); if (gtext && !m.text) needText = new Set();
+        synced = !!m.synced; picKey = m.pic || 'o'; viewKey = m.key || 'off'; picOfView.set(viewKey, picKey); if (!m.text) needText = new Set();
         canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
         view = m.view; dpr = m.dpr; res = dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
-        ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none' || m.backend === 'fail'; noDraw = m.backend === 'fail'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; textBudget = m.textBytes || m.textureBytes; texTextBudget = m.textPageBytes || m.textureBytes; probe = !!m.probe;
+        ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none' || m.backend === 'fail'; noDraw = m.backend === 'fail'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
         P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
         for (const i of m.absent || []) absent.add(i);
         addPorts(m.ports);
-        if (m.textPort) (m.textPort as MessagePort).onmessage = (e) => onTextBitmap(e.data);
+        if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => onGlyphs(e.data.glyphs); }
         tune.max = m.adapt || 0;
         cam.y = cam.ty = m.cam.y; cam.s = m.cam.s;
         relayout();
@@ -913,32 +906,35 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'shown': inFlight = false; if (dirty) kick(); break;   // the main thread drew the frame sent
       case 'text': {   // the pages with text, and those whose text is built (layers.ts)
         if (m.need) needText = new Set(m.need);
-        if (!gtext) { textReady.clear(); for (const i of m.ready) textReady.add(i); }
         dirty = true; kick();
         break;
       }
       case 'showView': setView(m); break;
       case 'refresh': {   // pages translated since read (engine.ts liveTranslation): read again, shown as before until then
-        for (let { i, pic, text } of m.list as { i: number; pic: boolean; text: boolean }[]) {
+        for (const { i, pic, text } of m.list as { i: number; pic: boolean; text: boolean }[]) {
           if (!P[i]) continue;
+          if (text && scenes.has(i)) stale.add(i);
           dropRefresh(i);
-          for (const m of [...kept.values(), ...keptText.values()]) freeKept(m, i);   // (the views left showed it untranslated)
-          if (merged.has(i)) { pic = true; text = true; }   // (its text is in its picture)
-          if (!pic && !text) continue;
-          if (!P[i].tex) { if (pic && P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; P[i].asked = false; } if (text) textReady.delete(i); continue; }   // (not shown yet: read as it comes)
-          R.set(i, { pic, text: text && gtext, next: null, tnext: null });
-          if (pic) { if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; } P[i].asked = false; lastWant = ''; }
+          for (const k of kept.values()) freeKept(k, i);   // (the views left showed it untranslated)
+          if (!pic) continue;   // (its text, read again, replaces the old as it comes)
+          if (!P[i].tex) { if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; P[i].asked = false; } continue; }   // (not shown yet: read as it comes)
+          R.set(i, { next: null });
+          if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; } P[i].asked = false; lastWant = '';
         }
         dirty = true; kick();
         break;
       }
+      case 'scene': onScene(m); break;
+      case 'faces': {   // (a 'fill' backend draws from the faces themselves: the page's, as the glyph worker has them)
+        const fonts = ((globalThis as any).fonts || (globalThis as any).document?.fonts) as FontFaceSet | undefined;
+        if (fonts) void Promise.all((m.faces as Face[]).map((f) => addFace(fonts, f))).then(() => { dirty = true; kick(); });
+        break;
+      }
       case 'lose': loseNow(); break;
-      case 'textWant': textWant = m.list; dirty = true; kick(); break;
-      case 'untext': for (const i of m.list) { dropText(i); textCut.set(i, m.cap || 0); } dirty = true; kick(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, evictLog, mixed, merged: [...merged].join(','), R: [...R].map(([i, r]) => [i, r.pic, r.text, !!r.next, !!r.tnext]), textStats, keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`).concat([...keptText].map(([k, m]) => `t-${k}:${[...m.keys()]}`)), flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady.has(idxOf(q)), !!TX.get(idxOf(q)) || merged.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), txt: [...textReady].join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
-        tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, textQ: [...textQ.keys()], textCut: [...textCut], txs: [...TX].map(([i, t]) => [i, t.w, t.h, t.bytes]), textBudget: textBudget * budgetShare, textWant, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
+      case 'dump': post({ type: 'dump', state: { putLog, evictLog, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, atlasGen, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+        tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;
         for (const u of uploads.splice(0)) u.image.close();

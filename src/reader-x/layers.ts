@@ -1,17 +1,12 @@
-// reader-x/layers.ts — the pages' text over engine X's pictures: a translation shown as text (or kept as its
+// reader-x/layers.ts — the pages' text layers under engine X's text: a translation shown as text (or kept as its
 // balloons' text pictures), and study mode's balloons, each page's layer built by reader-layers.js as the current
-// engine builds it, in a wrap (.page-wrap) of its own over where the page is drawn. The render worker then sends
-// each frame here as a picture (render-worker.ts `synced`), drawn in the same task as the wraps are placed for it,
-// so text never trails its page; and it draws a page that has text only once that page's layer is built (reader
-// spec §3: a page with text shows only with its text). Layers are built for the pages on screen and those next to
-// them, a few a frame, and let go beyond. A layout changing (a page's size learnt, a zoom, a resize) keeps them:
-// each wrap takes its page's new box on the next frame, and its text scales with it (_syncLayerScale).
-// Where the browser draws HTML into a canvas (drawable: HTML-in-canvas), the wraps are the engine canvas's own
-// drawable children instead: never placed per frame, only sized to their page's box; the browser paints each once
-// (and again when it changes: a balloon revealed, hovered, selected, a new size), engine.ts hands that picture to
-// the render worker, which draws it over its page in the same pass. At rest they are placed where their pages are
-// drawn (updateElementGeometry's canvasTransform), so the pointer, selection and feedback find them; moving, they
-// take no pointer (clearElementGeometry).
+// engine builds it, in a wrap (.page-wrap) of its own, sized to its page's box. The render thread draws the text,
+// from each layer's own layout (text-scene.ts), and it draws a page that has text only once that page's text is
+// in (reader spec §3); the layers themselves are unseen (reader.css .rx-layers), kept for selection, the pointer and
+// feedback: placed where their pages are at rest, and taking no pointer while the pages move (rx-unplaced). Layers
+// are built for the pages near those shown, a few a frame, and let go beyond; a layout changing (a page's size
+// learnt, a zoom, a resize) keeps them: each wrap takes its page's new size, and its text scales with it
+// (_syncLayerScale).
 import { buildPageLayer } from '@lib/reader-layers.js';
 import { studyFor, loadStudyRecords, setStudyPrefs, startStudy, stopStudy, picturesMissing, facesReady, _removeWrapBubbleLayer, _setStudyTextSelectable } from '@lib/reader-study.js';
 import { translationView } from '@lib/page-image.js';
@@ -32,8 +27,7 @@ export function textLayers(o: {
   tell: (need: number[] | null, ready: number[]) => void;   // to the render worker
   again: () => void;                                       // a page's faces are in: build what waited on them
   moving?: () => boolean;                                  // (moving: one layer built a frame, as most are passed before they show)
-  drawable?: HTMLCanvasElement;                            // HTML-in-canvas: the wraps are this canvas's children
-  built?: (i: number) => void;                             // a page's layer built (its text's latency counted from here)
+  built?: (i: number) => void;                             // a page's layer built (its text read from it, its latency counted from here)
   pictures?: (i: number) => Promise<void> | null;          // its study pictures read (a view switched in place: its file was read before), or null: they come with its file
 }) {
   const { host, urls, view } = o;
@@ -68,36 +62,25 @@ export function textLayers(o: {
     const wrap = document.createElement('div');
     wrap.className = 'page-wrap';
     wrap.dataset.feedbackPage = String(i + 1);
-    if (o.drawable) { wrap.setAttribute('drawable', ''); wrap.classList.add('rx-unplaced'); wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px`; }
-    else wrap.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;visibility:hidden`;
+    wrap.classList.add('rx-unplaced');
+    wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px`;
     buildPageLayer(wrap, urls[i], { study: view.study, translateDisplay: view.display, mode: o.mode(), srcMeta: o.srcMeta(i), zones: null, pageW: o.pageW(i) });
     host.appendChild(wrap);
     wraps.set(i, wrap);
     o.built?.(i);
   }
 
-  // A frame drawn: its pages' wraps placed and shown, the others hidden; layers built for `near`, in its order, and
-  // let go beyond `near` and `keepToo` (`rects`: where each page with a picture on screen is). A wrap let go keeps
-  // its text's picture in the render worker (drawable): only the DOM goes.
+  // Layers built for `near`, in its order, and let go beyond `near` and `keepToo`, each wrap sized to its page's box
+  // (`rects`: where each page with a picture on screen is). A wrap let go keeps its text in the render thread:
+  // only the DOM goes.
   function again() { if (!more) { more = true; requestAnimationFrame(() => { more = false; if (!stopped) o.again(); }); } }
   function frame(rects: Map<number, Rect>, near: number[], keepToo: number[] = []) {
-    if (o.drawable) {   // (sized only: their pictures are drawn by the render worker)
-      for (const i of new Set([...rects.keys(), ...near, ...keepToo, ...wraps.keys()])) {
-        const wrap = wraps.get(i), r = wrap && (rects.get(i) || o.box(i)), s = wrap?.style;
-        if (!r || !s || s.width === `${r.w}px`) continue;
-        if (sizedIn >= RESIZES_A_FRAME) { again(); break; }   // (by the frame, as builds are)
-        s.width = `${r.w}px`; s.height = `${r.h}px`;
-        if (!sizedIn++) requestAnimationFrame(() => { sizedIn = 0; });
-      }
-    } else for (const [i, wrap] of wraps) {
-      const r = rects.get(i);
-      if (r) {
-        const s = wrap.style;
-        if (s.left !== `${r.x}px`) s.left = `${r.x}px`;
-        if (s.top !== `${r.y}px`) s.top = `${r.y}px`;
-        if (s.width !== `${r.w}px`) { s.width = `${r.w}px`; s.height = `${r.h}px`; }
-        if (s.visibility) s.visibility = '';
-      } else if (wrap.style.visibility !== 'hidden') wrap.style.visibility = 'hidden';
+    for (const i of new Set([...rects.keys(), ...near, ...keepToo, ...wraps.keys()])) {
+      const wrap = wraps.get(i), r = wrap && (rects.get(i) || o.box(i)), s = wrap?.style;
+      if (!r || !s || s.width === `${r.w}px`) continue;
+      if (sizedIn >= RESIZES_A_FRAME) { again(); break; }   // (by the frame, as builds are)
+      s.width = `${r.w}px`; s.height = `${r.h}px`;
+      if (!sizedIn++) requestAnimationFrame(() => { sizedIn = 0; });
     }
     if (!need) return;
     let changed = false;
@@ -124,21 +107,16 @@ export function textLayers(o: {
     if (changed) tell();
   }
 
-  // (drawable) at rest: each wrap placed where its page is drawn, for the pointer; moving (null): none takes it
-  // (its place for the pointer is the canvas's own (updateElementGeometry's canvasTransform), never a CSS transform:
-  // a wrap is painted with its CSS transform, and taken so its text was drawn a page's offset away, mostly off its page)
+  // At rest: each wrap placed where its page is drawn, for the pointer, selection and feedback; moving (null): none
+  // takes the pointer (its place kept: nothing of it is seen)
   function place(rects: Map<number, Rect> | null) {
-    if (!o.drawable) return;
-    const c = o.drawable as unknown as { updateElementGeometry(e: Element, o?: { canvasTransform: DOMMatrix }): void; clearElementGeometry(e: Element): void };
     for (const [i, wrap] of wraps) {
-      const r = rects?.get(i);
-      try { if (r) c.updateElementGeometry(wrap, { canvasTransform: new DOMMatrix([1, 0, 0, 1, r.x, r.y]) }); else c.clearElementGeometry(wrap); } catch {}
-      // (Chrome 159 hits a drawable child over the whole canvas, where it is placed or not: the wrap itself never
-      // takes the pointer, only its balloons and text, and those only while placed: reader.css)
+      const r = rects?.get(i), s = wrap.style;
+      if (r) { if (s.left !== `${r.x}px`) s.left = `${r.x}px`; if (s.top !== `${r.y}px`) s.top = `${r.y}px`; }
       if (wrap.classList.contains('rx-unplaced') !== !r) wrap.classList.toggle('rx-unplaced', !r);
     }
   }
-  // the wrap of page i (drawable: its picture asked for by the canvas's paint event)
+  // the page a wrap is of
   const pageOf = (el: Element) => (wraps.get(Number((el as HTMLElement).dataset?.feedbackPage) - 1) === el ? Number((el as HTMLElement).dataset.feedbackPage) - 1 : -1);
   // pages translated since they were read (engine.ts live): their layers built again, those near; which need text now
   function refresh(list: number[]) {

@@ -536,8 +536,16 @@ body.reader-fit-height #stripView > .page-wrap {
 .rx-spinners { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
 /* The experimental engine's chapter cards in the strip (src/reader-x/engine.ts placeCards): under a chapter's
    last page, in the room its layout leaves. */
-.rx-text-canvas > .page-wrap { pointer-events: none; }
-.rx-text-canvas > .page-wrap.rx-unplaced * { pointer-events: none !important; }
+/* The experimental engine's text layers (src/reader-x/layers.ts): its render thread draws their text, read from
+   their own layout (text-scene.ts); they stay, unseen, for selection, the pointer and feedback, and take the pointer
+   only at rest, placed where their pages are drawn. */
+.rx-layers > .page-wrap { pointer-events: none; }
+.rx-layers > .page-wrap.rx-unplaced { opacity: 0; }
+.rx-layers > .page-wrap.rx-unplaced * { pointer-events: none !important; }
+.rx-layers .study-text-content { -webkit-text-fill-color: transparent; }
+.rx-layers .study-outline { display: none; }
+.rx-layers .study-page-bg { display: none; }   /* (the clean page is the page's own picture) */
+.rx-layers .study-text.boxed { background: transparent; box-shadow: none; }
 .rx-cards { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
 .rx-divider { position: absolute; left: 0; right: 0; box-sizing: border-box; align-items: center; }
 

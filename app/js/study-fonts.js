@@ -32,3 +32,8 @@ export function studyFace(font) {
   }
   return face;
 }
+
+// The faces fetched so far, by family and their bytes' address (where a worker reads them again, from the same cache)
+export function studyFaceList() {
+  return [..._faces].filter(([, f]) => f.ok).map(([url, f]) => ({ family: f.family, url }));
+}
