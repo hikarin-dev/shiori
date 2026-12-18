@@ -42,3 +42,5 @@ dist/
 
 # Local settings for npm run dev (such as VITE_TRANSLATE_SERVER)
 .env*.local
+
+.vite-cache/
