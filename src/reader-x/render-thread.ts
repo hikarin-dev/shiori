@@ -72,6 +72,12 @@ export function renderThread(scope: Scope, onMain = false) {
   let smallBy: [number, string, number][] = [];   // (probing: each page of the last frame, its small text by bitmaps or by curves, and how many glyphs)
   let missing = 0, missingFrames = 0, staleDrawn = 0, textOff: boolean | 'outline' = false;   // (probing: frames drawn with a glyph of their pages missing; glyphs drawn from a cell let go; the text not drawn (or its outline), to compare the page's own)
   const askedGlyphs = new Set<string>(), lacks = new Map<string, string>();   // (probing: the last frame's glyphs drawn without, and why)
+  // (probing: small text drawn by its curves only; and every word's first place drawn, against its page's corner in
+  // device px, by its curves or its bitmap ('c', 'b'), across, upright in a column or a quarter turn ('h', 'v', 's'),
+  // its size, the frame; and the last frame's)
+  let smallAs = '', only: { o?: string; lo?: number; hi?: number } | null = null;   // (and only the words across, upright or turned, of a size)
+  const firstAt = new Map<string, [number, number, string, string, number, number]>(), lastAt = new Map<string, [number, number, string, string, number, number]>();
+  const logAt = (i: number, j: number, x: number, y: number, src: string, o: string, E: number) => { const k = `${i}:${j}`, v: [number, number, string, string, number, number] = [x, y, src, o, E, frameNo]; if (!firstAt.has(k)) firstAt.set(k, v); lastAt.set(k, v); };
   // (the pages on screen, this frame, and the spread turned to: only their bitmaps may let others go. A page near but
   // off screen has its bitmaps placed only where there is room, those that found none waiting, not asked again, till a
   // shelf is let go)
@@ -392,7 +398,7 @@ export function renderThread(scope: Scope, onMain = false) {
         return [b, Math.round(Y0 + g[o + 2] * W + (v ? sh.at[1] * K : 0)), (b - Math.floor(b)) * 4];
       };
       // (the page's small text as bitmaps once every one of them is in, else by its curves: never some of each)
-      let small = !fill;
+      let small = !fill && smallAs !== 'curves';
       for (let j = 0; !fill && j < n; j++) {
         const o = j * GLYPH, E = g[o + 3] * W, key = sc.keys[g[o]], sh = partsOf(key, false);
         if (E >= SMALL_PX || !sh?.canvas) continue;
@@ -410,6 +416,8 @@ export function renderThread(scope: Scope, onMain = false) {
         const o = j * GLYPH, ow = g[o + 10];
         if (pass === 0 && (!(ow > 0) || textOff === 'outline')) continue;
         const key = sc.keys[g[o]], E = g[o + 3] * W, turn = g[o + 4], sx = g[o + 5], c = pass === 0 ? o + 11 : o + 6;
+        const orient = turn ? 's' : key.charCodeAt(key.indexOf('\u0001') + 1) === 4 ? 'v' : 'h';   // (across, upright in a column, or turned)
+        if (only && ((only.o && only.o !== orient) || E < (only.lo ?? 0) || E >= (only.hi ?? Infinity))) continue;
         col[0] = g[c] * lit; col[1] = g[c + 1] * lit; col[2] = g[c + 2] * lit; col[3] = g[c + 3];
         const [wx, wy] = penOf(o);
         if (fill) {
@@ -422,10 +430,14 @@ export function renderThread(scope: Scope, onMain = false) {
         const sh = partsOf(key, false);
         if (sh && !(pass === 1 && small && E < SMALL_PX && sh.canvas)) {
           const K = E / REF;
+          // (a character upright in a column, on the whole px its bitmap is (bitPen): small text's curves stand in for
+          // its bitmap till it comes, in its place; a column's characters a px apart either way, each on its own)
+          const vy = orient === 'v' && sh.at.length ? Math.round(Y0 + g[o + 2] * W + sh.at[1] * K) - (wy + sh.at[1] * K) : 0;
           for (let p = 0; p < sh.keys.length; p++) {
             const ax = sh.at[p * 2] * K, ay = sh.at[p * 2 + 1] * K;
-            curveGlyph(sh.keys[p], wx + (turn ? -ay : ax * sx), wy + (turn ? ax * sx : ay), E, turn, sx, pass === 0 ? 2 : 1, ow / g[o + 3], col);
+            curveGlyph(sh.keys[p], wx + (turn ? -ay : ax * sx), wy + vy + (turn ? ax * sx : ay), E, turn, sx, pass === 0 ? 2 : 1, ow / g[o + 3], col);
           }
+          if (probe && pass === 1) logAt(q.i, j, wx + (orient === 'v' ? sh.at[0] * K : 0) - X0, wy + vy + (orient === 'v' ? sh.at[1] * K : 0) - Y0, 'c', orient, E);   // (an upright one in a column: from its first glyph's place, as its bitmap's)
           continue;
         }
         const [bx, by, bq] = bitPen(o, sh), r = pass === 0 ? ow * W : 0, lc = pass === 1 ? lcdOf(g, o, E) : '';
@@ -435,6 +447,7 @@ export function renderThread(scope: Scope, onMain = false) {
         if (probe && bitmapAt.get(e.bk) !== e) staleDrawn++;   // (a bitmap drawn from a cell no longer its own: never)
         if (e.lcd) { lcdIdx.push(glyphN); lcdCol.push(((col[0] * 255) << 16 | (col[1] * 255) << 8 | (col[2] * 255)) + col[3] * 16777216); }   // (by subpixels: blended a channel each, in its place in the order)
         bitmapGlyph(e, Math.floor(bx), by, turn, col);   // (its pen's quarter of a px drawn into it: the cell on whole px)
+        if (probe && pass === 1) logAt(q.i, j, bx - X0, by - Y0, 'b', orient, E);
       }
       q.glyphs = [from, glyphN - from];
       // (its instances in runs, each drawn as its kind, in the order they paint: [by subpixels, first, count]. A run by
@@ -644,6 +657,9 @@ export function renderThread(scope: Scope, onMain = false) {
   // The pages on screen with the camera at (y, s): their quads in device pixels.
   function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
     const out: Quad[] = [];
+    // (the camera on the device's pixels: a page's pictures go on whole pixels, its text where it falls in the page; a
+    // camera between pixels put the two a px apart in some frames, the text a px off its page as it moved)
+    y = Math.round(y * res) / res;
     const top = view.top, H = view.vh;
     // (each box placed on the device's pixels and drawn its own size, whole device pixels (layout.ts sized): its
     // picture, made that size, is drawn pixel for pixel)
@@ -661,7 +677,7 @@ export function renderThread(scope: Scope, onMain = false) {
     }
     const sp = SP[Math.max(0, Math.min(SP.length - 1, s))];
     if (!sp) return out;
-    const { boxes } = spreadBoxes(view, sp, dims, cam.x);
+    const { boxes } = spreadBoxes(view, sp, dims, Math.round(cam.x * res) / res);
     for (const b of boxes) {
       const x0 = px(b.x), y0 = py(top + b.y - y);
       out.push({ x: x0, y: y0, w: Math.round(b.w * res), h: Math.round(b.h * res), tex: shows(b.i) ? P[b.i].tex : null, sc: scenes.get(b.i), i: b.i, t: [ex(b.x), ey(top + b.y - y), b.w * res] } as Q);
@@ -1314,6 +1330,8 @@ export function renderThread(scope: Scope, onMain = false) {
       }
       case 'scene': onScene(m); break;
       case 'textOff': textOff = m.on === 'outline' ? 'outline' : !!m.on; dirty = true; kick(); break;   // (probing)
+      case 'smallAs': smallAs = m.as || ''; only = m.only || null; dirty = true; kick(); break;   // (probing)
+      case 'wordsAt': if (m.clear) { firstAt.clear(); lastAt.clear(); } post({ type: 'wordsAt', first: [...firstAt], last: [...lastAt] }); break;   // (probing)
       case 'faces': {   // (a 'fill' backend draws from the faces themselves: the page's, as the glyph worker has them)
         // (and the glyph worker told them on its port, before this page's text is asked of it there: told on its own
         // channel, a field asked first was drawn in a face the browser fell back to, kept as that glyph's)
