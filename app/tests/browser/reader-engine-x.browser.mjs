@@ -961,8 +961,8 @@ async function seedTextLong() {
   }, { gid: TXL, n: NTXL });
   await page.close();
 }
-async function rangeOf(t, view) {
-  const page = await reader(t, { gid: TXL, view, extra: { 'shiori:readerEngineXMemory': '2', 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
+async function rangeOf(t, view, memory = '2') {
+  const page = await reader(t, { gid: TXL, view, extra: { 'shiori:readerEngineXMemory': memory, 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
   await page.mouse.move(640, 450);
   for (let k = 0; k < 8; k++) { await page.mouse.wheel({ deltaY: 300 }); await sleep(60); }
   const stop = await page.evaluate(() => performance.now());
@@ -984,6 +984,64 @@ test('the strip with a translation\'s text or study on, under the experimental e
     assert.ok(on.ahead >= Math.min(off.ahead, 2) && on.ahead >= off.ahead - 4, `${view}: ${on.ahead} pages loaded ahead, text off ${off.ahead}`);
     assert.ok(on.behind >= 1, `${view}: pages behind kept (${on.behind})`);
     assert.equal(on.gone, 0, `${view}: no page let go as the strip stops (${on.goneList}; at ${on.cur}, loaded ${on.list})`);
+  }
+});
+// (the owner, 2026-12-18: with study or a translation on, the pages loaded were a third to a quarter of text off's. A
+// page's glyphs were readied only within three pages of the screen: the pages further ahead had their pictures but
+// not their text, showed as not loaded, and turned to, waited for it. The bar: as many pages loaded ahead as text off,
+// at the budget a machine of 8 GB has)
+test('the strip with a translation\'s text or study on, under the experimental engine: as many pages loaded ahead as text off', { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  const off = await rangeOf(t, 'off', '8');
+  for (const view of ['translate', 'study']) {
+    const on = await rangeOf(t, view, '8');
+    t.diagnostic(`${view}: ${on.ahead} ahead, ${on.behind} behind (${on.list}); text off: ${off.ahead}, ${off.behind} (${off.list})`);
+    assert.ok(on.ahead >= off.ahead, `${view}: ${on.ahead} pages loaded ahead, text off ${off.ahead}`);
+  }
+});
+// (the owner, 2026-12-18, "Show loaded pages" in single page with a translation or study on: the marks scattered, a
+// page loaded, a few not, another loaded. A page without text showed at once; a page with text waited for its glyphs'
+// shapes, asked only within three pages of the screen. Some pages here have no text)
+const SPK = '1790000000988', NSPK = 24;
+async function seedSpeckle() {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async ({ gid, n }) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const png = async (colour) => { const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 800, 1150); return c.convertToBlob({ type: 'image/png' }); };
+    const pg = await png('#c84'), bg = await png('#4a4');
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X some pages without text fixture' }, numPages: n, translated: true });
+    for (let k = 1; k <= n; k++) {
+      await api.pages.put(gid, k, pg);
+      if (k % 3) await api.derived.putStudy(gid, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Hello there ${k}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } }] });
+    }
+  }, { gid: SPK, n: NSPK });
+  await page.close();
+}
+test('single page with a translation\'s text or study on, under the experimental engine: the pages loaded one run around the page read, as with text off', { skip: !chromePath() }, async (t) => {
+  await seedSpeckle();
+  const runOf = async (view) => {
+    const page = await reader(t, { gid: SPK, view, extra: { 'shiori:readerEngineXMemory': '8', 'shiori:readerTranslateDisplay': '"text"' } });
+    // (read on from page 2, a page every half second, then a rest)
+    for (let k = 0; k < 10; k++) { await page.keyboard.press('ArrowRight'); await sleep(500); }
+    await until(page, () => __rx.cur === 12 && __rx.drawn(12), null, { what: 'page 12' });
+    await sleep(3000);
+    return page.evaluate(() => {
+      const list = __rx.loaded ? __rx.loaded.split(',').map((x) => +x + 1) : [], has = new Set(list);
+      // (the run of pages loaded around the page read)
+      let a = __rx.cur, b = __rx.cur;
+      if (!has.has(a)) return { cur: __rx.cur, list, run: [] };
+      while (has.has(a - 1)) a--;
+      while (has.has(b + 1)) b++;
+      return { cur: __rx.cur, list: list.sort((x, y) => x - y), run: [a, b] };
+    });
+  };
+  const off = await runOf('off');
+  for (const view of ['translate', 'study']) {
+    const on = await runOf(view);
+    t.diagnostic(`${view}: loaded ${on.list}, the run ${on.run}; text off ${off.list}, the run ${off.run}`);
+    assert.ok(on.run.length && on.run[0] <= off.run[0] && on.run[1] >= off.run[1], `${view}: one run around page ${on.cur} as long as text off's (${on.list}; off ${off.list})`);
   }
 });
 
