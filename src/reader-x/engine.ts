@@ -1530,8 +1530,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         const wraps = layers.wraps(), from = last.shown.length ? last.shown : [cur];
         const ahead = edgeOf(from, readDir), behind = edgeOf(from, -readDir);
         const open = (i: number) => i >= 0 && i < count && !textured.has(i) && !wraps.has(i) && !idleBuild.has(i) && !idleSkip.has(i) && layers!.needs(i);
+        // (nearest first, either way: after a zoom, every text held is read again at the new size, those nearest the
+        // page shown first whichever way the reader goes on)
         for (let k = 1; k <= IDLE_AHEAD && idleBuild.size < IDLE_LINE; k++) {
-          for (const i of [ahead + k * readDir, ...(k % 3 === 0 ? [behind - (k / 3) * readDir] : [])]) if (idleBuild.size < IDLE_LINE && open(i)) { idleBuild.set(i, performance.now()); changed = true; }
+          for (const i of [ahead + k * readDir, ...(k <= IDLE_AHEAD / 3 ? [behind - k * readDir] : [])]) if (idleBuild.size < IDLE_LINE && open(i)) { idleBuild.set(i, performance.now()); changed = true; }
         }
       }
       if (changed) textNear(true);

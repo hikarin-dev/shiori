@@ -85,9 +85,12 @@ export function textLayers(o: {
   function frame(rects: Map<number, Rect>, near: number[], keepToo: number[] = []) {
     for (const i of new Set([...rects.keys(), ...near, ...keepToo, ...wraps.keys()])) {
       const wrap = wraps.get(i), r = wrap && (rects.get(i) || o.box(i)), s = wrap?.style;
-      if (!r || !s || s.width === `${r.w}px`) continue;
+      // (by its number: a width of many decimals reads back shortened (883.1999999999999px as 883.2px), so the page shown
+      // was sized again on every call, the one resize a frame spent on it, and the pages near never came to be sized: their
+      // text read at the size before a zoom, again and again)
+      if (!r || !s || sameW(s, r)) continue;
       if (sizedIn >= RESIZES_A_FRAME) { again(); break; }   // (by the frame, as builds are)
-      s.width = `${r.w}px`; s.height = `${r.h}px`;
+      sizeTo(wrap, r);
       if (!sizedIn++) requestAnimationFrame(() => { sizedIn = 0; });
     }
     if (!need) return;
@@ -118,16 +121,24 @@ export function textLayers(o: {
     if (changed) tell();
   }
 
+  // (a wrap sized, its text's scale with it at once: left to the layer's own observer (reader-layers.js), a text read
+  // in between was laid out at the old size in the new box, drawn so, then read again a few px elsewhere (the owner,
+  // 2026-12-18: after a zoom, text off by a few px on pages scrolled to, then jumping))
+  const sameW = (s: CSSStyleDeclaration, r: Rect) => Math.abs(parseFloat(s.width) - r.w) < 0.01 && Math.abs(parseFloat(s.height) - r.h) < 0.01;
+  function sizeTo(wrap: HTMLElement, r: Rect) {
+    const s = wrap.style, was = parseFloat(s.width);
+    s.width = `${r.w}px`; s.height = `${r.h}px`;
+    const layer = wrap.querySelector<HTMLElement>('.bubble-layer'), k = layer && parseFloat(layer.style.getPropertyValue('--pgscale'));
+    if (layer && k && was) layer.style.setProperty('--pgscale', String(k * r.w / was));
+  }
   // The wraps of `rects` sized to them now, their text's scale with them (reader-layers.js sets it as the wrap is next
   // laid out): a zoom's pages shown, their text read at the new size before they are drawn at it. Those sized.
   function size(rects: Map<number, Rect>) {
     const out: number[] = [];
     for (const [i, r] of rects) {
-      const wrap = wraps.get(i), s = wrap?.style, was = s && parseFloat(s.width);
-      if (!wrap || !s || !was || s.width === `${r.w}px`) continue;
-      s.width = `${r.w}px`; s.height = `${r.h}px`;
-      const layer = wrap.querySelector<HTMLElement>('.bubble-layer'), k = layer && parseFloat(layer.style.getPropertyValue('--pgscale'));
-      if (layer && k) layer.style.setProperty('--pgscale', String(k * r.w / was));
+      const wrap = wraps.get(i), s = wrap?.style;
+      if (!wrap || !s || !parseFloat(s.width) || sameW(s, r)) continue;
+      sizeTo(wrap, r);
       out.push(i);
     }
     return out;

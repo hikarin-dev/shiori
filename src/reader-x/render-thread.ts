@@ -17,7 +17,7 @@
 import { webgpu, webgl2, canvas2d, GLYPH_F, type Backend, type Tex, type Quad, type Over } from './gpu';
 import { CARD, GLYPH, REF, GID, SMALL_PX, ATLAS, STORE_MOST, glyphKey, bitmapKey, addFace, type Scene, type GlyphBits, type Face, type Pic } from './glyphs';
 import { headerSize } from '@lib/page-size.js';
-import { strip, rowAt, spreads, spreadBoxes, pageBox, room, stripPage, type View, type Dim, type Strip } from './layout';
+import { strip, rowAt, spreads, spreadOf, spreadBoxes, pageBox, room, stripPage, type View, type Dim, type Strip } from './layout';
 
 // Where it runs: a worker of its own (render-worker.ts), or the page itself (engine.ts, where a canvas can't be
 // handed to a worker): the messages to and from the main thread, and its frames, go through `scope`.
@@ -97,8 +97,10 @@ export function renderThread(scope: Scope, onMain = false) {
   const lcdOf = (g: Float32Array, o: number, E: number) => (lcdText && !g[o + 4] && E < SMALL_PX ? String(Math.min(7, Math.floor((0.2126 * g[o + 6] + 0.7152 * g[o + 7] + 0.0722 * g[o + 8]) * 8))) : '');   // (a scene's small text's bitmaps asked, at its page's width)
   const facesIn = new WeakSet<Scene>(), facesAsked = new WeakSet<Scene>();
   // A page's text is ready once its glyphs are, and its layer's pictures (study mode: a balloon revealed)
+  // (and read at the size its page is now: one read at another (a zoom since) is never drawn, its page shown as one
+  // whose text is still to come, picture and text together once it is read again)
   function textReady(i: number, sc = scenes.get(i)) {
-    if (!sc || !be) return false;
+    if (!sc || !be || !sized(i, sc)) return false;
     const p = picsReady(i, sc);
     return glyphsReady(i, sc) && p;
   }
@@ -129,7 +131,11 @@ export function renderThread(scope: Scope, onMain = false) {
     for (let k = 0; k < 4; k++) { const o = bitmapAt.get(bitmapKey(px, k, r, key, sx, lcd)); if (o) { if (on) o.shelf.used = frameNo; return o; } }
     return null;
   }
-  const quarter = (x: number) => Math.round(x * 4) / 4;
+  // (a place rounded to the device's px, its float's last bits let go first: a word's line falling on a half px (a browser
+  // zoom of 125%, a 32 px line) went to the px above in some frames and below in others as the page moved, the sum with
+  // the page's place a hair either side of the half)
+  const whole = (v: number) => Math.round(Math.round(v * 1024) / 1024);
+  const quarter = (x: number) => whole(x * 4) / 4;
   function sendAsks() {
     if (asks.length && glyphPort) glyphPort.postMessage({ keys: asks });
     if (shapeAsks.length && glyphPort) glyphPort.postMessage({ shape: shapeAsks });
@@ -178,13 +184,18 @@ export function renderThread(scope: Scope, onMain = false) {
       return false;
     }
     const near = distance(i) <= GLYPHS_NEAR, shape = near || !!P[i]?.tex, W = boxOf(i).w * res, g = sc.g;
-    // (the small text's bitmaps asked ahead, once a size: not waited for, its curves drawn till they come)
-    if (near && readyIn.get(sc) === evictions && smallAsked.get(sc) !== W) {
+    let X0 = NaN;
+    const phase = (o: number) => { if (Number.isNaN(X0)) X0 = leftOf(i); return quarterOf(sc, o, X0, W); };
+    // (the small text's bitmaps asked ahead, once a size: not waited for, its curves drawn till they come. Asked as soon as
+    // the text is ready, in the same call: asked on the next, a page near read at rest (a zoom's, read again at the new
+    // size) had none asked till something moved, and turned to, its small text came as curves, then as bitmaps)
+    const askSmall = () => {
+      if (!near || readyIn.get(sc) !== evictions || smallAsked.get(sc) === W) return;
       smallAsked.set(sc, W);
-      for (let o = 0; o < g.length; o += GLYPH) { const E = g[o + 3] * W; if (E < SMALL_PX && partsOf(sc.keys[g[o]], false)?.canvas) bitmap(bitmapKey(E, g[o + 4] ? 0 : (quarter(g[o + 1] * W) % 1) * 4, 0, sc.keys[g[o]], g[o + 5], lcdOf(g, o, E)), false); }
+      for (let o = 0; o < g.length; o += GLYPH) { const E = g[o + 3] * W; if (E < SMALL_PX && partsOf(sc.keys[g[o]], false)?.canvas) bitmap(bitmapKey(E, g[o + 4] ? 0 : phase(o), 0, sc.keys[g[o]], g[o + 5], lcdOf(g, o, E)), false); }
       sendAsks();
-    }
-    if (readyIn.get(sc) === evictions) return true;
+    };
+    if (readyIn.get(sc) === evictions) { askSmall(); return true; }
     const on = screenIdx.has(i);
     let ok = true;
     for (let o = 0; o < g.length; o += GLYPH) {
@@ -193,12 +204,36 @@ export function renderThread(scope: Scope, onMain = false) {
       if (sh) continue;
       // (a word not shaped: its bitmaps, its fill and its outline, at its size)
       if (!near) { ok = false; continue; }
-      const E = g[o + 3] * W, q = g[o + 4] ? 0 : (quarter(g[o + 1] * W) % 1) * 4, ow = g[o + 10] * W, sx = g[o + 5];
+      const E = g[o + 3] * W, q = g[o + 4] ? 0 : phase(o), ow = g[o + 10] * W, sx = g[o + 5];
       for (const r of ow > 0 ? [ow, 0] : [0]) { const lc = r ? '' : lcdOf(g, o, E); if (!bitmapNear(E, q, r, key, sx, on, lc) && !blank.has(bitmapKey(E, q, r, key, sx, lc))) ok = false; }
     }
     sendAsks();
-    if (ok) readyIn.set(sc, evictions);
+    if (ok) { readyIn.set(sc, evictions); askSmall(); }
     return ok;
+  }
+  // (a word's bitmap made for the quarter px it is drawn on (glyphsFor's bitPen), its page's left edge in: asked for its
+  // place in its page alone, a page whose edge falls between px (single page zoomed in: 198.4) had its small text's
+  // bitmaps made for the wrong quarters, and turned to, it showed as curves, then as bitmaps)
+  function quarterOf(sc: Scene, o: number, X0: number, W: number) {
+    const g = sc.g, key = sc.keys[g[o]], sh = partsOf(key, false), v = sh && key.charCodeAt(key.indexOf('\u0001') + 1) === 4;
+    const b = quarter(X0 + g[o + 1] * W + (v ? sh.at[0] * g[o + 3] * W / REF : 0));
+    return (b - Math.floor(b)) * 4;
+  }
+  // (a page on screen's small text all in as bitmaps, at the size and the place it is drawn at, or none to wait for;
+  // those not in asked for as a page on screen's, which may let others go: asked as a page ahead's, after a zoom they
+  // waited for room in an atlas full of the size before's, till the page was drawn by its curves)
+  function smallIn(i: number, sc: Scene) {
+    if (!be || be.text === 'fill' || smallAs === 'curves') return true;
+    const W = boxOf(i).w * res, g = sc.g, X0 = leftOf(i);
+    let all = true;
+    for (let o = 0; o < g.length; o += GLYPH) {
+      const E = g[o + 3] * W;
+      if (E >= SMALL_PX || g[o + 4] || !partsOf(sc.keys[g[o]], false)?.canvas) continue;
+      const bk = bitmapKey(E, quarterOf(sc, o, X0, W), 0, sc.keys[g[o]], g[o + 5], lcdOf(g, o, E));
+      if (!bitmap(bk, true) && !blank.has(bk) && !starved.has(bk)) all = false;
+    }
+    sendAsks();
+    return all;
   }
   function letGo(sh: Shelf) {
     for (const bk of sh.keys) bitmapAt.delete(bk);
@@ -412,13 +447,13 @@ export function renderThread(scope: Scope, onMain = false) {
       q.over = oversOf(q, sc);
       const g = sc.g, n = g.length / GLYPH, [X0, Y0, W] = q.t, from = glyphN;
       // (a word's pen, and its bitmap's: on a quarter of a px across, as the browser places it; a sideways one, a px)
-      const penOf = (o: number) => [X0 + g[o + 1] * W, Math.round(Y0 + g[o + 2] * W)];
+      const penOf = (o: number) => [X0 + g[o + 1] * W, whole(Y0 + g[o + 2] * W)];
       // (a word's bitmap's pen: on a quarter of a px across, as the browser places it (a sideways one, a px), a
       // character upright in a column hung from its vertical origin as shaped; and the quarter)
       const bitPen = (o: number, sh: Shaped | null | undefined) => {
         const K = g[o + 3] * W / REF, v = sh && sc.keys[g[o]].charCodeAt(sc.keys[g[o]].indexOf('\u0001') + 1) === 4;
-        const x = X0 + g[o + 1] * W + (v ? sh.at[0] * K : 0), b = g[o + 4] ? Math.round(x) : quarter(x);
-        return [b, Math.round(Y0 + g[o + 2] * W + (v ? sh.at[1] * K : 0)), (b - Math.floor(b)) * 4];
+        const x = X0 + g[o + 1] * W + (v ? sh.at[0] * K : 0), b = g[o + 4] ? whole(x) : quarter(x);
+        return [b, whole(Y0 + g[o + 2] * W + (v ? sh.at[1] * K : 0)), (b - Math.floor(b)) * 4];
       };
       // (the page's small text as bitmaps once every one of them is in, else by its curves: never some of each)
       let small = !fill && smallAs !== 'curves';
@@ -430,7 +465,7 @@ export function renderThread(scope: Scope, onMain = false) {
       }
       if (probe) {
         let k = 0; for (let j = 0; j < n; j++) if (g[j * GLYPH + 3] * W < SMALL_PX) k++;
-        if (k) { smallBy.push([q.i, fill ? 'fill' : small ? 'bitmaps' : 'curves', k]); const was = lastSmall.get(q.i); if (was !== undefined && was !== small) swaps[small ? 1 : 0] += k; nowSmall.set(q.i, small); }
+        if (k) { smallBy.push([q.i, fill ? 'fill' : small ? 'bitmaps' : 'curves', k]); const was = lastSmall.get(q.i); if (was !== undefined && was !== small) { swaps[small ? 1 : 0] += k; textEv.push([performance.timeOrigin + performance.now(), 'swap', q.i, small ? 'b' : 'c', k, Math.round(performance.now() - viewAt)]); } nowSmall.set(q.i, small); }
       }
       // (balloon after balloon, its outlines under its glyphs: a later balloon's outline over an earlier one's text, as
       // the DOM draws them)
@@ -455,7 +490,7 @@ export function renderThread(scope: Scope, onMain = false) {
           const K = E / REF;
           // (a character upright in a column, on the whole px its bitmap is (bitPen): small text's curves stand in for
           // its bitmap till it comes, in its place; a column's characters a px apart either way, each on its own)
-          const vy = orient === 'v' && sh.at.length ? Math.round(Y0 + g[o + 2] * W + sh.at[1] * K) - (wy + sh.at[1] * K) : 0;
+          const vy = orient === 'v' && sh.at.length ? whole(Y0 + g[o + 2] * W + sh.at[1] * K) - (wy + sh.at[1] * K) : 0;
           for (let p = 0; p < sh.keys.length; p++) {
             const ax = sh.at[p * 2] * K, ay = sh.at[p * 2 + 1] * K;
             curveGlyph(sh.keys[p], wx + (turn ? -ay : ax * sx), wy + vy + (turn ? ax * sx : ay), E, turn, sx, pass === 0 ? 2 : 1, ow / g[o + 3], col);
@@ -508,7 +543,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // (FLIP_MS: a stand-by for a view that never comes ready (its text never built): a page's text takes up to a second
   // or two after a switch, its layer built and drawn, and the view before was let go at 1.5 s, the pages on screen
   // showing the new view a page at a time, one with its text and the next without)
-  const FLIP_MS = 8000, KEEP_NEAR = 3;
+  const FLIP_MS = 8000, KEEP_NEAR = 3, SIZE_HOLD_MS = 250;
   // (kept apart from the pages' budget, in their own (keptBytes, within a third of the pages'): the view before stays
   // warm beside the pages ahead, never let go to make room for them, nor they for it; counted in texBytes too)
   let keptBytes = 0;
@@ -666,6 +701,14 @@ export function renderThread(scope: Scope, onMain = false) {
   const ownSize = new Map<string, Map<number, Dim>>();   // (each view's picture's own size, a page, as decoded)
   const boxOf = (i: number) => (S && S.h[i] ? { w: S.w[i], h: S.h[i] } : pageBox(view, dims[i]));   // (a strip row: its own, its edges rounded)
   const boxW = (i: number) => boxOf(i).w;
+  // (the device px a page's left edge is drawn at, as onScreen places it)
+  function leftOf(i: number) {
+    if (S) return ((view.vw - S.w[i]) / 2 - pz.x) * res;
+    const sp = SP[spreadOf(SP, i)], b = sp && spreadBoxes(view, sp, dims, Math.round(cam.x * res) / res).boxes.find((x) => x.i === i);
+    return b ? (b.x - pz.x) * res : 0;
+  }
+  // (a page's text read at the size its page is now: its box's width, CSS px, as the text was laid out in)
+  const sized = (i: number, sc: Scene) => !sc.w || Math.abs(sc.w - boxW(i)) < 0.5;
   function target(i: number) {
     const b = boxOf(i);
     let tw = Math.max(1, Math.round(b.w * res)), th = Math.max(1, Math.round(b.h * res));
@@ -942,6 +985,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // 35k px/s painted 53-58 pages a second against WebGPU's 147 (heavy-text fixture, 2026-12-15).
   const UPLOAD_SYNC_MS = 8;
   const UPT = { n: 0, ms: 0, px: 0 };
+  const unsizedOn = new Map<number, number>(); let unsizedShown = 0, viewAt = 0;
   const textEv: unknown[][] = [], sceneLog: number[] = [];   // (probing: the atlas let go, a page's text read again)
   const putLog: number[][] = [], evictLog: number[][] = [];   // (probing: each page put on the GPU [page, when, its decode's start], and let go [page, when])   // (dump: uploads, their time, their pixels)
 
@@ -1092,7 +1136,7 @@ export function renderThread(scope: Scope, onMain = false) {
   }
 
   // ── The frame loop: runs while something moves or is on its way, then sleeps until told otherwise ──
-  let raf = 0, last = 0, dirty = true, uploading = false, viewDue = 0, viewGen = 0;   // (viewGen: the view's number, told with where the camera is shown)
+  let raf = 0, last = 0, dirty = true, uploading = false, viewDue = 0, viewGen = 0, sizeDue = 0, resizeDue = false;   // (viewGen: the view's number, told with where the camera is shown)
   let logBuf: number[] = [], lastLog = 0, lastLoaded = '';
   function kick() { if (!raf && !stopped) raf = scope.requestAnimationFrame(frame); }
   function frame(t: number) {
@@ -1116,9 +1160,21 @@ export function renderThread(scope: Scope, onMain = false) {
     if (ss !== shownS) { shownS = ss; dirty = true; }
     const quads = onScreen(cam.y, ss);
     screenIdx = new Set((S || ss === cam.s ? quads : [...quads, ...onScreen(cam.y, cam.s)]).map(idxOf));   // (and the spread turned to: its fields may let others go, or it never shows)
+    if (probe) {   // (probing: pages come to the screen with their text held at another size only, not yet read again)
+      const now = performance.now();
+      for (const i of screenIdx) { const sc = scenes.get(i); if (sc && !sized(i, sc) && !sizeDue && !unsizedOn.has(i)) { unsizedOn.set(i, now); unsizedShown++; textEv.push([performance.timeOrigin + now, 'unsized', i, nextScene.has(i), Math.round(now - viewAt)]); } }
+      for (const [i, t0] of unsizedOn) { const sc = scenes.get(i); if (!screenIdx.has(i) || !sc || sized(i, sc)) { unsizedOn.delete(i); textEv.push([performance.timeOrigin + now, 'sized', i, Math.round(now - t0)]); } }
+    }
     if (flip) dirty = true;
     if (viewDue && performance.now() > viewDue) viewDue = 0;
-    if (dirty && !inFlight && !heldBack(ss) && !viewDue) {
+    // (a zoom: the screen kept as it was till the text of the pages it shows is read at the new size (the main thread
+    // reads them at once, some 10-30 ms), at most SIZE_HOLD_MS, and the canvas sized for it then: drawn sooner, those
+    // pages showed their pictures without their text for a frame or two, a flash, as text read at another size is
+    // never drawn)
+    // (and their small text's bitmaps at the new size: drawn by its curves till they came, a frame or two later)
+    if (sizeDue && (performance.now() > sizeDue || !quads.some((q) => { const i = idxOf(q), sc = scenes.get(i); return !!sc && (!sized(i, sc) || !smallIn(i, sc)); }))) sizeDue = 0;
+    if (!sizeDue && resizeDue) { resizeDue = false; be.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr)); dirty = true; }
+    if (dirty && !inFlight && !heldBack(ss) && !viewDue && !sizeDue) {
       const fq = flipped(quads as Q[]);
       if (probe && fq.length && !fq.some((q) => q.tex)) textEv.push([performance.timeOrigin + performance.now(), 'blank', picKey, viewKey, flip && { ...flip, left: Math.round(flip.until - performance.now()) }, [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`).join(' '), fq.map((q) => idxOf(q)).join(','), quads.map((q) => `${idxOf(q)}${P[idxOf(q)].tex ? 't' : ''}${shows(idxOf(q)) ? 's' : ''}`).join(',')]);
       const text = glyphsFor(fq);
@@ -1159,7 +1215,9 @@ export function renderThread(scope: Scope, onMain = false) {
     for (let i = 0; i < P.length; i++) if (P[i].tex && shows(i)) loaded += (loaded ? ',' : '') + i;
     if (loaded !== lastLoaded) { lastLoaded = loaded; post({ type: 'loaded', list: loaded }); }
     // the pages whose text is held, told as that changes (the main thread reads no text for them again)
-    const texted = [...scenes.keys()].filter((i) => !stale.has(i)).sort((a, b) => a - b).join(',');
+    // (not those read at another size (a zoom since): told held, they were read again only once on screen, a few px
+    // from where the zoom put them, lines laid out at the new size falling elsewhere)
+    const texted = [...scenes].filter(([i, sc]) => !stale.has(i) && sized(i, sc)).map(([i]) => i).sort((a, b) => a - b).join(',');
     if (texted !== lastTexted) { lastTexted = texted; post({ type: 'texted', list: texted }); }
     if (going) kick();
   }
@@ -1287,10 +1345,11 @@ export function renderThread(scope: Scope, onMain = false) {
       }
       case 'hold': viewDue = performance.now() + 100; break;   // (scenes at a new size come first, then the view: drawn together)
       case 'view': {
-        viewDue = 0; viewGen = m.gen;
+        viewDue = 0; viewGen = m.gen; viewAt = performance.now();
         const resized = m.view.vw !== view.vw || m.view.vh !== view.vh || m.dpr !== dpr;
         view = m.view; dpr = m.dpr; pz = m.pz || { x: 0, y: 0, k: 1 }; res = dpr * pz.k;
-        if (resized) be?.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
+        if (resized) resizeDue = true;
+        sizeDue ||= performance.now() + SIZE_HOLD_MS;   // (not put off by those that follow: a window being resized held at most so long)
         relayout(); dirty = true; kick();
         break;
       }
@@ -1396,7 +1455,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, curvesOnlyN: [...shapes.values()].filter((v) => v && !v.canvas).length, evictions, atlasSide: be?.atlasSize ?? 0, atlasGrows, swaps, pageBudgetMB: pageBudget() / 2 ** 20, avgFile, fileBudgetMB: fileBudget * budgetShare / 2 ** 20, textShareMB: textShare() / 2 ** 20, texBudgetMB: texBudget / 2 ** 20, picMB: [...pics.values()].reduce((a, p) => a + (p.tex?.bytes || 0), 0) / 2 ** 20, texSizes: P.map((p, i) => (p.tex ? `${i}:${p.tex.w}x${p.tex.h}` : '')).filter(Boolean).join(' '), missingFrames, staleDrawn, lacks: [...lacks], smallBy, bitmapKeys: [...bitmapAt.keys()].slice(0, 4), atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, unsizedShown, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, curvesOnlyN: [...shapes.values()].filter((v) => v && !v.canvas).length, evictions, atlasSide: be?.atlasSize ?? 0, atlasGrows, swaps, pageBudgetMB: pageBudget() / 2 ** 20, avgFile, fileBudgetMB: fileBudget * budgetShare / 2 ** 20, textShareMB: textShare() / 2 ** 20, texBudgetMB: texBudget / 2 ** 20, picMB: [...pics.values()].reduce((a, p) => a + (p.tex?.bytes || 0), 0) / 2 ** 20, texSizes: P.map((p, i) => (p.tex ? `${i}:${p.tex.w}x${p.tex.h}` : '')).filter(Boolean).join(' '), missingFrames, staleDrawn, lacks: [...lacks], smallBy, bitmapKeys: [...bitmapAt.keys()].slice(0, 4), atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), busy: P.map((p, i) => (p.busy ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;

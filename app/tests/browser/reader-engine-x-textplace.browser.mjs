@@ -207,3 +207,78 @@ test('scrolled, engine X\'s text is in its place from the first frame it shows: 
   assert.ok(x.frames > 30 && x.seen > 200, `${x.frames} frames, ${x.seen} glyphs seen`);
   assert.equal(x.firstOff, 0, `glyphs first shown off their place (the reader's own engine: ${own.firstOff} of ${own.seen})`);
 });
+
+// After a zoom (the owner, 2026-12-18: text jumping by a px on pages scrolled to after a zoom, less after a reload):
+// the text of pages read before the zoom, off screen at it, was drawn at the new size from places laid out at the
+// old one, then read again as it came on screen, lines a px up or down. Zoomed by the reader's keys (q out, e in) or
+// by the browser's (the window's px a CSS px and its width in CSS px changed, as a browser zoom does), at rest a
+// moment, then read on to the end and back (the strip by the wheel, page modes a spread a press), translate (text)
+// and study: every word's first place, as engine X draws it, where it settles (its page's px, device px).
+async function zoomRun(t, { mode, view, how, rest = 2000 }) {
+  const page = await openPage(browser, origin);
+  t.after(() => page.close());
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.evaluateOnNewDocument((o) => {
+    window.__rxTest = true;
+    localStorage.setItem('shiori:readerEngineX', 'true');
+    localStorage.setItem('shiori-reader-nav', 'side');
+    localStorage.setItem('shiori:readerMode', JSON.stringify(o.mode));
+    localStorage.setItem('shiori:readerFitMode', o.mode === 'strip' ? '"off"' : '"height"');
+    localStorage.setItem('shiori:readerPageZoom', o.mode === 'strip' && o.how === 'e' ? '0.7' : '1');
+    localStorage.setItem('shiori:readerThumbsOpen', 'false');
+    localStorage.setItem('shiori:readerView', JSON.stringify(o.view));
+    localStorage.setItem('shiori:readerTranslateDisplay', '"text"');
+    localStorage.setItem('shiori:readerStudyOriginal', '"text"');
+    localStorage.setItem('shiori:readerProgressPosition', '"bottom"');
+    localStorage.setItem('shiori-reader-pin', '0');
+    localStorage.setItem('shiori:readerDim', '0');
+    localStorage.setItem('shiori:readerSmoothScroll', 'false');
+    localStorage.setItem('shiori:customScrollbar', 'false');
+  }, { mode, view, how });
+  await page.goto(`${origin}/reader?g=${GID}&page=1`, { waitUntil: 'load' });
+  await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none'
+    && document.getElementById('pageCounter')?.textContent.trim().length > 0, null, { what: 'the reader' });
+  await page.mouse.move(12, 450);
+  await sleep(3000);   // (every page's text read at the first size)
+  if (how === 'browser') await page.setViewport({ width: 1024, height: 720, deviceScaleFactor: 1.25 });   // (a browser zoom of 125%)
+  else for (const k of [how, how]) { await page.keyboard.press(k); await sleep(400); }
+  await sleep(rest);
+  const swaps0 = await page.evaluate(async () => { window.__rx.wordsAt(true); window.__rxDump = null; window.__rx.dump(); for (let k = 0; k < 60 && !window.__rxDump; k++) await new Promise((r) => setTimeout(r, 50)); return window.__rxDump.swaps; });
+  if (mode === 'strip') {
+    for (let k = 0; k < 120; k++) { await page.mouse.wheel({ deltaY: 100 }); await sleep(30); }
+    await sleep(600);
+    for (let k = 0; k < 120; k++) { await page.mouse.wheel({ deltaY: -100 }); await sleep(30); }
+  } else {
+    for (let k = 0; k < N; k++) { await page.keyboard.press(' '); await sleep(120); }
+    await sleep(600);
+    for (let k = 0; k < N; k++) { await page.keyboard.down('Shift'); await page.keyboard.press(' '); await page.keyboard.up('Shift'); await sleep(120); }
+  }
+  await sleep(1500);
+  const w = await page.evaluate(async () => {
+    const get = async (ask, key) => { window[key] = null; ask(); for (let k = 0; k < 60 && !window[key]; k++) await new Promise((r) => setTimeout(r, 50)); return window[key]; };
+    const words = await get(() => window.__rx.wordsAt(), '__rxWords'), d = await get(() => window.__rx.dump(), '__rxDump');
+    return { ...words, swaps: d.swaps, unsized: d.unsizedShown ?? null, scenes: (d.sceneLog || []).length / 2, tier: window.__rx.tier };
+  });
+  const last = new Map(w.last), off = [], pages = {};
+  let n = 0;
+  for (const [k, f] of w.first) {
+    const l = last.get(k);
+    if (!l) continue;
+    n++;
+    const dx = f[0] - l[0], dy = f[1] - l[1];
+    if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) { off.push(`${k} ${f[2]}->${l[2]} ${f[3]} E ${f[4].toFixed(1)} by ${dx.toFixed(2)},${dy.toFixed(2)}`); const p = k.split(':')[0]; pages[+p + 1] = (pages[+p + 1] || 0) + 1; }
+  }
+  t.diagnostic(`${mode} ${view} zoom ${how} (${w.tier}): ${n} words drawn, ${off.length} first drawn over 0.25 px from where they settle (by page: ${JSON.stringify(pages)}); small text swapped on screen since (to curves, to bitmaps) ${w.swaps.map((v, k) => v - swaps0[k])}; pages come to the screen before their text was read again at the new size ${w.unsized}; texts read ${w.scenes}`);
+  if (off.length) t.diagnostic(`first off: ${off.slice(0, 8).join('; ')}`);
+  return { n, off: off.length, cold: w.unsized };
+}
+
+for (const mode of ['strip', 'single', 'double']) for (const view of ['translate', 'study']) {
+  test(`${mode}, ${view}, engine X: after a zoom (the reader's keys, out and in, or the browser's), no word drawn over 0.25 device px from where it settles on the pages read on to and back`, { skip: !chromePath() }, async (t) => {
+    const got = {};
+    for (const how of ['q', 'e', 'browser']) got[how] = await zoomRun(t, { mode, view, how });
+    for (const [how, r] of Object.entries(got)) assert.ok(r.n > 200, `${how}: ${r.n} words drawn`);
+    // (and no page come to the screen with its text held only at the size before: shown as one whose text is to come)
+    assert.deepEqual(Object.fromEntries(Object.entries(got).map(([how, r]) => [how, [r.off, r.cold]])), { q: [0, 0], e: [0, 0], browser: [0, 0] }, 'by zoom: words first drawn off where they settle, pages come to the screen before their text was read again');
+  });
+}
