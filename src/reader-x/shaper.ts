@@ -3,7 +3,7 @@
 // and each glyph's outline as curves for the shaders (glyphs.ts). A word the face can't shape whole here (a glyph it
 // lacks, a face whose bytes aren't to be had, a variable or split face) is left to the browser's own rasterizer, a
 // bitmap the whole word at the size it shows.
-import { REF, packCurves, type Face } from './glyphs';
+import { REF, VERT, packCurves, type Face } from './glyphs';
 
 type Hb = { Blob: any; Face: any; Font: any; Buffer: any; shape: (font: any, buf: any) => void };
 let hb: Promise<Hb | null> | null = null, hbUrl = '';
@@ -83,23 +83,41 @@ function fontFor(css: string): Promise<Font | null> {
   }
   return p;
 }
-// A word's glyphs in `font` (a CSS font at REF px): [glyph ID, pen x, pen y (down)] each, in REF px from the word's
-// pen; null for a word left to the canvas
-export async function shapeWord(font: string, word: string): Promise<Float32Array | null> {
+// A word's glyphs in `font` (a CSS font at REF px): `at`, [glyph ID, pen x, pen y (down)] each, in REF px from the
+// word's pen; null for a word left to the canvas. A word set upright in a column (VERT before it) is shaped top to
+// bottom, as the browser shapes it there: its vertical forms (、。「」ー), each glyph hung from its vertical origin
+// (VORG, or its vertical metrics), its pen as text-scene.ts puts it (the advance's left and the face's ascent, as a
+// canvas reads it, from the top of its advance). `canvas`: the browser's canvas draws it as shaped (a canvas sets text
+// across only: not a word whose glyphs a column changes)
+let meas: OffscreenCanvasRenderingContext2D | null = null;
+export async function shapeWord(font: string, word: string): Promise<{ at: Float32Array; canvas: boolean } | null> {
   const f = await fontFor(font), H = f && await harfbuzz();
   if (!f || !H) return null;
-  const buf = new H.Buffer();
-  try {
-    buf.addText(word); buf.guessSegmentProperties(); H.shape(f.font, buf);
-    const info = buf.getGlyphInfos(), pos = buf.getGlyphPositions(), s = REF / f.upem, out = new Float32Array(info.length * 3);
-    let x = 0;
-    for (let j = 0; j < info.length; j++) {
-      if (info[j].codepoint === 0) return null;   // (a glyph the face lacks: the browser falls back to another face)
-      out[j * 3] = info[j].codepoint; out[j * 3 + 1] = (x + pos[j].xOffset) * s; out[j * 3 + 2] = -pos[j].yOffset * s;
-      x += pos[j].xAdvance;
-    }
-    return out;
-  } finally { buf.destroy?.(); }
+  const vert = word[0] === VERT, text = vert ? word.slice(1) : word;
+  const run = (ttb: boolean) => {
+    const buf = new H.Buffer();
+    try {
+      buf.addText(text); buf.guessSegmentProperties(); if (ttb) buf.setDirection(6); H.shape(f.font, buf);   // (6: HB_DIRECTION_TTB)
+      return { info: buf.getGlyphInfos() as { codepoint: number }[], pos: buf.getGlyphPositions() as { xAdvance: number; yAdvance: number; xOffset: number; yOffset: number }[] };
+    } finally { buf.destroy?.(); }
+  };
+  const { info, pos } = run(vert), s = REF / f.upem, out = new Float32Array(info.length * 3);
+  let canvas = true, x = 0, y = 0;
+  if (vert) {
+    const across = run(false);
+    canvas = across.info.length === info.length && across.info.every((g, j) => g.codepoint === info[j].codepoint);
+    await ((globalThis as any).fonts as FontFaceSet | undefined)?.load(font, 'H').catch(() => {});   // (its face in, for its metrics)
+    meas ??= new OffscreenCanvas(1, 1).getContext('2d')!;
+    meas.font = font;
+    x = f.font.glyphHAdvance(info[0]?.codepoint ?? 0) / 2;   // (from the advance's left to the column's middle, font units)
+    y = -meas.measureText('H').fontBoundingBoxAscent / s;   // (from the face's ascent up to the top of the advance)
+  }
+  for (let j = 0; j < info.length; j++) {
+    if (info[j].codepoint === 0) return null;   // (a glyph the face lacks: the browser falls back to another face)
+    out[j * 3] = info[j].codepoint; out[j * 3 + 1] = (x + pos[j].xOffset) * s; out[j * 3 + 2] = (y - pos[j].yOffset) * s;
+    x += pos[j].xAdvance; y -= pos[j].yAdvance;
+  }
+  return { at: out, canvas };
 }
 // A glyph by its ID in `font` (a CSS font), as the shaders draw it (glyphs.ts packCurves): its outline's curves in ems,
 // y up, a cubic split in quadratics within a 4000th of an em of it, slanted as Skia slants (a quarter), its bold to be

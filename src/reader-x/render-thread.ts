@@ -66,6 +66,7 @@ export function renderThread(scope: Scope, onMain = false) {
   const blank = new Set<string>();                  // (bitmap keys with nothing to draw: a space)
   const starved = new Set<string>();                // (bitmap keys that found no room: small text drawn by its curves meanwhile)
   let shelves: Shelf[] = [], shelfTop = 0, frameNo = 0, evictions = 0, asks: string[] = [], repackedAt = -Infinity;
+  let smallBy: [number, string, number][] = [];   // (probing: each page of the last frame, its small text by bitmaps or by curves, and how many glyphs)
   let missing = 0, missingFrames = 0, staleDrawn = 0, textOff: boolean | 'outline' = false;   // (probing: frames drawn with a glyph of their pages missing; glyphs drawn from a cell let go; the text not drawn (or its outline), to compare the page's own)
   const askedGlyphs = new Set<string>(), lacks = new Map<string, string>();   // (probing: the last frame's glyphs drawn without, and why)
   // (the pages on screen, this frame, and the spread turned to: only their bitmaps may let others go. A page near but
@@ -105,10 +106,10 @@ export function renderThread(scope: Scope, onMain = false) {
     return null;
   }
   // (a word not shaped: its bitmap at its pen, else at another quarter of a px till that comes)
-  function bitmapNear(px: number, q: number, r: number, key: string, on: boolean): Ent | null {
-    const e = bitmap(bitmapKey(px, q, r, key), on);
+  function bitmapNear(px: number, q: number, r: number, key: string, sx: number, on: boolean): Ent | null {
+    const e = bitmap(bitmapKey(px, q, r, key, sx), on);
     if (e) return e;
-    for (let k = 0; k < 4; k++) { const o = bitmapAt.get(bitmapKey(px, k, r, key)); if (o) { if (on) o.shelf.used = frameNo; return o; } }
+    for (let k = 0; k < 4; k++) { const o = bitmapAt.get(bitmapKey(px, k, r, key, sx)); if (o) { if (on) o.shelf.used = frameNo; return o; } }
     return null;
   }
   const quarter = (x: number) => Math.round(x * 4) / 4;
@@ -120,7 +121,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // A word as its face shapes it (shaper.ts, in the glyph worker): its glyphs' keys (GID and the glyph's ID) and their
   // pens from the word's [x, y each, REF px]. Null: a word left to the browser, a bitmap (a glyph its face lacks, a face
   // not had). Undefined: asked (only by the pages near)
-  type Shaped = { keys: string[]; at: Float32Array };
+  type Shaped = { keys: string[]; at: Float32Array; canvas: boolean };   // (canvas: its bitmap the canvas's as shaped (not a column's vertical forms))
   const shapes = new Map<string, Shaped | null>(), shapeAsked = new Set<string>();
   let shapeAsks: string[] = [];
   function partsOf(key: string, ask: boolean): Shaped | null | undefined {
@@ -129,14 +130,15 @@ export function renderThread(scope: Scope, onMain = false) {
     if (s === undefined && ask && !shapeAsked.has(key)) { shapeAsked.add(key); shapeAsks.push(key); }
     return s;
   }
-  function onShaped(list: [string, Float32Array | null][], cv: [string, Float32Array][]) {
+  function onShaped(list: [string, Float32Array | null][], cv: [string, Float32Array][], own: string[]) {
+    const curvesOnly = new Set(own);
     for (const [key, d] of cv) curves.set(key, d);
     for (const [key, a] of list) {
       shapeAsked.delete(key);
       if (!a) { shapes.set(key, null); continue; }
       const font = key.slice(0, key.indexOf('\u0001')), n = a.length / 3, keys: string[] = [], at = new Float32Array(n * 2);
       for (let j = 0; j < n; j++) { keys.push(glyphKey(font, GID + a[j * 3])); at[j * 2] = a[j * 3 + 1]; at[j * 2 + 1] = a[j * 3 + 2]; }
-      shapes.set(key, { keys, at });
+      shapes.set(key, { keys, at, canvas: !curvesOnly.has(key) });
     }
     dirty = true; kick();
   }
@@ -159,7 +161,7 @@ export function renderThread(scope: Scope, onMain = false) {
     // (the small text's bitmaps asked ahead, once a size: not waited for, its curves drawn till they come)
     if (near && readyIn.get(sc) === evictions && smallAsked.get(sc) !== W) {
       smallAsked.set(sc, W);
-      for (let o = 0; o < g.length; o += GLYPH) { const E = g[o + 3] * W; if (E < SMALL_PX && partsOf(sc.keys[g[o]], false)) bitmap(bitmapKey(E, (quarter(g[o + 1] * W) % 1) * 4, 0, sc.keys[g[o]]), false); }
+      for (let o = 0; o < g.length; o += GLYPH) { const E = g[o + 3] * W; if (E < SMALL_PX && partsOf(sc.keys[g[o]], false)?.canvas) bitmap(bitmapKey(E, g[o + 4] ? 0 : (quarter(g[o + 1] * W) % 1) * 4, 0, sc.keys[g[o]], g[o + 5]), false); }
       sendAsks();
     }
     if (readyIn.get(sc) === evictions) return true;
@@ -171,8 +173,8 @@ export function renderThread(scope: Scope, onMain = false) {
       if (sh) continue;
       // (a word not shaped: its bitmaps, its fill and its outline, at its size)
       if (!near) { ok = false; continue; }
-      const E = g[o + 3] * W, q = (quarter(g[o + 1] * W) % 1) * 4, ow = g[o + 10] * W;
-      for (const r of ow > 0 ? [ow, 0] : [0]) if (!bitmapNear(E, q, r, key, on) && !blank.has(bitmapKey(E, q, r, key))) ok = false;
+      const E = g[o + 3] * W, q = g[o + 4] ? 0 : (quarter(g[o + 1] * W) % 1) * 4, ow = g[o + 10] * W, sx = g[o + 5];
+      for (const r of ow > 0 ? [ow, 0] : [0]) if (!bitmapNear(E, q, r, key, sx, on) && !blank.has(bitmapKey(E, q, r, key, sx))) ok = false;
     }
     sendAsks();
     if (ok) readyIn.set(sc, evictions);
@@ -322,11 +324,12 @@ export function renderThread(scope: Scope, onMain = false) {
     glyphBuf[b + 14] = E; glyphBuf[b + 15] = how; glyphBuf[b + 16] = at; glyphBuf[b + 17] = rEm; glyphBuf[b + 18] = 0; glyphBuf[b + 19] = 0;
     glyphN++;
   }
-  // (a glyph by its bitmap, its pen at (px, py): 1:1 upright)
-  function bitmapGlyph(e: Ent, px: number, py: number, turn: number, sx: number, c: number[]) {
+  // (a glyph by its bitmap (its x scale drawn into it), its pixel's corner at (px, py), whole px: 1:1, upright or a
+  // quarter turn, every pixel of the screen one texel of its cell)
+  function bitmapGlyph(e: Ent, px: number, py: number, turn: number, c: number[]) {
     const ex = turn ? 0 : 1, ey = turn ? 1 : 0, dx = turn ? -1 : 0, dy = turn ? 0 : 1, b = slot();
-    glyphBuf[b] = px + e.ox * sx * ex + e.oy * dx; glyphBuf[b + 1] = py + e.ox * sx * ey + e.oy * dy;
-    glyphBuf[b + 2] = e.w * sx * ex; glyphBuf[b + 3] = e.w * sx * ey; glyphBuf[b + 4] = e.h * dx; glyphBuf[b + 5] = e.h * dy;
+    glyphBuf[b] = px + e.ox * ex + e.oy * dx; glyphBuf[b + 1] = py + e.ox * ey + e.oy * dy;
+    glyphBuf[b + 2] = e.w * ex; glyphBuf[b + 3] = e.w * ey; glyphBuf[b + 4] = e.h * dx; glyphBuf[b + 5] = e.h * dy;
     glyphBuf[b + 6] = e.u0; glyphBuf[b + 7] = e.v0; glyphBuf[b + 8] = e.u1; glyphBuf[b + 9] = e.v1;
     glyphBuf.set(c, b + 10);
     glyphBuf[b + 14] = 0; glyphBuf[b + 15] = 0; glyphBuf[b + 16] = 0; glyphBuf[b + 17] = 0; glyphBuf[b + 18] = 0; glyphBuf[b + 19] = 0;
@@ -336,7 +339,7 @@ export function renderThread(scope: Scope, onMain = false) {
     glyphN = 0; frameNo++;
     if (textOff === true) return { inst: glyphBuf.subarray(0, 0), keys: be?.text === 'fill' ? [] : null };
     if (probe && missing) { missingFrames++; missing = 0; }
-    if (probe) lacks.clear();
+    if (probe) { lacks.clear(); smallBy = []; }
     const fill = be?.text === 'fill', keys: string[] = [], keyIdx = new Map<string, number>(), lit = 1 - dim, col = [0, 0, 0, 0];
     for (const q of quads) {
       const sc = q.sc;
@@ -345,21 +348,29 @@ export function renderThread(scope: Scope, onMain = false) {
       q.over = oversOf(q, sc);
       const g = sc.g, n = g.length / GLYPH, [X0, Y0, W] = q.t, from = glyphN;
       // (a word's pen, and its bitmap's: on a quarter of a px across, as the browser places it; a sideways one, a px)
-      const penOf = (o: number) => { const x = X0 + g[o + 1] * W, b = g[o + 4] ? Math.round(x) : quarter(x); return [x, Math.round(Y0 + g[o + 2] * W), b, (b - Math.floor(b)) * 4]; };
+      const penOf = (o: number) => [X0 + g[o + 1] * W, Math.round(Y0 + g[o + 2] * W)];
+      // (a word's bitmap's pen: on a quarter of a px across, as the browser places it (a sideways one, a px), a
+      // character upright in a column hung from its vertical origin as shaped; and the quarter)
+      const bitPen = (o: number, sh: Shaped | null | undefined) => {
+        const K = g[o + 3] * W / REF, v = sh && sc.keys[g[o]].charCodeAt(sc.keys[g[o]].indexOf('\u0001') + 1) === 4;
+        const x = X0 + g[o + 1] * W + (v ? sh.at[0] * K : 0), b = g[o + 4] ? Math.round(x) : quarter(x);
+        return [b, Math.round(Y0 + g[o + 2] * W + (v ? sh.at[1] * K : 0)), (b - Math.floor(b)) * 4];
+      };
       // (the page's small text as bitmaps once every one of them is in, else by its curves: never some of each)
       let small = !fill;
       for (let j = 0; !fill && j < n; j++) {
-        const o = j * GLYPH, E = g[o + 3] * W, key = sc.keys[g[o]];
-        if (E >= SMALL_PX || !partsOf(key, false)) continue;
-        const bk = bitmapKey(E, penOf(o)[3], 0, key);
+        const o = j * GLYPH, E = g[o + 3] * W, key = sc.keys[g[o]], sh = partsOf(key, false);
+        if (E >= SMALL_PX || !sh?.canvas) continue;
+        const bk = bitmapKey(E, bitPen(o, sh)[2], 0, key, g[o + 5]);
         if (!bitmap(bk, true) && !blank.has(bk)) small = false;
       }
+      if (probe) { let k = 0; for (let j = 0; j < n; j++) if (g[j * GLYPH + 3] * W < SMALL_PX) k++; if (k) smallBy.push([q.i, fill ? 'fill' : small ? 'bitmaps' : 'curves', k]); }
       for (const pass of [0, 1]) for (let j = 0; j < n; j++) {
         const o = j * GLYPH, ow = g[o + 10];
         if (pass === 0 && (!(ow > 0) || textOff === 'outline')) continue;
         const key = sc.keys[g[o]], E = g[o + 3] * W, turn = g[o + 4], sx = g[o + 5], c = pass === 0 ? o + 11 : o + 6;
         col[0] = g[c] * lit; col[1] = g[c + 1] * lit; col[2] = g[c + 2] * lit; col[3] = g[c + 3];
-        const [wx, wy, bx, bq] = penOf(o);
+        const [wx, wy] = penOf(o);
         if (fill) {
           let ki = keyIdx.get(key);
           if (ki == null) { ki = keys.length; keys.push(key); keyIdx.set(key, ki); }
@@ -368,7 +379,7 @@ export function renderThread(scope: Scope, onMain = false) {
           glyphN++; continue;
         }
         const sh = partsOf(key, false);
-        if (sh && !(pass === 1 && small && E < SMALL_PX)) {
+        if (sh && !(pass === 1 && small && E < SMALL_PX && sh.canvas)) {
           const K = E / REF;
           for (let p = 0; p < sh.keys.length; p++) {
             const ax = sh.at[p * 2] * K, ay = sh.at[p * 2 + 1] * K;
@@ -376,11 +387,11 @@ export function renderThread(scope: Scope, onMain = false) {
           }
           continue;
         }
-        const r = pass === 0 ? ow * W : 0, e = sh ? bitmapAt.get(bitmapKey(E, bq, 0, key)) : bitmapNear(E, bq, r, key, true);
-        if (!e) { if (probe && !blank.has(bitmapKey(E, bq, r, key))) { missing++; lacks.set(key, starved.has(bitmapKey(E, bq, r, key)) ? 'starved' : 'bitmap'); } continue; }
+        const [bx, by, bq] = bitPen(o, sh), r = pass === 0 ? ow * W : 0, e = sh ? bitmapAt.get(bitmapKey(E, bq, 0, key, sx)) : bitmapNear(E, bq, r, key, sx, true);
+        if (!e) { if (probe && !blank.has(bitmapKey(E, bq, r, key, sx))) { missing++; lacks.set(key, starved.has(bitmapKey(E, bq, r, key, sx)) ? 'starved' : 'bitmap'); } continue; }
         e.shelf.used = frameNo;
         if (probe && bitmapAt.get(e.bk) !== e) staleDrawn++;   // (a bitmap drawn from a cell no longer its own: never)
-        bitmapGlyph(e, bx, wy, turn, sx, col);
+        bitmapGlyph(e, Math.floor(bx), by, turn, col);   // (its pen's quarter of a px drawn into it: the cell on whole px)
       }
       q.glyphs = [from, glyphN - from];
     }
@@ -1127,7 +1138,7 @@ export function renderThread(scope: Scope, onMain = false) {
         P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
         for (const i of m.absent || []) absent.add(i);
         addPorts(m.ports);
-        if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => { if (e.data.shaped) { onShaped(e.data.shaped, e.data.curves || []); return; } glyphWork.ms += e.data.ms || 0; glyphWork.n += e.data.glyphs.length; onGlyphs(e.data.glyphs); }; }
+        if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => { if (e.data.shaped) { onShaped(e.data.shaped, e.data.curves || [], e.data.own || []); return; } glyphWork.ms += e.data.ms || 0; glyphWork.n += e.data.glyphs.length; onGlyphs(e.data.glyphs); }; }
         tune.max = m.adapt || 0;
         cam.y = cam.ty = m.cam.y; cam.s = m.cam.s;
         relayout();
@@ -1243,7 +1254,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, evictions, missingFrames, staleDrawn, lacks: [...lacks], atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, curvesOnlyN: [...shapes.values()].filter((v) => v && !v.canvas).length, evictions, missingFrames, staleDrawn, lacks: [...lacks], smallBy, bitmapKeys: [...bitmapAt.keys()].slice(0, 4), atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), busy: P.map((p, i) => (p.busy ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;

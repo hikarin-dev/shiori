@@ -24,12 +24,15 @@ export const STORE_FIRST = 2048 * 32, STORE_MOST = 2048 * 256;
 // ID in a shaped word)
 export const glyphKey = (font: string, ch: string) => `${font}\u0001${ch}`;
 export const GID = '\u0003';
+// (before a character set upright in a column: shaped top to bottom (shaper.ts), drawn by the canvas as the character)
+export const VERT = '\u0004';
 // A bitmap asked for: a glyph key at `px` device px an em (to a 16th), its pen `q` quarters of a px into its pixel,
-// and its outline's half width `r` px (0: its fill; else the outline, round joined, with the fill)
-export const bitmapKey = (px: number, q: number, r: number, key: string) => `${Math.round(px * 16) / 16}\u0002${q}\u0002${Math.round(r * 16) / 16}\u0002${key}`;
+// its outline's half width `r` px (0: its fill; else the outline, round joined, with the fill), and its x scale `sx`
+// (text set upright in a column, squeezed: drawn so by the browser, never the bitmap scaled)
+export const bitmapKey = (px: number, q: number, r: number, key: string, sx = 1) => `${Math.round(px * 16) / 16}\u0002${q}\u0002${Math.round(r * 16) / 16}\u0002${Math.round(sx * 64) / 64}\u0002${key}`;
 export function bitmapOf(bk: string) {
-  const [px, q, r] = bk.split('\u0002', 3), key = bk.slice(px.length + q.length + r.length + 3), c = key.indexOf('\u0001');
-  return { px: +px, q: +q, r: +r, key, font: key.slice(0, c).replace(` ${REF}px `, ` ${px}px `), ch: key.slice(c + 1) };
+  const [px, q, r, sx] = bk.split('\u0002', 4), key = bk.slice(px.length + q.length + r.length + sx.length + 4), c = key.indexOf('\u0001');
+  return { px: +px, q: +q, r: +r, sx: +sx, key, font: key.slice(0, c).replace(` ${REF}px `, ` ${px}px `), ch: key.slice(c + 1).replace(VERT, '') };
 }
 // What the glyph worker gives back for a bitmap: its coverage (w × h, a byte a pixel), where its top left is from the
 // pen (px, y down); no data for a glyph with nothing to draw (a space)
@@ -54,18 +57,20 @@ export type Scene = { keys: string[]; g: Float32Array; pics?: Pic[]; cards?: Flo
 // A glyph drawn by the browser at the size it shows (`ctx`, a 2D context), as its bitmap key asks: the DOM's own
 // pixels (the same rasterizer: 0 % apart, measured)
 export function glyphBits(ctx: OffscreenCanvasRenderingContext2D, bk: string): GlyphBits {
-  const { font, ch, q, r } = bitmapOf(bk);
+  const { font, ch, q, r, sx } = bitmapOf(bk);
   ctx.font = font;
   const m = ctx.measureText(ch), PAD = 2 + Math.ceil(r);
-  const left = Math.max(0, Math.ceil(m.actualBoundingBoxLeft - q / 4)), asc = Math.ceil(m.actualBoundingBoxAscent);
-  const gw = left + Math.ceil(m.actualBoundingBoxRight + q / 4), gh = asc + Math.ceil(m.actualBoundingBoxDescent);
+  const left = Math.max(0, Math.ceil(m.actualBoundingBoxLeft * sx - q / 4)), asc = Math.ceil(m.actualBoundingBoxAscent);
+  const gw = left + Math.ceil(m.actualBoundingBoxRight * sx + q / 4), gh = asc + Math.ceil(m.actualBoundingBoxDescent);
   if (!(gw > 0 && gh > 0)) return { key: bk, w: 0, h: 0, ox: 0, oy: 0, data: null };
   const w = gw + 2 * PAD, h = gh + 2 * PAD;
   if (ctx.canvas.width < w || ctx.canvas.height < h) { ctx.canvas.width = Math.max(ctx.canvas.width, w); ctx.canvas.height = Math.max(ctx.canvas.height, h); ctx.font = font; }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h);
   ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
-  if (r) { ctx.lineWidth = 2 * r; ctx.lineJoin = 'round'; ctx.strokeStyle = '#fff'; ctx.strokeText(ch, PAD + left + q / 4, PAD + asc); }
-  ctx.fillText(ch, PAD + left + q / 4, PAD + asc);
+  ctx.setTransform(sx, 0, 0, 1, PAD + left + q / 4, PAD + asc);   // (the pen at its place, the glyph squeezed as set)
+  if (r) { ctx.lineWidth = 2 * r; ctx.lineJoin = 'round'; ctx.strokeStyle = '#fff'; ctx.strokeText(ch, 0, 0); }
+  ctx.fillText(ch, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   const px = ctx.getImageData(0, 0, w, h).data, data = new Uint8Array(w * h);
   for (let i = 0; i < data.length; i++) data[i] = px[i * 4 + 3];
   return { key: bk, w, h, ox: -(PAD + left), oy: -(PAD + asc), data };

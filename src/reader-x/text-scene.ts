@@ -3,7 +3,7 @@
 // (reader.css .rx-layers), and each glyph is placed where the browser put it, its face, size and colours as set, its
 // outline's width as the layer's own. Read again only when the layer changes (a balloon revealed, a face come in, a
 // new size); the DOM stays for selection, the pointer and feedback.
-import { REF, glyphKey, type Pic, type Scene } from './glyphs';
+import { REF, VERT, glyphKey, type Pic, type Scene } from './glyphs';
 import { studyFaceList } from '@lib/study-fonts.js';
 
 const meas = document.createElement('canvas').getContext('2d')!;
@@ -225,8 +225,9 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
         const r = range.getBoundingClientRect();
         if (upright(raw)) {
           flush();
-          // upright in its column: centred across it, its em box from the top of its advance
-          if (r.width || r.height) put(font, transform(raw, how), r.left + r.width / 2 - advance(font, transform(raw, how)) * k / 2, r.top + fb.asc * k, px, 0, 1, fill, ow, oc);
+          // upright in its column: centred across it, its em box from the top of its advance; marked (VERT), shaped top to
+          // bottom where its face is had (shaper.ts: its vertical form and origin)
+          if (r.width || r.height) put(font, VERT + transform(raw, how), r.left + r.width / 2 - advance(font, transform(raw, how)) * k / 2, r.top + fb.asc * k, px, 0, 1, fill, ow, oc);
           continue;
         }
         const line = vertical ? r.left + r.width / 2 : r.top + r.height / 2;

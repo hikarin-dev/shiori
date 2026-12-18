@@ -4,7 +4,7 @@
 // on the GPU), and keeps only that; and draws a frame of quads: pages, and the placeholder colour where a page
 // has no picture yet, each page's text over it in the same pass (glyphs.ts). Runs in the render thread
 // (render-thread.ts): a worker's OffscreenCanvas, or the page's own canvas.
-import { ATLAS, STORE_FIRST, NB, MARGIN } from './glyphs';
+import { ATLAS, STORE_FIRST, NB, MARGIN, VERT } from './glyphs';
 
 export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: string };   // (of: the picture or the view it was made for)
 // glyphs: the page's text, [first, count) of the frame's glyph instances, drawn over it and cut to it; over: what goes
@@ -108,7 +108,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 
 const STRIDE = 256, MAX_QUADS = 256;
 
-// A glyph: its cell, made of the instance's corner and axes. A bitmap: its coverage read from the atlas, 1:1. Its
+// A glyph: its cell, made of the instance's corner and axes. A bitmap: its coverage read from the atlas, 1:1 (on whole
+// px, each pixel its own texel, fetched: nothing of a neighbour in the atlas can show at its edge). Its
 // curves (glyphs.ts packCurves, from the store): covered by the crossings of the rays across and down from the pixel's
 // centre, each by how far past it, within a px (the Slug method, its root codes 0x2E74); its outline, and a bold
 // synthesized (half a 32nd of the size wide, a 24th at 9 px, as Skia strokes it), by the exact distance to its curves
@@ -201,7 +202,6 @@ const GLYPH_WGSL = /* wgsl */ `
 struct U { size: vec2f, pad: vec2f };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
-@group(0) @binding(2) var s: sampler;
 @group(0) @binding(3) var<storage, read> D: array<vec4f>;
 struct I { @location(0) o: vec2f, @location(1) a: vec2f, @location(2) b: vec2f, @location(3) uv: vec4f, @location(4) c: vec4f, @location(5) p: vec4f };
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) p: vec4f };
@@ -217,7 +217,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
 ${SLUG('wgsl')}
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   var a = 0.0;
-  if (v.p.y < 0.5) { a = textureSampleLevel(atlas, s, v.uv, 0.0).r; } else { a = cover(v.uv, v.p); }
+  if (v.p.y < 0.5) { a = textureLoad(atlas, vec2i(floor(v.uv * vec2f(textureDimensions(atlas)))), 0).r; } else { a = cover(v.uv, v.p); }   // (a bitmap: its texel, never filtered)
   a = a * v.c.a;
   return vec4f(v.c.rgb * a, a);
 }`;
@@ -338,7 +338,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
     { binding: 0, resource: { buffer: quadU, size: 112 } }, { binding: 1, resource: view }, { binding: 2, resource: sampler }] });
   const blankGroup = groupFor(blank.createView());
   const glyphGroupOf = () => device.createBindGroup({ layout: glyphPipe.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: glyphU } }, { binding: 1, resource: atlas.createView() }, { binding: 2, resource: sampler }, { binding: 3, resource: { buffer: store } }] });
+    { binding: 0, resource: { buffer: glyphU } }, { binding: 1, resource: atlas.createView() }, { binding: 3, resource: { buffer: store } }] });
   glyphGroup = glyphGroupOf();
   // grey pages: found by GREY_WGSL after a page is kept, then kept as one channel (r8unorm: a quarter)
   const greyMod = device.createShaderModule({ code: GREY_WGSL }), packMod = device.createShaderModule({ code: PACK_WGSL });
@@ -553,7 +553,7 @@ precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D u_t; uniform sampler2D u_d; in vec2 v_uv; in vec4 v_c; flat in vec4 v_p; out vec4 o;
 ${SLUG('glsl')}
 void main() {
-  float a = v_p.y < 0.5 ? texture(u_t, v_uv).r : cover(v_uv, v_p);
+  float a = v_p.y < 0.5 ? texelFetch(u_t, ivec2(floor(v_uv * vec2(textureSize(u_t, 0)))), 0).r : cover(v_uv, v_p);
   a *= v_c.a;
   o = vec4(v_c.rgb * a, a);
 }`;
@@ -787,8 +787,8 @@ export function canvas2d(canvas: OffscreenCanvas | HTMLCanvasElement): Backend |
             if (glyphs[o + 4]) ctx.setTransform(0, sc * sx, -sc, 0, glyphs[o + 1], glyphs[o + 2]); else ctx.setTransform(sc * sx, 0, 0, sc, glyphs[o + 1], glyphs[o + 2]);
             ctx.font = key.slice(0, cut);
             const colour = `rgba(${[6, 7, 8].map((j) => Math.round(glyphs[o + j] * 255)).join(',')},${glyphs[o + 9]})`;
-            if (grow > 0) { ctx.strokeStyle = colour; ctx.lineWidth = 2 * grow / sc; ctx.strokeText(key.slice(cut + 1), 0, 0); }
-            ctx.fillStyle = colour; ctx.fillText(key.slice(cut + 1), 0, 0);
+            if (grow > 0) { ctx.strokeStyle = colour; ctx.lineWidth = 2 * grow / sc; ctx.strokeText(key.slice(cut + 1).replace(VERT, ''), 0, 0); }
+            ctx.fillStyle = colour; ctx.fillText(key.slice(cut + 1).replace(VERT, ''), 0, 0);
           }
           ctx.restore();
         }

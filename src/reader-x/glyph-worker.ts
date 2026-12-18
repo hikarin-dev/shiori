@@ -37,9 +37,9 @@ scope.onmessage = (e: MessageEvent) => {
       if (q.data.faces) { for (const f of q.data.faces as Face[]) add(f); return; }   // (told in order with the asks)
       if (q.data.shape) {   // (words, each its glyphs as its face shapes it, and their curves not sent yet: null, a word left to the browser)
         await Promise.all(loading);
-        const shaped: [string, Float32Array | null][] = [], curves: [string, Float32Array][] = [];
+        const shaped: [string, Float32Array | null][] = [], curves: [string, Float32Array][] = [], own: string[] = [];
         for (const k of q.data.shape as string[]) {
-          const c = k.indexOf('\u0001'), font = k.slice(0, c), a = await shapeWord(font, k.slice(c + 1));
+          const c = k.indexOf('\u0001'), font = k.slice(0, c), r = await shapeWord(font, k.slice(c + 1)), a = r?.at;
           let ok = !!a;
           for (let j = 0; a && ok && j < a.length; j += 3) {
             const gk = glyphKey(font, GID + a[j]);
@@ -47,9 +47,10 @@ scope.onmessage = (e: MessageEvent) => {
             const d = await glyphCurves(font, a[j]);
             if (d) { sent.add(gk); curves.push([gk, d]); } else ok = false;
           }
-          shaped.push([k, ok ? a : null]);
+          shaped.push([k, ok ? a! : null]);
+          if (ok && !r!.canvas) own.push(k);
         }
-        port.postMessage({ shaped, curves }, curves.map(([, d]) => d.buffer));
+        port.postMessage({ shaped, curves, own }, curves.map(([, d]) => d.buffer));
         return;
       }
       const t0 = performance.now(), glyphs = await draw(q.data.keys);
