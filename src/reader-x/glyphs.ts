@@ -14,7 +14,8 @@ export const REF = 64;      // (the size a scene names its faces at, px)
 // curves' edge darkened (gpu.ts), their ink and the DOM's are within 2 % either side of it, so the swap shows no change
 // of weight; the hinting's shapes 12 to 15 % of the ink apart at it, 16 to 22 % at 16 px, 7 to 12 % at 32)
 export const SMALL_PX = 24;
-// (the bitmaps' atlas side, texels: only small text and the faces not had, 4 MB)
+// (the bitmaps' atlas side as it starts, texels: only small text and the faces not had, 4 MB; grown, twice as wide,
+// up to what the GPU's budget allows (render-thread.ts atlasCap))
 export const ATLAS = 2048;
 // (the curves' store, float4s: 1 MB at first, some 300 glyphs, made twice as large when a frame's own don't fit, up to
 // 8 MB; at most, filled again with a frame's own when full)

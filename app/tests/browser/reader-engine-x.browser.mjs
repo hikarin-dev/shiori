@@ -1404,8 +1404,10 @@ async function seedWords() {
       await api.meta.put({ galleryId: WORDS, title: { english: 'Engine X many glyphs fixture' }, numPages: NW, translated: true });
       for (let k = 1; k <= NW; k++) {
         await api.pages.put(WORDS, k, pg);
-        // (each page its own 24 characters: a field each, some 960 in all, as a translation's words in a lettered face)
-        const tr = [0, 1].map((l) => Array.from({ length: 12 }, (_, j) => String.fromCodePoint(0x4e00 + (k * 24 + l * 12 + j) * 7)).join('')).join(' ');
+        // (each page its own 24 characters: a field each, some 960 in all, as a translation's words in a lettered face;
+        // a word each: in a face whose bytes aren't had, a word of 12 was one field of some 2160 px at zoom 2, wider than
+        // the full atlas test's atlas)
+        const tr = [0, 1].map((l) => Array.from({ length: 12 }, (_, j) => String.fromCodePoint(0x4e00 + (k * 24 + l * 12 + j) * 7)).join(' ')).join(' ');
         await api.derived.putStudy(WORDS, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.05, y: 0.1, w: 0.9, h: 0.2 }, region: { x: 0.05, y: 0.1, w: 0.9, h: 0.2 }, tr, src: 'やあ', style: { fontSize: 56, fg: [0, 0, 0] } }] });
       }
     }, { WORDS, NW });
@@ -1432,18 +1434,46 @@ test('a translation\'s text of many different glyphs under the experimental engi
 // showed. A test's atlas of 1024 (shiori:readerEngineXAtlas) fills as the owner's 4096 did at their sizes
 test('a full glyph atlas under the experimental engine: every page turned to shows, with every glyph of its text', { skip: !chromePath() }, async (t) => {
   await seedWords();
-  const page = await reader(t, { gid: WORDS, view: 'translate', extra: { 'shiori:readerEngineXAtlas': '1024', 'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '2', 'shiori:readerTranslateDisplay': '"text"' } });
+  const page = await reader(t, { gid: WORDS, view: 'translate', extra: { 'shiori:readerEngineXAtlas': '4096', 'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '2', 'shiori:readerTranslateDisplay': '"text"' } });
   assert.equal(await runsX(page), true);
   await sleep(2500);
   for (let k = 0; k < 6; k++) {
     for (let j = 0; j < 2; j++) { await page.keyboard.press('ArrowRight'); await sleep(200); }
     await sleep(1500);
     await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
-    const d = await until(page, () => window.__rxDump && { cur: __rx.cur, drawn: __rx.drawnList(), lacks: window.__rxDump.lacks, shows: window.__rxDump.shows, evictions: window.__rxDump.evictions, atlasMB: window.__rxDump.atlasMB, glyphs: window.__rxDump.glyphs, ev: window.__rxDump.textEv.slice(-6) }, null, { what: 'the dump' });
+    const d = await until(page, () => window.__rxDump && { cur: __rx.cur, drawn: __rx.drawnList(), lacks: window.__rxDump.lacks, shows: window.__rxDump.shows, evictions: window.__rxDump.evictions, atlasMB: window.__rxDump.atlasMB, glyphs: window.__rxDump.glyphs, side: window.__rxDump.atlasSide, grows: window.__rxDump.atlasGrows, swaps: window.__rxDump.swaps, ev: window.__rxDump.textEv.filter((e) => e[1] !== 'blank').slice(-6) }, null, { what: 'the dump' });
     t.diagnostic(JSON.stringify(d));
     assert.ok(d.drawn.includes(d.cur), `page ${d.cur} shown (drawn ${d.drawn})`);
     assert.deepEqual(d.lacks, [], `page ${d.cur}: every glyph drawn (${JSON.stringify(d.lacks.slice(0, 4))})`);
   }
+});
+
+// The atlas grows before it lets anything go (the coordinator, 2026-12-18: each field let go swapped a page's small text
+// from its bitmaps to its curves and back as the page came near again, a change of weight in motion; 1564 shelves let
+// go on the owner-shaped fixture, double page at zoom 2, in an atlas of 2048). The atlas as it starts (2048), the
+// fields large (zoomed in, single page): pages turned on and back, the pages near holding more than 2048 holds: it
+// grows to the side the GPU's budget allows (4096 at 96 MB: the machine's memory said, a test before set less), and
+// nothing is let go.
+for (const backend of ['webgpu', 'webgl2']) test(`a glyph atlas under the experimental engine grows before it lets go, ${backend}: pages turned on and back, nothing let go`, { skip: !chromePath() }, async (t) => {
+  await seedWords();
+  const page = await reader(t, { gid: WORDS, view: 'translate', extra: { 'shiori:readerEngineXAtlas': '0', 'shiori:readerEngineXMemory': '8', 'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '2', 'shiori:readerTranslateDisplay': '"text"', ...(backend === 'webgpu' ? {} : { 'shiori:readerEngineXBackend': JSON.stringify(backend) }) } });
+  assert.equal(await runsX(page), true);
+  if (backend !== 'webgpu') assert.match(await page.evaluate(() => __rx.tier), /webgl2/);
+  const state = async () => { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); return until(page, () => window.__rxDump && { cur: __rx.cur, drawn: __rx.drawnList(), evictions: window.__rxDump.evictions, side: window.__rxDump.atlasSide, grows: window.__rxDump.atlasGrows, atlasMB: window.__rxDump.atlasMB }, null, { what: 'the dump' }); };
+  await until(page, () => __rx.drawnList().includes(__rx.cur), null, { what: 'the page' });
+  await sleep(300);
+  const first = await state();
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft']) { await page.keyboard.press(key); await sleep(1500); }
+  const d = await state(), shot1 = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+  t.diagnostic(JSON.stringify({ first, d }));
+  // (and as an atlas of 4096 from the start draws it: what the atlas held kept in its place as it grew)
+  const ref = await reader(t, { gid: WORDS, view: 'translate', extra: { 'shiori:readerEngineXAtlas': '4096', 'shiori:readerEngineXMemory': '8', 'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '2', 'shiori:readerTranslateDisplay': '"text"', ...(backend === 'webgpu' ? {} : { 'shiori:readerEngineXBackend': JSON.stringify(backend) }) } });
+  await until(ref, () => __rx.drawnList().includes(__rx.cur), null, { what: 'the page' });
+  await sleep(1500);
+  assert.ok(shot1 === await ref.screenshot({ encoding: 'base64', captureBeyondViewport: false }), 'the page drawn as an atlas of 4096 from the start draws it');
+  assert.ok(d.drawn.includes(d.cur), `page ${d.cur} shown`);
+  assert.ok(d.side === 4096 && d.grows >= 1, `the atlas grown to 4096 (${d.side}, ${d.grows} times)`);
+  assert.equal(d.evictions, 0, 'nothing let go');
 });
 
 // A translation lettered in a face that changes letters by their neighbours (contextual alternates: a lettered face's
