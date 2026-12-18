@@ -1,11 +1,9 @@
-// reader-x/shaper.ts — a word of the page's text as its face shapes it (HarfBuzz, as the browser shapes it: the same
-// face's bytes, its default features, kerning), and each glyph of it drawn by its ID, in the glyph worker. A word of a
-// face that changes letters by their neighbours (contextual alternates) or joins them (ligatures) was a field of its
-// own, the whole word: at a translation's density (some 190 distinct words a page) a page's fields filled half the
-// atlas or more. Shaped, a word is its glyphs, each a field kept once for every word: a face's few dozen. A word the
-// face can't shape whole here (a glyph it lacks, a face whose bytes aren't to be had, a variable or split face) is
-// left to the canvas, a field the whole word, as before.
-import { REF, type Face } from './glyphs';
+// reader-x/shaper.ts — the page's text as its face shapes it (HarfBuzz, as the browser shapes it: the same face's
+// bytes, its default features, kerning), in the glyph worker: a word (or a character) as its glyphs' IDs and pens,
+// and each glyph's outline as curves for the shaders (glyphs.ts). A word the face can't shape whole here (a glyph it
+// lacks, a face whose bytes aren't to be had, a variable or split face) is left to the browser's own rasterizer, a
+// bitmap the whole word at the size it shows.
+import { REF, packCurves, type Face } from './glyphs';
 
 type Hb = { Blob: any; Face: any; Font: any; Buffer: any; shape: (font: any, buf: any) => void };
 let hb: Promise<Hb | null> | null = null, hbUrl = '';
@@ -103,22 +101,42 @@ export async function shapeWord(font: string, word: string): Promise<Float32Arra
     return out;
   } finally { buf.destroy?.(); }
 }
-// A glyph by its ID in `font` (a CSS font at its tier's px), as the browser draws it: its outline at that size, its
-// slant and bold synthesized as Skia does (a skew of a quarter; the outline stroked a 32nd of the size wide, a 24th
-// at 9 px, between them in steps); its box from the pen, px, y down. Null when its face isn't had
-export async function glyphOutline(font: string, gid: number) {
+// A glyph by its ID in `font` (a CSS font), as the shaders draw it (glyphs.ts packCurves): its outline's curves in ems,
+// y up, a cubic split in quadratics within a 4000th of an em of it, slanted as Skia slants (a quarter), its bold to be
+// synthesized marked (the shaders widen it as Skia strokes it); null when its face isn't had
+export async function glyphCurves(font: string, gid: number): Promise<Float32Array | null> {
   const f = await fontFor(font);
   if (!f) return null;
-  const px = +(/\s([\d.]+)px\s/.exec(font)?.[1] || REF), s = px / f.upem;
-  const m = new DOMMatrix([s, 0, f.skew ? s / 4 : 0, -s, 0, 0]);
-  const path = new Path2D();
-  path.addPath(new Path2D(f.font.glyphToPath(gid)), m);
-  const e = f.font.glyphExtents(gid);
-  if (!e || !e.width || !e.height) return { path, x0: 0, y0: 0, x1: 0, y1: 0, stroke: 0 };
-  const stroke = f.bold ? px * (px >= 36 ? 1 / 32 : px <= 9 ? 1 / 24 : 1 / 24 + (1 / 32 - 1 / 24) * (px - 9) / 27) : 0;
-  // (its box: the extents' corners through the skew, and the stroke's half width round it)
-  const xs: number[] = [], ys: number[] = [];
-  for (const X of [e.xBearing, e.xBearing + e.width]) for (const Y of [e.yBearing, e.yBearing + e.height]) { const p = m.transformPoint({ x: X, y: Y }); xs.push(p.x); ys.push(p.y); }
-  const h = stroke / 2 + 1;
-  return { path, x0: Math.min(...xs) - h, y0: Math.min(...ys) - h, x1: Math.max(...xs) + h, y1: Math.max(...ys) + h, stroke };
+  const c = quads(f.font.glyphToPath(gid), f.upem);
+  if (f.skew) for (let k = 0; k < c.length; k += 2) c[k] += c[k + 1] / 4;
+  return packCurves(c, f.bold);
+}
+// (HarfBuzz's path, an SVG path in font units, as quadratics [x1 y1 x2 y2 x3 y3] in ems: a cubic split till each
+// piece's quadratic (its control where the piece's tangents meet, halfway) is within `tol` ems)
+export function quads(d: string, upem: number, tol = 1 / 4000): Float32Array {
+  const out: number[] = [], s = 1 / upem, tok = d.match(/[MLQCZ]|-?[\d.]+(?:e-?\d+)?/g) || [];
+  let i = 0, x = 0, y = 0, sx = 0, sy = 0, cmd = '';
+  const n = () => +tok[i++] * s;
+  const line = (X: number, Y: number) => { if (X !== x || Y !== y) out.push(x, y, (x + X) / 2, (y + Y) / 2, X, Y); x = X; y = Y; };
+  while (i < tok.length) {
+    if (/[MLQCZ]/.test(tok[i])) cmd = tok[i++];
+    if (cmd === 'M') { line(sx, sy); x = sx = n(); y = sy = n(); }
+    else if (cmd === 'L') line(n(), n());
+    else if (cmd === 'Q') { const a = n(), b = n(), X = n(), Y = n(); out.push(x, y, a, b, X, Y); x = X; y = Y; }
+    else if (cmd === 'C') {
+      const ax = n(), ay = n(), bx = n(), by = n(), X = n(), Y = n(), x0 = x, y0 = y;
+      const k = Math.max(1, Math.ceil(Math.cbrt(Math.sqrt(3) / 36 * Math.hypot(X - 3 * bx + 3 * ax - x0, Y - 3 * by + 3 * ay - y0) / tol)));
+      const P = (t: number, a: number, b: number, c: number, e: number) => { const u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * e; };
+      const D = (t: number, a: number, b: number, c: number, e: number) => { const u = 1 - t; return 3 * u * u * (b - a) + 6 * u * t * (c - b) + 3 * t * t * (e - c); };
+      for (let j = 0; j < k; j++) {
+        const t0 = j / k, t1 = (j + 1) / k, h = 1 / k;
+        const px = P(t0, x0, ax, bx, X), py = P(t0, y0, ay, by, Y), qx = P(t1, x0, ax, bx, X), qy = P(t1, y0, ay, by, Y);
+        out.push(px, py, (px + D(t0, x0, ax, bx, X) * h / 2 + qx - D(t1, x0, ax, bx, X) * h / 2) / 2, (py + D(t0, y0, ay, by, Y) * h / 2 + qy - D(t1, y0, ay, by, Y) * h / 2) / 2, qx, qy);
+      }
+      x = X; y = Y;
+    } else if (cmd === 'Z') { line(sx, sy); cmd = ''; }
+    else i++;
+  }
+  line(sx, sy);
+  return new Float32Array(out);
 }

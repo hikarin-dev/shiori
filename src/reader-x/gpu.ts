@@ -4,7 +4,7 @@
 // on the GPU), and keeps only that; and draws a frame of quads: pages, and the placeholder colour where a page
 // has no picture yet, each page's text over it in the same pass (glyphs.ts). Runs in the render thread
 // (render-thread.ts): a worker's OffscreenCanvas, or the page's own canvas.
-import { SPREAD, ATLAS } from './glyphs';
+import { ATLAS, STORE_FIRST, NB, MARGIN } from './glyphs';
 
 export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: string };   // (of: the picture or the view it was made for)
 // glyphs: the page's text, [first, count) of the frame's glyph instances, drawn over it and cut to it; over: what goes
@@ -13,11 +13,12 @@ export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null
 // A picture over a page (its part of the page, its own alpha), or a card (text set on a card): in device px, the
 // card's look [corner radius, fill r g b a, ring width, ring r g b a, shadow's drop, blur, its r g b a]
 export type Over = { x: number; y: number; w: number; h: number; tex?: Tex; card?: number[] };
-// A glyph instance, GLYPH_F floats: 'field' backends, [x, y of the cell's top left, its across (x, y), its down (x, y),
-// its atlas u0 v0 u1 v1, colour r g b a (dimmed), px a texel, px grown (an outline's half width)]; 'fill' (the 2D
-// canvas), [key's index, pen x, y, px a REF px, turn, x scale, r g b a, px grown, …]. A page's outlines come before
+// A glyph instance, GLYPH_F floats: 'gpu' backends, [x, y of the cell's top left, its across (x, y), its down (x, y),
+// its corners' atlas u v (a bitmap) or ems (its curves), colour r g b a (dimmed), px an em, how (0 a bitmap, 1 its
+// curves filled, 2 its outline), its curves' place in the store, the outline's half width in ems, 0, 0]; 'fill' (the
+// 2D canvas), [key's index, pen x, y, px a REF px, turn, x scale, r g b a, px grown, …]. A page's outlines come before
 // its glyphs.
-export const GLYPH_F = 16;
+export const GLYPH_F = 20;
 export interface Backend {
   kind: 'webgpu' | 'webgl2' | 'canvas2d';
   maxDim: number;
@@ -27,11 +28,15 @@ export interface Backend {
   // picture with see-through parts (an Over's), kept as it is (never as one grey channel)
   upload(src: unknown, sw: number, sh: number, dw: number, dh: number, alpha?: boolean): Promise<Tex> | Tex;
   sync?: boolean;   // (its uploads are done when upload returns: the worker uploads in the frame, before drawing)
-  // How it draws text: 'field', glyphs from the atlas (atlasSize², one byte a texel, filled by atlasPut); 'fill', each
-  // glyph drawn by the canvas from its face (`keys`, the instances' glyphs)
-  text: 'field' | 'fill';
+  // How it draws text: 'gpu', glyphs by their curves (the store: storeSize float4s, filled by storePut) or as bitmaps
+  // (the atlas: atlasSize², one byte a texel, filled by atlasPut); 'fill', each glyph drawn by the canvas from its face
+  // (`keys`, the instances' glyphs)
+  text: 'gpu' | 'fill';
   atlasSize: number;
   atlasPut(x: number, y: number, w: number, h: number, data: Uint8Array): void;
+  storeSize: number;
+  storePut(at: number, data: Float32Array): void;
+  storeResize(n: number): void;   // (made n float4s, empty: the caller puts its curves in again)
   free(t: Tex): void;
   draw(ground: number[], card: number[], quads: Quad[], dim: number, glyphs: Float32Array, keys: string[] | null): void;
   // Called once if the device is lost (with the browser's reason), the backend is dead after it.
@@ -103,15 +108,103 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 
 const STRIDE = 256, MAX_QUADS = 256;
 
-// A glyph: its cell, made of the instance's corner and axes, its field read from the atlas; covered where the field
-// says the pixel's centre is inside the edge (or within the outline's half width), by the pixel's own share
+// A glyph: its cell, made of the instance's corner and axes. A bitmap: its coverage read from the atlas, 1:1. Its
+// curves (glyphs.ts packCurves, from the store): covered by the crossings of the rays across and down from the pixel's
+// centre, each by how far past it, within a px (the Slug method, its root codes 0x2E74); its outline, and a bold
+// synthesized (half a 32nd of the size wide, a 24th at 9 px, as Skia strokes it), by the exact distance to its curves
+// (Quilez's, a cubic's roots), within a px.
+const SLUG = (lang: 'wgsl' | 'glsl') => {
+  const w = lang === 'wgsl';
+  const V2 = w ? 'vec2f' : 'vec2', V4 = w ? 'vec4f' : 'vec4', F = w ? 'f32' : 'float', U = w ? 'u32' : 'uint';
+  const fn = (r: string, name: string, args: string) => (w ? `fn ${name}(${args.replace(/(\w+) (\w+)(,|$)/g, '$2: $1$3')}) -> ${r}` : `${r} ${name}(${args})`);
+  const let_ = w ? 'let' : '', var_ = (t: string) => (w ? 'var' : t);
+  const D = (i: string) => (w ? `D[${i}]` : `texelFetch(u_d, ivec2(int((${i}) & 2047u), int((${i}) >> 11u)), 0)`);
+  const T = (t: string) => (w ? `${let_}` : t);
+  return `
+${fn(U, 'rcode', `${F} a, ${F} b, ${F} c`)} { return (0x2E74u >> ((${w ? 'select(0u, 1u, a > 0.0) + select(0u, 2u, b > 0.0) + select(0u, 4u, c > 0.0)' : '(a > 0.0 ? 1u : 0u) + (b > 0.0 ? 2u : 0u) + (c > 0.0 ? 4u : 0u)'}) * 2u)) & 3u; }
+${fn(V2, 'ray', `${V2} p1, ${V2} p2, ${V2} p3, ${F} ppe`)} {
+  ${T(V2)} a = p1 - 2.0 * p2 + p3; ${T(V2)} b = p1 - p2;
+  ${var_(V2)} t = ${V2}(p1.y / (2.0 * b.y));
+  if (abs(a.y) > 1e-7) { ${T(F)} d = sqrt(max(b.y * b.y - a.y * p1.y, 0.0)); t = ${V2}(b.y - d, b.y + d) / a.y; }
+  return ((a.x * t - 2.0 * b.x) * t + p1.x) * ppe;
+}
+${fn(V2, 'band', `${U} base, ${U} k`)} { ${T(V4)} t = ${D('base + 2u + k / 2u')}; return ${w ? 'select(t.xy, t.zw, (k & 1u) == 1u)' : '((k & 1u) == 1u) ? t.zw : t.xy'}; }
+${fn(U, 'idx', `${U} at, ${U} j`)} { ${T(V4)} t = ${D('at + j / 4u')}; return ${U}(t[${w ? 'j % 4u' : 'int(j % 4u)'}]); }
+${fn(F, 'fillCov', `${V2} em, ${F} ppe, ${U} base`)} {
+  ${T(V4)} h = ${D('base')}; ${T(V4)} m = ${D('base + 1u')}; ${T(U)} ix = base + ${U}(m.x); ${T(U)} cv = base + ${U}(m.y);
+  ${T(V2)} bf = clamp(floor((em - h.xy) / max(h.zw - h.xy, ${V2}(1e-6)) * ${F}(${NB})), ${V2}(0.0), ${V2}(${NB - 1}.0));
+  ${var_(F)} xc = 0.0; ${var_(F)} xw = 0.0; ${var_(F)} yc = 0.0; ${var_(F)} yw = 0.0;
+  ${T(V2)} hb = band(base, ${U}(bf.y));
+  for (${var_(U)} j = 0u; j < ${U}(hb.y); j++) {
+    ${T(U)} c = idx(ix, ${U}(hb.x) + j); ${T(V4)} q = ${D('cv + 2u * c')}; ${T(V4)} e = ${D('cv + 2u * c + 1u')};
+    ${T(V2)} p1 = q.xy - em; ${T(V2)} p2 = q.zw - em; ${T(V2)} p3 = e.xy - em;
+    ${T(U)} k = rcode(p1.y, p2.y, p3.y);
+    if (k != 0u) {
+      ${T(V2)} r = ray(p1, p2, p3, ppe);
+      if ((k & 1u) != 0u) { xc += clamp(r.x + 0.5, 0.0, 1.0); xw = max(xw, clamp(1.0 - abs(r.x) * 2.0, 0.0, 1.0)); }
+      if (k > 1u) { xc -= clamp(r.y + 0.5, 0.0, 1.0); xw = max(xw, clamp(1.0 - abs(r.y) * 2.0, 0.0, 1.0)); }
+    }
+  }
+  ${T(V2)} vb = band(base, ${NB}u + ${U}(bf.x));
+  for (${var_(U)} j = 0u; j < ${U}(vb.y); j++) {
+    ${T(U)} c = idx(ix, ${U}(vb.x) + j); ${T(V4)} q = ${D('cv + 2u * c')}; ${T(V4)} e = ${D('cv + 2u * c + 1u')};
+    ${T(V2)} p1 = (q.xy - em).yx; ${T(V2)} p2 = (q.zw - em).yx; ${T(V2)} p3 = (e.xy - em).yx;
+    ${T(U)} k = rcode(p1.y, p2.y, p3.y);
+    if (k != 0u) {
+      ${T(V2)} r = ray(p1, p2, p3, ppe);
+      if ((k & 1u) != 0u) { yc -= clamp(r.x + 0.5, 0.0, 1.0); yw = max(yw, clamp(1.0 - abs(r.x) * 2.0, 0.0, 1.0)); }
+      if (k > 1u) { yc += clamp(r.y + 0.5, 0.0, 1.0); yw = max(yw, clamp(1.0 - abs(r.y) * 2.0, 0.0, 1.0)); }
+    }
+  }
+  return clamp(max(abs(xc * xw + yc * yw) / max(xw + yw, 1.0 / 65536.0), min(abs(xc), abs(yc))), 0.0, 1.0);
+}
+${fn(F, 'dot2', `${V2} v`)} { return dot(v, v); }
+${fn(F, 'bez', `${V2} p, ${V2} A, ${V2} B, ${V2} C`)} {
+  ${T(V2)} a = B - A; ${T(V2)} b = A - 2.0 * B + C; ${T(V2)} c = a * 2.0; ${T(V2)} d = A - p;
+  ${T(F)} bb = dot(b, b);
+  if (bb < 1e-12) { ${T(V2)} e = C - A; ${T(F)} t = clamp(dot(p - A, e) / max(dot(e, e), 1e-12), 0.0, 1.0); return dot2(A + e * t - p); }
+  ${T(F)} kk = 1.0 / bb; ${T(F)} kx = kk * dot(a, b); ${T(F)} ky = kk * (2.0 * dot(a, a) + dot(d, b)) / 3.0; ${T(F)} kz = kk * dot(d, a);
+  ${T(F)} pp = ky - kx * kx; ${T(F)} p3 = pp * pp * pp; ${T(F)} q = kx * (2.0 * kx * kx - 3.0 * ky) + kz;
+  ${var_(F)} h = q * q + 4.0 * p3;
+  if (h >= 0.0) {
+    h = sqrt(h); ${T(V2)} x = (${V2}(h, -h) - q) / 2.0; ${T(V2)} uv = sign(x) * pow(abs(x), ${V2}(1.0 / 3.0));
+    ${T(F)} t = clamp(uv.x + uv.y - kx, 0.0, 1.0); return dot2(d + (c + b * t) * t);
+  }
+  ${T(F)} z = sqrt(-pp); ${T(F)} v = acos(clamp(q / (pp * z * 2.0), -1.0, 1.0)) / 3.0; ${T(F)} m = cos(v); ${T(F)} n = sin(v) * 1.732050808;
+  ${T(V2)} t = clamp(${V2}(m + m, -n - m) * z - kx, ${V2}(0.0), ${V2}(1.0));
+  return min(dot2(d + (c + b * t.x) * t.x), dot2(d + (c + b * t.y) * t.y));
+}
+${fn(F, 'dist', `${V2} em, ${U} base, ${F} reach`)} {
+  ${T(V4)} h = ${D('base')}; ${T(V4)} m = ${D('base + 1u')}; ${T(U)} ix = base + ${U}(m.x); ${T(U)} cv = base + ${U}(m.y);
+  ${var_(F)} d2 = 1e9;
+  if (reach <= ${MARGIN.toFixed(2)}) {
+    ${T(F)} bf = clamp(floor((em.y - h.y) / max(h.w - h.y, 1e-6) * ${F}(${NB})), 0.0, ${NB - 1}.0);
+    ${T(V2)} hb = band(base, ${U}(bf));
+    for (${var_(U)} j = 0u; j < ${U}(hb.y); j++) { ${T(U)} c = idx(ix, ${U}(hb.x) + j); ${T(V4)} q = ${D('cv + 2u * c')}; ${T(V4)} e = ${D('cv + 2u * c + 1u')}; d2 = min(d2, bez(em, q.xy, q.zw, e.xy)); }
+  } else {
+    for (${var_(U)} c = 0u; c < ${U}(m.w); c++) { ${T(V4)} q = ${D('cv + 2u * c')}; ${T(V4)} e = ${D('cv + 2u * c + 1u')}; d2 = min(d2, bez(em, q.xy, q.zw, e.xy)); }
+  }
+  return sqrt(d2);
+}
+${fn(F, 'cover', `${V2} em, ${V4} p`)} {
+  ${T(F)} ppe = p.x; ${T(U)} base = ${U}(p.z + 0.5);
+  ${T(V4)} m = ${D('base + 1u')};
+  ${T(F)} bold = m.z > 0.5 ? mix(1.0 / 48.0, 1.0 / 64.0, clamp((ppe - 9.0) / 27.0, 0.0, 1.0)) : 0.0;
+  if (p.y > 1.5) { ${T(F)} r = p.w + bold; return clamp((r - dist(em, base, r + 1.0 / ppe)) * ppe + 0.5, 0.0, 1.0); }
+  ${var_(F)} a = fillCov(em, ppe, base);
+  if (a > 0.0) { a = min(1.0, a + 0.1 * clamp((40.0 - ppe) / 8.0, 0.0, 1.0)); }   // (its edge darkened a tenth under 32 px, to none at 40: the DOM's ink, hinted, within 2 %)
+  if (bold > 0.0) { a = max(a, clamp((bold - dist(em, base, bold + 1.0 / ppe)) * ppe + 0.5, 0.0, 1.0)); }
+  return a;
+}`.replace(/m\.z > 0\.5 \? (.*?) : 0\.0;/g, w ? 'select(0.0, $1, m.z > 0.5);' : '$&');
+};
 const GLYPH_WGSL = /* wgsl */ `
-struct U { size: vec2f, spread: f32, pad: f32 };
+struct U { size: vec2f, pad: vec2f };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var s: sampler;
-struct I { @location(0) o: vec2f, @location(1) a: vec2f, @location(2) b: vec2f, @location(3) uv: vec4f, @location(4) c: vec4f, @location(5) p: vec2f };
-struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) p: vec2f };
+@group(0) @binding(3) var<storage, read> D: array<vec4f>;
+struct I { @location(0) o: vec2f, @location(1) a: vec2f, @location(2) b: vec2f, @location(3) uv: vec4f, @location(4) c: vec4f, @location(5) p: vec4f };
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) c: vec4f, @location(2) @interpolate(flat) p: vec4f };
 @vertex fn vs(@builtin(vertex_index) vi: u32, g: I) -> VO {
   let k = array<vec2f, 4>(vec2f(0, 0), vec2f(1, 0), vec2f(0, 1), vec2f(1, 1))[vi];
   let at = g.o + k.x * g.a + k.y * g.b;
@@ -121,9 +214,11 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   o.c = g.c; o.p = g.p;
   return o;
 }
+${SLUG('wgsl')}
 @fragment fn fs(v: VO) -> @location(0) vec4f {
-  let f = textureSample(atlas, s, v.uv).r;
-  let a = clamp((f - 0.5) * 2.0 * u.spread * v.p.x + v.p.y + 0.5, 0.0, 1.0) * v.c.a;
+  var a = 0.0;
+  if (v.p.y < 0.5) { a = textureSampleLevel(atlas, s, v.uv, 0.0).r; } else { a = cover(v.uv, v.p); }
+  a = a * v.c.a;
   return vec4f(v.c.rgb * a, a);
 }`;
 
@@ -222,16 +317,17 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
     vertex: { module: overMod, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
     fragment: { module: overMod, entryPoint: 'fs', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] } });
   const quadU = device.createBuffer({ size: STRIDE * MAX_QUADS, usage: U.UNIFORM | U.COPY_DST });
-  // the text: glyph instances over the atlas, blended over the pages (premultiplied)
+  // the text: glyph instances over the atlas (bitmaps) and the store (curves), blended over the pages (premultiplied)
   const atlasSize = Math.min(side, maxDim);
   const atlas = device.createTexture({ size: [atlasSize, atlasSize], format: 'r8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST });
+  let store = device.createBuffer({ size: STORE_FIRST * 16, usage: U.STORAGE | U.COPY_DST }), storeN = STORE_FIRST;
   const glyphMod = device.createShaderModule({ code: GLYPH_WGSL });
   const f32 = (n: number) => `float32x${n}`;
   const glyphPipe = device.createRenderPipeline({
     layout: 'auto',
     vertex: { module: glyphMod, entryPoint: 'vs', buffers: [{ arrayStride: GLYPH_F * 4, stepMode: 'instance', attributes: [
       { shaderLocation: 0, offset: 0, format: f32(2) }, { shaderLocation: 1, offset: 8, format: f32(2) }, { shaderLocation: 2, offset: 16, format: f32(2) },
-      { shaderLocation: 3, offset: 24, format: f32(4) }, { shaderLocation: 4, offset: 40, format: f32(4) }, { shaderLocation: 5, offset: 56, format: f32(2) }] }] },
+      { shaderLocation: 3, offset: 24, format: f32(4) }, { shaderLocation: 4, offset: 40, format: f32(4) }, { shaderLocation: 5, offset: 56, format: f32(4) }] }] },
     fragment: { module: glyphMod, entryPoint: 'fs', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] },
     primitive: { topology: 'triangle-strip' } });
   const glyphU = device.createBuffer({ size: 16, usage: U.UNIFORM | U.COPY_DST });
@@ -241,8 +337,9 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
   const groupFor = (view: any) => device.createBindGroup({ layout: drawLayout, entries: [
     { binding: 0, resource: { buffer: quadU, size: 112 } }, { binding: 1, resource: view }, { binding: 2, resource: sampler }] });
   const blankGroup = groupFor(blank.createView());
-  glyphGroup = device.createBindGroup({ layout: glyphPipe.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: glyphU } }, { binding: 1, resource: atlas.createView() }, { binding: 2, resource: sampler }] });
+  const glyphGroupOf = () => device.createBindGroup({ layout: glyphPipe.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: glyphU } }, { binding: 1, resource: atlas.createView() }, { binding: 2, resource: sampler }, { binding: 3, resource: { buffer: store } }] });
+  glyphGroup = glyphGroupOf();
   // grey pages: found by GREY_WGSL after a page is kept, then kept as one channel (r8unorm: a quarter)
   const greyMod = device.createShaderModule({ code: GREY_WGSL }), packMod = device.createShaderModule({ code: PACK_WGSL });
   const greyPipe = device.createComputePipeline({ layout: 'auto', compute: { module: greyMod, entryPoint: 'main' } });
@@ -339,8 +436,10 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       h.gone = true;
       if (!h.grey && pool.length < POOL) pool.push({ w: t.w, h: t.h, tex: h.tex }); else h.tex.destroy();
     },
-    text: 'field', atlasSize,
+    text: 'gpu', atlasSize, get storeSize() { return storeN; },
+    storeResize(n) { if (dead) return; store.destroy(); store = device.createBuffer({ size: n * 16, usage: U.STORAGE | U.COPY_DST }); glyphGroup = glyphGroupOf(); storeN = n; },
     atlasPut(x, y, w, h, data) { if (!dead) device.queue.writeTexture({ texture: atlas, origin: [x, y] }, data, { bytesPerRow: w }, [w, h]); },
+    storePut(at, data) { if (!dead) device.queue.writeBuffer(store, at * 16, data.buffer, data.byteOffset, data.byteLength); },
     draw(ground, card, quads, dim, glyphs) {
       if (dead) return;
       const W = canvas.width, H = canvas.height, n = Math.min(MAX_QUADS, quads.length);
@@ -364,7 +463,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       if (gl) {
         if (gl * 4 > glyphCap) { glyphBuf?.destroy(); glyphCap = Math.max(65536, 2 ** Math.ceil(Math.log2(gl * 4))); glyphBuf = device.createBuffer({ size: glyphCap, usage: U.VERTEX | U.COPY_DST }); }
         device.queue.writeBuffer(glyphBuf, 0, glyphs.buffer, glyphs.byteOffset, gl * 4);
-        device.queue.writeBuffer(glyphU, 0, new Float32Array([W, H, SPREAD, 0]));
+        device.queue.writeBuffer(glyphU, 0, new Float32Array([W, H, 0, 0]));
       }
       const enc = device.createCommandEncoder();
       const p = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [ground[0], ground[1], ground[2], 1] }] });
@@ -437,12 +536,12 @@ void main() {
   c = vec4(u_color.rgb * fc, fc) + c * (1.0 - fc);
   o = vec4(c.rgb * lit, c.a);
 }`;
-// (GLYPH_WGSL's, in GLSL)
+// (GLYPH_WGSL's, in GLSL: the store a float texture, 2048 float4s a row)
 const GL_GLYPH_VS = `#version 300 es
 uniform vec2 u_size;
 layout(location = 0) in vec2 i_o; layout(location = 1) in vec2 i_a; layout(location = 2) in vec2 i_b;
-layout(location = 3) in vec4 i_uv; layout(location = 4) in vec4 i_c; layout(location = 5) in vec2 i_p;
-out vec2 v_uv; out vec4 v_c; out vec2 v_p;
+layout(location = 3) in vec4 i_uv; layout(location = 4) in vec4 i_c; layout(location = 5) in vec4 i_p;
+out vec2 v_uv; out vec4 v_c; flat out vec4 v_p;
 void main() {
   vec2 k = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
   vec2 at = i_o + k.x * i_a + k.y * i_b;
@@ -450,11 +549,12 @@ void main() {
   v_uv = mix(i_uv.xy, i_uv.zw, k); v_c = i_c; v_p = i_p;
 }`;
 const GL_GLYPH_FS = `#version 300 es
-precision highp float;
-uniform sampler2D u_t; uniform float u_spread; in vec2 v_uv; in vec4 v_c; in vec2 v_p; out vec4 o;
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D u_t; uniform sampler2D u_d; in vec2 v_uv; in vec4 v_c; flat in vec4 v_p; out vec4 o;
+${SLUG('glsl')}
 void main() {
-  float f = texture(u_t, v_uv).r;
-  float a = clamp((f - 0.5) * 2.0 * u_spread * v_p.x + v_p.y + 0.5, 0.0, 1.0) * v_c.a;
+  float a = v_p.y < 0.5 ? texture(u_t, v_uv).r : cover(v_uv, v_p);
+  a *= v_c.a;
   o = vec4(v_c.rgb * a, a);
 }`;
 const GL_LZ_VS = `#version 300 es
@@ -504,15 +604,23 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
   const fb = gl.createFramebuffer();
   const maxDim = Math.min(16384, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
   // the text: the atlas (one byte a texel) and the glyph instances' buffer, in a vertex array of their own
-  const g = { size: loc(glyph, 'u_size'), spread: loc(glyph, 'u_spread'), t: loc(glyph, 'u_t') };
+  const g = { size: loc(glyph, 'u_size'), t: loc(glyph, 'u_t'), d: loc(glyph, 'u_d') };
   const atlasSize = Math.min(side, maxDim);
   const atlas = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, atlas);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, atlasSize, atlasSize);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  const storeOf = (n: number) => {
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, 2048, n / 2048);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    return t;
+  };
+  let store = storeOf(STORE_FIRST), storeN = STORE_FIRST;
   const gvao = gl.createVertexArray(), gbuf = gl.createBuffer();
   gl.bindVertexArray(gvao); gl.bindBuffer(gl.ARRAY_BUFFER, gbuf);
-  for (const [at, n, off] of [[0, 2, 0], [1, 2, 8], [2, 2, 16], [3, 4, 24], [4, 4, 40], [5, 2, 56]]) {
+  for (const [at, n, off] of [[0, 2, 0], [1, 2, 8], [2, 2, 16], [3, 4, 24], [4, 4, 40], [5, 4, 56]]) {
     gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, n, gl.FLOAT, false, GLYPH_F * 4, off); gl.vertexAttribDivisor(at, 1);
   }
   gl.bindVertexArray(vao);
@@ -552,7 +660,18 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
       }
       return { w: dw, h: dh, bytes: dw * dh * 4, handle: out };
     },
-    text: 'field', atlasSize,
+    text: 'gpu', atlasSize, get storeSize() { return storeN; },
+    storeResize(n) { if (dead) return; gl.deleteTexture(store); store = storeOf(n); storeN = n; },
+    storePut(at, data) {
+      if (dead) return;
+      gl.bindTexture(gl.TEXTURE_2D, store);
+      // (a row of 2048 float4s at a time: the first from its place, the last to its end)
+      for (let i = 0, n = data.length / 4; i < n;) {
+        const x = (at + i) & 2047, y = (at + i) >> 11, w = Math.min(2048 - x, n - i);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, 1, gl.RGBA, gl.FLOAT, data, i * 4);
+        i += w;
+      }
+    },
     atlasPut(x, y, w, h, data) {
       if (dead) return;
       gl.bindTexture(gl.TEXTURE_2D, atlas);
@@ -596,11 +715,12 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
         }
         if (text) {
         gl.useProgram(glyph); gl.bindVertexArray(gvao);
-        gl.uniform2f(g.size, W, H); gl.uniform1f(g.spread, SPREAD); gl.uniform1i(g.t, 0);
+        gl.uniform2f(g.size, W, H); gl.uniform1i(g.t, 0); gl.uniform1i(g.d, 1);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, store); gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, atlas);
         // (each instance's attributes from its own offset: drawArraysInstanced has no first instance)
         gl.bindBuffer(gl.ARRAY_BUFFER, gbuf);
-        for (const [at, , off] of [[0, 2, 0], [1, 2, 8], [2, 2, 16], [3, 4, 24], [4, 4, 40], [5, 2, 56]]) gl.vertexAttribPointer(at, [2, 2, 2, 4, 4, 2][at], gl.FLOAT, false, GLYPH_F * 4, off + gq[0] * GLYPH_F * 4);
+        for (const [at, , off] of [[0, 2, 0], [1, 2, 8], [2, 2, 16], [3, 4, 24], [4, 4, 40], [5, 4, 56]]) gl.vertexAttribPointer(at, [2, 2, 2, 4, 4, 4][at], gl.FLOAT, false, GLYPH_F * 4, off + gq[0] * GLYPH_F * 4);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, gq![1]);
         }
         gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
@@ -636,7 +756,7 @@ export function canvas2d(canvas: OffscreenCanvas | HTMLCanvasElement): Backend |
       g.drawImage(src as CanvasImageSource, 0, 0, sw, sh, 0, 0, dw, dh);
       return { w: dw, h: dh, bytes: dw * dh * 4, handle: c };
     },
-    text: 'fill', atlasSize: 0, atlasPut() {},
+    text: 'fill', atlasSize: 0, atlasPut() {}, storeSize: 0, storePut() {}, storeResize() {},
     free(t) { const c = t.handle as { width: number; height: number }; c.width = c.height = 0; },
     draw(ground, card, quads, dim, glyphs, keys) {
       ctx.imageSmoothingQuality = 'high';
