@@ -4,7 +4,7 @@
 // for runs too. Firefox in a profile of its own (puppeteer's), headless.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import puppeteer from 'puppeteer-core';
 import { startServer } from './harness.mjs';
 
@@ -104,6 +104,63 @@ test('Firefox: the strip under the experimental engine scrolls with the wheel th
   await page.mouse.move(640, 450);
   for (let k = 0; k < 20; k++) { await page.mouse.wheel({ deltaY: 400 }); await sleep(30); }
   await until(page, () => __rx.cur >= 3 && __rx.drawn(__rx.cur), null, 'a later page drawn');
+});
+
+// A translation lettered in a face that changes letters by their neighbours: shaped in the glyph worker (HarfBuzz)
+// and drawn a field a glyph, where Firefox's own text puts it (reader-engine-x.browser.mjs has the same in Chrome)
+test('Firefox: a translation lettered in a face that shapes words by context, a field a glyph, drawn where the DOM draws it', { skip: !firefox }, async (t) => {
+  const CTX = '1790000000989', FACE = 'https://fonts.invalid/context-face.ttf';
+  const face = readFileSync(new URL('../fixtures/context-face.ttf', import.meta.url)).toString('base64');
+  {
+    const page = await open();
+    await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+    await page.evaluate(async ({ CTX, FACE, face }) => {
+      await (await caches.open('shiori-study-fonts')).put(FACE, new Response(Uint8Array.from(atob(face), (c) => c.charCodeAt(0))));
+      const api = await import('/app/js/api.js');
+      const png = async (fill) => { const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = fill; g.fillRect(0, 0, 800, 1150); return c.convertToBlob({ type: 'image/png' }); };
+      const pg = await png('#4a4');
+      await api.meta.put({ galleryId: CTX, title: { english: 'Engine X Firefox context face fixture' }, numPages: 2, translated: true });
+      const L = 'DIAVOK';
+      for (let k = 1; k <= 2; k++) {
+        await api.pages.put(CTX, k, pg);
+        const words = Array.from({ length: 30 }, (_, j) => { let n = k * 97 + j * 13, w = 'DIAV'; for (let m = 0; m < 3; m++) { w += L[n % 6]; n = Math.floor(n / 6) + j; } return w; });
+        await api.derived.putStudy(CTX, k, { bg: pg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.04, y: 0.05, w: 0.92, h: 0.6 }, region: { x: 0.04, y: 0.05, w: 0.92, h: 0.6 }, tr: words.join(' '), src: 'やあ', style: { fontSize: 44, fg: [255, 0, 0], bg: [74, 170, 68], font: { name: 'Context', url: FACE } } }] });
+      }
+    }, { CTX, FACE, face });
+    await page.close();
+  }
+  const page = await open();
+  t.after(() => page.close());
+  await page.evaluateOnNewDocument(() => {
+    globalThis.__rxTest = true;
+    for (const [k, v] of Object.entries({ readerEngineX: 'true', readerMode: '"single"', readerFitMode: '"height"', readerThumbsOpen: 'false', readerView: '"translate"', readerTranslateDisplay: '"text"' })) localStorage.setItem(`shiori:${k}`, v);
+  });
+  await page.goto(`${origin}/reader?g=${CTX}&page=1`, { waitUntil: 'load' });
+  await until(page, () => document.documentElement.classList.contains('reader-engine-x') && !!window.__rx?.tier && !window.__rx.tier.startsWith('/'), null, 'the experimental engine drawing');
+  await sleep(4000);
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const d = await until(page, () => window.__rxDump && { tier: __rx.tier, shows: window.__rxDump.shows, glyphs: window.__rxDump.glyphs }, null, 'the dump');
+  t.diagnostic(JSON.stringify(d));
+  assert.ok(d.shows.length && d.shows.every(([, shows, tex, text]) => shows && tex && text), `the page shown with its text (${JSON.stringify(d.shows)})`);
+  assert.ok(d.glyphs <= 16, `a field a glyph, not a word (${d.glyphs} fields)`);
+  const red = async () => {
+    const b64 = await page.screenshot({ encoding: 'base64' });
+    return page.evaluate(async (b64) => {
+      const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob()), o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+      o.drawImage(bmp, 0, 0);
+      const px = o.getImageData(0, 0, bmp.width, bmp.height).data, m = [];
+      for (let i = 0; i < px.length; i += 4) m.push(px[i] > 160 && px[i + 1] < 110 ? 1 : 0);
+      return m;
+    }, b64);
+  };
+  const gpu = await red();
+  await page.addStyleTag({ content: '.rx-layers .study-text-content { -webkit-text-fill-color: currentColor !important } canvas { opacity: 0 !important }' });
+  await sleep(300);
+  const dom = await red();
+  let both = 0, either = 0;
+  for (let i = 0; i < gpu.length; i++) { both += gpu[i] & dom[i]; either += gpu[i] | dom[i]; }
+  t.diagnostic(`red overlap ${(both / Math.max(1, either)).toFixed(3)} of ${either}`);
+  assert.ok(either > 5000 && both / either > 0.9, `the GPU's text where Firefox's is (${(both / Math.max(1, either)).toFixed(3)} shared)`);
 });
 
 after(() => { if (tiers.length) console.log(`# Firefox tiers: ${tiers.join('; ')}`); });

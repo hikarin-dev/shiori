@@ -15,7 +15,7 @@
 // Running out of budget, a failed allocation or a lost device shrinks what is kept, never stops the pages:
 // a page without its picture shows the reader's card colour, as the current engine's does.
 import { webgpu, webgl2, canvas2d, GLYPH_F, type Backend, type Tex, type Quad, type Over } from './gpu';
-import { CARD, GLYPH, REF, SPREAD, atlasFor, SPREAD_EM, TIERS, FIELD_MOST, tierKey, tierFont, addFace, type Scene, type GlyphBits, type Face, type Pic } from './glyphs';
+import { CARD, GLYPH, REF, SPREAD, GID, glyphKey, atlasFor, SPREAD_EM, TIERS, FIELD_MOST, tierKey, tierFont, addFace, type Scene, type GlyphBits, type Face, type Pic } from './glyphs';
 import { headerSize } from '@lib/page-size.js';
 import { strip, rowAt, spreads, spreadBoxes, pageBox, room, stripPage, type View, type Dim, type Strip } from './layout';
 
@@ -110,7 +110,34 @@ export function renderThread(scope: Scope, onMain = false) {
     }
     return best;
   }
-  function sendAsks() { if (asks.length && glyphPort) glyphPort.postMessage({ keys: asks }); asks = []; }
+  function sendAsks() {
+    if (asks.length && glyphPort) glyphPort.postMessage({ keys: asks });
+    if (shapeAsks.length && glyphPort) glyphPort.postMessage({ shape: shapeAsks });
+    asks = []; shapeAsks = [];
+  }
+  // A word as its face shapes it (shaper.ts, in the glyph worker): its glyphs' keys (GID and the glyph's ID) and their
+  // pens from the word's [x, y each, REF px], each glyph a field kept once for every word. Null: a word left to the
+  // canvas, a field of its own (a glyph its face lacks, a face not had). Undefined: asked (only by the pages near)
+  type Shaped = { keys: string[]; at: Float32Array };
+  const shapes = new Map<string, Shaped | null>(), shapeAsked = new Set<string>();
+  let shapeAsks: string[] = [];
+  const isWord = (key: string) => { const c = key.indexOf('\u0001'); return key.length - c > 2 && [...key.slice(c + 1)].length > 1; };
+  function partsOf(key: string, ask: boolean): Shaped | null | undefined {
+    if (be?.text !== 'field' || !isWord(key)) return null;
+    const s = shapes.get(key);
+    if (s === undefined && ask && !shapeAsked.has(key)) { shapeAsked.add(key); shapeAsks.push(key); }
+    return s;
+  }
+  function onShaped(list: [string, Float32Array | null][]) {
+    for (const [key, a] of list) {
+      shapeAsked.delete(key);
+      if (!a) { shapes.set(key, null); continue; }
+      const font = key.slice(0, key.indexOf('\u0001')), n = a.length / 3, keys: string[] = [], at = new Float32Array(n * 2);
+      for (let j = 0; j < n; j++) { keys.push(glyphKey(font, GID + a[j * 3])); at[j * 2] = a[j * 3 + 1]; at[j * 2 + 1] = a[j * 3 + 2]; }
+      shapes.set(key, { keys, at });
+    }
+    dirty = true; kick();
+  }
   // (fields asked for, and kept from being let go, only for the pages within GLYPHS_NEAR of the screen: asked for every
   // page whose text was read (read ahead from the opening, some 200) and every page with its picture in, a
   // translation's lettered words (a field a word, some thousands of words) filled the atlas many times over; the
@@ -133,13 +160,19 @@ export function renderThread(scope: Scope, onMain = false) {
     if (readyIn.get(sc) === evictions) return true;
     const g = sc.g, tw = target(i).tw, near = distance(i) <= GLYPHS_NEAR;
     let ok = true;
-    for (let o = 0; o < g.length; o += GLYPH) {
-      const key = sc.keys[g[o]];
-      if (blank.has(key) || starved.has(key)) continue;
+    const on = screenIdx.has(i);
+    const need = (key: string, o: number) => {
+      if (blank.has(key) || starved.has(key)) return;
       const has = held.get(key);
-      if (has?.length) { if (near) for (const e of has) e.shelf.used = frameNo; continue; }
+      if (has?.length) { if (near) for (const e of has) e.shelf.used = frameNo; return; }
       ok = false;
-      if (near) pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3], screenIdx.has(i));
+      if (near) pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3], on);
+    };
+    for (let o = 0; o < g.length; o += GLYPH) {
+      const key = sc.keys[g[o]], sh = partsOf(key, near);
+      if (sh === undefined) ok = false;
+      else if (sh) for (const k of sh.keys) need(k, o);
+      else need(key, o);
     }
     sendAsks();
     if (ok) readyIn.set(sc, evictions);
@@ -268,6 +301,8 @@ export function renderThread(scope: Scope, onMain = false) {
   // The frame's glyph instances (gpu.ts GLYPH_F floats each), for the pages it draws: each page's outlines, then its
   // glyphs, placed by its quad (its page's box in device px; a scene is in the page's width)
   let glyphBuf = new Float32Array(GLYPH_F * 4096), glyphN = 0, picked: (Ent | null)[] = [];
+  let itemJ = new Int32Array(1024), itemAt = new Float32Array(2048);
+  const itemK: string[] = [];
   function glyphsFor(quads: Q[]): { inst: Float32Array; keys: string[] | null } {
     try { return glyphsOf(quads); } finally { sendAsks(); }
   }
@@ -281,20 +316,29 @@ export function renderThread(scope: Scope, onMain = false) {
       if (!q.tex || !sc || !textReady(q.i, sc)) continue;
       q.over = oversOf(q, sc);
       const g = sc.g, n = g.length / GLYPH, [X0, Y0, W] = q.t, from = glyphN;
-      if ((glyphN + 2 * n) * GLYPH_F > glyphBuf.length) { const b = new Float32Array(2 ** Math.ceil(Math.log2((glyphN + 2 * n) * GLYPH_F))); b.set(glyphBuf.subarray(0, glyphN * GLYPH_F)); glyphBuf = b; }
+      // (the page's glyphs as drawn: a shaped word's, each glyph of it, its pen from the word's)
+      let m = 0;
+      for (let j = 0; j < n; j++) {
+        const key = sc.keys[g[j * GLYPH]], sh = partsOf(key, false), c = sh ? sh.keys.length : 1;
+        if (itemJ.length < m + c) { const L = 2 ** Math.ceil(Math.log2(m + c)), a = new Int32Array(L), x = new Float32Array(L * 2); a.set(itemJ); x.set(itemAt); itemJ = a; itemAt = x; }
+        if (sh) for (let p = 0; p < c; p++) { itemJ[m] = j; itemK[m] = sh.keys[p]; itemAt[m * 2] = sh.at[p * 2]; itemAt[m * 2 + 1] = sh.at[p * 2 + 1]; m++; }
+        else { itemJ[m] = j; itemK[m] = key; itemAt[m * 2] = 0; itemAt[m * 2 + 1] = 0; m++; }
+      }
+      if ((glyphN + 2 * m) * GLYPH_F > glyphBuf.length) { const b = new Float32Array(2 ** Math.ceil(Math.log2((glyphN + 2 * m) * GLYPH_F))); b.set(glyphBuf.subarray(0, glyphN * GLYPH_F)); glyphBuf = b; }
       // (each glyph's field: at its tier, or the nearest there is till that comes; its shelf kept as drawn)
       if (!fill) {
-        picked.length = n;
-        for (let j = 0; j < n; j++) {
-          const o = j * GLYPH, e = picked[j] = pick(sc.keys[g[o]], g[o + 3] * W, g[o + 10] / g[o + 3]);
-          if (e) e.shelf.used = frameNo; else if (probe && !blank.has(sc.keys[g[o]])) missing++;
+        picked.length = m;
+        for (let t = 0; t < m; t++) {
+          const o = itemJ[t] * GLYPH, e = picked[t] = pick(itemK[t], g[o + 3] * W, g[o + 10] / g[o + 3]);
+          if (e) e.shelf.used = frameNo; else if (probe && !blank.has(itemK[t])) missing++;
         }
       }
-      for (const pass of [0, 1]) for (let j = 0; j < n; j++) {
-        const o = j * GLYPH, ow = g[o + 10];
+      for (const pass of [0, 1]) for (let t = 0; t < m; t++) {
+        const j = itemJ[t], o = j * GLYPH, ow = g[o + 10];
         if (pass === 0 && !(ow > 0)) continue;
-        const key = sc.keys[g[o]];
-        const px = X0 + g[o + 1] * W, py = Math.round(Y0 + g[o + 2] * W), turn = g[o + 4], sx = g[o + 5];
+        const key = itemK[t], turn = g[o + 4], sx = g[o + 5], K = g[o + 3] * W / REF, ax = itemAt[t * 2] * K, ay = itemAt[t * 2 + 1] * K;
+        // (the pen: along the line by its x, across it by its y; a sideways word's line runs down its column)
+        const px = X0 + g[o + 1] * W + (turn ? -ay : ax * sx), py = Math.round(Y0 + g[o + 2] * W) + (turn ? ax * sx : ay);
         const c = pass === 0 ? o + 11 : o + 6, b = glyphN * GLYPH_F;
         let grow = pass === 0 ? ow * W : 0;
         if (fill) {
@@ -304,7 +348,7 @@ export function renderThread(scope: Scope, onMain = false) {
           glyphBuf.set([ki, px, py, sc1, turn, sx, g[c] * lit, g[c + 1] * lit, g[c + 2] * lit, g[c + 3], grow], b);
           glyphN++; continue;
         }
-        const at = picked[j];
+        const at = picked[t];
         if (!at) continue;   // (nothing to draw: a space; or its field not in yet, its page drawn before)
         // (the cell's axes: across and down, a quarter turn clockwise for a sideways glyph)
         const sc1 = g[o + 3] * W / at.tier, ex = turn ? 0 : 1, ey = turn ? 1 : 0, dx = turn ? -1 : 0, dy = turn ? 0 : 1, k = sc1 * sx, pt = Math.min(sc1, k);
@@ -1061,7 +1105,7 @@ export function renderThread(scope: Scope, onMain = false) {
         P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
         for (const i of m.absent || []) absent.add(i);
         addPorts(m.ports);
-        if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => { glyphWork.ms += e.data.ms || 0; glyphWork.n += e.data.glyphs.length; onGlyphs(e.data.glyphs); }; }
+        if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => { if (e.data.shaped) { onShaped(e.data.shaped); return; } glyphWork.ms += e.data.ms || 0; glyphWork.n += e.data.glyphs.length; onGlyphs(e.data.glyphs); }; }
         tune.max = m.adapt || 0;
         cam.y = cam.ty = m.cam.y; cam.s = m.cam.s;
         relayout();

@@ -31,6 +31,7 @@ import { translationView } from '@lib/page-image.js';
 import { toggleStats } from '@lib/reader-stats.js';
 import { READER_DOCUMENT } from '@lib/reader.js';
 import { sideNav } from './side-nav';
+import { siteRoot } from '@/entry';
 import { SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from '@lib/reader-icons.js';
 import { textLayers, NEAR } from './layers';
 import { sceneOf, faceSources, familiesOf } from './text-scene';
@@ -1876,7 +1877,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (gt) {
       glyphWorker = new Worker(new URL('./glyph-worker.ts', import.meta.url), { type: 'module' });
       const ch = new MessageChannel();
-      glyphWorker.postMessage({ port: ch.port1 }, [ch.port1]);
+      glyphWorker.postMessage({ port: ch.port1, hb: new URL(`${siteRoot}vendor/harfbuzzjs/index.mjs`, location.href).href }, [ch.port1]);   // (HarfBuzz: served as files)
       glyphPort = ch.port2;
     }
     const off = main ? null : canvas.transferControlToOffscreen();

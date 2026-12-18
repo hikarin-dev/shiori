@@ -1422,3 +1422,65 @@ test('a translation\'s text of many different glyphs under the experimental engi
   // screen never whole)
   assert.ok(d.n <= 8 * 24 && d.evictions === 0, `fields drawn for the pages near only (${d.n} drawn, ${d.evictions} let go)`);
 });
+
+// A translation lettered in a face that changes letters by their neighbours (contextual alternates: a lettered face's
+// "I" after a "D" takes serifs) was a field a word, the whole word drawn by the canvas: at the owner's density (some
+// 190 distinct words a page) a page's fields took half the atlas or more, and the pages near the screen fought over it
+// (2026-12-18). Each word is now shaped as its face shapes it (HarfBuzz, the face's own bytes) and drawn a glyph at a
+// time, by the glyphs' IDs: a face's few fields for every word, each glyph where the DOM puts its letter, the
+// alternates the face picks drawn. (app/tests/fixtures/context-face.ttf: capitals as blocks, I after D with serifs,
+// "AV" kerned; put in the faces' cache under an address of its own, as a lettered face fetched before)
+for (const backend of ['webgpu', 'webgl2', 'none']) test(`a translation lettered in a face that shapes words by context under the experimental engine, ${backend === 'none' ? 'no GPU' : backend}: ${backend === 'none' ? '' : 'a field a glyph, not a word, '}drawn where the DOM draws it`, { skip: !chromePath() }, async (t) => {
+  const CTX = '1790000000983', NC = 6, FACE = 'https://fonts.invalid/context-face.ttf';
+  const face = (await import('node:fs')).readFileSync(new URL('../fixtures/context-face.ttf', import.meta.url)).toString('base64');
+  {
+    const page = await openPage(browser, origin);
+    await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+    await page.evaluate(async ({ CTX, NC, FACE, face }) => {
+      await (await caches.open('shiori-study-fonts')).put(FACE, new Response(Uint8Array.from(atob(face), (c) => c.charCodeAt(0))));
+      const api = await import('/app/js/api.js');
+      if (await api.meta.get(CTX)) return;
+      const png = async (colour) => { const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 800, 1150); return c.convertToBlob({ type: 'image/png' }); };
+      const pg = await png('#4a4'), bg = await png('#4a4');
+      await api.meta.put({ galleryId: CTX, title: { english: 'Engine X context face fixture' }, numPages: NC, translated: true });
+      const L = 'DIAVOK';
+      for (let k = 1; k <= NC; k++) {
+        await api.pages.put(CTX, k, pg);
+        // (each page some 30 words of its own, every one with a D before an I and an AV)
+        const words = Array.from({ length: 30 }, (_, j) => { let n = k * 97 + j * 13, w = 'DIAV'; for (let m = 0; m < 3; m++) { w += L[n % 6]; n = Math.floor(n / 6) + j; } return w; });
+        await api.derived.putStudy(CTX, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.04, y: 0.05, w: 0.92, h: 0.6 }, region: { x: 0.04, y: 0.05, w: 0.92, h: 0.6 }, tr: words.join(' '), src: 'やあ', style: { fontSize: 44, fg: [255, 0, 0], bg: [74, 170, 68], font: { name: 'Context', url: FACE } } }] });
+      }
+    }, { CTX, NC, FACE, face });
+    await page.close();
+  }
+  const page = await reader(t, { gid: CTX, view: 'translate', extra: { 'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"height"', 'shiori:readerTranslateDisplay': '"text"', ...(backend === 'webgpu' ? {} : { 'shiori:readerEngineXBackend': JSON.stringify(backend) }) } });
+  assert.equal(await runsX(page), true);
+  await sleep(3000);
+  if (backend !== 'webgpu') assert.match(await page.evaluate(() => __rx.tier), backend === 'none' ? /canvas2d/ : /webgl2/);
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const d = await until(page, () => window.__rxDump && { shows: window.__rxDump.shows, glyphs: window.__rxDump.glyphs, evictions: window.__rxDump.evictions, family: getComputedStyle(document.querySelector('.rx-layers .study-text-content') || document.body).fontFamily }, null, { what: 'the dump' });
+  t.diagnostic(JSON.stringify(d));
+  assert.ok(d.shows.length && d.shows.every(([, shows, tex, text]) => shows && tex && text), `the page shown with its text (${JSON.stringify(d.shows)})`);
+  assert.match(d.family, /shiori-face/, 'the text in the lettered face');
+  // (a field a word: 30 a page and more, for the pages near; a field a glyph: the face's 7 used, at a tier or two)
+  if (backend !== 'none') assert.ok(d.glyphs <= 16, `a field a glyph, not a word (${d.glyphs} fields)`);   // (the 2D canvas draws a word from its face)
+  // the text as the GPU draws it vs as the DOM draws it (its layer's text shown, the canvas hidden): the same red
+  const red = async () => {
+    const b64 = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+    return page.evaluate(async (b64) => {
+      const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob()), o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+      o.drawImage(bmp, 0, 0);
+      const px = o.getImageData(0, 0, bmp.width, bmp.height).data, m = new Uint8Array(bmp.width * bmp.height);
+      for (let i = 0; i < m.length; i++) m[i] = px[i * 4] > 160 && px[i * 4 + 1] < 110 ? 1 : 0;
+      return Array.from(m);
+    }, b64);
+  };
+  const gpu = await red();
+  await page.addStyleTag({ content: '.rx-layers .study-text-content { -webkit-text-fill-color: currentColor !important } canvas { opacity: 0 !important }' });
+  await sleep(300);
+  const dom = await red();
+  let both = 0, either = 0;
+  for (let i = 0; i < gpu.length; i++) { both += gpu[i] & dom[i]; either += gpu[i] | dom[i]; }
+  t.diagnostic(`red: gpu ${gpu.reduce((a, v) => a + v, 0)}, dom ${dom.reduce((a, v) => a + v, 0)}, overlap ${(both / either).toFixed(3)}`);
+  assert.ok(either > 5000 && both / either > 0.9, `the GPU's text where the DOM's is, glyph for glyph (${(both / Math.max(1, either)).toFixed(3)} of its pixels shared)`);
+});

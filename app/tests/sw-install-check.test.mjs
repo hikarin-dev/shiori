@@ -25,7 +25,7 @@ const site = builtSite();
 const siteUrl = pathToFileURL(site + '/').href;
 const { SHELL, HASHES } = await import(new URL('shell-files.js', siteUrl).href);
 const isCode = (u) => /\.(m?js|html|css|webmanifest)$/.test(u);
-const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u === 'vendor/marked.min.js';
+const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js';
 const BOOT = SHELL.filter((u) => isCode(u) && !onFirstUse(u));
 const ORIGIN = 'https://example.test';
 

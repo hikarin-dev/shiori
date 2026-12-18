@@ -105,6 +105,23 @@ export function glyphBits(ctx: OffscreenCanvasRenderingContext2D, key: string): 
   return { key, w, h, ox: -(PAD + left), oy: -(PAD + asc), data };
 }
 
+// A glyph by its ID, a part of a word its face shapes (shaper.ts): its key's text is GID and the ID. Drawn from its
+// outline (shaper.ts glyphOutline: a path in its tier's px from the pen, y down, and its box) and made a field
+export const GID = '\u0003';
+export type Outline = { path: Path2D; x0: number; y0: number; x1: number; y1: number; stroke: number };
+export function outlineBits(ctx: OffscreenCanvasRenderingContext2D, key: string, o: Outline | null): GlyphBits {
+  const { range } = tierFont(key), PAD = range + 2;
+  if (!o || !(o.x1 > o.x0 && o.y1 > o.y0)) return { key, w: 0, h: 0, ox: 0, oy: 0, data: null };
+  const left = Math.ceil(-o.x0), asc = Math.ceil(-o.y0), w = left + Math.ceil(o.x1) + 2 * PAD, h = asc + Math.ceil(o.y1) + 2 * PAD;
+  if (ctx.canvas.width < w || ctx.canvas.height < h) { ctx.canvas.width = Math.max(ctx.canvas.width, w); ctx.canvas.height = Math.max(ctx.canvas.height, h); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h);
+  ctx.setTransform(1, 0, 0, 1, PAD + left, PAD + asc);
+  ctx.fillStyle = '#fff'; ctx.fill(o.path);
+  if (o.stroke) { ctx.strokeStyle = '#fff'; ctx.lineWidth = o.stroke; ctx.lineJoin = 'miter'; ctx.miterLimit = 4; ctx.stroke(o.path); }   // (bold synthesized)
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return { key, w, h, ox: -(PAD + left), oy: -(PAD + asc), data: field(ctx.getImageData(0, 0, w, h).data, w, h, range) };
+}
+
 // A face of the page's text, as a worker can load it (text-scene.ts faceSources): its @font-face rule's sources, or
 // its bytes' address (a lettered face, kept by study-fonts.js)
 export type Face = { family: string; src?: string; url?: string; desc?: Record<string, string> };

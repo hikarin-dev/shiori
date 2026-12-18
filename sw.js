@@ -57,10 +57,10 @@ function isStaleShellCache(key, current) {
 // ~11 MB of fonts, flags and icons, nearly all of it two study-mode typefaces most sessions
 // never open; making the first paint wait for those is what left visitors on a blank screen.
 // Code a page asks for only when it is first used comes later too: the PDF reader (vendor/pdfjs,
-// at a PDF's import) and the changelog's renderer (vendor/marked.min.js, with CHANGELOG.md itself,
-// in the About dialog).
+// at a PDF's import), the changelog's renderer (vendor/marked.min.js, with CHANGELOG.md itself,
+// in the About dialog) and the text shaper of the experimental reader (vendor/harfbuzzjs).
 const isCode = (u) => /\.(m?js|html|css|webmanifest)$/.test(u);
-const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u === 'vendor/marked.min.js';
+const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js';
 const BOOT = SHELL.filter((u) => isCode(u) && !onFirstUse(u));
 const DEFERRED = SHELL.filter((u) => !BOOT.includes(u));
 
