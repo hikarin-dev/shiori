@@ -1391,8 +1391,8 @@ test('a page whose file can\'t be decoded under the experimental engine: read ag
   assert.deepEqual(await middle(page), [204, 136, 68], 'the next page shown');
 });
 
-test('a translation\'s text of many different glyphs under the experimental engine: the pages on screen get their text, fields asked only for the pages near', { skip: !chromePath() }, async (t) => {
-  const WORDS = '1790000000977', NW = 40;
+const WORDS = '1790000000977', NW = 40;
+async function seedWords() {
   {
     const page = await openPage(browser, origin);
     await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
@@ -1411,6 +1411,9 @@ test('a translation\'s text of many different glyphs under the experimental engi
     }, { WORDS, NW });
     await page.close();
   }
+}
+test('a translation\'s text of many different glyphs under the experimental engine: the pages on screen get their text, fields asked only for the pages near', { skip: !chromePath() }, async (t) => {
+  await seedWords();
   const page = await reader(t, { gid: WORDS, view: 'translate', extra: { 'shiori:readerEngineXMemory': '2', 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1', 'shiori:readerTranslateDisplay': '"text"' } });
   assert.equal(await runsX(page), true);
   await sleep(4000);   // (the text of the pages ahead read meanwhile, from the opening)
@@ -1421,6 +1424,25 @@ test('a translation\'s text of many different glyphs under the experimental engi
   // (asked for every page whose text was read, the fields filled the atlas over and over: thousands drawn, the pages on
   // screen never whole)
   assert.ok(d.n <= 8 * 24 && d.evictions === 0, `fields drawn for the pages near only (${d.n} drawn, ${d.evictions} let go)`);
+});
+
+// A full atlas (the fields large, zoomed in): the pages near the screen kept theirs as firmly as the pages on screen,
+// so a page on screen's letters not yet had (the owner's B, G, P and Y, 2026-12-18) found no room, were drawn without
+// and never asked for again at rest; in single page the page turned to, not yet drawn, could let none go and never
+// showed. A test's atlas of 1024 (shiori:readerEngineXAtlas) fills as the owner's 4096 did at their sizes
+test('a full glyph atlas under the experimental engine: every page turned to shows, with every glyph of its text', { skip: !chromePath() }, async (t) => {
+  await seedWords();
+  const page = await reader(t, { gid: WORDS, view: 'translate', extra: { 'shiori:readerEngineXAtlas': '1024', 'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '2', 'shiori:readerTranslateDisplay': '"text"' } });
+  assert.equal(await runsX(page), true);
+  await sleep(2500);
+  for (let k = 0; k < 6; k++) {
+    for (let j = 0; j < 2; j++) { await page.keyboard.press('ArrowRight'); await sleep(200); }
+    await sleep(1500);
+    await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+    const d = await until(page, () => window.__rxDump && { cur: __rx.cur, drawn: __rx.drawnList(), lacks: window.__rxDump.lacks, shows: window.__rxDump.shows }, null, { what: 'the dump' });
+    assert.ok(d.drawn.includes(d.cur), `page ${d.cur} shown (drawn ${d.drawn})`);
+    assert.deepEqual(d.lacks, [], `page ${d.cur}: every glyph drawn (${JSON.stringify(d.lacks.slice(0, 4))})`);
+  }
 });
 
 // A translation lettered in a face that changes letters by their neighbours (contextual alternates: a lettered face's

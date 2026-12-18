@@ -1883,7 +1883,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const off = main ? null : canvas.transferControlToOffscreen();
     if (textOn) startLayers(o);
     worker.postMessage({ type: 'init', pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
-      textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing,
+      textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing, atlas: probing && Number(localStorage.getItem('shiori:readerEngineXAtlas')) || 0,
       backend: ({ '"webgl2"': 'webgl2', '"none"': 'none', '"fail"': 'fail' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', glyphPort }, [...(off ? [off] : []), ...ports, ...(glyphPort ? [glyphPort] : [])]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue / 100 });
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)

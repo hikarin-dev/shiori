@@ -61,9 +61,9 @@ export function renderThread(scope: Scope, onMain = false) {
   const blank = new Set<string>();          // (glyph keys with nothing to draw: a space)
   const noRoom = new Set<string>();         // (tier keys that found no room: asked a tier below till a shelf is let go)
   const starved = new Set<string>();        // (glyph keys with no room even at the first tier: their pages drawn without them meanwhile)
-  let shelves: Shelf[] = [], shelfTop = 0, frameNo = 0, evictions = 0, asks: string[] = [];
+  let shelves: Shelf[] = [], shelfTop = 0, frameNo = 0, evictions = 0, asks: string[] = [], repackedAt = -Infinity, lowTier = false;
   let missing = 0, missingFrames = 0, staleDrawn = 0, textOff: boolean | 'outline' = false;   // (probing: glyphs drawn from a cell let go; the text not drawn (or its outline), to compare the page's own)   // (probing: frames drawn with a glyph of their pages missing, its field not had)
-  const askedGlyphs = new Set<string>();
+  const askedGlyphs = new Set<string>(), lacks = new Map<string, string>();   // (probing: the last frame's glyphs drawn without a field, and why)
   // (the pages on screen, this frame: only their fields may let others go. A page near but off screen has its fields
   // placed only where there is room: let others go for it, two such pages let each other's go, asked again, without
   // end (some 2000 fields drawn at rest, 2026-12-18). Its fields that found no room wait, not asked again, till a
@@ -87,6 +87,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // first tier at 70 px an em matched the page's own text within 0.3 px, the second shrunk was 0.5 px off)
   const MAGNIFY = 1.5;
   function tierFor(emPx: number, spread: number, key: string) {
+    if (lowTier) return TIERS[0];
     const most = (FIELD_MOST - 4) / (1 + 2 * SPREAD_EM[spread]);
     let k = 0;
     while (k < TIERS.length - 1 && TIERS[k] * MAGNIFY < emPx && TIERS[k + 1] <= most) k++;
@@ -164,7 +165,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const need = (key: string, o: number) => {
       if (blank.has(key) || starved.has(key)) return;
       const has = held.get(key);
-      if (has?.length) { if (near) for (const e of has) e.shelf.used = frameNo; return; }
+      if (has?.length) { if (on) { const e = pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3]); if (e) e.shelf.used = frameNo; } return; }   // (kept: the field a page on screen draws; a page near's, and another size's, are let go for one on screen)
       ok = false;
       if (near) pick(key, g[o + 3] * tw, g[o + 10] / g[o + 3], on);
     };
@@ -225,8 +226,12 @@ export function renderThread(scope: Scope, onMain = false) {
       if (!g.data) { mayEvict.delete(g.key); blank.add(t.key); continue; }
       if (glyphAt.has(g.key)) continue;
       const evicts = mayEvict.delete(g.key);
-      const sh = shelfFor(g.w + 1, g.h, A, evicts);
+      let sh = shelfFor(g.w + 1, g.h, A, evicts);
       if (!sh && !evicts) { waiting.add(g.key); continue; }
+      // (no room even at the first tier for a page on screen: the atlas let go whole and filled again at the first tier
+      // only, till the view changes: the pages on screen's fields at their sizes don't fit, and their glyphs are never
+      // drawn without)
+      if (!sh && t.tier === TIERS[0] && frameNo - repackedAt > 60) { repackedAt = frameNo; lowTier = true; for (const x of shelves) letGo(x); shelves = []; shelfTop = 0; sh = shelfFor(g.w + 1, g.h, A, evicts); }
       if (!sh) { noRoom.add(g.key); if (t.tier === TIERS[0]) starved.add(t.key); if (probe) textEv.push([performance.timeOrigin + performance.now(), 'noroom', t.tier]); continue; }   // (asked at the tier below as it is next drawn)
       be.atlasPut(sh.x, sh.y, g.w, g.h, g.data);
       const e: Ent = { tk: g.key, u0: sh.x / A, v0: sh.y / A, u1: (sh.x + g.w) / A, v1: (sh.y + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h, tier: t.tier, range: t.range, spread: SPREAD_EM.findIndex((v) => Math.ceil(v * t.tier) >= t.range), shelf: sh };
@@ -310,6 +315,7 @@ export function renderThread(scope: Scope, onMain = false) {
     glyphN = 0; frameNo++;
     if (textOff === true) return { inst: glyphBuf.subarray(0, 0), keys: be?.text === 'fill' ? [] : null };
     if (probe && missing) { missingFrames++; missing = 0; }
+    if (probe) lacks.clear();
     const fill = be?.text === 'fill', keys: string[] = [], keyIdx = new Map<string, number>(), lit = 1 - dim;
     for (const q of quads) {
       const sc = q.sc;
@@ -331,7 +337,7 @@ export function renderThread(scope: Scope, onMain = false) {
         picked.length = m;
         for (let t = 0; t < m; t++) {
           const o = itemJ[t] * GLYPH, e = picked[t] = pick(itemK[t], g[o + 3] * W, g[o + 10] / g[o + 3]);
-          if (e) e.shelf.used = frameNo; else if (probe && !blank.has(itemK[t])) missing++;
+          if (e) e.shelf.used = frameNo; else if (probe) { if (!blank.has(itemK[t])) missing++; lacks.set(itemK[t], blank.has(itemK[t]) ? 'blank' : starved.has(itemK[t]) ? 'starved' : waiting.size ? 'waiting?' : 'none'); }
         }
       }
       for (const pass of [0, 1]) for (let t = 0; t < m; t++) {
@@ -526,7 +532,7 @@ export function renderThread(scope: Scope, onMain = false) {
   let jobId = 0, losses = 0;
   // greyOn: grey pages kept as one channel (shiori:readerEngineXGrey true). Off: measured 2026-12-14 slower and over
   // the memory caps (a check and a copy for every page, and their textures made and let go), plans/reader-engine-x.md.
-  let onlyGl = false, noGpu = false, noDraw = false, greyOn = false;   // WebGL2 even where WebGPU is had, no GPU (the 2D canvas), or nothing to draw with (shiori:readerEngineXBackend = "webgl2" / "none" / "fail": testing the fallbacks)
+  let onlyGl = false, noGpu = false, noDraw = false, greyOn = false, atlasSide = 0;   // WebGL2 even where WebGPU is had, no GPU (the 2D canvas), or nothing to draw with (shiori:readerEngineXBackend = "webgl2" / "none" / "fail": testing the fallbacks)
   let avgFile = 2e6;   // a page's file, bytes, as they come
 
   // ── The world ──
@@ -946,7 +952,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const ss = shownSpread();
     if (ss !== shownS) { shownS = ss; dirty = true; }
     const quads = onScreen(cam.y, ss);
-    screenIdx = new Set(quads.map(idxOf));
+    screenIdx = new Set((S || ss === cam.s ? quads : [...quads, ...onScreen(cam.y, cam.s)]).map(idxOf));   // (and the spread turned to: its fields may let others go, or it never shows)
     if (flip) dirty = true;
     if (viewDue && performance.now() > viewDue) viewDue = 0;
     if (dirty && !inFlight && !heldBack(ss) && !viewDue) {
@@ -1063,7 +1069,7 @@ export function renderThread(scope: Scope, onMain = false) {
   let why = '', errors = 0, gpuTaken = false;
   async function start(): Promise<boolean> {
     let gpuWhy = '';
-    be = noGpu ? null : (onlyGl ? null : await webgpu(canvas, { grey: greyOn, atlas: atlasFor(texBudget) }, (s) => { gpuWhy = s; }).catch((e) => { gpuWhy = String(e?.message || e); return null; })) || (() => { try { return webgl2(canvas, atlasFor(texBudget)); } catch { return null; } })();
+    be = noGpu ? null : (onlyGl ? null : await webgpu(canvas, { grey: greyOn, atlas: atlasSide || atlasFor(texBudget) }, (s) => { gpuWhy = s; }).catch((e) => { gpuWhy = String(e?.message || e); return null; })) || (() => { try { return webgl2(canvas, atlasSide || atlasFor(texBudget)); } catch { return null; } })();
     // (no GPU context: the browser's 2D canvas, the last way, never handed over; a canvas that took a GPU context
     // can't take a 2D one, so only where none was taken)
     if (!be && !gpuTaken && !noDraw) be = (() => { try { return canvas2d(canvas); } catch { return null; } })();
@@ -1103,7 +1109,7 @@ export function renderThread(scope: Scope, onMain = false) {
         synced = !!m.synced; picKey = m.pic || 'o'; viewKey = m.key || 'off'; picOfView.set(viewKey, picKey); if (!m.text) needText = new Set();
         canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
         view = m.view; dpr = m.dpr; res = dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
-        ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none' || m.backend === 'fail'; noDraw = m.backend === 'fail'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe;
+        ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none' || m.backend === 'fail'; noDraw = m.backend === 'fail'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe; atlasSide = probe && m.atlas || 0;
         P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
         for (const i of m.absent || []) absent.add(i);
         addPorts(m.ports);
@@ -1120,7 +1126,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'view': {
         viewDue = 0;
         const resized = m.view.vw !== view.vw || m.view.vh !== view.vh || m.dpr !== dpr;
-        view = m.view; dpr = m.dpr; pz = m.pz || { x: 0, y: 0, k: 1 }; res = dpr * pz.k;
+        view = m.view; dpr = m.dpr; pz = m.pz || { x: 0, y: 0, k: 1 }; res = dpr * pz.k; lowTier = false;
         if (resized) be?.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
         relayout(); dirty = true; kick();
         break;
@@ -1223,7 +1229,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, evictions, missingFrames, staleDrawn, atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, evictions, missingFrames, staleDrawn, lacks: [...lacks], atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), busy: P.map((p, i) => (p.busy ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;
