@@ -3,7 +3,7 @@
 // (reader.css .rx-layers), and each glyph is placed where the browser put it, its face, size and colours as set, its
 // outline's width as the layer's own. Read again only when the layer changes (a balloon revealed, a face come in, a
 // new size); the DOM stays for selection, the pointer and feedback.
-import { REF, VERT, glyphKey, type Pic, type Scene } from './glyphs';
+import { GLYPH, REF, VERT, glyphKey, type Pic, type Scene } from './glyphs';
 import { studyFaceList } from '@lib/study-fonts.js';
 
 const meas = document.createElement('canvas').getContext('2d')!;
@@ -146,7 +146,7 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
   if (layer && !layer.style.getPropertyValue('--pgscale')) return null;
   const W = box.width, L = box.left, T = box.top;
   const keys: string[] = [], keyAt = new Map<string, number>(), out: number[] = [];
-  const range = document.createRange();
+  const range = document.createRange(), starts: number[] = [];
   const put = (font: string, ch: string, x: number, y: number, em: number, turn: number, sx: number, fill: number[], ow: number, oc: number[]) => {
     const k = glyphKey(font, ch);
     let ki = keyAt.get(k);
@@ -157,6 +157,7 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
     if (!el.checkVisibility()) continue;
     const ecs = getComputedStyle(el);
     if (ecs.visibility === 'hidden') return null;   // (its face on its way: read once it is in)
+    starts.push(out.length / GLYPH);
     const ow = (parseFloat(ecs.getPropertyValue('--outline-w')) || 0) / 2, oc = ow ? rgba(ecs.getPropertyValue('--outline-c').trim() || '#fff') : [0, 0, 0, 0];
     const walker = document.createTreeWalker(el.querySelector('.study-text-content') || el, NodeFilter.SHOW_TEXT);
     for (let node: Text | null; (node = walker.nextNode() as Text | null);) {
@@ -263,6 +264,7 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
     cards.push((r.left - L) / W, (r.top - T) / W, r.width / W, r.height / W, rad / W, f0, f1, f2, f3, rw / W, r0, r1, r2, r3, dy / W, blur / W, d0, d1, d2, d3);
   }
   const sc: Scene = { keys, g: new Float32Array(out), w: parseFloat(wrap.style.width) || W };
+  if (starts.length > 1) sc.b = starts;
   if (pics.length) sc.pics = pics;
   if (cards.length) sc.cards = new Float32Array(cards);
   return sc;

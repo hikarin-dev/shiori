@@ -371,7 +371,10 @@ export function renderThread(scope: Scope, onMain = false) {
         if (!bitmap(bk, true) && !blank.has(bk)) small = false;
       }
       if (probe) { let k = 0; for (let j = 0; j < n; j++) if (g[j * GLYPH + 3] * W < SMALL_PX) k++; if (k) smallBy.push([q.i, fill ? 'fill' : small ? 'bitmaps' : 'curves', k]); }
-      for (const pass of [0, 1]) for (let j = 0; j < n; j++) {
+      // (balloon after balloon, its outlines under its glyphs: a later balloon's outline over an earlier one's text, as
+      // the DOM draws them)
+      const bs = sc.b || [0];
+      for (let bi = 0; bi < bs.length; bi++) for (const pass of [0, 1]) for (let j = bs[bi], end = bs[bi + 1] ?? n; j < end; j++) {
         const o = j * GLYPH, ow = g[o + 10];
         if (pass === 0 && (!(ow > 0) || textOff === 'outline')) continue;
         const key = sc.keys[g[o]], E = g[o + 3] * W, turn = g[o + 4], sx = g[o + 5], c = pass === 0 ? o + 11 : o + 6;
@@ -837,10 +840,10 @@ export function renderThread(scope: Scope, onMain = false) {
   // the page went blank for the frames its pictures took: the whole screen for 1-2 frames as translate came on)
   const nextScene = new Map<number, Scene>();
   function sceneIn() { for (const [i, sc] of nextScene) if (textReady(i, sc)) { nextScene.delete(i); scenes.set(i, sc); dirty = true; } }
-  function onScene(m: { i: number; key: string; keys: string[]; g: Float32Array | null; pics?: Pic[]; cards?: Float32Array; w?: number }) {
+  function onScene(m: { i: number; key: string; keys: string[]; g: Float32Array | null; b?: number[]; pics?: Pic[]; cards?: Float32Array; w?: number }) {
     const map = m.key === viewKey ? scenes : (keptScenes.get(m.key) || keptScenes.set(m.key, new Map()).get(m.key)!);
     if (!m.g) { map.delete(m.i); if (m.key === viewKey) nextScene.delete(m.i); dirty = true; kick(); return; }
-    const sc: Scene = { keys: m.keys, g: m.g, pics: m.pics, cards: m.cards, w: m.w };
+    const sc: Scene = { keys: m.keys, g: m.g, b: m.b, pics: m.pics, cards: m.cards, w: m.w };
     sceneView.set(sc, m.key);
     const was = map.get(m.i);
     if (probe && was && m.key === viewKey) {   // (a page's text read again: how far its glyphs moved, in thousandths of its width)

@@ -1580,6 +1580,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       for (let k = 0; k < u.length; k++) h = Math.imul(h ^ u[k], 16777619);
       for (const k of sc.keys) for (let c = 0; c < k.length; c++) h = Math.imul(h ^ k.charCodeAt(c), 16777619);
       for (const v of sc.cards ? new Uint32Array(sc.cards.buffer) : []) h = Math.imul(h ^ v, 16777619);
+      for (const v of sc.b || []) h = Math.imul(h ^ v, 16777619);
       for (const p of sc.pics || []) for (const c of `${p.url} ${p.r.join(' ')}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
       const id = `${keyOf()}:${i}`;
       if (sentScene.get(id) === h) continue;
@@ -1587,7 +1588,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       const fresh = new Set<string>();
       for (const k of sc.keys) for (const f of familiesOf(k.slice(0, k.indexOf('\u0001')))) if (!facesSent.has(f)) { facesSent.add(f); fresh.add(f); }
       if (fresh.size) { const faces = faceSources(fresh); if (faces.length) worker?.postMessage({ type: 'faces', faces }); }   // (the render thread tells the glyph worker, in order with its asks)
-      worker?.postMessage({ type: 'scene', i, key: keyOf(), keys: sc.keys, g: sc.g, pics: sc.pics, cards: sc.cards, w: sc.w }, [sc.g.buffer, ...(sc.cards ? [sc.cards.buffer] : [])]);
+      worker?.postMessage({ type: 'scene', i, key: keyOf(), keys: sc.keys, g: sc.g, b: sc.b, pics: sc.pics, cards: sc.cards, w: sc.w }, [sc.g.buffer, ...(sc.cards ? [sc.cards.buffer] : [])]);
       if (probing) stage(i, 1);
     }
     if (sceneDue.size) sceneRaf = requestAnimationFrame(readScenes);

@@ -52,7 +52,8 @@ export function setsLcd(ctx: OffscreenCanvasRenderingContext2D): boolean {
 // A page's text (text-scene.ts): its glyphs, each GLYPH floats, in the page's width (1 = the page's width), y down
 // from its top. Each: [key's index, pen x, pen y (the baseline), em, turn (1: a quarter turn clockwise, a sideways
 // glyph in a column), x scale (text set upright in a column, squeezed), fill r g b a, outline half width (0: none),
-// outline r g b a]. Outlines go under every glyph of the page (all are drawn first).
+// outline r g b a]. A balloon's outlines go under its glyphs, balloon after balloon as the DOM draws them (`b`: the
+// first glyph of each balloon, when there are more than one).
 export const GLYPH = 15;
 // Besides its glyphs, a study layer's pictures and cards, drawn under them: `pics`, each a picture of the layer (a
 // clean page's patch, a balloon's lettered text) as its part `r` of the page [x, y, w, h] (fractions of the page's
@@ -63,7 +64,7 @@ export const CARD = 20;
 export type Pic = { url: string; r: number[] };
 // (w: the width, CSS px, of the box its page's text was laid out in: the text's lines fall on whole pixels of that
 // size, so a scene read at another size is up to a device px off at this one)
-export type Scene = { keys: string[]; g: Float32Array; pics?: Pic[]; cards?: Float32Array; w?: number };
+export type Scene = { keys: string[]; g: Float32Array; b?: number[]; pics?: Pic[]; cards?: Float32Array; w?: number };
 
 // A glyph drawn by the browser at the size it shows (`ctx`, a 2D context; `lcdCtx`, an opaque one, for the subpixels'),
 // as its bitmap key asks: the DOM's own pixels (the same rasterizer: 0 % apart, measured)

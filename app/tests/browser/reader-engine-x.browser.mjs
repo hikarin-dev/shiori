@@ -1439,7 +1439,8 @@ test('a full glyph atlas under the experimental engine: every page turned to sho
     for (let j = 0; j < 2; j++) { await page.keyboard.press('ArrowRight'); await sleep(200); }
     await sleep(1500);
     await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
-    const d = await until(page, () => window.__rxDump && { cur: __rx.cur, drawn: __rx.drawnList(), lacks: window.__rxDump.lacks, shows: window.__rxDump.shows }, null, { what: 'the dump' });
+    const d = await until(page, () => window.__rxDump && { cur: __rx.cur, drawn: __rx.drawnList(), lacks: window.__rxDump.lacks, shows: window.__rxDump.shows, evictions: window.__rxDump.evictions, atlasMB: window.__rxDump.atlasMB, glyphs: window.__rxDump.glyphs, ev: window.__rxDump.textEv.slice(-6) }, null, { what: 'the dump' });
+    t.diagnostic(JSON.stringify(d));
     assert.ok(d.drawn.includes(d.cur), `page ${d.cur} shown (drawn ${d.drawn})`);
     assert.deepEqual(d.lacks, [], `page ${d.cur}: every glyph drawn (${JSON.stringify(d.lacks.slice(0, 4))})`);
   }
@@ -1606,4 +1607,61 @@ for (const backend of ['webgpu', 'webgl2']) test(`small vertical Japanese with a
     assert.ok(extra <= inkB * 0.002 && lost <= inkB * 0.002, `balloon ${k}: no ink beyond the own engine's, none of it missing (${extra}, ${lost} of ${inkB})`);
     assert.ok(sa >= sb - 0.05, `balloon ${k}: as sharp as the reader's own (${sa.toFixed(3)} vs ${sb.toFixed(3)})`);
   }
+});
+
+// Balloons overlapping (the owner-shaped fixture's first turn, 2026-12-18: a balloon's outline drawn under the
+// balloon before's text): the DOM draws each balloon's outline under its own text, one balloon after another, so a
+// later balloon's outline lies over an earlier one's text. Two balloons of the same text a few px apart, outlined
+// thick in white over black text: the GPU's text against the own engine's, where one is white and the other black.
+const OVL = '1790000000985';
+async function seedOverlap() {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async (OVL) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(OVL)) return;
+    const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+    g.fillStyle = 'rgb(244,166,192)'; g.fillRect(0, 0, 800, 1150);
+    const pg = await c.convertToBlob({ type: 'image/png' });
+    await api.meta.put({ galleryId: OVL, title: { english: 'Engine X overlapping balloons fixture' }, numPages: 2, translated: true });
+    for (let k = 1; k <= 2; k++) {
+      await api.pages.put(OVL, k, pg);
+      const bubbles = [[0.1, 0.1], [0.115, 0.112]].map(([x, y]) => ({ box: { x, y, w: 0.6, h: 0.12 }, region: { x, y, w: 0.6, h: 0.12 }, tr: 'Hello', src: '書記会長書記会長',
+        style: { fontSize: 44, srcFontSize: 44, strokeWidth: 8, fg: [0, 0, 0], bg: [255, 255, 255] } }));
+      await api.derived.putStudy(OVL, k, { bg: pg, page: { w: 800, h: 1150 }, bubbles });
+    }
+  }, OVL);
+  await page.close();
+}
+test('balloons overlapping under the experimental engine: a later balloon\'s outline over an earlier one\'s text, as the DOM draws them', { skip: !chromePath() }, async (t) => {
+  await seedOverlap();
+  const shots = {};
+  for (const x of [false, true]) {
+    const page = await reader(t, { gid: OVL, view: 'study', extra: { 'shiori:readerEngineX': String(x), 'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"', 'shiori:readerFurigana': '"off"' } });
+    assert.equal(await runsX(page), x);
+    await page.mouse.move(1275, 450);
+    await until(page, () => document.querySelectorAll('.study-text.src').length >= 2, null, { what: 'the balloons' });
+    await sleep(2500);
+    const b64 = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
+    shots[x] = await page.evaluate(async (b64, x) => {
+      const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob()), o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+      o.drawImage(bmp, 0, 0);
+      const sel = x ? '.rx-layers > .page-wrap:not(.rx-unplaced) .study-text.src' : '.page-wrap .study-text.src';
+      const r = [...document.querySelectorAll(sel)].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect());
+      const x0 = Math.floor(Math.min(...r.map((q) => q.left))) - 8, y0 = Math.floor(Math.min(...r.map((q) => q.top))) - 8, x1 = Math.ceil(Math.max(...r.map((q) => q.right))) + 8, y1 = Math.ceil(Math.max(...r.map((q) => q.bottom))) + 8;
+      return { n: r.length, box: [x0, y0, x1, y1], w: bmp.width, px: Array.from(o.getImageData(0, 0, bmp.width, bmp.height).data) };
+    }, b64, x);
+  }
+  const A = shots.true, B = shots.false;
+  assert.equal(A.n, 2); assert.equal(B.n, 2);
+  const [x0, y0, x1, y1] = B.box, lum = (P, i) => (P.px[i] + P.px[i + 1] + P.px[i + 2]) / 3;
+  let flipped = 0, white = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * B.w + x) * 4, a = lum(A, i), b = lum(B, i);
+    if (b > 235) white++;
+    if ((a < 80 && b > 200) || (a > 200 && b < 80)) flipped++;
+  }
+  t.diagnostic(`${flipped} px black in one and white in the other, of ${white} white in the own engine's`);
+  assert.ok(white > 2000, 'the outlines drawn');
+  assert.ok(flipped < white * 0.01, `the balloons drawn in the DOM's order (${flipped} px black in one, white in the other)`);
 });
