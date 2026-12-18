@@ -294,31 +294,54 @@ export function renderThread(scope: Scope, onMain = false) {
       e.used = now;
       if (e.failed) continue;
       if (!e.tex) ok = false;
-      if (!e.busy && (!e.tex || pw > e.pw * 1.25)) void loadPic(p, e, pw);   // (made larger as its page is)
+      // (read for the pages asked for and held (fitting), as their pictures are: the scenes of pages far off (read in
+      // idle time) had theirs read, all a gallery's in a few seconds, let go PIC_IDLE_MS after)
+      if ((P[i]?.tex || fitNow.has(i)) && !e.busy && (!e.tex || pw > e.pw * 1.25)) void loadPic(p, e, pw);   // (made larger as its page is)
     }
     return ok;
+  }
+  // (a picture's file, read and decoded once at the size its page is drawn, for all its parts asked together: a clean
+  // page's patches, some 20 a page, each decoded the whole page again, a patch in 121-138 ms (p50), 73-84 shared)
+  const decoded = new Map<string, { at: Promise<{ bmp: ImageBitmap; own: Dim }>; n: number }>();
+  function decodeOnce(url: string, pw: number) {
+    const key = `${url}@${pw}`;
+    let d = decoded.get(key);
+    if (!d) {
+      d = { n: 0, at: (async () => {
+        const blob = await (await fetch(url)).blob();
+        let own = headerSize(new Uint8Array(await blob.slice(0, 4096).arrayBuffer())) as Dim | null;
+        if (!own?.w) { const whole = await createImageBitmap(blob); own = { w: whole.width, h: whole.height }; whole.close(); }   // (its size not in its header)
+        const k = Math.min(1, pw / own.w);
+        return { bmp: await createImageBitmap(blob, { resizeWidth: Math.max(1, Math.round(own.w * k)), resizeHeight: Math.max(1, Math.round(own.h * k)), resizeQuality: 'high' }), own };
+      })() };
+      decoded.set(key, d);
+    }
+    d.n++;
+    const done = () => { if (--d!.n === 0) { decoded.delete(key); d!.at.then((x) => x.bmp.close(), () => {}); } };
+    return { at: d.at, done };
   }
   async function loadPic(p: Pic, e: PicT, pw: number) {
     const b = be;
     if (!b) return;
     e.busy = true;
+    const src = decodeOnce(p.url, pw);
+    let held = true;
+    const release = () => { if (held) { held = false; src.done(); } };
     try {
-      const blob = await (await fetch(p.url)).blob();
-      let own = headerSize(new Uint8Array(await blob.slice(0, 4096).arrayBuffer())) as Dim | null, whole: ImageBitmap | null = null;
-      if (!own?.w) { whole = await createImageBitmap(blob); own = { w: whole.width, h: whole.height }; }   // (its size not in its header)
+      const { bmp: whole, own } = await src.at, k = whole.width / own.w;
       const x0 = Math.floor(p.r[0] * own.w), y0 = Math.floor(p.r[1] * own.h);
       const x1 = Math.min(own.w, Math.ceil((p.r[0] + p.r[2]) * own.w)), y1 = Math.min(own.h, Math.ceil((p.r[1] + p.r[3]) * own.h));
-      const k = Math.min(1, pw / own.w), w = Math.max(1, Math.round((x1 - x0) * k)), h = Math.max(1, Math.round((y1 - y0) * k));
-      const bmp = await createImageBitmap(whole || blob, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
-      whole?.close();
+      const sx = Math.floor(x0 * k), sy = Math.floor(y0 * k), w = Math.max(1, Math.min(whole.width, Math.ceil(x1 * k)) - sx), h = Math.max(1, Math.min(whole.height, Math.ceil(y1 * k)) - sy);
+      const bmp = await createImageBitmap(whole, sx, sy, w, h);
+      release();
       if (be !== b || stopped) { bmp.close(); return; }
       const pr = b.upload(bmp, w, h, w, h, true);
       bmp.close();
       const t = pr instanceof Promise ? await pr : pr;
       if (be !== b || stopped) return;   // (its backend lost meanwhile: the texture went with it)
       if (e.tex) { texBytes -= e.tex.bytes; b.free(e.tex); }
-      e.tex = t; e.pw = pw; e.r = [x0 / own.w, y0 / own.h, (x1 - x0) / own.w, (y1 - y0) / own.h]; texBytes += t.bytes;
-    } catch { e.failed = true; }   // (its address gone, or no room: the page drawn without it)
+      e.tex = t; e.pw = pw; e.r = [sx / k / own.w, sy / k / own.h, w / k / own.w, h / k / own.h]; texBytes += t.bytes;
+    } catch { e.failed = true; release(); }   // (its address gone, or no room: the page drawn without it)
     e.busy = false; dirty = true; kick();
   }
   function sweepPics() {
@@ -575,6 +598,9 @@ export function renderThread(scope: Scope, onMain = false) {
   let P: Page[] = [];
   const ports: Port[] = [];
   const uploads: Done[] = [];
+  // (the page being put on the GPU (WebGPU: awaited), not decoded again meanwhile: it was, and put twice; and the pages
+  // asked for that the budget holds, fitting)
+  let putting = -1, fitNow = new Set<number>();
   let texBudget = 0, texBytes = 0, fileBudget = 0, fileBytes = 0, budgetShare = 1, filesGot = 0;
   // (the pages' budget: less with a text view on, whose text pictures have their own (budget.ts))
   // (while text is on, the text's share taken: the atlas, and the text layers' own tiles in the GPU process, the
@@ -818,9 +844,11 @@ export function renderThread(scope: Scope, onMain = false) {
     // decodes: each free thread takes the nearest page that needs one and whose file is in, while the pictures
     // being decoded and waiting for the GPU stay within DECODE_BYTES (a WebP page is decoded whole: 32 MB at 8 MP)
     let held = uploads.reduce((a, u) => a + u.w * u.h * 4, 0) + ports.reduce((a, p) => a + (p.job ? p.job.bytes : 0), 0);
+    const fits = fitting(order);
+    fitNow = new Set(fits);
     for (const port of ports) {
       if (port.job) continue;
-      const i = order.find((k) => !P[k].busy && P[k].blob && !sharp(k) && !uploads.some((u) => u.i === k));
+      const i = fits.find((k) => !P[k].busy && P[k].blob && !sharp(k) && k !== putting && !uploads.some((u) => u.i === k));
       if (i === undefined) break;
       const { tw, th } = target(i);
       const bytes = decodedBytes(i, tw, th);
@@ -848,24 +876,48 @@ export function renderThread(scope: Scope, onMain = false) {
     if (back < 0 || back >= count) return [];
     return S ? [back] : SP.find((sp) => sp.includes(back)) || [back];
   }
-  function keepWithin(order: number[], files: number[]) {
-    const shown = new Set([...onScreen(cam.y, cam.s), ...(shownS >= 0 ? onScreen(cam.y, shownS) : [])].map(idxOf));
-    if (!flip || budgetShare < 1) pruneKept();   // (while a view is held for a switch, the pictures it shows stay, but under memory pressure)
-    let reserve = 0;
-    const rested = new Set<number>();
-    for (const i of restPages()) { const t = P[i]?.tex; if (t && !shown.has(i)) { reserve += t.bytes; rested.add(i); } }
-    // (and the pictures of pages being read again (R): a page or two for a moment; never a page ahead let go for them)
-    let rb = 0;
+  // (those kept whatever the budget: on screen, the first four asked for, where the pointer rests, the one just behind)
+  const shownNow = () => new Set([...onScreen(cam.y, cam.s), ...(shownS >= 0 ? onScreen(cam.y, shownS) : [])].map(idxOf));
+  const keepOf = (order: number[], shown: Set<number>) => new Set([...shown, ...order.slice(0, 4), ...restPages(), ...behindOne(shown)]);
+  // (the rest let go farthest first: with text's share taken from the pages' budget, every page behind (but the one
+  // kept) gives way before any page ahead, as many pages ahead as with text off, fewer kept behind. Text off, the
+  // farthest first, behind counting double)
+  function farness() {
+    const first = textShare() > 0, here = S ? rowAt(S, cam.y) : (SP[cam.s]?.[0] ?? 0);
+    return (i: number) => { const d = distance(i); return first && d > Math.abs(i - here) ? 1e6 + d : d; };
+  }
+  // (the pages' room: their budget, less what else is in it (study's pictures; not the pictures of pages being read
+  // again, R: a page or two for a moment, never a page ahead let go for them; nor those of a view kept for a switch),
+  // the pages where the pointer rests not counted)
+  function pagesRoom(shown: Set<number>) {
+    let rb = 0, reserve = 0, pages = 0;
     for (const r of R.values()) rb += r.next?.bytes || 0;
-    if (texBytes - rb - keptBytes - reserve > pageBudget()) {
-      const keep = new Set([...shown, ...order.slice(0, 4), ...rested, ...behindOne(shown)]);
-      // (with text's share taken from the pages' budget, every page behind (but the one kept) gives way before any page
-      // ahead: as many pages ahead as with text off, fewer kept behind. Text off, the farthest first, behind counting
-      // double)
-      const first = textShare() > 0, here = S ? rowAt(S, cam.y) : (SP[cam.s]?.[0] ?? 0);
-      const far = (i: number) => { const d = distance(i); return first && d > Math.abs(i - here) ? 1e6 + d : d; };
+    const rested = new Set<number>();
+    for (const i of restPages()) { const t = P[i]?.tex; if (!shown.has(i)) { rested.add(i); if (t) reserve += t.bytes; } }
+    for (const p of P) pages += p.tex?.bytes || 0;
+    return { over: texBytes - rb - keptBytes - reserve - pageBudget(), room: pageBudget() - (texBytes - rb - keptBytes - pages), rested };
+  }
+  // (the pages asked for that keepWithin would keep, were they in: decoded, they stay. One asked for that it would let
+  // go was let go as soon as it was in, and decoded again, over and over: study mode with the original as text, its
+  // pictures in the pages' budget, double page, a page put on the GPU some 20 times a second at rest, the browser's
+  // copy of each on its way there 1-2 GB in the renderer)
+  function fitting(order: number[]): number[] {
+    const shown = shownNow(), keep = keepOf(order, shown), far = farness(), { room: had, rested } = pagesRoom(shown);
+    const cost = (i: number) => { const { tw, th } = target(i); return rested.has(i) ? 0 : P[i].tex?.bytes ?? tw * th * 4; };
+    const all = [...new Set([...P.map((_, i) => i).filter((i) => P[i].tex), ...order])].sort((a, b) => +keep.has(b) - +keep.has(a) || far(a) - far(b));
+    let room = had;
+    const fit = new Set<number>();
+    for (const i of all) { room -= cost(i); if (room < 0 && !keep.has(i)) break; fit.add(i); }
+    return order.filter((i) => fit.has(i));
+  }
+  function keepWithin(order: number[], files: number[]) {
+    const shown = shownNow();
+    if (!flip || budgetShare < 1) pruneKept();   // (while a view is held for a switch, the pictures it shows stay, but under memory pressure)
+    let { over } = pagesRoom(shown);
+    if (over > 0) {
+      const keep = keepOf(order, shown), far = farness();
       const held = P.map((_, i) => i).filter((i) => P[i].tex && !keep.has(i)).sort((a, b) => far(b) - far(a));
-      for (const i of held) { if (texBytes - rb - keptBytes - reserve <= pageBudget()) break; drop(i); }
+      for (const i of held) { if (over <= 0) break; over -= P[i].tex!.bytes; drop(i); }
     }
     if (fileBytes > fileBudget * budgetShare) {
       const keep = new Set(files.slice(0, 8));
@@ -947,7 +999,8 @@ export function renderThread(scope: Scope, onMain = false) {
         const tu = performance.now();
         const pr = be.upload(u.image, u.w, u.h, u.tw, u.th);
         u.image.close();
-        tex = pr instanceof Promise ? await pr : pr;
+        putting = u.i;
+        try { tex = pr instanceof Promise ? await pr : pr; } finally { putting = -1; }
         UPT.n++; UPT.ms += performance.now() - tu; UPT.px += u.w * u.h;
       } catch (err) {
         u.image.close();

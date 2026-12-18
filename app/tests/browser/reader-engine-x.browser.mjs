@@ -1018,6 +1018,29 @@ for (const mode of ['strip', 'single']) test(`${mode === 'strip' ? 'the strip' :
     assert.ok(on.behind >= 1, `${view}: the page behind kept (${on.list})`);
   }
 });
+// (study mode with the original as text, every balloon revealed: its patches of the clean page are on the GPU with the
+// pages, in the pages' budget. The pages asked for were more than the budget left them: the farthest let go, decoded
+// again, let go again, a page put on the GPU some 20 times a second (the browser's copy of each on its way there: 1-2
+// GB in the renderer, 260 MB in the GPU process, double page at 2560x1440, 2026-12-18). A translation, as text and as
+// its picture, read the same way)
+for (const mode of ['double', 'strip']) test(`study mode with the original as text and a translation as text or picture, under the experimental engine, ${mode === 'strip' ? 'the strip' : 'double page'} at a budget the pages fill: no page put on the GPU over and over, at rest none again`, { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  for (const [view, display] of [['study', 'text'], ['translate', 'text'], ['translate', 'image']]) {
+    const page = await reader(t, { gid: TXL, view, extra: { 'shiori:readerEngineXMemory': '4', 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': mode === 'strip' ? '"off"' : '"height"', 'shiori:readerPageZoom': '1', 'shiori:readerSmoothScroll': 'false', 'shiori:readerStudyOriginal': '"text"', 'shiori:readerTranslateDisplay': JSON.stringify(display) } });
+    await page.mouse.move(640, 450);
+    for (let k = 0; k < 4; k++) { if (mode === 'strip') { for (let j = 0; j < 6; j++) { await page.mouse.wheel({ deltaY: 200 }); await sleep(40); } } else await page.keyboard.press('ArrowRight'); await sleep(1200); }
+    await sleep(2500);
+    const puts = async () => { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); return until(page, () => window.__rxDump && window.__rxDump.putLog.map((p) => p[0] + 1), null, { what: 'the dump' }); };
+    const settled = await puts();
+    await sleep(3000);
+    const all = await puts(), later = all.slice(settled.length), times = new Map();
+    for (const n of all) times.set(n, (times.get(n) || 0) + 1);
+    const most = Math.max(...times.values()), again = [...times].filter(([, k]) => k > 2).map(([n, k]) => `${n}×${k}`);
+    t.diagnostic(`${view} (${display}): ${settled.length} pages put on the GPU reading on (${times.size} pages, one ${most} times), ${later.length} in 3 s at rest (${later.slice(0, 20)})`);
+    assert.equal(later.length, 0, `${view} (${display}): pages put on the GPU again at rest: ${later.slice(0, 20)}`);
+    assert.deepEqual(again.slice(0, 10), [], `${view} (${display}): pages put on the GPU over and over reading on`);
+  }
+});
 // (the owner, 2026-12-18, "Show loaded pages" in single page with a translation or study on: the marks scattered, a
 // page loaded, a few not, another loaded. A page without text showed at once; a page with text waited for its glyphs'
 // shapes, asked only within three pages of the screen. Some pages here have no text)
@@ -1454,7 +1477,6 @@ test('a page whose file can\'t be decoded under the experimental engine: read ag
       await api.meta.put({ galleryId: BAD, title: { english: 'Engine X bad file fixture' }, numPages: 4 });
       for (let n = 1; n <= 4; n++) await api.pages.put(BAD, n, n === 2 ? cut : good);
     }, BAD);
-    await page.close();
   }
   const page = await reader(t, { gid: BAD });
   assert.equal(await runsX(page), true);
@@ -1488,7 +1510,6 @@ async function seedWords() {
         await api.derived.putStudy(WORDS, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.05, y: 0.1, w: 0.9, h: 0.2 }, region: { x: 0.05, y: 0.1, w: 0.9, h: 0.2 }, tr, src: 'やあ', style: { fontSize: 56, fg: [0, 0, 0] } }] });
       }
     }, { WORDS, NW });
-    await page.close();
   }
 }
 test('a translation\'s text of many different glyphs under the experimental engine: the pages on screen get their text, fields asked only for the pages near', { skip: !chromePath() }, async (t) => {
@@ -1581,7 +1602,6 @@ for (const backend of ['webgpu', 'webgl2', 'none']) test(`a translation lettered
         await api.derived.putStudy(CTX, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.04, y: 0.05, w: 0.92, h: 0.6 }, region: { x: 0.04, y: 0.05, w: 0.92, h: 0.6 }, tr: words.join(' '), src: 'やあ', style: { fontSize: 44, fg: [255, 0, 0], bg: [74, 170, 68], font: { name: 'Context', url: FACE } } }] });
       }
     }, { CTX, NC, FACE, face });
-    await page.close();
   }
   const page = await reader(t, { gid: CTX, view: 'translate', extra: { 'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"height"', 'shiori:readerTranslateDisplay': '"text"', ...(backend === 'webgpu' ? {} : { 'shiori:readerEngineXBackend': JSON.stringify(backend) }) } });
   assert.equal(await runsX(page), true);
