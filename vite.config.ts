@@ -56,6 +56,9 @@ export default defineConfig({
       '@lib': path.join(ROOT, 'app/js'),
     },
   },
+  // Each checkout's own pre-bundled dependencies: a worktree shares the main checkout's node_modules (a junction),
+  // and two dev servers writing one node_modules/.vite gave a page two copies of React.
+  cacheDir: path.join(ROOT, '.vite-cache'),
   // The repo's root is the site's root, and it also holds folders that are no part of the site.
   optimizeDeps: { entries: ['index.html'] },
   server: {
