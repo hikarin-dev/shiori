@@ -1008,7 +1008,7 @@ export function renderThread(scope: Scope, onMain = false) {
   }
 
   // ── The frame loop: runs while something moves or is on its way, then sleeps until told otherwise ──
-  let raf = 0, last = 0, dirty = true, uploading = false, viewDue = 0;
+  let raf = 0, last = 0, dirty = true, uploading = false, viewDue = 0, viewGen = 0;   // (viewGen: the view's number, told with where the camera is shown)
   let logBuf: number[] = [], lastLog = 0, lastLoaded = '';
   function kick() { if (!raf && !stopped) raf = scope.requestAnimationFrame(frame); }
   function frame(t: number) {
@@ -1066,7 +1066,7 @@ export function renderThread(scope: Scope, onMain = false) {
     if (cam.y !== toldY || cam.x !== toldX || cam.s !== toldS || ss !== toldSS) {
       toldY = cam.y; toldX = cam.x; toldS = cam.s; toldSS = ss;
       const pics = vel && !(needText && !needText.size) ? wanted().order : undefined;
-      post({ type: 'at', y: cam.y, x: cam.x, s: cam.s, ss, v: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel, pics });
+      post({ type: 'at', gen: viewGen, y: cam.y, x: cam.x, s: cam.s, ss, v: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel, pics });
     }
     // the pages drawn now or drawn as soon as they're on screen (the bar's debug view), told the frame they change
     const busy = ports.some((p) => p.job) || uploads.length || uploading;
@@ -1185,7 +1185,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const m = e.data;
     switch (m.type) {
       case 'init': {
-        synced = !!m.synced; picKey = m.pic || 'o'; viewKey = m.key || 'off'; picOfView.set(viewKey, picKey); if (!m.text) needText = new Set();
+        synced = !!m.synced; viewGen = m.gen || 0; picKey = m.pic || 'o'; viewKey = m.key || 'off'; picOfView.set(viewKey, picKey); if (!m.text) needText = new Set();
         canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
         view = m.view; dpr = m.dpr; res = dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
         ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none' || m.backend === 'fail'; noDraw = m.backend === 'fail'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe; atlasSide = probe && m.atlas || 0;
@@ -1203,7 +1203,7 @@ export function renderThread(scope: Scope, onMain = false) {
       }
       case 'hold': viewDue = performance.now() + 100; break;   // (scenes at a new size come first, then the view: drawn together)
       case 'view': {
-        viewDue = 0;
+        viewDue = 0; viewGen = m.gen;
         const resized = m.view.vw !== view.vw || m.view.vh !== view.vh || m.dpr !== dpr;
         view = m.view; dpr = m.dpr; pz = m.pz || { x: 0, y: 0, k: 1 }; res = dpr * pz.k;
         if (resized) be?.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
@@ -1214,8 +1214,10 @@ export function renderThread(scope: Scope, onMain = false) {
         const now = performance.now();
         // speed (strip px a second; page modes spreads a second): over the last quarter second of moves, so input
         // arriving in bursts (several events a frame) reads as the pace it keeps, not as the burst's
+        // (a zoom's camera (laid): the same point of the pages where the layout before had it, there at once, and no
+        // move: paced as one, the point on the reading line went off by a fifth of a page each step and glided back)
         const pos = S ? m.ty : m.s, step = pos - (S ? cam.ty : cam.s);
-        if (step) {
+        if (step && !m.laid) {
           // (a press there, the camera going to it: kept till it is there)
           const landing = restAt >= 0 && (S ? Math.abs(rowAt(S, Math.max(0, m.ty - view.top)) - restAt) <= 1 : (SP[m.s] || []).includes(restAt));
           if (!landing) restAt = -1;
@@ -1234,7 +1236,7 @@ export function renderThread(scope: Scope, onMain = false) {
         if (m.smooth && cam.y === cam.ty) glideFirst = true;   // a glide from rest: its first frame counts as 1/60 s
         cam.ty = m.ty; cam.smooth = !!m.smooth; cam.exact = !!m.exact; cam.x = m.x || 0;
         if (m.s !== cam.s) { cam.s = m.s; cam.y = m.ty; }
-        if (cam.y === cam.ty || m.exact || (!m.smooth && !(S && step && pace(0)))) { cam.y = m.ty; camV = 0; }
+        if (cam.y === cam.ty || m.exact || m.laid || (!m.smooth && !(S && step && pace(0)))) { cam.y = m.ty; camV = 0; }
         dirty = true; kick();
         break;
       }

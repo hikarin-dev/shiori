@@ -220,7 +220,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const onCard = () => !S && !!SP[spread] && !SP[spread].length;
   const pageAtCam = () => (S ? stripPage(V, S, camY) : lead(spread));
 
-  function sendView() { worker?.postMessage({ type: 'view', view: V, dpr: devicePixelRatio || 1, pz: pinched() }); }
+  // (each view sent numbered: where the render thread tells the camera is shown, it says by which view, and a report
+  // by a view since replaced is left: its y is the layout before's, and scrolled to, the page went back to where it
+  // was a zoom step before and on again, a rubber band through a burst of zoom steps)
+  let viewGen = 0;
+  function sendView() { worker?.postMessage({ type: 'view', view: V, dpr: devicePixelRatio || 1, pz: pinched(), gen: ++viewGen }); }
   // ── Pinch-zoomed (a touch screen's pinch, the browser's own zoom of what is shown, as in the current engine): the
   // canvas covers what is seen of the window, at the screen's pixels, so the pages are drawn sharp at the zoom
   // (each kept at its shown size times the zoom, never more than its own) rather than the window's picture enlarged;
@@ -253,9 +257,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function sizeDoc() {
     // (less what stands above it in the document: a pinned top bar keeps its place in the flow)
     const above = scroller.getBoundingClientRect().top + scrollY;
-    const h = Math.round(innerHeight + scrollMax() - above), w = Math.round((html.clientWidth || innerWidth) + overAcross());
+    // (across: the window's width, as CSS has it (100 %: the browser's zoom narrowing the window narrows it in the same
+    // frame; a width in px, set as the window resized, overflowed for the frames until then, a scrollbar across
+    // coming and going), and as much again as a spread zoomed past the window is wider)
+    const h = Math.round(innerHeight + scrollMax() - above), w = Math.round(overAcross());
     if (h !== docH) { docH = h; scroller.style.height = `${h}px`; }
-    if (w !== docW) { docW = w; scroller.style.width = `${w}px`; }
+    if (w !== docW) { docW = w; scroller.style.width = w > 0 ? `calc(100% + ${w}px)` : ''; }
     // a scrollbar came or went: the width the pages have (once in a while: a strip fitted to the width that a
     // scrollbar makes too short to scroll would otherwise come and go for ever)
     if (Math.abs(exactW() - gutter() - V.vw) > 0.01 && performance.now() - widthAt > 500) { widthAt = performance.now(); later(() => relaid(), 0); }
@@ -300,13 +307,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }, { passive: true, signal });
   let sentY = 0, sentS = 0;
   // (exact: the browser scrolled the document, a scrollbar dragged or a touch's pan: the camera goes there at once)
-  function sendCam(smoothly: boolean | 'wheel' = false, exact = false) {
+  // (laid: where a layout change (a zoom) puts the camera, the same point on the reading line: there at once, not a move)
+  function sendCam(smoothly: boolean | 'wheel' = false, exact = false, laid = false) {
     pickY = null;   // (another move: the pages no longer glide to a clicked thumb)
     camY = Math.max(0, Math.min(scrollMax(), camY));
     if (camY > sentY || spread !== sentS) sn.movedOn();   // (an unpinned top bar goes as the pages move on)
     sentY = camY; sentS = spread;
     const glide = smoothly === true && smooth && !reducedMotion();
-    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide, exact });
+    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide, exact, laid });
     html.classList.toggle('reader-strip-gliding', !!S && glide);   // (the strip gliding to a page, as the current engine marks it)
     sizeDoc();
     const page = pageAtCam();
@@ -573,7 +581,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     }
     sendView();
     if (S && f !== null) {
-      camY = S.y[i] + f * S.h[i]; sendCam();
+      camY = S.y[i] + f * S.h[i]; sendCam(false, false, true);
       // the document scrolled to the camera in the same task as it is resized (sendCam), not when the render thread
       // tells where it is: the scrollbar's thumb would show the new length at the old place for a frame or two, a
       // jump and back
@@ -1720,7 +1728,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       case 'want': want = m.got == null ? m.list : m.list.filter((i: number) => !((sentAt.get(i) ?? 0) > m.got)); pumpFiles(); break;
       case 'loaded': showLoaded(m.list); break;
       case 'texted': texted(m.list); break;
-      case 'at': shownAt(m); textAt(m); break;
+      case 'at': if (m.gen === viewGen) { shownAt(m); textAt(m); } break;
       case 'drawn': drawnNow = m.list; break;
       case 'stats': showNumbers(m.s); if (probing || (globalThis as any).__rxTest) (globalThis as any).__rxStats = m.s; break;
       // Automatic decode threads: more while they make pages faster, one let go where it made them slower
@@ -1883,7 +1891,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     }
     const off = main ? null : canvas.transferControlToOffscreen();
     if (textOn) startLayers(o);
-    worker.postMessage({ type: 'init', pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
+    worker.postMessage({ type: 'init', gen: viewGen, pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
       textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing, atlas: probing && Number(localStorage.getItem('shiori:readerEngineXAtlas')) || 0,
       backend: ({ '"webgl2"': 'webgl2', '"none"': 'none', '"fail"': 'fail' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', glyphPort }, [...(off ? [off] : []), ...ports, ...(glyphPort ? [glyphPort] : [])]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue / 100 });

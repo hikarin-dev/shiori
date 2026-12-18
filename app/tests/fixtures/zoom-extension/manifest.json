@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Test zoom",
+  "version": "1.0",
+  "description": "Tests only: sets the browser's zoom of a tab (chrome.tabs.setZoom), as the zoom keys do.",
+  "background": { "service_worker": "sw.js" }
+}
