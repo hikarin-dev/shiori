@@ -1539,18 +1539,19 @@ async function seedVjp() {
   }, VJP);
   await page.close();
 }
-test('small vertical Japanese with an outline under the experimental engine: no line between its characters, none of its ink missing, as sharp as the reader\'s own', { skip: !chromePath() }, async (t) => {
+for (const backend of ['webgpu', 'webgl2']) test(`small vertical Japanese with an outline under the experimental engine, ${backend}: no line between its characters, none of its ink missing, as sharp as the reader's own, by subpixels as its text is`, { skip: !chromePath() }, async (t) => {
   await seedVjp();
   const PINK = [244, 166, 192], shots = {};
   for (const x of [false, true]) {
-    const page = await reader(t, { gid: VJP, view: 'study', extra: { 'shiori:readerEngineX': String(x), 'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"', 'shiori:readerFurigana': '"off"' } });
+    const page = await reader(t, { gid: VJP, view: 'study', extra: { 'shiori:readerEngineX': String(x), 'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"', 'shiori:readerFurigana': '"off"', ...(backend === 'webgpu' ? {} : { 'shiori:readerEngineXBackend': JSON.stringify(backend) }) } });
     assert.equal(await runsX(page), x);
+    if (x && backend !== 'webgpu') assert.match(await page.evaluate(() => __rx.tier), /webgl2/);
     await page.mouse.move(1275, 450);
     await until(page, () => document.querySelectorAll('.study-text.src').length >= 3 && (!document.querySelector('.study-text.src .study-outline') || true), null, { what: 'the balloons' });
     await sleep(2500);
     const b64 = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
     if (x) { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); t.diagnostic(JSON.stringify(await until(page, () => window.__rxDump && { smallBy: window.__rxDump.smallBy, glyphs: window.__rxDump.glyphs, curves: window.__rxDump.curves, words: window.__rxDump.words, unshapedN: window.__rxDump.unshapedN, curvesOnlyN: window.__rxDump.curvesOnlyN, tier: __rx.tier }, null, { what: 'the dump' }))); }
-    if (process.env.VJP_OUT) (await import('node:fs')).writeFileSync(`${process.env.VJP_OUT}/vjp-${x ? 'x' : 'own'}.png`, Buffer.from(b64, 'base64'));
+    if (process.env.VJP_OUT) (await import('node:fs')).writeFileSync(`${process.env.VJP_OUT}/vjp-${x ? backend : 'own'}.png`, Buffer.from(b64, 'base64'));
     shots[x] = await page.evaluate(async (b64, x) => {
       const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob()), o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
       o.drawImage(bmp, 0, 0);
@@ -1577,12 +1578,27 @@ test('small vertical Japanese with an outline under the experimental engine: no 
       if (ib[y * w + x] && !near(ia, x, y)) lost++;
     }
     for (let y = 0; y < h; y++) { let run = 0; for (let x = 0; x < w; x++) { run = ex[y * w + x] ? run + 1 : 0; if (run === 5) lines++; } }
-    if (process.env.VJP_OUT) (await import('node:fs')).writeFileSync(`${process.env.VJP_OUT}/extra-${k}.pgm`, Buffer.concat([Buffer.from(`P5 ${w} ${h} 255\n`), Buffer.from(ex.map((v, i) => (v ? 0 : ia[i] ? 200 : ib[i] ? 120 : 255)))]));
+    if (process.env.VJP_OUT) (await import('node:fs')).writeFileSync(`${process.env.VJP_OUT}/extra-${backend}-${k}.pgm`, Buffer.concat([Buffer.from(`P5 ${w} ${h} 255\n`), Buffer.from(ex.map((v, i) => (v ? 0 : ia[i] ? 200 : ib[i] ? 120 : 255)))]));
     for (let x = 0; x < w; x++) { let run = 0; for (let y = 0; y < h; y++) { run = ex[y * w + x] ? run + 1 : 0; if (run === 5) lines++; } }
     // (sharpness: the share of the text's dark pixels (a stroke's core, under a third of the page's light) among those
     // darker than the outline: a blurred stroke has fewer at its core and more half dark)
     const sharp = (P) => { let core = 0, all = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const l = lum(P, ((y0 + y) * W + x0 + x) * 4); if (l < 200) { all++; if (l < 70) core++; } } return core / Math.max(1, all); };
     const sa = sharp(A), sb = sharp(B);
+    // (per channel: the GPU's text against the own engine's where either has ink, the mean difference; their ink (the
+    // darkness over the page's, a channel each, summed); and their pixels in colour (a subpixel's edge: channels apart))
+    let err = 0, n = 0, inkGa = 0, inkGb = 0, colA = 0, colB = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = ((y0 + y) * W + x0 + x) * 4;
+      if (!ia[y * w + x] && !ib[y * w + x]) continue;
+      n++;
+      for (let c = 0; c < 3; c++) { err += Math.abs(A.px[i + c] - B.px[i + c]); inkGa += Math.max(0, PINK[c] - A.px[i + c]); inkGb += Math.max(0, PINK[c] - B.px[i + c]); }
+      const spread = (P) => Math.max(P.px[i], P.px[i + 1], P.px[i + 2]) - Math.min(P.px[i], P.px[i + 1], P.px[i + 2]) > 40 && Math.abs(P.px[i] - P.px[i + 2]) > 30;
+      colA += spread(A); colB += spread(B);
+    }
+    t.diagnostic(`balloon ${k}: per channel off by ${(err / n / 3).toFixed(1)} of 255, ink ${(inkGa / inkGb).toFixed(3)}x, subpixel edges ${colA} vs ${colB}`);
+    // (grey, the GPU's small text was a quarter to a third heavier (1.26x to 1.36x the ink) and 44 to 47 off a channel)
+    assert.ok(Math.abs(inkGa / inkGb - 1) < 0.08 && err / n / 3 < 36, `balloon ${k}: its ink and colour as the own engine's, a channel each (${(inkGa / inkGb).toFixed(3)}x, ${(err / n / 3).toFixed(1)} off)`);
+    assert.ok(colB < 100 || colA > colB * 0.7, `balloon ${k}: by subpixels where the own engine's text is (${colA} vs ${colB} pixels at a subpixel's edge)`);
     const cen = (P, f) => { let m = 0, cx = 0, cy = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = ((y0 + y) * W + x0 + x) * 4; if (f(P, i)) { m++; cx += x; cy += y; } } return [cx / m, cy / m, m]; };
     { const dk = (P, i) => lum(P, i) < 100, wh = (P, i) => lum(P, i) > 235; const [ax, ay] = cen(A, dk), [bx, by] = cen(B, dk), [awx, awy, awm] = cen(A, wh), [bwx, bwy, bwm] = cen(B, wh); t.diagnostic(`balloon ${k}: fill off by ${(ax - bx).toFixed(2)}, ${(ay - by).toFixed(2)}; outline off by ${(awx - bwx).toFixed(2)}, ${(awy - bwy).toFixed(2)}, ${awm} vs ${bwm} px`); }
     t.diagnostic(`balloon ${k} (${a.px.toFixed(1)} px): ink ${inkA} vs ${inkB}, extra ${extra}, lost ${lost}, lines ${lines}, sharp ${sa.toFixed(3)} vs ${sb.toFixed(3)}`);

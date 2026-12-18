@@ -27,16 +27,27 @@ export const GID = '\u0003';
 // (before a character set upright in a column: shaped top to bottom (shaper.ts), drawn by the canvas as the character)
 export const VERT = '\u0004';
 // A bitmap asked for: a glyph key at `px` device px an em (to a 16th), its pen `q` quarters of a px into its pixel,
-// its outline's half width `r` px (0: its fill; else the outline, round joined, with the fill), and its x scale `sx`
-// (text set upright in a column, squeezed: drawn so by the browser, never the bitmap scaled)
-export const bitmapKey = (px: number, q: number, r: number, key: string, sx = 1) => `${Math.round(px * 16) / 16}\u0002${q}\u0002${Math.round(r * 16) / 16}\u0002${Math.round(sx * 64) / 64}\u0002${key}`;
+// its outline's half width `r` px (0: its fill; else the outline, round joined, with the fill), its x scale `sx`
+// (text set upright in a column, squeezed: drawn so by the browser, never the bitmap scaled), and `lcd`, the fill's
+// lightness in eighths (0 to 7) where the browser sets text by its LCD's subpixels (ClearType), as it would the DOM's:
+// its coverage a channel each, as the browser's own for text that light (its masks differ by lightness); '' in grey
+export const bitmapKey = (px: number, q: number, r: number, key: string, sx = 1, lcd = '') => `${Math.round(px * 16) / 16}\u0002${q}\u0002${Math.round(r * 16) / 16}\u0002${Math.round(sx * 64) / 64}\u0002${lcd}\u0002${key}`;
 export function bitmapOf(bk: string) {
-  const [px, q, r, sx] = bk.split('\u0002', 4), key = bk.slice(px.length + q.length + r.length + sx.length + 4), c = key.indexOf('\u0001');
-  return { px: +px, q: +q, r: +r, sx: +sx, key, font: key.slice(0, c).replace(` ${REF}px `, ` ${px}px `), ch: key.slice(c + 1).replace(VERT, '') };
+  const [px, q, r, sx, lcd] = bk.split('\u0002', 5), key = bk.slice(px.length + q.length + r.length + sx.length + lcd.length + 5), c = key.indexOf('\u0001');
+  return { px: +px, q: +q, r: +r, sx: +sx, lcd, key, font: key.slice(0, c).replace(` ${REF}px `, ` ${px}px `), ch: key.slice(c + 1).replace(VERT, '') };
 }
-// What the glyph worker gives back for a bitmap: its coverage (w × h, a byte a pixel), where its top left is from the
-// pen (px, y down); no data for a glyph with nothing to draw (a space)
-export type GlyphBits = { key: string; w: number; h: number; ox: number; oy: number; data: Uint8Array | null };
+// What the glyph worker gives back for a bitmap: its coverage (w × h, a byte a pixel; with `lcd`, three, red, green and
+// blue, a pixel), where its top left is from the pen (px, y down); no data for a glyph with nothing to draw (a space)
+export type GlyphBits = { key: string; w: number; h: number; ox: number; oy: number; data: Uint8Array | null; lcd?: boolean };
+// Whether the browser sets text by subpixels here (ClearType on, as the DOM's text over an opaque page is): an opaque
+// canvas's text then has colour at its edges (`ctx`: an opaque 2D context)
+export function setsLcd(ctx: OffscreenCanvasRenderingContext2D): boolean {
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 40, 20); ctx.fillStyle = '#000'; ctx.font = '13px sans-serif'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText('mwl', 2, 15);
+  const d = ctx.getImageData(0, 0, 40, 20).data;
+  for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - d[i + 2]) > 24) return true;
+  return false;
+}
 
 // A page's text (text-scene.ts): its glyphs, each GLYPH floats, in the page's width (1 = the page's width), y down
 // from its top. Each: [key's index, pen x, pen y (the baseline), em, turn (1: a quarter turn clockwise, a sideways
@@ -54,10 +65,11 @@ export type Pic = { url: string; r: number[] };
 // size, so a scene read at another size is up to a device px off at this one)
 export type Scene = { keys: string[]; g: Float32Array; pics?: Pic[]; cards?: Float32Array; w?: number };
 
-// A glyph drawn by the browser at the size it shows (`ctx`, a 2D context), as its bitmap key asks: the DOM's own
-// pixels (the same rasterizer: 0 % apart, measured)
-export function glyphBits(ctx: OffscreenCanvasRenderingContext2D, bk: string): GlyphBits {
-  const { font, ch, q, r, sx } = bitmapOf(bk);
+// A glyph drawn by the browser at the size it shows (`ctx`, a 2D context; `lcdCtx`, an opaque one, for the subpixels'),
+// as its bitmap key asks: the DOM's own pixels (the same rasterizer: 0 % apart, measured)
+export function glyphBits(ctx: OffscreenCanvasRenderingContext2D, bk: string, lcdCtx?: OffscreenCanvasRenderingContext2D): GlyphBits {
+  const { font, ch, q, r, sx, lcd } = bitmapOf(bk);
+  if (lcd && lcdCtx && !r) return lcdBits(lcdCtx, bk, font, ch, q, sx, lcd);
   ctx.font = font;
   const m = ctx.measureText(ch), PAD = 2 + Math.ceil(r);
   const left = Math.max(0, Math.ceil(m.actualBoundingBoxLeft * sx - q / 4)), asc = Math.ceil(m.actualBoundingBoxAscent);
@@ -74,6 +86,27 @@ export function glyphBits(ctx: OffscreenCanvasRenderingContext2D, bk: string): G
   const px = ctx.getImageData(0, 0, w, h).data, data = new Uint8Array(w * h);
   for (let i = 0; i < data.length; i++) data[i] = px[i * 4 + 3];
   return { key: bk, w, h, ox: -(PAD + left), oy: -(PAD + asc), data };
+}
+// (by its subpixels: drawn in a grey of its lightness over black or white, whichever is farther, its coverage a channel
+// each read back from how far the ground moved toward the grey)
+function lcdBits(ctx: OffscreenCanvasRenderingContext2D, bk: string, font: string, ch: string, q: number, sx: number, lcd: string): GlyphBits {
+  ctx.font = font;
+  const m = ctx.measureText(ch), PAD = 3;   // (a px more: the subpixels' filter reaches a px either side)
+  const left = Math.max(0, Math.ceil(m.actualBoundingBoxLeft * sx - q / 4)), asc = Math.ceil(m.actualBoundingBoxAscent);
+  const gw = left + Math.ceil(m.actualBoundingBoxRight * sx + q / 4), gh = asc + Math.ceil(m.actualBoundingBoxDescent);
+  if (!(gw > 0 && gh > 0)) return { key: bk, w: 0, h: 0, ox: 0, oy: 0, data: null };
+  const w = gw + 2 * PAD, h = gh + 2 * PAD;
+  if (ctx.canvas.width < w || ctx.canvas.height < h) { ctx.canvas.width = Math.max(ctx.canvas.width, w); ctx.canvas.height = Math.max(ctx.canvas.height, h); ctx.font = font; }
+  const v = Math.round((+lcd + 0.5) * 255 / 8), fg = [v, v, v], bg = fg.map((c) => (c > 127 ? 0 : 255));
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = `rgb(${bg.join(',')})`; ctx.fillRect(0, 0, w, h);
+  ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left'; ctx.fillStyle = `rgb(${fg.join(',')})`;
+  ctx.setTransform(sx, 0, 0, 1, PAD + left + q / 4, PAD + asc);
+  ctx.fillText(ch, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const px = ctx.getImageData(0, 0, w, h).data, data = new Uint8Array(w * h * 3), span = fg.map((v, k) => Math.abs(v - bg[k]) || 1);
+  for (let i = 0; i < w * h; i++) for (let k = 0; k < 3; k++) data[i * 3 + k] = Math.min(255, Math.round(Math.abs(px[i * 4 + k] - bg[k]) * 255 / span[k]));
+  return { key: bk, w, h, ox: -(PAD + left), oy: -(PAD + asc), data, lcd: true };
 }
 
 // A glyph's curves as the shaders read them, float4s: [x0 y0 x1 y1: its box, ems, y up] [the index's place, the

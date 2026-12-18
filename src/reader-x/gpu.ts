@@ -9,7 +9,7 @@ import { ATLAS, STORE_FIRST, NB, MARGIN, VERT } from './glyphs';
 export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: string };   // (of: the picture or the view it was made for)
 // glyphs: the page's text, [first, count) of the frame's glyph instances, drawn over it and cut to it; over: what goes
 // between the page and its text (a study layer's pictures and cards), cut to it as well
-export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; glyphs?: [number, number]; over?: Over[] };
+export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; glyphs?: [number, number]; runs?: [number, number, number][]; over?: Over[] };
 // A picture over a page (its part of the page, its own alpha), or a card (text set on a card): in device px, the
 // card's look [corner radius, fill r g b a, ring width, ring r g b a, shadow's drop, blur, its r g b a]
 export type Over = { x: number; y: number; w: number; h: number; tex?: Tex; card?: number[] };
@@ -215,6 +215,14 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   return o;
 }
 ${SLUG('wgsl')}
+// (a bitmap by subpixels (Quad lcd): three texels a pixel, red, green and blue, its pixel's middle on the green; drawn
+// twice, the ground first let go by each channel's coverage, then the colour put in by it: the browser's own blend)
+fn lcdCov(v: VO) -> vec3f {
+  let t = vec2i(floor(v.uv * vec2f(textureDimensions(atlas))));
+  return vec3f(textureLoad(atlas, t - vec2i(1, 0), 0).r, textureLoad(atlas, t, 0).r, textureLoad(atlas, t + vec2i(1, 0), 0).r) * v.c.a;
+}
+@fragment fn fsLcdOut(v: VO) -> @location(0) vec4f { return vec4f(lcdCov(v), 0.0); }
+@fragment fn fsLcdIn(v: VO) -> @location(0) vec4f { return vec4f(v.c.rgb * lcdCov(v), 0.0); }
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   var a = 0.0;
   if (v.p.y < 0.5) { a = textureLoad(atlas, vec2i(floor(v.uv * vec2f(textureDimensions(atlas)))), 0).r; } else { a = cover(v.uv, v.p); }   // (a bitmap: its texel, never filtered)
@@ -323,13 +331,22 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
   let store = device.createBuffer({ size: STORE_FIRST * 16, usage: U.STORAGE | U.COPY_DST }), storeN = STORE_FIRST;
   const glyphMod = device.createShaderModule({ code: GLYPH_WGSL });
   const f32 = (n: number) => `float32x${n}`;
-  const glyphPipe = device.createRenderPipeline({
-    layout: 'auto',
+  const glyphLayout = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: S.VERTEX, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: S.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 3, visibility: S.FRAGMENT, buffer: { type: 'read-only-storage' } }] });
+  const glyphPipeOf = (entryPoint: string, blend: any) => device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [glyphLayout] }),
     vertex: { module: glyphMod, entryPoint: 'vs', buffers: [{ arrayStride: GLYPH_F * 4, stepMode: 'instance', attributes: [
       { shaderLocation: 0, offset: 0, format: f32(2) }, { shaderLocation: 1, offset: 8, format: f32(2) }, { shaderLocation: 2, offset: 16, format: f32(2) },
       { shaderLocation: 3, offset: 24, format: f32(4) }, { shaderLocation: 4, offset: 40, format: f32(4) }, { shaderLocation: 5, offset: 56, format: f32(4) }] }] },
-    fragment: { module: glyphMod, entryPoint: 'fs', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] },
+    fragment: { module: glyphMod, entryPoint, targets: [{ format, blend }] },
     primitive: { topology: 'triangle-strip' } });
+  const keepAlpha = { srcFactor: 'zero', dstFactor: 'one' };
+  const glyphPipe = glyphPipeOf('fs', { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } });
+  // (small text by subpixels: the ground let go a channel at a time, then the colour put in)
+  const lcdOutPipe = glyphPipeOf('fsLcdOut', { color: { srcFactor: 'zero', dstFactor: 'one-minus-src' }, alpha: keepAlpha });
+  const lcdInPipe = glyphPipeOf('fsLcdIn', { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: keepAlpha });
   const glyphU = device.createBuffer({ size: 16, usage: U.UNIFORM | U.COPY_DST });
   let glyphBuf: any = null, glyphCap = 0, glyphGroup: any = null;
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
@@ -337,7 +354,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
   const groupFor = (view: any) => device.createBindGroup({ layout: drawLayout, entries: [
     { binding: 0, resource: { buffer: quadU, size: 112 } }, { binding: 1, resource: view }, { binding: 2, resource: sampler }] });
   const blankGroup = groupFor(blank.createView());
-  const glyphGroupOf = () => device.createBindGroup({ layout: glyphPipe.getBindGroupLayout(0), entries: [
+  const glyphGroupOf = () => device.createBindGroup({ layout: glyphLayout, entries: [
     { binding: 0, resource: { buffer: glyphU } }, { binding: 1, resource: atlas.createView() }, { binding: 3, resource: { buffer: store } }] });
   glyphGroup = glyphGroupOf();
   // grey pages: found by GREY_WGSL after a page is kept, then kept as one channel (r8unorm: a quarter)
@@ -474,18 +491,22 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
         p.draw(6);
         // its text, in the same pass, by the same camera: it can't drift from its page; cut to the page, as the
         // reader's own layer cuts it (reader.css .bubble-layer)
-        const g = q.glyphs, ov = overAt[k];
-        if (!q.tex || ((!g || !g[1] || !gl) && !ov.length)) continue;
+        const g = q.glyphs, ov = overAt[k], text = !!gl && !!(g && g[1]);
+        if (!q.tex || (!text && !ov.length)) continue;
         const x0 = Math.max(0, q.x), y0 = Math.max(0, q.y), x1 = Math.min(W, q.x + q.w), y1 = Math.min(H, q.y + q.h);
         if (x1 <= x0 || y1 <= y0) continue;
         p.setScissorRect(x0, y0, x1 - x0, y1 - y0);
         if (ov.length) p.setPipeline(overPipe);
         ov.forEach((slot, j) => { const t = q.over![j].tex; p.setBindGroup(0, t ? (t.handle as any).group : blankGroup, [slot * STRIDE]); p.draw(6); });
-        if (!g || !g[1] || !gl) { p.setScissorRect(0, 0, W, H); continue; }
+        if (!text) { p.setScissorRect(0, 0, W, H); continue; }
         p.setPipeline(glyphPipe);
         p.setBindGroup(0, glyphGroup);
         p.setVertexBuffer(0, glyphBuf);
-        p.draw(4, g[1], 0, g[0]);
+        // (in runs where some are by subpixels (Quad runs), each in its place in the order, as the DOM paints them)
+        for (const [lcd, from, n] of q.runs || [[0, g![0], g![1]]]) {
+          if (!lcd) { p.setPipeline(glyphPipe); p.draw(4, n, 0, from); continue; }
+          p.setPipeline(lcdOutPipe); p.draw(4, n, 0, from); p.setPipeline(lcdInPipe); p.draw(4, n, 0, from);
+        }
         p.setScissorRect(0, 0, W, H);
       }
       p.end();
@@ -550,9 +571,15 @@ void main() {
 }`;
 const GL_GLYPH_FS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
-uniform sampler2D u_t; uniform sampler2D u_d; in vec2 v_uv; in vec4 v_c; flat in vec4 v_p; out vec4 o;
+uniform sampler2D u_t; uniform sampler2D u_d; uniform int u_lcd; in vec2 v_uv; in vec4 v_c; flat in vec4 v_p; out vec4 o;
 ${SLUG('glsl')}
 void main() {
+  if (u_lcd > 0) {   // (by subpixels: the ground let go a channel at a time (1), then the colour put in (2))
+    ivec2 t = ivec2(floor(v_uv * vec2(textureSize(u_t, 0))));
+    vec3 c = vec3(texelFetch(u_t, t - ivec2(1, 0), 0).r, texelFetch(u_t, t, 0).r, texelFetch(u_t, t + ivec2(1, 0), 0).r) * v_c.a;
+    o = vec4(u_lcd == 1 ? c : v_c.rgb * c, 0.0);
+    return;
+  }
   float a = v_p.y < 0.5 ? texelFetch(u_t, ivec2(floor(v_uv * vec2(textureSize(u_t, 0)))), 0).r : cover(v_uv, v_p);
   a *= v_c.a;
   o = vec4(v_c.rgb * a, a);
@@ -604,7 +631,7 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
   const fb = gl.createFramebuffer();
   const maxDim = Math.min(16384, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
   // the text: the atlas (one byte a texel) and the glyph instances' buffer, in a vertex array of their own
-  const g = { size: loc(glyph, 'u_size'), t: loc(glyph, 'u_t'), d: loc(glyph, 'u_d') };
+  const g = { size: loc(glyph, 'u_size'), t: loc(glyph, 'u_t'), d: loc(glyph, 'u_d'), lcd: loc(glyph, 'u_lcd') };
   const atlasSize = Math.min(side, maxDim);
   const atlas = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, atlas);
@@ -720,8 +747,16 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
         gl.bindTexture(gl.TEXTURE_2D, atlas);
         // (each instance's attributes from its own offset: drawArraysInstanced has no first instance)
         gl.bindBuffer(gl.ARRAY_BUFFER, gbuf);
-        for (const [at, , off] of [[0, 2, 0], [1, 2, 8], [2, 2, 16], [3, 4, 24], [4, 4, 40], [5, 4, 56]]) gl.vertexAttribPointer(at, [2, 2, 2, 4, 4, 4][at], gl.FLOAT, false, GLYPH_F * 4, off + gq[0] * GLYPH_F * 4);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, gq![1]);
+        const run = (r: [number, number]) => {
+          for (const [at, , off] of [[0, 2, 0], [1, 2, 8], [2, 2, 16], [3, 4, 24], [4, 4, 40], [5, 4, 56]]) gl.vertexAttribPointer(at, [2, 2, 2, 4, 4, 4][at], gl.FLOAT, false, GLYPH_F * 4, off + r[0] * GLYPH_F * 4);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, r[1]);
+        };
+        for (const [lcd, from, n] of q.runs || [[0, gq![0], gq![1]]]) {
+          if (!lcd) { gl.uniform1i(g.lcd, 0); run([from, n]); continue; }
+          gl.uniform1i(g.lcd, 1); gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_COLOR, gl.ZERO, gl.ONE); run([from, n]);
+          gl.uniform1i(g.lcd, 2); gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE); run([from, n]);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
         }
         gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
         gl.bindVertexArray(vao); gl.useProgram(draw);

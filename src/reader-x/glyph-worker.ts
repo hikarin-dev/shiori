@@ -3,11 +3,13 @@
 // and its glyphs' curves sent once (glyphs.ts packCurves); small text and the faces not had are drawn by the browser at
 // the size they show (glyphs.ts glyphBits). The faces are the page's own, told by the render thread before the asks
 // that need them (text-scene.ts faceSources): a worker has none of the document's web fonts.
-import { glyphBits, bitmapOf, addFace, glyphKey, GID, type GlyphBits, type Face } from './glyphs';
+import { glyphBits, setsLcd, bitmapOf, addFace, glyphKey, GID, type GlyphBits, type Face } from './glyphs';
 import { shapeWord, glyphCurves, knowFace, setHarfbuzz } from './shaper';
 
 const scope = self as unknown as { fonts: FontFaceSet; onmessage: ((e: MessageEvent) => void) | null };
 const ctx = new OffscreenCanvas(256, 256).getContext('2d', { willReadFrequently: true })!;
+// (opaque: the browser sets text by subpixels only on an opaque canvas, where its system does (ClearType))
+const lcdCtx = new OffscreenCanvas(256, 256).getContext('2d', { alpha: false, willReadFrequently: true })!, lcd = setsLcd(lcdCtx);
 const known = new Set<string>(), loading: Promise<unknown>[] = [], sent = new Set<string>();
 function add(f: Face) {
   const id = `${f.family}|${f.src || f.url}|${JSON.stringify(f.desc || {})}`;
@@ -23,7 +25,7 @@ async function draw(keys: string[]): Promise<GlyphBits[]> {
   for (const k of keys) {
     const { font, ch } = bitmapOf(k);
     await scope.fonts.load(font, ch).catch(() => {});
-    out.push(glyphBits(ctx, k));
+    out.push(glyphBits(ctx, k, lcdCtx));
   }
   return out;
 }
@@ -33,6 +35,7 @@ scope.onmessage = (e: MessageEvent) => {
   if (m.hb) setHarfbuzz(m.hb);
   if (m.port) {
     const port = m.port as MessagePort;
+    port.postMessage({ lcd });   // (whether small text's bitmaps are by subpixels, as the DOM's text here)
     port.onmessage = async (q: MessageEvent) => {
       if (q.data.faces) { for (const f of q.data.faces as Face[]) add(f); return; }   // (told in order with the asks)
       if (q.data.shape) {   // (words, each its glyphs as its face shapes it, and their curves not sent yet: null, a word left to the browser)
