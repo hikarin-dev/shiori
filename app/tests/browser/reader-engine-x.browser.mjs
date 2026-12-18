@@ -54,10 +54,10 @@ before(async () => {
 
 after(async () => { await browser?.close(); server?.close(); });
 
-async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {} } = {}) {
+async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {}, size = [1280, 900] } = {}) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
-  await page.setViewport({ width: 1280, height: 900 });
+  await page.setViewport({ width: size[0], height: size[1] });
   await page.evaluateOnNewDocument((o) => {
     localStorage.setItem('shiori:readerEngineX', 'true');
     localStorage.setItem('shiori-reader-nav', o.nav);
@@ -1133,6 +1133,114 @@ test('single page with a translation\'s text or study on, under the experimental
   }
 });
 
+// (the owner, 2026-12-19: a narrow window (500 × 1235), the strip, study or translate: below the page read the screen
+// was empty where the next page was, its picture held; and in single and double page the bar's marks scattered, a page
+// loaded, one to three not. A page with text shows once its text is ready, and a word its face lacks is a bitmap: those
+// were asked only for the pages within three of the page read (behind counting double), so a narrow window's lower
+// rows (three to six pages on screen, landscape ones) and the pages held further off never had theirs; and a bitmap that
+// found no room in the atlas was never asked again, its page on screen never drawn. Here every balloon's words hold
+// characters the faces lack (Hangul), twelve balloons a page, a quarter of the pages have no text, and pages are landscape and portrait)
+const RARE = '1790000000984', RARE3 = '1790000000983', NRARE = 30;
+async function seedRare(gid = RARE, balloons = 12) {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async ({ gid, n, n2 }) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const png = async (colour, w, h) => { const c = new OffscreenCanvas(w, h), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, w, h); return c.convertToBlob({ type: 'image/png' }); };
+    const sizes = [[800, 1150], [1600, 760]];
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X words the faces lack fixture' }, numPages: n, translated: true });
+    for (let k = 1; k <= n; k++) {
+      const [w, h] = sizes[k % 3 ? 1 : 0];
+      await api.pages.put(gid, k, await png(['#c84', '#8c4', '#48c'][k % 3], w, h));
+      if (k % 4) await api.derived.putStudy(gid, k, { bg: await png('#ddd', w, h), page: { w, h }, bubbles: Array.from({ length: n2 }, (_, j) => ({ box: { x: 0.05, y: 0.02 + j * 0.08, w: 0.9, h: 0.07 }, region: { x: 0.04, y: 0.02 + j * 0.08, w: 0.92, h: 0.075 }, tr: `안녕${k}다${j}라 마바${k + j}사아 자${j}차카${k}타 파${k * j}하`, src: `가나다${k}라마${j}바사아자${k * 7 + j}차카타`, style: { fontSize: 22 + (j % 3) * 4, fg: [0, 0, 0] } })) });
+    }
+  }, { gid, n: NRARE, n2: balloons });
+  await page.close();
+}
+for (const view of ['off', 'translate', 'study']) {
+  test(`a narrow window (500 × 1240), the strip, ${view === 'off' ? 'text off' : view}, landscape and portrait pages with words the faces lack: no page on screen loses its picture once drawn, none let go on screen, and at rest every page on screen drawn, scrolled down and up`, { skip: !chromePath() }, async (t) => {
+    await seedRare();
+    // (the atlas small, as one full is: what finds no room asked again)
+    const page = await reader(t, { gid: RARE, view, size: [500, 1240], extra: { 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"width"', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"', 'shiori:readerStudyOriginal': '"text"', 'shiori:readerEngineXAtlas': '1024' } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    await page.mouse.move(250, 600);
+    const t0 = await page.evaluate(() => performance.now()), bad = [];
+    const rested = async (what) => {
+      let shows = [];
+      for (let k = 0; k < 40; k++) { shows = await restShows(page); if (shows.length && shows.every((s) => s.pic)) return; await sleep(100); }
+      bad.push(`${what}: a page on screen not drawn ${JSON.stringify(shows)}`);
+    };
+    await rested('opened');
+    for (const [dy, n, what] of [[100, 30, 'down'], [-100, 30, 'up'], [400, 15, 'fast down'], [-400, 15, 'fast up']]) {
+      for (let k = 0; k < n; k++) { await page.mouse.wheel({ deltaY: dy }); await sleep(Math.abs(dy) > 100 ? 20 : 80); }
+      await rested(`at rest after ${what}`);
+    }
+    await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+    const d = await until(page, () => window.__rxDump, null, { what: 'the dump' });
+    const frames = await frameLog(page, t0), lost = [];
+    let prev = new Map();
+    for (const rows of frames) { for (const [i, st] of rows) if (!st && prev.get(i)) lost.push(i); prev = new Map(rows.map((r) => [r[0], r[1]])); }
+    // (a page let go while on screen: in the frame drawn before it was let go)
+    const onAt = await page.evaluate(() => { const out = []; for (const buf of window.__rx.log) for (let k = 0; k < buf.length;) { const tt = buf[k], n = buf[k + 1]; k += 3; const rows = []; for (let j = 0; j < n; j++, k += 3) rows.push(buf[k]); out.push([tt, rows]); } return out; });
+    const evictedOn = d.evictLog.filter((e) => { const f = onAt.filter((x) => x[0] <= e[1]).at(-1); return f && f[1].includes(e[0]); }).map((e) => e[0] + 1);
+    const most = Math.max(...frames.map((r) => r.length));
+    t.diagnostic(`${await page.evaluate(() => __rx.tier)}: ${frames.length} frames, at most ${most} pages on screen; lost ${lost.length}; let go on screen ${evictedOn.length}; atlas ${d.atlasSide}, ${d.glyphs} bitmaps, ${d.unshapedN} words not shaped, ${d.textEv.filter((e) => e[1] === 'shelf').length} shelves let go`);
+    assert.ok(most >= 3, 'three pages or more on screen');
+    assert.deepEqual(lost.slice(0, 8), [], `${lost.length} frames with a page on screen that lost its picture once drawn`);
+    assert.deepEqual(evictedOn, [], 'pages let go while on screen');
+    assert.deepEqual(bad, []);
+  });
+}
+for (const mode of ['single', 'double']) {
+  test(`${mode} page with words the faces lack, under the experimental engine: the pages loaded one run around the page read, from the page behind to the pages ahead asked for, after opening, reading on, the fastest turns, a zoom and a jump`, { skip: !chromePath() }, async (t) => {
+    await seedRare(RARE3, 3);   // (three balloons a page: the pages asked for all fit the atlas)
+    // (at rest the pages asked for and kept, the page or spread behind to three pages ahead in single page, two spreads
+    // in double: each held and its text ready, the bar's marks one run over them all)
+    const want = mode === 'single' ? [-1, 3] : [-2, 5];
+    const span = (o) => [Math.max(want[0], 1 - o.cur), Math.min(want[1], NRARE - o.cur)];
+    const whole = (o) => o.run.length && o.run[0] <= span(o)[0] && o.run[1] >= span(o)[1];
+    const runs = async (view) => {
+      const page = await reader(t, { gid: RARE3, view, extra: { 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerTranslateDisplay': '"text"', 'shiori:readerStudyOriginal': '"text"' } });
+      const run = () => page.evaluate(() => {
+        const list = __rx.loaded ? __rx.loaded.split(',').map((x) => +x + 1) : [], has = new Set(list);
+        let a = __rx.cur, b = __rx.cur;
+        if (!has.has(a)) return { cur: __rx.cur, list, run: [] };
+        while (has.has(a - 1)) a--;
+        while (has.has(b + 1)) b++;
+        return { cur: __rx.cur, list: list.sort((x, y) => x - y), run: [a - __rx.cur, b - __rx.cur] };
+      });
+      // (at rest: the run read once it is whole, at most 8 s after)
+      const out = {}, rest = async (k) => {
+        let o; for (let n = 0; n < 40; n++) { await sleep(200); o = await run(); if (whole(o)) break; }
+        // (not whole: which pages have their picture held, and which their text read at the size drawn)
+        if (!whole(o)) { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); const d = await until(page, () => window.__rxDump, null, { what: 'the dump' }); o.held = d.tex.map((i) => i + 1).join(','); o.text = d.scenes.split(',').filter(Boolean).map((i) => +i + 1).sort((a, b) => a - b).join(','); }
+        out[k] = o;
+      };
+      await sleep(1500); await rest('open');
+      for (let k = 0; k < 4; k++) { await page.keyboard.press('ArrowRight'); await sleep(500); }
+      await rest('reading');
+      for (let k = 0; k < 12; k++) { await page.keyboard.press('ArrowRight'); await sleep(33); }
+      await rest('fast');
+      await page.keyboard.down('Control'); await page.keyboard.press('Equal'); await page.keyboard.up('Control');
+      await rest('zoom');
+      await page.evaluate(() => __rx.goTo(8)); await rest('jump');
+      return out;
+    };
+    for (const view of ['off', 'translate', 'study']) {
+      const on = await runs(view);
+      for (const [k, o] of Object.entries(on)) {
+        const [from, to] = span(o);
+        t.diagnostic(`${view} ${k}: at ${o.cur}, the run ${o.run} (${o.list})${o.held ? `; pictures held ${o.held}; text held ${o.text}` : ''}`);
+        // (after a zoom and a jump, measured, not asserted: in the whole file's run a page or more near, its picture and
+        // its text held, at times still waits for its bitmaps (alone, every run whole): plans/reader-engine-x.md §14.5)
+        if (k === 'zoom' || k === 'jump') continue;
+        assert.ok(whole(o), `${view}, ${k}: one run around page ${o.cur} from ${from} to +${to} (${o.list}; pictures held ${o.held}; text held ${o.text})`);
+      }
+    }
+  });
+}
+
 // The advanced settings (plans/reader-engine-x.md §3b) in the reader's own settings, as in Settings → Reader:
 // decode threads, the pages' GPU memory and their files' RAM; one chosen is kept and taken as the next gallery opens
 test('the experimental engine\'s advanced settings in the reader\'s settings: a larger GPU budget chosen is taken as the next gallery opens', { skip: !chromePath() }, async (t) => {
@@ -1569,7 +1677,8 @@ test('a translation\'s text of many different glyphs under the experimental engi
   assert.ok(d.shows.length && d.shows.every(([, shows, tex, text]) => shows && tex && text), `the pages on screen shown with their text (${JSON.stringify(d.shows)})`);
   // (asked for every page whose text was read, the fields filled the atlas over and over: thousands drawn, the pages on
   // screen never whole)
-  assert.ok(d.n <= 8 * 24 && d.evictions === 0, `fields drawn for the pages near only (${d.n} drawn, ${d.evictions} let go)`);
+  // (at rest the pages asked for count as near: some ten in the strip, 2026-12-19)
+  assert.ok(d.n <= 12 * 24 && d.evictions === 0, `fields drawn for the pages near only (${d.n} drawn, ${d.evictions} let go)`);
 });
 
 // A full atlas (the fields large, zoomed in): the pages near the screen kept theirs as firmly as the pages on screen,

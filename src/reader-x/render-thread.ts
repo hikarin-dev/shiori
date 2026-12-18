@@ -66,6 +66,7 @@ export function renderThread(scope: Scope, onMain = false) {
   const blank = new Set<string>();                  // (bitmap keys with nothing to draw: a space)
   const starved = new Set<string>();                // (bitmap keys that found no room: small text drawn by its curves meanwhile)
   let shelves: Shelf[] = [], shelfTop = 0, frameNo = 0, evictions = 0, asks: string[] = [], repackedAt = -Infinity;
+  const REPACK_FRAMES = 60;   // (the atlas let go whole and filled again at most once in these frames)
   // (probing: a page on screen whose small text went from its bitmaps to its curves since the frame before, or back:
   // its glyphs, summed)
   let lastSmall = new Map<number, boolean>(), swaps = [0, 0];
@@ -83,6 +84,12 @@ export function renderThread(scope: Scope, onMain = false) {
   // shelf is let go)
   let screenIdx = new Set<number>();
   const mayEvict = new Set<string>(), waiting = new Set<string>();
+  // (a page near asked for at rest may let go what no frame has drawn since the camera came to rest (restFrame): asked
+  // only where there was room, after a fast drive the atlas full of the pages passed, the pages near waited for good,
+  // not loaded (the bar's marks: the page read, then one with no text, then gaps; the owner, 2026-12-18/19). What is
+  // put in after the rest is never let go so: pages near can't push each other out without end)
+  const restAsk = new Set<string>();
+  let restFrame = 0;
   const glyphWork = { ms: 0, n: 0 };   // (the glyph worker's time drawing bitmaps, and how many: the dump's)
   let glyphPort: MessagePort | null = null;
   const readyIn = new WeakMap<Scene, number>();   // (a scene found whole, since the last shelf let go)
@@ -119,8 +126,12 @@ export function renderThread(scope: Scope, onMain = false) {
   function bitmap(bk: string, on: boolean): Ent | null {
     const e = bitmapAt.get(bk);
     if (e) { if (on) e.shelf.used = frameNo; return e; }
-    if (blank.has(bk) || starved.has(bk)) return null;
-    if (on) { mayEvict.add(bk); waiting.delete(bk); }
+    if (blank.has(bk)) return null;
+    // (one that found no room, asked again for a page on screen once the atlas may be filled again (REPACK_FRAMES): kept
+    // from being asked till a shelf was let go, a page on screen waiting for it at rest was never drawn, the screen
+    // empty below the page above it (the owner, 2026-12-19, a narrow window, study))
+    if (starved.has(bk)) { if (!on || frameNo - repackedAt <= REPACK_FRAMES) return null; starved.delete(bk); }
+    if (on) { mayEvict.add(bk); waiting.delete(bk); } else if (!movingNow()) restAsk.add(bk);
     if (!askedGlyphs.has(bk) && !waiting.has(bk)) { askedGlyphs.add(bk); asks.push(bk); }
     return null;
   }
@@ -183,7 +194,12 @@ export function renderThread(scope: Scope, onMain = false) {
       }
       return false;
     }
-    const near = distance(i) <= GLYPHS_NEAR, shape = near || !!P[i]?.tex, W = boxOf(i).w * res, g = sc.g;
+    // (and every page on screen and the spread turned to, however far from the page read: the strip's rows below the
+    // first counted from it, and behind (the way last read) counted double, a narrow window's third to sixth row (pages
+    // across) was not near, its words not shaped never asked, and it never showed; and at rest the pages asked for
+    // (fitNow): a page whose picture is held and whose text was never made ready was not loaded (the bar's marks
+    // scattered, the owner, 2026-12-18) and, turned to, waited for its bitmaps)
+    const near = distance(i) <= GLYPHS_NEAR || screenIdx.has(i) || (!movingNow() && fitNow.has(i)), shape = near || !!P[i]?.tex, W = boxOf(i).w * res, g = sc.g;
     let X0 = NaN;
     const phase = (o: number) => { if (Number.isNaN(X0)) X0 = leftOf(i); return quarterOf(sc, o, X0, W); };
     // (the small text's bitmaps asked ahead, once a size: not waited for, its curves drawn till they come. Asked as soon as
@@ -259,7 +275,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // (a shelf with room for a field w × h: one of about its height, a new one, the atlas grown, or the neighbouring
   // shelves longest undrawn (none drawn in the last frames) let go and made one as tall as it needs: shelves are by
   // height, a field taller than any let go found no room though most of the atlas was undrawn)
-  function shelfFor(w: number, h: number, evicts: boolean): Shelf | null {
+  function shelfFor(w: number, h: number, before: number): Shelf | null {   // (before: shelves last drawn before this frame may be let go; -Infinity none)
     const hh = Math.ceil(h / 8) * 8;
     let best: Shelf | null = null, A = 0;
     for (;;) {
@@ -271,11 +287,11 @@ export function renderThread(scope: Scope, onMain = false) {
       if (best) return best;
       if (!grow()) break;
     }
-    if (!evicts || w > A) return null;
+    if (before === -Infinity || w > A) return null;
     let run: number[] | null = null, runAge = Infinity;
     for (let a = 0; a < shelves.length; a++) {
       let age = -Infinity;
-      for (let b = a; b < shelves.length && frameNo - shelves[b].used > 2; b++) {
+      for (let b = a; b < shelves.length && shelves[b].used < before; b++) {
         age = Math.max(age, shelves[b].used);
         const last = b === shelves.length - 1, tall = (last ? A : shelves[b + 1].y - 1) - shelves[a].y;
         if (tall >= hh) { if (age < runAge || (age === runAge && run && b - a < run[1] - run[0])) { runAge = age; run = [a, b, last ? hh : tall]; } break; }
@@ -293,13 +309,13 @@ export function renderThread(scope: Scope, onMain = false) {
     if (!be || be.text !== 'gpu') return;
     for (const g of list) {
       askedGlyphs.delete(g.key);
-      if (!g.data) { mayEvict.delete(g.key); blank.add(g.key); continue; }
+      if (!g.data) { mayEvict.delete(g.key); restAsk.delete(g.key); blank.add(g.key); continue; }
       if (bitmapAt.has(g.key)) continue;
-      const evicts = mayEvict.delete(g.key), cw = g.lcd ? g.w * 3 : g.w;
-      let sh = shelfFor(cw + 1, g.h, evicts);
+      const evicts = mayEvict.delete(g.key), late = restAsk.delete(g.key), cw = g.lcd ? g.w * 3 : g.w;
+      let sh = shelfFor(cw + 1, g.h, evicts ? frameNo - 2 : late ? restFrame : -Infinity);
       if (!sh && !evicts) { waiting.add(g.key); continue; }
       // (no room for a page on screen's, none of the atlas undrawn in a run: let go whole and filled again)
-      if (!sh && frameNo - repackedAt > 60) { repackedAt = frameNo; for (const x of shelves) letGo(x); shelves = []; shelfTop = 0; sh = shelfFor(cw + 1, g.h, evicts); }
+      if (!sh && frameNo - repackedAt > REPACK_FRAMES) { repackedAt = frameNo; for (const x of shelves) letGo(x); shelves = []; shelfTop = 0; sh = shelfFor(cw + 1, g.h, frameNo - 2); }
       if (!sh) { starved.add(g.key); if (probe) textEv.push([performance.timeOrigin + performance.now(), 'noroom', g.w, g.h]); continue; }
       be.atlasPut(sh.x, sh.y, cw, g.h, g.data);
       const A = be.atlasSize, e: Ent = { bk: g.key, u0: sh.x / A, v0: sh.y / A, u1: (sh.x + cw) / A, v1: (sh.y + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h, shelf: sh, lcd: !!g.lcd };
@@ -443,7 +459,7 @@ export function renderThread(scope: Scope, onMain = false) {
     for (const q of quads) {
       const sc = q.sc;
       q.glyphs = undefined; q.over = undefined; q.runs = undefined;
-      if (!q.tex || !sc || !textReady(q.i, sc)) continue;
+      if (!q.tex || !sc || !(textReady(q.i, sc) || (!flip && held(q.i) && sized(q.i, sc) && picsReady(q.i, sc)))) continue;
       q.over = oversOf(q, sc);
       const g = sc.g, n = g.length / GLYPH, [X0, Y0, W] = q.t, from = glyphN;
       // (a word's pen, and its bitmap's: on a quarter of a px across, as the browser places it; a sideways one, a px)
@@ -551,6 +567,7 @@ export function renderThread(scope: Scope, onMain = false) {
   function freeKept(m: Map<number, Tex>, i: number) { const t = m.get(i); if (t) { m.delete(i); texBytes -= t.bytes; keptBytes -= t.bytes; be?.free(t); } }
   function setView(m: { pic: string; key: string; text: boolean }) {
     if (m.key === viewKey) return;
+    drawnTex.clear();   // (a page drawn in the view left is held by the flip, never shown with the new view's text by held)
     const near = (i: number) => distance(i) <= KEEP_NEAR;
     // what this view showed, kept for the pages near; the new view's own, kept from before, taken back
     if (picKey !== m.pic) {
@@ -610,6 +627,13 @@ export function renderThread(scope: Scope, onMain = false) {
   // its page is on screen (keepWithin). A page drawn before kept no pass: drawn again after its text was let go off
   // screen, it showed without it)
   const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (R.has(i) || !(needText ? needText.has(i) : true) || textReady(i));
+  // (a page drawn in the frame before, still on screen with the same picture, is drawn on (onScreen), though its text,
+  // ready then, may not be now (its bitmaps let go as the atlas was filled again, its text read at a new size): its
+  // picture, with what of its text there is, never the page taken off the screen (the owner, 2026-12-19: every page
+  // with any part on screen is held and drawn). Not counted as ready (shows): a view's flip, a spread held and the
+  // bar's marks go by its text; a view switched holds none)
+  const drawnTex = new Map<number, Tex>();
+  const held = (i: number) => !!P[i]?.tex && drawnTex.get(i) === P[i].tex && screenIdx.has(i);
   function refreshed(i: number) {
     const r = R.get(i);
     if (!r?.next) return;
@@ -740,7 +764,7 @@ export function renderThread(scope: Scope, onMain = false) {
         if (sy >= H) break;
         if (sy + S.h[i] <= 0) continue;
         const x0 = px((view.vw - S.w[i]) / 2), y0 = py(sy);
-        out.push({ x: x0, y: y0, w: Math.round(S.w[i] * res), h: Math.round(S.h[i] * res), tex: shows(i) ? P[i].tex : null, sc: scenes.get(i), i, t: [ex((view.vw - S.w[i]) / 2), ey(sy), S.w[i] * res] } as Q);
+        out.push({ x: x0, y: y0, w: Math.round(S.w[i] * res), h: Math.round(S.h[i] * res), tex: shows(i) || held(i) ? P[i].tex : null, sc: scenes.get(i), i, t: [ex((view.vw - S.w[i]) / 2), ey(sy), S.w[i] * res] } as Q);
       }
       return out;
     }
@@ -749,7 +773,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const { boxes } = spreadBoxes(view, sp, dims, Math.round(cam.x * res) / res);
     for (const b of boxes) {
       const x0 = px(b.x), y0 = py(top + b.y - y);
-      out.push({ x: x0, y: y0, w: Math.round(b.w * res), h: Math.round(b.h * res), tex: shows(b.i) ? P[b.i].tex : null, sc: scenes.get(b.i), i: b.i, t: [ex(b.x), ey(top + b.y - y), b.w * res] } as Q);
+      out.push({ x: x0, y: y0, w: Math.round(b.w * res), h: Math.round(b.h * res), tex: shows(b.i) || held(b.i) ? P[b.i].tex : null, sc: scenes.get(b.i), i: b.i, t: [ex(b.x), ey(top + b.y - y), b.w * res] } as Q);
     }
     return out;
   }
@@ -764,11 +788,12 @@ export function renderThread(scope: Scope, onMain = false) {
   const restPages = () => (restAt < 0 || restAt >= count ? [] : S ? [restAt, restAt + 1].filter((i) => i < count) : SP[SP.findIndex((sp) => sp.includes(restAt))] || []);
   // Kept for it in a small budget of its own, apart from the pages' (those two pages at most): what the camera needs
   // never gives way to it, and it is let go (into the pages' budget, farthest first) as the pointer leaves or moves on
+  const movingNow = () => performance.now() - lastMove < 200 && Math.abs(vel) > 0;
   function wanted(): { order: number[]; files: number[] } {
     const order: number[] = [], files: number[] = [];
     const seen = new Set<number>();
     const add = (i: number, list: number[]) => { if (i >= 0 && i < count && !seen.has(i)) { seen.add(i); list.push(i); } };
-    const moving = performance.now() - lastMove < 200 && Math.abs(vel) > 0;
+    const moving = movingNow();
     const dir = vel < 0 ? -1 : 1;
     if (S) {
       const rm = room(view);
@@ -1152,7 +1177,7 @@ export function renderThread(scope: Scope, onMain = false) {
       glideFirst = false;
       dirty = true;
     }
-    if (performance.now() - lastMove > 200 && vel) { vel = 0; }
+    if (performance.now() - lastMove > 200 && vel) { vel = 0; restFrame = frameNo; waiting.clear(); }
     schedule();
     if (!uploading && uploads.length) { uploading = true; uploadSome().finally(() => { uploading = false; kick(); }); }
     if (nextScene.size) sceneIn();
@@ -1179,6 +1204,7 @@ export function renderThread(scope: Scope, onMain = false) {
       if (probe && fq.length && !fq.some((q) => q.tex)) textEv.push([performance.timeOrigin + performance.now(), 'blank', picKey, viewKey, flip && { ...flip, left: Math.round(flip.until - performance.now()) }, [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`).join(' '), fq.map((q) => idxOf(q)).join(','), quads.map((q) => `${idxOf(q)}${P[idxOf(q)].tex ? 't' : ''}${shows(idxOf(q)) ? 's' : ''}`).join(',')]);
       const text = glyphsFor(fq);
       be.draw(ground, card, fq, dim, text.inst, text.keys); dirty = false; onScreenNow = fq;
+      drawnTex.clear(); for (const q of fq) if (q.tex && q.tex === P[idxOf(q)]?.tex) drawnTex.set(idxOf(q), q.tex);
       if (probe) noteMixed(fq);
       if (statsOn) noteFrame(t, fq);
       // the pages this frame shows sharp (what a test or a bench reads as "shown")
