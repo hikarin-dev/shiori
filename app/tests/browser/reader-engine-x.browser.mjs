@@ -989,14 +989,33 @@ test('the strip with a translation\'s text or study on, under the experimental e
 // (the owner, 2026-12-18: with study or a translation on, the pages loaded were a third to a quarter of text off's. A
 // page's glyphs were readied only within three pages of the screen: the pages further ahead had their pictures but
 // not their text, showed as not loaded, and turned to, waited for it. The bar: as many pages loaded ahead as text off,
-// at the budget a machine of 8 GB has)
-test('the strip with a translation\'s text or study on, under the experimental engine: as many pages loaded ahead as text off', { skip: !chromePath() }, async (t) => {
+// at the budget a machine of 8 GB has: the whole gallery)
+test('the strip with a translation\'s text or study on, under the experimental engine, 8 GB: as many pages loaded ahead as text off', { skip: !chromePath() }, async (t) => {
   await seedTextLong();
   const off = await rangeOf(t, 'off', '8');
   for (const view of ['translate', 'study']) {
     const on = await rangeOf(t, view, '8');
     t.diagnostic(`${view}: ${on.ahead} ahead, ${on.behind} behind (${on.list}); text off: ${off.ahead}, ${off.behind} (${off.list})`);
     assert.ok(on.ahead >= off.ahead, `${view}: ${on.ahead} pages loaded ahead, text off ${off.ahead}`);
+  }
+});
+// (read on a page at a time, at a budget the pages fill: text's share of the GPU's budget leaves the pages less; the
+// pages behind give way first, the page just behind kept, so as many pages are held ahead as with text off)
+async function readOn(t, view, mode) {
+  const page = await reader(t, { gid: TXL, view, extra: { 'shiori:readerEngineXMemory': '4', 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': mode === 'strip' ? '"off"' : '"height"', 'shiori:readerPageZoom': '1', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
+  await page.mouse.move(640, 450);
+  for (let k = 0; k < 8; k++) { if (mode === 'strip') { for (let j = 0; j < 6; j++) { await page.mouse.wheel({ deltaY: 200 }); await sleep(40); } } else await page.keyboard.press('ArrowRight'); await sleep(1200); }
+  await sleep(2500);
+  return page.evaluate(() => { const list = __rx.loaded ? __rx.loaded.split(',').map((x) => +x + 1) : [], cur = __rx.cur; return { cur, ahead: list.filter((p) => p > cur).length, behind: list.filter((p) => p < cur).length, list }; });
+}
+for (const mode of ['strip', 'single']) test(`${mode === 'strip' ? 'the strip' : 'single page'} with a translation's text or study on, under the experimental engine, read on at a budget the pages fill: as many pages ahead as text off, the page behind kept`, { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  const off = await readOn(t, 'off', mode);
+  for (const view of ['translate', 'study']) {
+    const on = await readOn(t, view, mode);
+    t.diagnostic(`${view}: ${on.ahead} ahead, ${on.behind} behind (${on.list}); text off: ${off.ahead}, ${off.behind} (${off.list})`);
+    assert.ok(on.ahead >= off.ahead, `${view}: ${on.ahead} pages loaded ahead, text off ${off.ahead}`);
+    assert.ok(on.behind >= 1, `${view}: the page behind kept (${on.list})`);
   }
 });
 // (the owner, 2026-12-18, "Show loaded pages" in single page with a translation or study on: the marks scattered, a

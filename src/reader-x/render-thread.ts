@@ -825,6 +825,13 @@ export function renderThread(scope: Scope, onMain = false) {
     if (vel) wentDir = vel < 0 ? -1 : 1;
     return (wentDir < 0 ? -d : d) < 0 ? Math.abs(d) * 2 : Math.abs(d);   // behind (the way last read, at rest too) counts double
   }
+  // (the page or spread just behind those shown, the way last read: kept, a turn back shows at once)
+  function behindOne(shown: Set<number>): number[] {
+    if (!shown.size) return [];
+    const back = wentDir < 0 ? Math.max(...shown) + 1 : Math.min(...shown) - 1;
+    if (back < 0 || back >= count) return [];
+    return S ? [back] : SP.find((sp) => sp.includes(back)) || [back];
+  }
   function keepWithin(order: number[], files: number[]) {
     const shown = new Set([...onScreen(cam.y, cam.s), ...(shownS >= 0 ? onScreen(cam.y, shownS) : [])].map(idxOf));
     if (!flip || budgetShare < 1) pruneKept();   // (while a view is held for a switch, the pictures it shows stay, but under memory pressure)
@@ -835,8 +842,13 @@ export function renderThread(scope: Scope, onMain = false) {
     let rb = 0;
     for (const r of R.values()) rb += r.next?.bytes || 0;
     if (texBytes - rb - keptBytes - reserve > pageBudget()) {
-      const keep = new Set([...shown, ...order.slice(0, 4), ...rested]);
-      const held = P.map((_, i) => i).filter((i) => P[i].tex && !keep.has(i)).sort((a, b) => distance(b) - distance(a));
+      const keep = new Set([...shown, ...order.slice(0, 4), ...rested, ...behindOne(shown)]);
+      // (with text's share taken from the pages' budget, every page behind (but the one kept) gives way before any page
+      // ahead: as many pages ahead as with text off, fewer kept behind. Text off, the farthest first, behind counting
+      // double)
+      const first = textShare() > 0, here = S ? rowAt(S, cam.y) : (SP[cam.s]?.[0] ?? 0);
+      const far = (i: number) => { const d = distance(i); return first && d > Math.abs(i - here) ? 1e6 + d : d; };
+      const held = P.map((_, i) => i).filter((i) => P[i].tex && !keep.has(i)).sort((a, b) => far(b) - far(a));
       for (const i of held) { if (texBytes - rb - keptBytes - reserve <= pageBudget()) break; drop(i); }
     }
     if (fileBytes > fileBudget * budgetShare) {
