@@ -34,11 +34,11 @@ async function draw(keys: string[]): Promise<GlyphBits[]> {
 
 scope.onmessage = (e: MessageEvent) => {
   const m = e.data;
-  if (m.faces) for (const f of m.faces as Face[]) add(f);
   if (m.hb) setHarfbuzz(m.hb);
   if (m.port) {
     const port = m.port as MessagePort;
     port.onmessage = async (q: MessageEvent) => {
+      if (q.data.faces) { for (const f of q.data.faces as Face[]) add(f); return; }   // (told in order with the asks)
       if (q.data.shape) {   // (words, each its glyphs as its face shapes it: null, a word left to the canvas)
         await Promise.all(loading);
         const shaped: [string, Float32Array | null][] = [];

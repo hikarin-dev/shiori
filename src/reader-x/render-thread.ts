@@ -55,14 +55,14 @@ export function renderThread(scope: Scope, onMain = false) {
   // field with no room left is asked at the tier below. All are let go with the device. A 'fill' backend (the 2D
   // canvas) draws each from its face instead: a page is ready once its faces are in.
   type Shelf = { y: number; h: number; x: number; used: number; keys: string[] };
-  type Ent = { u0: number; v0: number; u1: number; v1: number; ox: number; oy: number; w: number; h: number; tier: number; range: number; spread: number; shelf: Shelf };
+  type Ent = { tk: string; u0: number; v0: number; u1: number; v1: number; ox: number; oy: number; w: number; h: number; tier: number; range: number; spread: number; shelf: Shelf };
   const glyphAt = new Map<string, Ent>();   // (by tier key)
   const held = new Map<string, Ent[]>();    // (by glyph key: its fields there are)
   const blank = new Set<string>();          // (glyph keys with nothing to draw: a space)
   const noRoom = new Set<string>();         // (tier keys that found no room: asked a tier below till a shelf is let go)
   const starved = new Set<string>();        // (glyph keys with no room even at the first tier: their pages drawn without them meanwhile)
   let shelves: Shelf[] = [], shelfTop = 0, frameNo = 0, evictions = 0, asks: string[] = [];
-  let missing = 0, missingFrames = 0;   // (probing: frames drawn with a glyph of their pages missing, its field not had)
+  let missing = 0, missingFrames = 0, staleDrawn = 0, textOff: boolean | 'outline' = false;   // (probing: glyphs drawn from a cell let go; the text not drawn (or its outline), to compare the page's own)   // (probing: frames drawn with a glyph of their pages missing, its field not had)
   const askedGlyphs = new Set<string>();
   // (the pages on screen, this frame: only their fields may let others go. A page near but off screen has its fields
   // placed only where there is room: let others go for it, two such pages let each other's go, asked again, without
@@ -229,7 +229,7 @@ export function renderThread(scope: Scope, onMain = false) {
       if (!sh && !evicts) { waiting.add(g.key); continue; }
       if (!sh) { noRoom.add(g.key); if (t.tier === TIERS[0]) starved.add(t.key); if (probe) textEv.push([performance.timeOrigin + performance.now(), 'noroom', t.tier]); continue; }   // (asked at the tier below as it is next drawn)
       be.atlasPut(sh.x, sh.y, g.w, g.h, g.data);
-      const e: Ent = { u0: sh.x / A, v0: sh.y / A, u1: (sh.x + g.w) / A, v1: (sh.y + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h, tier: t.tier, range: t.range, spread: SPREAD_EM.findIndex((v) => Math.ceil(v * t.tier) >= t.range), shelf: sh };
+      const e: Ent = { tk: g.key, u0: sh.x / A, v0: sh.y / A, u1: (sh.x + g.w) / A, v1: (sh.y + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h, tier: t.tier, range: t.range, spread: SPREAD_EM.findIndex((v) => Math.ceil(v * t.tier) >= t.range), shelf: sh };
       glyphAt.set(g.key, e); sh.keys.push(g.key); sh.x += g.w + 1; sh.used = frameNo;
       (held.get(t.key) || held.set(t.key, []).get(t.key)!).push(e);
     }
@@ -308,6 +308,7 @@ export function renderThread(scope: Scope, onMain = false) {
   }
   function glyphsOf(quads: Q[]): { inst: Float32Array; keys: string[] | null } {
     glyphN = 0; frameNo++;
+    if (textOff === true) return { inst: glyphBuf.subarray(0, 0), keys: be?.text === 'fill' ? [] : null };
     if (probe && missing) { missingFrames++; missing = 0; }
     const fill = be?.text === 'fill', keys: string[] = [], keyIdx = new Map<string, number>(), lit = 1 - dim;
     for (const q of quads) {
@@ -335,7 +336,7 @@ export function renderThread(scope: Scope, onMain = false) {
       }
       for (const pass of [0, 1]) for (let t = 0; t < m; t++) {
         const j = itemJ[t], o = j * GLYPH, ow = g[o + 10];
-        if (pass === 0 && !(ow > 0)) continue;
+        if (pass === 0 && (!(ow > 0) || textOff === 'outline')) continue;
         const key = itemK[t], turn = g[o + 4], sx = g[o + 5], K = g[o + 3] * W / REF, ax = itemAt[t * 2] * K, ay = itemAt[t * 2 + 1] * K;
         // (the pen: along the line by its x, across it by its y; a sideways word's line runs down its column)
         const px = X0 + g[o + 1] * W + (turn ? -ay : ax * sx), py = Math.round(Y0 + g[o + 2] * W) + (turn ? ax * sx : ay);
@@ -349,7 +350,8 @@ export function renderThread(scope: Scope, onMain = false) {
           glyphN++; continue;
         }
         const at = picked[t];
-        if (!at) continue;   // (nothing to draw: a space; or its field not in yet, its page drawn before)
+        if (!at) continue;
+        if (probe && glyphAt.get(at.tk) !== at) staleDrawn++;   // (a field drawn from a cell no longer its own: never)   // (nothing to draw: a space; or its field not in yet, its page drawn before)
         // (the cell's axes: across and down, a quarter turn clockwise for a sideways glyph)
         const sc1 = g[o + 3] * W / at.tier, ex = turn ? 0 : 1, ey = turn ? 1 : 0, dx = turn ? -1 : 0, dy = turn ? 0 : 1, k = sc1 * sx, pt = Math.min(sc1, k);
         grow = Math.min(grow, at.range * pt - 1);   // (an outline no wider than its field: a field of a smaller spread, till its own is in)
@@ -1209,7 +1211,11 @@ export function renderThread(scope: Scope, onMain = false) {
         break;
       }
       case 'scene': onScene(m); break;
+      case 'textOff': textOff = m.on === 'outline' ? 'outline' : !!m.on; dirty = true; kick(); break;   // (probing)
       case 'faces': {   // (a 'fill' backend draws from the faces themselves: the page's, as the glyph worker has them)
+        // (and the glyph worker told them on its port, before this page's text is asked of it there: told on its own
+        // channel, a field asked first was drawn in a face the browser fell back to, kept as that glyph's)
+        glyphPort?.postMessage({ faces: m.faces });
         const fonts = ((globalThis as any).fonts || (globalThis as any).document?.fonts) as FontFaceSet | undefined;
         if (fonts) void Promise.all((m.faces as Face[]).map((f) => addFace(fonts, f))).then(() => { dirty = true; kick(); });
         break;
@@ -1217,7 +1223,7 @@ export function renderThread(scope: Scope, onMain = false) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, evictions, missingFrames, atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: glyphAt.size, evictions, missingFrames, staleDrawn, atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), busy: P.map((p, i) => (p.busy ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;
