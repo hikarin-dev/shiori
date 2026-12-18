@@ -1041,6 +1041,52 @@ for (const mode of ['double', 'strip']) test(`study mode with the original as te
     assert.deepEqual(again.slice(0, 10), [], `${view} (${display}): pages put on the GPU over and over reading on`);
   }
 });
+// (the owner, 2026-12-18: in the strip, back on pages read before, text showed a few px off, then jumped into place.
+// Study mode with the original as text: a page's layer let go far off has its pictures' addresses let go with it,
+// but the render thread kept the page's text, its pictures named by those addresses. Back on it, they could not be
+// read; a picture that could not be read counted as in, and the text was drawn over the original, the original's
+// own lettering showing round it, till the layer was built again and its pictures came, some 0.5 s after the strip
+// stopped. A balloon's patch of the clean page (green) is under its text in every frame its text shows)
+test('study mode with the original as text, under the experimental engine, the strip read past and back by the wheel: a balloon\'s text never shows without its patch of the clean page', { skip: !chromePath() }, async (t) => {
+  await seedTextLong();
+  const page = await reader(t, { gid: TXL, view: 'study', extra: { 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1', 'shiori:readerStudyOriginal': '"text"' } });
+  await page.mouse.move(640, 450);
+  await sleep(2500);
+  const box = await page.evaluate(() => __rx.box(__rx.cur));
+  const notches = async (n, dy) => { for (let k = 0; k < n; k++) { await page.mouse.wheel({ deltaY: dy }); await sleep(30); } };
+  await notches(70, 200);
+  await sleep(4500);   // (past the pictures' idle time: let go on the GPU)
+  const cdp = await page.createCDPSession(), frames = [];
+  cdp.on('Page.screencastFrame', async (e) => { frames.push(e.data); try { await cdp.send('Page.screencastFrameAck', { sessionId: e.sessionId }); } catch {} });
+  await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+  await notches(66, -200);
+  await sleep(2000);
+  await cdp.send('Page.stopScreencast');
+  // each frame, row by row down the page's column: text's ink (dark) across the text's box (0.2-0.8 of the page's
+  // width), and the ground beside it inside the balloon's region (0.17): the patch (green) or the original (orange)
+  const bad = [];
+  for (let k = 0; k < frames.length; k++) {
+    const r = await page.evaluate(async (b64, box) => {
+      const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+      const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); c.drawImage(bmp, 0, 0);
+      const d = c.getImageData(0, 0, bmp.width, bmp.height).data, W = bmp.width, x0 = Math.round(box.x + box.w * 0.2), x1 = Math.round(box.x + box.w * 0.8), xg = Math.round(box.x + box.w * 0.17);
+      let n = 0, rows = 0;
+      for (let y = 0; y < bmp.height; y++) {
+        let ink = false;
+        for (let x = x0; x < x1 && !ink; x += 2) { const o = (y * W + x) * 4; ink = d[o] + d[o + 1] + d[o + 2] < 150; }
+        if (!ink) continue;
+        rows++;
+        const o = (y * W + xg) * 4, orange = d[o] > 170 && d[o + 1] > 100 && d[o + 1] < 160 && d[o + 2] < 100;
+        if (orange) n++;
+      }
+      return { rows, n };
+    }, frames[k], box);
+    if (r.n) bad.push(`frame ${k}: ${r.n} of ${r.rows} rows of text over the original`);
+  }
+  t.diagnostic(`${frames.length} frames; ${bad.length} with text over the original`);
+  assert.ok(frames.length > 20, `the screencast (${frames.length} frames)`);
+  assert.deepEqual(bad.slice(0, 5), [], `${bad.length} frames with a balloon's text over the original`);
+});
 // (the owner, 2026-12-18, "Show loaded pages" in single page with a translation or study on: the marks scattered, a
 // page loaded, a few not, another loaded. A page without text showed at once; a page with text waited for its glyphs'
 // shapes, asked only within three pages of the screen. Some pages here have no text)

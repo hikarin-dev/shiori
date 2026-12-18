@@ -96,7 +96,12 @@ export function textLayers(o: {
     if (!need) return;
     let changed = false;
     const keep = new Set([...near, ...keepToo]);
-    for (const [i, wrap] of wraps) if (!keep.has(i)) { _removeWrapBubbleLayer(wrap, urls[i]); wrap.remove(); wraps.delete(i); changed = true; }
+    // (its pictures' addresses kept: the render thread holds its text, and reads its balloons' patches of the clean page
+    // from them whenever the page comes back. Let go with the layer, they were gone by then, and the text was drawn over
+    // the original's lettering, without its patches, till the layer was built and read again (study, the original as
+    // text: half a second after the strip stopped). They cost nothing more: the pictures are held till the page's
+    // study is (reader-study.js _pagePictures; the reader's stop, a translation come in))
+    for (const [i, wrap] of wraps) if (!keep.has(i)) { _removeWrapBubbleLayer(wrap); wrap.remove(); wraps.delete(i); changed = true; }
     for (const i of near) {
       if (wraps.has(i) || waiting.has(i) || !need.has(i)) continue;
       // (a frame's share built: the rest on the next, whether or not anything moves meanwhile)
