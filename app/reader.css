@@ -547,6 +547,7 @@ body.reader-fit-height #stripView > .page-wrap {
 .rx-layers .study-page-bg { display: none; }   /* (the clean page is the page's own picture) */
 .rx-layers .study-layer-img { opacity: 0; }   /* (drawn by the GPU, each its part of the page: render-thread.ts pics) */
 .rx-layers .study-text.boxed { background: transparent; box-shadow: none; }
+.rx-layers .bubble-box.shaped:hover .bubble-shape polygon { stroke: transparent; }   /* (drawn under the text: render-thread.ts hoverLines) */
 .rx-cards { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
 .rx-divider { position: absolute; left: 0; right: 0; box-sizing: border-box; align-items: center; }
 

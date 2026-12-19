@@ -410,10 +410,29 @@ export function renderThread(scope: Scope, onMain = false) {
     const now = performance.now();
     for (const [id, e] of pics) if (!e.busy && (now - e.used > PIC_IDLE_MS || !pageHeld(e.page))) { if (e.tex) { texBytes -= e.tex.bytes; be?.free(e.tex); } pics.delete(id); }
   }
-  // What goes over a page under its text: its pictures, on its picture's pixels; its cards, where its text is
+  // The study balloon whose shape the pointer is on (main: its page, its outline in fractions of the page, the accent):
+  // its outline drawn as the DOM's (reader.css .bubble-shape: a dashed line 3 px wide over a halo 7 px wide, both 10
+  // on 6 off, screen px), under the page's text as the reader's own engine has it (its region's box between the
+  // balloons' patches and their text)
+  let hover: { i: number; pts: number[]; col: number[] } | null = null;
+  function hoverLines(q: Q, out: Over[]) {
+    if (!hover || hover.i !== q.i) return;
+    const p = hover.pts, n = p.length / 2, X = (k: number) => q.x + p[(k % n) * 2] * q.w, Y = (k: number) => q.y + p[(k % n) * 2 + 1] * q.h;
+    for (const [hw, col] of [[3.5 * res, [1, 1, 1, 0.92]], [1.5 * res, hover.col]] as [number, number[]][]) {
+      let along = 0;
+      for (let k = 0; k < n; k++) {
+        const x0 = X(k), y0 = Y(k), x1 = X(k + 1), y1 = Y(k + 1);
+        out.push({ x: 0, y: 0, w: 0, h: 0, line: [x0, y0, x1, y1, hw, 10 * res, 6 * res, along, ...col] });
+        along += Math.hypot(x1 - x0, y1 - y0);
+      }
+    }
+  }
+  // What goes over a page under its text: its pictures, on its picture's pixels; a balloon's shape hovered; its cards,
+  // where its text is
   function oversOf(q: Q, sc: Scene): Over[] | undefined {
     const out: Over[] = [];
     for (const p of sc.pics || []) { const e = pics.get(picId(p)); if (e?.tex) out.push({ x: q.x + e.r[0] * q.w, y: q.y + e.r[1] * q.h, w: e.r[2] * q.w, h: e.r[3] * q.h, tex: e.tex }); }
+    hoverLines(q, out);
     const c = sc.cards, [X0, Y0, W] = q.t;
     for (let o = 0; c && o < c.length; o += CARD) {
       out.push({ x: X0 + c[o] * W, y: Y0 + c[o + 1] * W, w: c[o + 2] * W, h: c[o + 3] * W,
@@ -1497,6 +1516,7 @@ export function renderThread(scope: Scope, onMain = false) {
         break;
       }
       case 'scene': onScene(m); break;
+      case 'hover': hover = m.hover; dirty = true; kick(); break;
       case 'textOff': textOff = m.on === 'outline' ? 'outline' : !!m.on; dirty = true; kick(); break;   // (probing)
       case 'smallAs': smallAs = m.as || ''; only = m.only || null; dirty = true; kick(); break;   // (probing)
       case 'wordsAt': if (m.clear) { firstAt.clear(); lastAt.clear(); } post({ type: 'wordsAt', first: [...firstAt], last: [...lastAt] }); break;   // (probing)

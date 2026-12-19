@@ -1341,6 +1341,23 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const layerHost = document.createElement('div');
   layerHost.className = 'rx-layers';
   layerHost.style.cssText = 'position:fixed;inset:0;z-index:1;overflow:hidden;pointer-events:none';
+  // (a study balloon's shape under the pointer: drawn by the render thread under the page's text, as the reader's own
+  // engine draws it under its text (reader.css .bubble-shape); the layer's own, over the drawn text, unseen)
+  let hoverKey = '';
+  function syncHover() {
+    const box = layerHost.querySelector('.bubble-box.shaped:hover'), poly = box?.querySelector('.bubble-shape-line');
+    let i = -1;
+    if (poly) for (const [k, w] of layers?.wraps() || []) if (w.contains(box)) { i = k; break; }
+    const pts = i >= 0 ? (poly!.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number) : [];
+    const key = i >= 0 && pts.length >= 6 && pts.every(Number.isFinite) ? `${i}:${pts}` : '';
+    if (key === hoverKey) return;
+    hoverKey = key;
+    worker?.postMessage({ type: 'hover', hover: key ? { i, pts, col: accentOf(poly!) } : null });
+  }
+  function accentOf(el: Element) {
+    return [...rgb(getComputedStyle(el).getPropertyValue('--primary').trim()), 1];
+  }
+  for (const ev of ['pointerover', 'pointerout']) layerHost.addEventListener(ev, () => queueMicrotask(syncHover), { signal });
   type Rect = { x: number; y: number; w: number; h: number };
   // where page i is drawn with the camera at y (and spread s): as the render worker places it (onScreen)
   function boxOf(i: number, y: number, s: number, pan = camX): Rect | null {
@@ -1629,6 +1646,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // on every page on screen, then swaps in one frame; the new view's text layers built as they are at opening.
   function switchView() {
     textOn = translated || studyOn;
+    hoverKey = '';
+    idleBuild.clear(); idleSkip.clear();
     worker?.postMessage({ type: 'showView', pic: picOf(), key: keyOf(), text: textOn });
     layers?.stop(); layers = null; nearKey = '';
     if (textOn) { startLayers({ study: studyLists }); placed = true; textNear(true); } else layerHost.remove();

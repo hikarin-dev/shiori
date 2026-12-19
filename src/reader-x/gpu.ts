@@ -12,7 +12,9 @@ export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: s
 export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; glyphs?: [number, number]; runs?: [number, number, number][]; over?: Over[] };
 // A picture over a page (its part of the page, its own alpha), or a card (text set on a card): in device px, the
 // card's look [corner radius, fill r g b a, ring width, ring r g b a, shadow's drop, blur, its r g b a]
-export type Over = { x: number; y: number; w: number; h: number; tex?: Tex; card?: number[] };
+// or a line (a study balloon's shape hovered: a segment of its outline, dashed): [x0, y0, x1, y1, half its width,
+// dash on, dash off (0: whole), where the pattern is at its start, r g b a], device px
+export type Over = { x: number; y: number; w: number; h: number; tex?: Tex; card?: number[]; line?: number[] };
 // A glyph instance, GLYPH_F floats: 'gpu' backends, [x, y of the cell's top left, its across (x, y), its down (x, y),
 // its corners' atlas u v (a bitmap) or ems (its curves), colour r g b a (dimmed), px an em, how (0 a bitmap, 1 its
 // curves filled, 2 its outline), its curves' place in the store, the outline's half width in ems, 0, 0]; 'fill' (the
@@ -108,7 +110,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
   return select(pic, vec4f(q.color.rgb * q.mode.y, 1.0), q.mode.x > 0.5);
 }`;
 
-const STRIDE = 256, MAX_QUADS = 256;
+const STRIDE = 256, MAX_QUADS = 1024;
 
 // A glyph: its cell, made of the instance's corner and axes. A bitmap: its coverage read from the atlas, 1:1 (on whole
 // px, each pixel its own texel, fetched: nothing of a neighbour in the atlas can show at its edge). Its
@@ -241,6 +243,20 @@ fn erf(x: f32) -> f32 { let a = x * x; return sign(x) * sqrt(1.0 - exp(-a * (1.2
   let c = textureSample(t, s, v.uv);
   let lit = q.mode.y;
   if (q.mode.x < 0.5) { return vec4f(c.rgb * lit * c.a, c.a); }
+  if (q.mode.x > 1.5) {   // (a line: its distance from the segment's dashes, each dash's ends round)
+    let ab = q.box.zw - q.box.xy; let L = max(length(ab), 1e-4); let d = ab / L; let rel = v.p.xy - q.box.xy;
+    let t = dot(rel, d); let n = dot(rel, vec2f(-d.y, d.x));
+    var best = 1e9;
+    if (q.pad.y <= 0.0) { best = max(max(-t, t - L), 0.0); } else {
+      let P = q.pad.y + q.pad.z; let k = floor((t + q.pad.w) / P);
+      for (var j = -1.0; j < 1.5; j += 1.0) {
+        let lo = max((k + j) * P - q.pad.w, 0.0); let hi = min((k + j) * P - q.pad.w + q.pad.y, L);
+        if (hi >= lo) { best = min(best, max(max(lo - t, t - hi), 0.0)); }
+      }
+    }
+    let a = clamp(q.pad.x - sqrt(best * best + n * n) + 0.5, 0.0, 1.0) * q.color.a;
+    return vec4f(q.color.rgb * a * lit, a);
+  }
   let hs = q.box.zw * 0.5;
   let at = v.p.xy - q.box.xy - hs;
   let r = min(q.pad.x, min(hs.x, hs.y));
@@ -258,7 +274,13 @@ fn erf(x: f32) -> f32 { let a = x * x; return sign(x) * sqrt(1.0 - exp(-a * (1.2
 // The uniforms of an Over (its shader's Q: rect, color, mode, pad, box, ring, shadow), 28 floats from `at`
 function overUniforms(out: Float32Array, at: number, o: Over, W: number, H: number, lit: number) {
   let x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
-  const c = o.card;
+  const c = o.card, l = o.line;
+  if (l) {   // (its segment's box, with room for its width)
+    const m = l[4] + 1;
+    out.set([(Math.min(l[0], l[2]) - m) / W * 2 - 1, 1 - (Math.min(l[1], l[3]) - m) / H * 2, (Math.max(l[0], l[2]) + m) / W * 2 - 1, 1 - (Math.max(l[1], l[3]) + m) / H * 2], at);
+    out.set([l[8], l[9], l[10], l[11], 2, lit, 0, 0, l[4], l[5], l[6], l[7], l[0], l[1], l[2], l[3], 0, 0, 0, 0, 0, 0, 0, 0], at + 4);
+    return;
+  }
   if (c) { const m = c[10] + Math.abs(c[11]) * 1.5 + c[5] + 1; x0 -= m; y0 -= m; x1 += m; y1 += m; }   // (room for its ring and shadow)
   out.set([x0 / W * 2 - 1, 1 - y0 / H * 2, x1 / W * 2 - 1, 1 - y1 / H * 2], at);
   if (!c) { out.set([0, 0, 0, 0, 0, lit, 0, 0], at + 4); return; }
@@ -480,11 +502,20 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
         quadData[o + 8] = q.tex ? 0 : 1; quadData[o + 9] = 1 - dim; quadData[o + 10] = q.tex && (q.tex.handle as any).grey ? 1 : 0; quadData[o + 11] = 0;
       }
       // (what goes over the pages: their slots after the pages', as many as there is room for)
-      let slots = n;
+      // An unusually detailed hover polygon must not displace a page's
+      // pictures or text backgrounds, including those of later pages.
+      let slots = n, remaining = 0;
+      for (const q of quads) if (q.tex && q.over) for (const o of q.over) if (!o.line) remaining++;
       const overAt: number[][] = [];
       for (let k = 0; k < n; k++) {
         const at: number[] = [];
-        for (const o of (quads[k].tex && quads[k].over) || []) { if (slots >= MAX_QUADS) break; overUniforms(quadData, slots * STRIDE / 4, o, W, H, 1 - dim); at.push(slots++); }
+        for (const o of (quads[k].tex && quads[k].over) || []) {
+          if (slots >= MAX_QUADS) break;
+          if (o.line && slots + remaining >= MAX_QUADS) { at.push(-1); continue; }
+          if (!o.line) remaining--;
+          overUniforms(quadData, slots * STRIDE / 4, o, W, H, 1 - dim);
+          at.push(slots++);
+        }
         overAt.push(at);
       }
       if (slots) device.queue.writeBuffer(quadU, 0, quadData, 0, slots * STRIDE / 4);
@@ -510,7 +541,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
         if (x1 <= x0 || y1 <= y0) continue;
         p.setScissorRect(x0, y0, x1 - x0, y1 - y0);
         if (ov.length) p.setPipeline(overPipe);
-        ov.forEach((slot, j) => { const t = q.over![j].tex; p.setBindGroup(0, t ? (t.handle as any).group : blankGroup, [slot * STRIDE]); p.draw(6); });
+        ov.forEach((slot, j) => { if (slot < 0) return; const t = q.over![j].tex; p.setBindGroup(0, t ? (t.handle as any).group : blankGroup, [slot * STRIDE]); p.draw(6); });
         if (!text) { p.setScissorRect(0, 0, W, H); continue; }
         p.setPipeline(glyphPipe);
         p.setBindGroup(0, glyphGroup);
@@ -559,6 +590,21 @@ float erf1(float x) { float a = x * x; return sign(x) * sqrt(1.0 - exp(-a * (1.2
 void main() {
   float lit = u_mode.y;
   if (u_mode.x < 0.5) { vec4 c = texture(u_t, v_uv); o = vec4(c.rgb * lit * c.a, c.a); return; }
+  if (u_mode.x > 1.5) {
+    vec2 ab = u_box.zw - u_box.xy, rel = vec2(gl_FragCoord.x, u_h - gl_FragCoord.y) - u_box.xy;
+    float L = max(length(ab), 1e-4); vec2 d = ab / L;
+    float t = dot(rel, d), n = dot(rel, vec2(-d.y, d.x)), best = 1e9;
+    if (u_pad.y <= 0.0) best = max(max(-t, t - L), 0.0);
+    else {
+      float P = u_pad.y + u_pad.z, k = floor((t + u_pad.w) / P);
+      for (int j = -1; j <= 1; j++) {
+        float lo = max((k + float(j)) * P - u_pad.w, 0.0), hi = min((k + float(j)) * P - u_pad.w + u_pad.y, L);
+        if (hi >= lo) best = min(best, max(max(lo - t, t - hi), 0.0));
+      }
+    }
+    float a = clamp(u_pad.x - sqrt(best * best + n * n) + 0.5, 0.0, 1.0) * u_color.a;
+    o = vec4(u_color.rgb * a * lit, a); return;
+  }
   vec2 hs = u_box.zw * 0.5, at = vec2(gl_FragCoord.x, u_h - gl_FragCoord.y) - u_box.xy - hs;
   float r = min(u_pad.x, min(hs.x, hs.y)), inside = clamp(0.5 - rbox(at, hs, r), 0.0, 1.0), sg = u_pad.w * 0.5;
   float ds = rbox(at - vec2(0.0, u_pad.z), hs, r);
@@ -837,6 +883,13 @@ export function canvas2d(canvas: OffscreenCanvas | HTMLCanvasElement): Backend |
           ctx.beginPath(); ctx.rect(q.x, q.y, q.w, q.h); ctx.clip();
           for (const o of q.over || []) {
             if (o.tex) { ctx.drawImage(o.tex.handle as CanvasImageSource, o.x, o.y, o.w, o.h); continue; }
+            if (o.line) {
+              const l = o.line;
+              ctx.save(); ctx.lineCap = 'round'; ctx.lineWidth = 2 * l[4]; ctx.setLineDash(l[5] > 0 ? [l[5], l[6]] : []); ctx.lineDashOffset = l[7];
+              ctx.strokeStyle = `rgba(${[8, 9, 10].map((k) => Math.round(l[k] * 255)).join(',')},${l[11]})`;
+              ctx.beginPath(); ctx.moveTo(l[0], l[1]); ctx.lineTo(l[2], l[3]); ctx.stroke(); ctx.restore();
+              continue;
+            }
             const c = o.card!, rgba = (j: number) => `rgba(${[0, 1, 2].map((k) => Math.round(c[j + k] * 255)).join(',')},${c[j + 3]})`;
             ctx.save();
             ctx.shadowColor = rgba(12); ctx.shadowBlur = c[11]; ctx.shadowOffsetY = c[10];

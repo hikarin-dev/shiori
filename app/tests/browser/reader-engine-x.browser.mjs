@@ -1677,6 +1677,56 @@ test('a translation\'s text under the experimental engine, zoomed and scrolled f
 // Study mode's pictures and cards drawn by the GPU with the page (2026-12-17): a balloon revealed shows its patch of
 // the clean page under its text, and a balloon of a page with no clean page its text on a card (white, its ring and
 // shadow) over the original; the layer's own pictures and cards unseen. WebGPU, WebGL2 and the 2D canvas.
+// The hovered shape crosses the middle of the revealed lettering. Its dashes must
+// change the surrounding pixels while leaving solid ink in front of them.
+for (const backend of ['webgpu', 'webgl2', 'none']) test(`hover outline stays behind lettering on ${backend}`, { skip: !chromePath() }, async (t) => {
+  const gid = '1790000000960';
+  const seed = await openPage(browser, origin);
+  await seed.goto(`${origin}/tasks`);
+  await seed.evaluate(async (gid) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+    g.fillStyle = '#eee'; g.fillRect(0, 0, 800, 1150);
+    const bg = await c.convertToBlob({ type: 'image/png' });
+    await api.meta.put({ galleryId: gid, numPages: 2, translated: true, title: { english: 'Hover' } });
+    for (const n of [1, 2]) {
+      await api.pages.put(gid, n, bg);
+      await api.derived.putStudy(gid, n, { bg, page: { w: 800, h: 1150 }, bubbles: [{
+        tr: 'MMMMMMM', src: 'X', region: { x: 0.1, y: 0.3, w: 0.8, h: 0.4 }, box: { x: 0.1, y: 0.4, w: 0.8, h: 0.2 },
+        shape: [[0.1, 0.3], [0.9, 0.3], [0.9, 0.5], [0.1, 0.5]], style: { fontSize: 90, fg: [0, 0, 0] },
+      }] });
+    }
+  }, gid);
+  await seed.close();
+  const page = await reader(t, { gid, view: 'study', extra: { 'shiori:readerEngineXBackend': JSON.stringify(backend), 'shiori:readerStudyDisplay': '"text"' } });
+  assert.match(await page.evaluate(() => __rx.tier), new RegExp(backend === 'none' ? 'canvas2d' : backend));
+  const box = await until(page, () => {
+    const r = window.__shownWraps()[0]?.querySelector('.bubble-shape')?.getBoundingClientRect();
+    return r?.width && { x: Math.floor(r.x + r.width * .5), y: Math.floor(r.y + r.height * .5) };
+  }, null, { what: 'visible shape' });
+  await page.mouse.click(box.x, box.y - 50);
+  await page.mouse.move(20, 420);
+  await until(page, () => !!document.querySelector('.bubble-box.revealed'), null, { what: 'revealed' });
+  const pixels = async () => {
+    await sleep(400);
+    const clip = { x: box.x - 200, y: box.y - 5, width: 400, height: 10 };
+    const data = await page.screenshot({ clip, encoding: 'base64', captureBeyondViewport: false });
+    return page.evaluate(async (data) => {
+      const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+      const ctx = new OffscreenCanvas(400, 10).getContext('2d');
+      ctx.drawImage(bmp, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, 400, 10).data.filter((_, i) => i % 4 === 1));
+    }, data);
+  };
+  const before = await pixels();
+  await page.mouse.move(box.x, box.y - 50);
+  const after = await pixels();
+  assert.ok(before.filter(v => v < 20).length > 100, 'the outline crosses ink');
+  assert.ok(before.filter((v, i) => v > 200 && after[i] < 190).length > 50, 'dashes visible');
+  assert.equal(before.filter((v, i) => v < 20 && after[i] > 35).length, 0, 'no dash covers a letter');
+});
+
 const STC = '1790000000979';
 async function seedNoBg() {
   const page = await openPage(browser, origin);
