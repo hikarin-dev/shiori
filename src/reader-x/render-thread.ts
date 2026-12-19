@@ -26,7 +26,7 @@ export type Scope = {
   requestAnimationFrame(fn: (t: number) => void): number;
 };
 
-export function renderThread(scope: Scope, onMain = false) {
+export function renderThread(scope: Scope) {
   const post = (m: unknown, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
   // (fails: its file's decodes failed in this view: read again once, then left (BAD_FILE), its placeholder shown)
@@ -42,7 +42,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // in the same pass, by the same camera (gpu.ts): it can't drift, stretch or be drawn twice, and is sharp at any
   // zoom with nothing drawn again. A page that has text shows only once its scene and all its glyphs are in (spec §3):
   // `needText` the pages with text (null: not known yet, all of them).
-  let synced = false, needText: Set<number> | null = null, inFlight = false;   // (one frame on its way at a time: GPU memory)
+  let needText: Set<number> | null = null;
   // (t: its box unrounded, [x, y, w] in device px: its text placed as the browser places it, where the picture is put on
   // whole pixels)
   type Q = Quad & { i: number; sc?: Scene | null; t: number[] };
@@ -57,7 +57,7 @@ export function renderThread(scope: Scope, onMain = false) {
   // shape (a face not had) is a bitmap at every size, its page ready once they are in. The atlas full, the shelves
   // longest undrawn are let go (never one drawn in the last frames: the pages on screen keep theirs). A 'fill' backend
   // (the 2D canvas) draws each from its face instead: a page is ready once its faces are in.
-  type Shelf = { y: number; h: number; x: number; used: number; keys: string[] };
+  type Shelf = { y: number; h: number; x: number; used: number; keys: string[]; drawn?: number };
   type Ent = { bk: string; u0: number; v0: number; u1: number; v1: number; ox: number; oy: number; w: number; h: number; shelf: Shelf; lcd: boolean };   // (lcd: three texels a pixel, its subpixels')
   const curves = new Map<string, Float32Array>();   // (by glyph key: its curves, packed)
   const placed = new Map<string, number>();         // (by glyph key: its place in the store, float4s)
@@ -66,7 +66,8 @@ export function renderThread(scope: Scope, onMain = false) {
   const blank = new Set<string>();                  // (bitmap keys with nothing to draw: a space)
   const starved = new Set<string>();                // (bitmap keys that found no room: small text drawn by its curves meanwhile)
   let shelves: Shelf[] = [], shelfTop = 0, frameNo = 0, evictions = 0, asks: string[] = [], repackedAt = -Infinity;
-  const REPACK_FRAMES = 60;   // (the atlas let go whole and filled again at most once in these frames)
+  // A held canvas doesn't advance frameNo. Retry on a clock even in that case.
+  const REPACK_MS = 500;
   // (probing: a page on screen whose small text went from its bitmaps to its curves since the frame before, or back:
   // its glyphs, summed)
   let lastSmall = new Map<number, boolean>(), swaps = [0, 0];
@@ -127,10 +128,10 @@ export function renderThread(scope: Scope, onMain = false) {
     const e = bitmapAt.get(bk);
     if (e) { if (on) e.shelf.used = frameNo; return e; }
     if (blank.has(bk)) return null;
-    // (one that found no room, asked again for a page on screen once the atlas may be filled again (REPACK_FRAMES): kept
+    // (one that found no room, asked again for a page on screen once the atlas may be filled again (REPACK_MS): kept
     // from being asked till a shelf was let go, a page on screen waiting for it at rest was never drawn, the screen
     // empty below the page above it (the owner, 2026-12-19, a narrow window, study))
-    if (starved.has(bk)) { if (!on || frameNo - repackedAt <= REPACK_FRAMES) return null; starved.delete(bk); }
+    if (starved.has(bk)) { if (!on || performance.now() - repackedAt <= REPACK_MS) return null; starved.delete(bk); }
     if (on) { mayEvict.add(bk); waiting.delete(bk); } else if (!movingNow()) restAsk.add(bk);
     if (!askedGlyphs.has(bk) && !waiting.has(bk)) { askedGlyphs.add(bk); asks.push(bk); }
     return null;
@@ -244,8 +245,8 @@ export function renderThread(scope: Scope, onMain = false) {
     let all = true;
     for (let o = 0; o < g.length; o += GLYPH) {
       const E = g[o + 3] * W;
-      if (E >= SMALL_PX || g[o + 4] || !partsOf(sc.keys[g[o]], false)?.canvas) continue;
-      const bk = bitmapKey(E, quarterOf(sc, o, X0, W), 0, sc.keys[g[o]], g[o + 5], lcdOf(g, o, E));
+      if (E >= SMALL_PX || !partsOf(sc.keys[g[o]], false)?.canvas) continue;
+      const bk = bitmapKey(E, g[o + 4] ? 0 : quarterOf(sc, o, X0, W), 0, sc.keys[g[o]], g[o + 5], lcdOf(g, o, E));
       if (!bitmap(bk, true) && !blank.has(bk) && !starved.has(bk)) all = false;
     }
     sendAsks();
@@ -266,7 +267,7 @@ export function renderThread(scope: Scope, onMain = false) {
   function grow() {
     if (!be) return false;
     const A = be.atlasSize;
-    if (A * 2 > atlasCap() || !be.atlasGrow(A * 2)) return false;
+    if (A * 2 > atlasCap() || !be.resizeAtlas(A * 2)) return false;
     for (const e of bitmapAt.values()) { e.u0 /= 2; e.v0 /= 2; e.u1 /= 2; e.v1 /= 2; }
     starved.clear(); waiting.clear(); atlasGrows++;   // (what found no room asked again)
     if (probe) textEv.push([performance.timeOrigin + performance.now(), 'grow', A * 2]);
@@ -305,6 +306,32 @@ export function renderThread(scope: Scope, onMain = false) {
     shelves.splice(a, b - a + 1, best);
     return best;
   }
+  // Fragmentation can leave enough free rows in total but no contiguous run.
+  // Pack the shelves used by the last complete frame at the top, preserving
+  // their texels and adjusting vertical UVs only after the copy succeeds.
+  function compact(h: number) {
+    if (!be) return;
+    const side = be.atlasSize;
+    const keep = shelves.filter(s => s.drawn === frameNo);
+    const rows: [number, number, number][] = [];
+    let top = 0;
+    for (const s of keep) {
+      rows.push([s.y, top, s.h]);
+      top += s.h + 1;
+    }
+    if (top + h > side || !be.resizeAtlas(side, rows)) return;
+    for (const s of shelves) if (s.drawn !== frameNo) letGo(s);
+    keep.forEach((s, k) => {
+      const dy = (rows[k][1] - s.y) / side;
+      for (const key of s.keys) {
+        const e = bitmapAt.get(key)!;
+        e.v0 += dy; e.v1 += dy;
+      }
+      s.y = rows[k][1];
+    });
+    shelves = keep;
+    shelfTop = top;
+  }
   function onGlyphs(list: GlyphBits[]) {
     if (!be || be.text !== 'gpu') return;
     for (const g of list) {
@@ -314,8 +341,11 @@ export function renderThread(scope: Scope, onMain = false) {
       const evicts = mayEvict.delete(g.key), late = restAsk.delete(g.key), cw = g.lcd ? g.w * 3 : g.w;
       let sh = shelfFor(cw + 1, g.h, evicts ? frameNo - 2 : late ? restFrame : -Infinity);
       if (!sh && !evicts) { waiting.add(g.key); continue; }
-      // (no room for a page on screen's, none of the atlas undrawn in a run: let go whole and filled again)
-      if (!sh && frameNo - repackedAt > REPACK_FRAMES) { repackedAt = frameNo; for (const x of shelves) letGo(x); shelves = []; shelfTop = 0; sh = shelfFor(cw + 1, g.h, frameNo - 2); }
+      if (!sh && performance.now() - repackedAt > REPACK_MS) {
+        repackedAt = performance.now();
+        compact(Math.ceil(g.h / 8) * 8);
+        sh = shelfFor(cw + 1, g.h, frameNo - 1);
+      }
       if (!sh) { starved.add(g.key); if (probe) textEv.push([performance.timeOrigin + performance.now(), 'noroom', g.w, g.h]); continue; }
       be.atlasPut(sh.x, sh.y, cw, g.h, g.data);
       const A = be.atlasSize, e: Ent = { bk: g.key, u0: sh.x / A, v0: sh.y / A, u1: (sh.x + cw) / A, v1: (sh.y + g.h) / A, ox: g.ox, oy: g.oy, w: g.w, h: g.h, shelf: sh, lcd: !!g.lcd };
@@ -489,7 +519,7 @@ export function renderThread(scope: Scope, onMain = false) {
     for (const q of quads) {
       const sc = q.sc;
       q.glyphs = undefined; q.over = undefined; q.runs = undefined;
-      if (!q.tex || !sc || !(textReady(q.i, sc) || (!flip && held(q.i) && sized(q.i, sc) && picsReady(q.i, sc)))) continue;
+      if (!q.tex || !sc || !textReady(q.i, sc)) continue;
       q.over = oversOf(q, sc);
       const g = sc.g, n = g.length / GLYPH, [X0, Y0, W] = q.t, from = glyphN;
       // (a word's pen, and its bitmap's: on a quarter of a px across, as the browser places it; a sideways one, a px)
@@ -547,7 +577,7 @@ export function renderThread(scope: Scope, onMain = false) {
         const [bx, by, bq] = bitPen(o, sh), r = pass === 0 ? ow * W : 0, lc = pass === 1 ? lcdOf(g, o, E) : '';
         const e = sh ? bitmapAt.get(bitmapKey(E, bq, 0, key, sx, lc)) : bitmapNear(E, bq, r, key, sx, true, lc);
         if (!e) { if (probe && !blank.has(bitmapKey(E, bq, r, key, sx, lc))) { missing++; lacks.set(key, starved.has(bitmapKey(E, bq, r, key, sx, lc)) ? 'starved' : 'bitmap'); } continue; }
-        e.shelf.used = frameNo;
+        e.shelf.drawn = e.shelf.used = frameNo;
         if (probe && bitmapAt.get(e.bk) !== e) staleDrawn++;   // (a bitmap drawn from a cell no longer its own: never)
         if (e.lcd) { lcdIdx.push(glyphN); lcdCol.push(((col[0] * 255) << 16 | (col[1] * 255) << 8 | (col[2] * 255)) + col[3] * 16777216); }   // (by subpixels: blended a channel each, in its place in the order)
         bitmapGlyph(e, Math.floor(bx), by, turn, col);   // (its pen's quarter of a px drawn into it: the cell on whole px)
@@ -631,7 +661,7 @@ export function renderThread(scope: Scope, onMain = false) {
   function flipped(quads: Q[]): Q[] {
     if (!flip) return quads;
     const ready = quads.every((q) => shows(idxOf(q)));
-    if (ready || performance.now() > flip.until) { flip = null; return quads; }
+    if ((ready && quads.every(q => !q.sc || smallIn(q.i, q.sc))) || performance.now() > flip.until) { flip = null; return quads; }
     const op = kept.get(flip.pic), os = keptScenes.get(flip.key);
     return quads.map((q) => {
       const i = idxOf(q), t = flip!.pic === picKey ? P[i].tex : op?.get(i);
@@ -657,11 +687,8 @@ export function renderThread(scope: Scope, onMain = false) {
   // its page is on screen (keepWithin). A page drawn before kept no pass: drawn again after its text was let go off
   // screen, it showed without it)
   const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (R.has(i) || !(needText ? needText.has(i) : true) || textReady(i));
-  // (a page drawn in the frame before, still on screen with the same picture, is drawn on (onScreen), though its text,
-  // ready then, may not be now (its bitmaps let go as the atlas was filled again, its text read at a new size): its
-  // picture, with what of its text there is, never the page taken off the screen (the owner, 2026-12-19: every page
-  // with any part on screen is held and drawn). Not counted as ready (shows): a view's flip, a spread held and the
-  // bar's marks go by its text; a view switched holds none)
+  // Keep the previous complete frame through a resize or a glyph eviction. A held
+  // picture alone is never a substitute for its missing text.
   const drawnTex = new Map<number, Tex>();
   const held = (i: number) => !!P[i]?.tex && drawnTex.get(i) === P[i].tex && screenIdx.has(i);
   function refreshed(i: number) {
@@ -907,14 +934,16 @@ export function renderThread(scope: Scope, onMain = false) {
   let shownS = -1;
   const spreadReady = (k: number) => !!SP[k] && SP[k].every(shows);
   let heldOnce = false;   // a ready spread has been sent (before it, placeholders show: the layers are built from the frames)
-  const heldBack = (ss: number) => synced && !S && heldOnce && !spreadReady(ss);
+  // Keep the last complete canvas when both the destination and the previous
+  // spread are cold. The camera and decode queue still follow every input.
+  const heldBack = (ss: number) => !S && heldOnce && !spreadReady(ss);
   function shownSpread(): number {
     if (S) return cam.s;
     const ready = spreadReady;
-    if (ready(cam.s) || shownS < 0 || (!synced && !ready(shownS))) return cam.s;
+    if (ready(cam.s) || shownS < 0) return cam.s;
     const dir = Math.sign(cam.s - shownS);
     for (let k = cam.s, n = 0; k !== shownS && n < HOLD_LOOK; k -= dir, n++) if (ready(k)) return k;
-    return shownS;
+    return ready(shownS) ? shownS : cam.s;
   }
 
   // What a page's decode holds until it is on the GPU, at most: a JPEG decoded at the largest DCT scale still at
@@ -1247,8 +1276,16 @@ export function renderThread(scope: Scope, onMain = false) {
     // never drawn)
     // (and their small text's bitmaps at the new size: drawn by its curves till they came, a frame or two later)
     if (sizeDue && (performance.now() > sizeDue || !quads.some((q) => { const i = idxOf(q), sc = scenes.get(i); return !!sc && (!sized(i, sc) || !smallIn(i, sc)); }))) sizeDue = 0;
-    if (!sizeDue && resizeDue) { resizeDue = false; be.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr)); dirty = true; }
-    if (dirty && !inFlight && !heldBack(ss) && !viewDue && !sizeDue) {
+    // Opening and ordinary page turns need the same small type as a zoom or a
+    // view switch. Ask every visible page together. Leave the last complete canvas
+    // alone until the bitmaps arrive, including when a resize would clear it.
+    const incomplete = S && quads.some(q => held(idxOf(q)) && !shows(idxOf(q)));
+    let pendingSmall = false;
+    if (dirty && !sizeDue && !flip) for (const q of quads as Q[]) {
+      if (q.tex && q.sc && textReady(q.i, q.sc) && !smallIn(q.i, q.sc)) pendingSmall = true;
+    }
+    if (dirty && !incomplete && !pendingSmall && !heldBack(ss) && !viewDue && !sizeDue) {
+      if (resizeDue) { resizeDue = false; be.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr)); }
       const fq = flipped(quads as Q[]);
       if (probe && fq.length && !fq.some((q) => q.tex)) textEv.push([performance.timeOrigin + performance.now(), 'blank', picKey, viewKey, flip && { ...flip, left: Math.round(flip.until - performance.now()) }, [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`).join(' '), fq.map((q) => idxOf(q)).join(','), quads.map((q) => `${idxOf(q)}${P[idxOf(q)].tex ? 't' : ''}${shows(idxOf(q)) ? 's' : ''}`).join(',')]);
       const text = glyphsFor(fq);
@@ -1259,11 +1296,7 @@ export function renderThread(scope: Scope, onMain = false) {
       // the pages this frame shows sharp (what a test or a bench reads as "shown")
       const drawn = quads.filter((q) => q.tex && sharp(idxOf(q))).map(idxOf).join(',');
       if (drawn !== lastDrawn) { lastDrawn = drawn; post({ type: 'drawn', list: drawn }); }
-      if (synced && !S && spreadReady(ss)) heldOnce = true;
-      if (synced) {   // (on the page itself the frame is drawn where it shows: only where it is, for the text)
-      const bmp = onMain ? null : (canvas as OffscreenCanvas).transferToImageBitmap(); inFlight = true;
-      post({ type: 'frame', bmp, y: cam.y, x: cam.x, s: ss, shown: quads.filter((q) => q.tex).map(idxOf) }, bmp ? [bmp] : []);
-    }
+      if (!S && spreadReady(ss)) heldOnce = true;
     }
     if (statsOn) notePassed(t);
     if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
@@ -1402,7 +1435,7 @@ export function renderThread(scope: Scope, onMain = false) {
     const m = e.data;
     switch (m.type) {
       case 'init': {
-        synced = !!m.synced; viewGen = m.gen || 0; picKey = m.pic || 'o'; viewKey = m.key || 'off'; picOfView.set(viewKey, picKey); if (!m.text) needText = new Set();
+        viewGen = m.gen || 0; picKey = m.pic || 'o'; viewKey = m.key || 'off'; picOfView.set(viewKey, picKey); if (!m.text) needText = new Set();
         canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
         view = m.view; dpr = m.dpr; res = dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
         ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none' || m.backend === 'fail'; noDraw = m.backend === 'fail'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe; atlasSide = probe && m.atlas || 0;
@@ -1494,7 +1527,6 @@ export function renderThread(scope: Scope, onMain = false) {
         break;
       }
       case 'probe': probe = !!m.on; break;
-      case 'shown': inFlight = false; if (dirty) kick(); break;   // the main thread drew the frame sent
       case 'text': {   // the pages with text, and those whose text is built (layers.ts)
         if (m.need) needText = new Set(m.need);
         dirty = true; kick();

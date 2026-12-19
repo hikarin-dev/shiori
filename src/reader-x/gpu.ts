@@ -36,7 +36,7 @@ export interface Backend {
   text: 'gpu' | 'fill';
   readonly atlasSize: number;
   atlasMost: number;   // (the largest side the device allows)
-  atlasGrow(side: number): boolean;   // (made side², what it holds kept where it is: false if it can't)
+  resizeAtlas(side: number, rows?: [number, number, number][]): boolean;   // source y, destination y, height
   atlasPut(x: number, y: number, w: number, h: number, data: Uint8Array): void;
   storeSize: number;
   storePut(at: number, data: Float32Array): void;
@@ -481,10 +481,12 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       if (!h.grey && pool.length < POOL) pool.push({ w: t.w, h: t.h, tex: h.tex }); else h.tex.destroy();
     },
     text: 'gpu', get atlasSize() { return atlasSize; }, atlasMost: maxDim, get storeSize() { return storeN; },
-    atlasGrow(n) {
-      if (dead || n <= atlasSize || n > maxDim) return false;
+    resizeAtlas(n, rows = [[0, 0, atlasSize]]) {
+      if (dead || n < atlasSize || n > maxDim) return false;
       const next = atlasOf(n), enc = device.createCommandEncoder();
-      enc.copyTextureToTexture({ texture: atlas }, { texture: next }, [atlasSize, atlasSize]);
+      for (const [src, dst, h] of rows) {
+        enc.copyTextureToTexture({ texture: atlas, origin: [0, src] }, { texture: next, origin: [0, dst] }, [atlasSize, h]);
+      }
       device.queue.submit([enc.finish()]);
       atlas.destroy(); atlas = next; atlasSize = n; glyphGroup = glyphGroupOf();
       return true;
@@ -752,12 +754,12 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
       return { w: dw, h: dh, bytes: dw * dh * 4, handle: out };
     },
     text: 'gpu', get atlasSize() { return atlasSize; }, atlasMost: maxDim, get storeSize() { return storeN; },
-    atlasGrow(n) {
-      if (dead || n <= atlasSize || n > maxDim) return false;
+    resizeAtlas(n, rows = [[0, 0, atlasSize]]) {
+      if (dead || n < atlasSize || n > maxDim) return false;
       const next = atlasOf(n);   // (bound: copied into from the old one, read as a framebuffer)
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, atlasFb);
       gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, atlas, 0);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, atlasSize, atlasSize);
+      for (const [src, dst, h] of rows) gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, dst, 0, src, atlasSize, h);
       gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.deleteTexture(atlas); atlas = next; atlasSize = n;
@@ -866,7 +868,7 @@ export function canvas2d(canvas: OffscreenCanvas | HTMLCanvasElement): Backend |
       g.drawImage(src as CanvasImageSource, 0, 0, sw, sh, 0, 0, dw, dh);
       return { w: dw, h: dh, bytes: dw * dh * 4, handle: c };
     },
-    text: 'fill', atlasSize: 0, atlasMost: 0, atlasGrow: () => false, atlasPut() {}, storeSize: 0, storePut() {}, storeResize() {},
+    text: 'fill', atlasSize: 0, atlasMost: 0, resizeAtlas: () => false, atlasPut() {}, storeSize: 0, storePut() {}, storeResize() {},
     free(t) { const c = t.handle as { width: number; height: number }; c.width = c.height = 0; },
     draw(ground, card, quads, dim, glyphs, keys) {
       ctx.imageSmoothingQuality = 'high';

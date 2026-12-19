@@ -72,7 +72,7 @@ async function renderOnPage(): Promise<Worker> {
     postMessage: (m: unknown) => queueMicrotask(() => out?.({ data: m } as MessageEvent)),
     requestAnimationFrame: (fn: (t: number) => void) => requestAnimationFrame(fn),
   };
-  renderThread(scope, true);
+  renderThread(scope);
   return {
     postMessage: (m: unknown) => queueMicrotask(() => scope.onmessage?.({ data: m } as MessageEvent)),
     set onmessage(fn: ((e: MessageEvent) => void) | null) { out = fn; },

@@ -1315,6 +1315,7 @@ for (const view of ['off', 'translate', 'study']) {
     assert.ok(most >= 3, 'three pages or more on screen');
     assert.deepEqual(lost.slice(0, 8), [], `${lost.length} frames with a page on screen that lost its picture once drawn`);
     assert.deepEqual(evictedOn, [], 'pages let go while on screen');
+    assert.equal(d.missingFrames, 0, 'no frame loses letters when the bitmap atlas fills');
     assert.deepEqual(bad, []);
   });
 }
@@ -2008,6 +2009,7 @@ for (const backend of ['webgpu', 'webgl2']) test(`small vertical Japanese with a
     await sleep(2500);
     const b64 = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
     if (x) { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); t.diagnostic(JSON.stringify(await until(page, () => window.__rxDump && { smallBy: window.__rxDump.smallBy, glyphs: window.__rxDump.glyphs, curves: window.__rxDump.curves, words: window.__rxDump.words, unshapedN: window.__rxDump.unshapedN, curvesOnlyN: window.__rxDump.curvesOnlyN, tier: __rx.tier }, null, { what: 'the dump' }))); }
+    if (x) assert.deepEqual(await page.evaluate(() => window.__rxDump.swaps), [0, 0], 'no visible change from curves to bitmaps or back on opening');
     if (process.env.VJP_OUT) (await import('node:fs')).writeFileSync(`${process.env.VJP_OUT}/vjp-${x ? backend : 'own'}.png`, Buffer.from(b64, 'base64'));
     shots[x] = await page.evaluate(async (b64, x) => {
       const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob()), o = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
