@@ -513,8 +513,8 @@ export function renderThread(scope: Scope) {
   function glyphsOf(quads: Q[]): { inst: Float32Array; keys: string[] | null } {
     glyphN = 0; frameNo++;
     if (textOff === true) return { inst: glyphBuf.subarray(0, 0), keys: be?.text === 'fill' ? [] : null };
-    if (probe && missing) { missingFrames++; missing = 0; }
-    if (probe) { lacks.clear(); smallBy = []; }
+    const liveShelves = probe ? new Set(shelves) : null;
+    if (probe) { missing = 0; lacks.clear(); smallBy = []; }
     const nowSmall = new Map<number, boolean>();
     const fill = be?.text === 'fill', keys: string[] = [], keyIdx = new Map<string, number>(), lit = 1 - dim, col = [0, 0, 0, 0];
     for (const q of quads) {
@@ -591,7 +591,13 @@ export function renderThread(scope: Scope) {
         const e = sh ? bitmapAt.get(bitmapKey(E, bq, 0, key, sx, lc)) : bitmapNear(E, bq, r, key, sx, true, lc);
         if (!e) { if (probe && !blank.has(bitmapKey(E, bq, r, key, sx, lc))) { missing++; lacks.set(key, starved.has(bitmapKey(E, bq, r, key, sx, lc)) ? 'starved' : 'bitmap'); } continue; }
         e.shelf.drawn = e.shelf.used = frameNo;
-        if (probe && bitmapAt.get(e.bk) !== e) staleDrawn++;   // (a bitmap drawn from a cell no longer its own: never)
+        if (liveShelves) {
+          // A lookup in bitmapAt just returned this entry. Check its actual
+          // texel range against the current shelf after a grow or compaction.
+          const side = be!.atlasSize;
+          if (!liveShelves.has(e.shelf) || e.v0 * side !== e.shelf.y || e.u1 * side > e.shelf.x ||
+              (e.v1 - e.v0) * side !== e.h || (e.u1 - e.u0) * side !== e.w * (e.lcd ? 3 : 1)) staleDrawn++;
+        }
         if (e.lcd) { lcdIdx.push(glyphN); lcdCol.push(((col[0] * 255) << 16 | (col[1] * 255) << 8 | (col[2] * 255)) + col[3] * 16777216); }   // (by subpixels: blended a channel each, in its place in the order)
         bitmapGlyph(e, Math.floor(bx), by, turn, col);   // (its pen's quarter of a px drawn into it: the cell on whole px)
         if (probe && pass === 1) logAt(q.i, j, bx - X0, by - Y0, 'b', orient, E);
@@ -611,6 +617,7 @@ export function renderThread(scope: Scope) {
         q.runs = runs; lcdIdx.length = 0; lcdCol.length = 0;
       }
     }
+    if (probe && missing) missingFrames++;
     if (probe || statsOn) lastSmall = nowSmall;
     return { inst: glyphBuf.subarray(0, glyphN * GLYPH_F), keys: fill ? keys : null };
   }
@@ -922,7 +929,13 @@ export function renderThread(scope: Scope) {
       // Allow up to 100 ms at 140 pages/s, still bounded by fitting().
       const n = spread(s).length || 1;
       const pipeline = Math.max(3, Math.ceil(ports.length * 2 / n));
-      const ahead = moving ? pipeline : Math.min(pipeline, Math.ceil(14 / n));
+      // A magnified page is panned before it turns. Its glyphs can occupy
+      // several MiB per page, so limit speculative work to the adjacent spreads.
+      const panning = !moving && spread(s).some(i => {
+        const b = boxOf(i);
+        return b.w > view.vw + 1 || b.h > room(view) + 1;
+      });
+      const ahead = moving ? pipeline : panning ? (view.mode === 'double' ? 2 : 3) : Math.min(pipeline, Math.ceil(14 / n));
       // files from the spread the camera will be on once a file asked now is read and decoded: spreads passed before
       // then are not read at all
       const leadF = moving ? Math.abs(vel) * (latency + fileLat) / 1000 : 0;

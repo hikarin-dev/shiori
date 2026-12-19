@@ -1356,6 +1356,7 @@ for (const view of ['off', 'translate', 'study']) {
     assert.deepEqual(lost.slice(0, 8), [], `${lost.length} frames with a page on screen that lost its picture once drawn`);
     assert.deepEqual(evictedOn, [], 'pages let go while on screen');
     assert.equal(d.missingFrames, 0, 'no frame loses letters when the bitmap atlas fills');
+    assert.equal(d.staleDrawn, 0, 'drawn glyphs point to live shelves at the correct texel positions');
     assert.deepEqual(bad, []);
   });
 }
