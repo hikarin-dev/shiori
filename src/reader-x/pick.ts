@@ -9,7 +9,7 @@ import { applyTranslations } from '@lib/i18n.js';
 import * as platform from '@lib/platform.js';
 import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
 import { FRAME } from '@/routes/reader/frame';
-import { startReaderX, type Hosts } from './engine';
+import type { Hosts } from './engine';
 import { setStatsHost } from '@lib/reader-stats.js';
 import { showStats, statsOpen, statsShown, setStat, clearStats } from './stats';
 import { t } from '@lib/i18n.js';
@@ -72,7 +72,15 @@ export function startEngine(hosts: Hosts, frame: HTMLElement): { stop(): void } 
       const ls = document.getElementById('loadingScreen');
       if (ls) ls.style.pointerEvents = 'none';
     });
-    running = x ? startReaderX(own, handOff, restart) : startReader(own);
+    if (!x) running = startReader(own);
+    else {
+      // Keep the optional renderer out of the default reader's startup and offline install.
+      let cancelled = false;
+      running = { stop() { cancelled = true; } };
+      void import('./engine').then(({ startReaderX }) => {
+        if (!cancelled) running = startReaderX(own, handOff, restart);
+      }).catch(() => { if (!cancelled) handOff('failed to load the renderer'); });
+    }
     labelEngine();
     if (replay && !x) {
       const again = replay;

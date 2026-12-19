@@ -20,7 +20,7 @@ const sw = readFileSync(join(repo, 'sw.js'), 'utf8');
 // changed since (npm run build).
 const { SHELL: shell } = await import(pathToFileURL(join(builtSite(), 'shell-files.js')).href);
 const isCode = (u) => /\.(m?js|html|css|webmanifest)$/.test(u);
-const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js';
+const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js' || /^assets\/(engine|render-thread|render-worker|glyph-worker|decode-worker)-[\w-]+\.js$/.test(u);
 const installed = (u) => isCode(u) && !onFirstUse(u);
 // Sizes as served: the built site's.
 const bytes = (files, site = builtSite()) => files.reduce((n, f) => n + (existsSync(join(site, f)) ? statSync(join(site, f)).size : 0), 0);
@@ -40,7 +40,7 @@ const BOOT_BUDGET = 3.6 * 1024 * 1024;
 test('install blocks on code only, within a sane byte budget', () => {
   // The split the sizes below are taken by is the worker's own.
   assert.ok(sw.includes('const isCode = (u) => /\\.(m?js|html|css|webmanifest)$/.test(u);'), 'the worker\'s test of code');
-  assert.ok(sw.includes("const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js';"), 'the worker\'s code fetched on first use');
+  assert.ok(sw.includes("const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js' || /^assets\\/(engine|render-thread|render-worker|glyph-worker|decode-worker)-[\\w-]+\\.js$/.test(u);"), 'the worker\'s code fetched on first use');
   assert.match(sw, /const BOOT = SHELL\.filter\(\(u\) => isCode\(u\) && !onFirstUse\(u\)\);\r?\nconst DEFERRED = SHELL\.filter\(\(u\) => !BOOT\.includes\(u\)\);/);
   const boot = shell.filter(installed);
   const size = bytes(boot);

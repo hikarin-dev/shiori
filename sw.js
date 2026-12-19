@@ -60,7 +60,7 @@ function isStaleShellCache(key, current) {
 // at a PDF's import), the changelog's renderer (vendor/marked.min.js, with CHANGELOG.md itself,
 // in the About dialog) and the text shaper of the experimental reader (vendor/harfbuzzjs).
 const isCode = (u) => /\.(m?js|html|css|webmanifest)$/.test(u);
-const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js';
+const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js' || /^assets\/(engine|render-thread|render-worker|glyph-worker|decode-worker)-[\w-]+\.js$/.test(u);
 const BOOT = SHELL.filter((u) => isCode(u) && !onFirstUse(u));
 const DEFERRED = SHELL.filter((u) => !BOOT.includes(u));
 
