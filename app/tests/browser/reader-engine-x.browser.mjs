@@ -61,7 +61,12 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {}, siz
   await page.evaluateOnNewDocument((o) => {
     // A previous test may have forced a small atlas, a different study display or a
     // zoom. The profile shares settings between tabs, including with the reference engine.
-    for (const k of Object.keys(localStorage)) if (k.startsWith('shiori:reader') || k.startsWith('shiori-reader-')) localStorage.removeItem(k);
+    // Run once per new test tab. Reloading the same tab must retain choices
+    // made inside the test, including the advanced GPU budget.
+    if (!sessionStorage.getItem('readerFixture')) {
+      for (const k of Object.keys(localStorage)) if (k.startsWith('shiori:reader') || k.startsWith('shiori-reader-')) localStorage.removeItem(k);
+      sessionStorage.setItem('readerFixture', '1');
+    }
     localStorage.setItem('shiori:readerEngineX', 'true');
     localStorage.setItem('shiori-reader-nav', o.nav);
     localStorage.setItem('shiori:readerMode', '"single"');
