@@ -433,7 +433,9 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       // the decoded page and the pass between are scratch, kept while pages come at one size (the queue keeps
       // each use in order); a kept page's own texture comes from those let go at its size where there is one
       const full = resized ? scratch(0, sw, sh, 'rgba8unorm', usage | T.COPY_DST) : take(sw, sh) || device.createTexture({ size: [sw, sh], format: 'rgba8unorm', usage: usage | T.COPY_DST });
-      device.queue.copyExternalImageToTexture({ source: src }, { texture: full }, [sw, sh]);
+      const raw = (src as { raw?: Uint8Array }).raw;   // (a page's pixels as bytes: decode-worker.ts rgba; a texture's rows have no alignment to keep)
+      if (raw) device.queue.writeTexture({ texture: full }, raw, { bytesPerRow: sw * 4, rowsPerImage: sh }, [sw, sh]);
+      else device.queue.copyExternalImageToTexture({ source: src }, { texture: full }, [sw, sh]);
       let out = full;
       if (resized) {
         const mid = scratch(1, dw, sh, 'rgba16float', usage);

@@ -1044,6 +1044,129 @@ for (const mode of ['double', 'strip']) test(`study mode with the original as te
     assert.deepEqual(again.slice(0, 10), [], `${view} (${display}): pages put on the GPU over and over reading on`);
   }
 });
+// The browser's own account of its memory (memory-infra): the renderers' decoded-picture caches (cc/image_memory) and,
+// in the GPU process, its cache of pictures uploaded (gpu/transfer_cache) and Skia's textures, MB
+async function memoryOf() {
+  const cdp = await browser.target().createCDPSession();
+  await cdp.send('Tracing.start', { transferMode: 'ReturnAsStream', traceConfig: { includedCategories: ['disabled-by-default-memory-infra'], excludedCategories: ['*'], memoryDumpConfig: { triggers: [] } } });
+  await cdp.send('Tracing.requestMemoryDump', { deterministic: true, levelOfDetail: 'detailed' });
+  const done = new Promise((ok) => cdp.once('Tracing.tracingComplete', (e) => ok(e.stream)));
+  await cdp.send('Tracing.end');
+  const stream = await done;
+  let text = '';
+  for (;;) { const r = await cdp.send('IO.read', { handle: stream, size: 1 << 22 }); text += r.base64Encoded ? Buffer.from(r.data, 'base64').toString('utf8') : r.data; if (r.eof) break; }
+  await cdp.send('IO.close', { handle: stream }).catch(() => {});
+  await cdp.detach().catch(() => {});
+  const json = JSON.parse(text), events = Array.isArray(json) ? json : json.traceEvents, gpu = new Set();
+  for (const e of events) if (e.ph === 'M' && e.name === 'process_name' && /GPU/i.test(String(e.args?.name || ''))) gpu.add(e.pid);
+  const out = { cc: 0, transfer: 0, skia: 0 }, size = (v) => parseInt(v?.attrs?.size?.value || '0', 16) / 2 ** 20;
+  for (const e of events) {
+    const a = e.ph === 'v' && e.args?.dumps?.allocators;
+    if (!a) continue;
+    if (!gpu.has(e.pid)) out.cc += size(a['cc/image_memory']);
+    else { out.transfer += size(a['gpu/transfer_cache']); out.skia += size(a['skia/gpu_resources']); }
+  }
+  return out;
+}
+// (2026-12-19, desk path: a page handed to WebGPU as an image (copyExternalImageToTexture) went through the browser's
+// own cache of decoded pictures, every page turned to kept in it: single or double page read to the end, the renderer's
+// cc 1.2 GB and the GPU process 765-779 MB, study 1.15-1.55 GB. Study's patches, in the pages' budget but kept their 3 s
+// idle, left the pages three. Each now goes as its bytes, and a page's pictures with the page)
+// (study: 30 pages of 24 balloons each, every balloon's patch of the clean page on the GPU, some 4 MB a page)
+const TXP = '1790000000997';
+async function seedStudyMany() {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async ({ gid, n }) => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const png = async (colour) => { const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 800, 1150); return c.convertToBlob({ type: 'image/png' }); };
+    const pg = await png('#c84'), bg = await png('#4a4'), bubbles = [];
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 4; c++) bubbles.push({ box: { x: 0.02 + c * 0.245, y: 0.02 + r * 0.163, w: 0.2, h: 0.05 }, region: { x: 0.01 + c * 0.245, y: 0.01 + r * 0.163, w: 0.235, h: 0.15 }, tr: `Hi ${r}${c}`, src: 'やあ', style: { fontSize: 20, fg: [0, 0, 0] } });
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X study pictures fixture' }, numPages: n, translated: true });
+    for (let k = 1; k <= n; k++) { await api.pages.put(gid, k, pg); await api.derived.putStudy(gid, k, { bg, page: { w: 800, h: 1150 }, bubbles }); }
+  }, { gid: TXP, n: NTXL });
+  await page.close();
+}
+for (const mode of ['single', 'double']) for (const view of ['off', 'study']) test(`${mode} page${view === 'study' ? ', study mode with the original as text' : ''}, under the experimental engine, read to the end as fast as the keys go: the browser keeps no copy of the pages turned to, and study's pictures no more than the pages' budget`, { skip: !chromePath() }, async (t) => {
+  if (view === 'study') await seedStudyMany(); else await seedTextLong();
+  const page = await reader(t, { gid: view === 'study' ? TXP : TXL, view, extra: { 'shiori:readerEngineXMemory': '4', 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerStudyOriginal': '"text"' } });
+  assert.ok(await runsX(page), 'the experimental engine draws');
+  assert.match(await page.evaluate(() => __rx.tier), /webgpu/);
+  await page.mouse.move(640, 450);
+  await sleep(1500);
+  const m0 = await memoryOf();
+  for (let k = 0; k < NTXL + 5; k++) { await page.keyboard.press('ArrowRight'); await sleep(33); }
+  await sleep(1500);
+  const m = await memoryOf();
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const d = await until(page, () => window.__rxDump && { tex: window.__rxDump.texBytes / 2 ** 20, pic: window.__rxDump.picMB, budget: window.__rxDump.pageBudgetMB, cur: __rx.cur }, null, { what: 'the dump' });
+  const f = (o) => Object.entries(o).map(([k, v]) => `${k} ${typeof v === 'number' ? v.toFixed(1) : v}`).join(', ');
+  t.diagnostic(`at rest: ${f(m0)}; read to the end: ${f(m)}; the engine's: ${f(d)}`);
+  assert.ok(d.cur >= NTXL - 2, `read to the end (${d.cur + 1})`);
+  // (each page 800x1150, 3.5 MB decoded: some 30 of them, 100 MB, were kept)
+  assert.ok(m.cc - m0.cc < 15, `the renderers' decoded pictures grew ${(m.cc - m0.cc).toFixed(1)} MB`);
+  assert.ok(m.transfer + m.skia - m0.transfer - m0.skia < 15, `the GPU process's uploaded pictures grew ${(m.transfer + m.skia - m0.transfer - m0.skia).toFixed(1)} MB`);
+  assert.ok(d.tex <= d.budget + 1, `the pages and their pictures within the pages' budget (${d.tex.toFixed(1)} MB, pictures ${d.pic.toFixed(1)}, budget ${d.budget.toFixed(1)})`);
+});
+// A page's pixels as each backend puts them on the GPU (WebGPU: its bytes, converted to sRGB by the decode threads;
+// WebGL2: the image; no GPU: the browser's canvas) and shown: the same colours, for a page in sRGB, in Display P3 (its
+// ICC profile, PNG and JPEG), all an odd width (a row not a multiple of 256 bytes); a page with see-through parts, as
+// WebGL2 shows it (both GPUs draw a page opaque, its colours as they are where it is half see-through; the canvas
+// blends them over the ground: so before the bytes too, 2026-12-19)
+const COL = '1790000000998';
+test('a page\'s colours under the experimental engine, WebGPU and WebGL2, as the browser\'s own canvas shows them: sRGB, Display P3 (PNG and JPEG), an odd width; see-through parts as WebGL2 shows them', { skip: !chromePath() }, async (t) => {
+  {
+    const page = await openPage(browser, origin);
+    await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+    await page.evaluate(async (gid) => {
+      const api = await import('/app/js/api.js');
+      if (await api.meta.get(gid)) return;
+      const W = 801, H = 1151, cols = ['#e01010', '#10c020', '#1030e0', '#f0d020', '#20d0d0', '#d020c0', '#808080', '#f4a6c0', '#203040', '#ffffff', '#000000', '#c88040'];
+      const draw = async (space, type, alpha) => {
+        const c = new OffscreenCanvas(W, H), g = c.getContext('2d', { colorSpace: space });
+        if (!alpha) { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); }
+        cols.forEach((col, k) => {
+          const x = (k % 3) * W / 3, y = Math.floor(k / 3) * H / 4;
+          g.fillStyle = space === 'display-p3' && k < 3 ? ['color(display-p3 1 0 0)', 'color(display-p3 0 1 0)', 'color(display-p3 0 0 1)'][k] : col;
+          g.globalAlpha = alpha && k % 2 ? 0.5 : 1;
+          g.fillRect(x, y, W / 3 + 1, H / 4 + 1);
+        });
+        return c.convertToBlob({ type, quality: 0.95 });
+      };
+      const pages = [await draw('srgb', 'image/jpeg'), await draw('display-p3', 'image/png'), await draw('display-p3', 'image/jpeg'), await draw('srgb', 'image/png', true)];
+      await api.meta.put({ galleryId: gid, title: { english: 'Engine X colours fixture' }, numPages: pages.length });
+      for (let k = 0; k < pages.length; k++) await api.pages.put(gid, k + 1, pages[k]);
+    }, COL);
+    await page.close();
+  }
+  const seen = {};
+  for (const b of ['webgpu', 'webgl2', 'none']) {
+    const page = await reader(t, { gid: COL, extra: { 'shiori:readerEngineXBackend': JSON.stringify(b) } });
+    assert.ok(await runsX(page), 'the experimental engine draws');
+    assert.match(await page.evaluate(() => __rx.tier), b === 'none' ? /canvas2d/ : new RegExp(b));
+    await page.mouse.move(5, 450);
+    await page.evaluate(() => __rx.goTo(1));   // (the reader opens on page 2)
+    const got = [];
+    for (let n = 0; n < 4; n++) {
+      await until(page, (n) => __rx.cur === n + 1 && __rx.drawnList().includes(n + 1), n, { what: `page ${n + 1}` });
+      await sleep(600);
+      const box = await page.evaluate(() => __rx.box(__rx.cur)), pts = [];
+      for (let k = 0; k < 12; k++) pts.push([box.x + box.w * ((k % 3) + 0.5) / 3, box.y + box.h * (Math.floor(k / 3) + 0.5) / 4]);
+      got.push(await colourAt(page, pts));
+      await page.keyboard.press('ArrowRight');
+    }
+    seen[b] = got;
+  }
+  const names = ['sRGB JPEG', 'Display P3 PNG', 'Display P3 JPEG', 'see-through PNG'];
+  for (const backend of ['webgpu', 'webgl2']) for (let n = 0; n < 4; n++) {
+    const ref = n === 3 ? 'webgl2' : 'none', a = seen[backend][n], r = seen[ref][n], off = a.map((c, k) => Math.max(...c.map((v, j) => Math.abs(v - r[k][j]))));
+    t.diagnostic(`${backend}, ${names[n]}: ${JSON.stringify(a)} against ${ref}'s ${JSON.stringify(r)}`);
+    assert.ok(Math.max(...off) <= 3, `${backend}, ${names[n]}: each colour within 3 of ${ref}'s (off by ${off})`);
+  }
+  // (P3's red, green and blue are outside sRGB: shown as sRGB's most, not as the P3 numbers read as sRGB, nor greyed)
+  assert.ok(seen.webgpu[1][0][0] > 240 && seen.webgpu[1][0][1] < 40, `Display P3's red shown red (${seen.webgpu[1][0]})`);
+});
 // (the owner, 2026-12-18: in the strip, back on pages read before, text showed a few px off, then jumped into place.
 // Study mode with the original as text: a page's layer let go far off has its pictures' addresses let go with it,
 // but the render thread kept the page's text, its pictures named by those addresses. Back on it, they could not be

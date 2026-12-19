@@ -8,7 +8,7 @@ import { headerSize } from '@lib/page-size.js';
 
 const scope = self as unknown as { onmessage: ((e: MessageEvent) => void) | null };
 
-type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; shrink?: boolean };
+type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; shrink?: boolean; raw?: boolean };
 // A JPEG still more than this many times its box's area after the DCT's scaling is made its box's size here (below)
 const FIT_OVER = 1.5;
 type Decoder = { decode(o?: { frameIndex?: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } }>; close(): void };
@@ -91,6 +91,24 @@ async function decode(j: Job): Promise<{ image: unknown; w: number; h: number; h
   return { image: small, w: rw, h: rh, how: 'cib-small', ow, oh };
 }
 
+// The page's pixels, RGBA in sRGB, for a GPU that takes them as bytes (WebGPU: render-thread.ts). Handed over as an
+// image, WebGPU's copy of it (copyExternalImageToTexture) goes through the browser's own cache of decoded pictures: every
+// page turned to stayed in it, some 7 MB a page, its uploads kept in the GPU process (desk path, single page turned to
+// the end: the renderer's cc 1.27 GB, the GPU process 765-779 MB against 567-570 by bytes, 2026-12-19). Converted
+// here, off the render thread (5-6 ms a 1136x1600 page); null where it can't be (the image goes as it is)
+async function rgba(image: VideoFrame | ImageBitmap, w: number, h: number): Promise<Uint8Array | null> {
+  if (typeof VideoFrame === 'undefined') return null;
+  let vf: VideoFrame | null = null;
+  try {
+    vf = image instanceof VideoFrame ? image : new VideoFrame(image, { timestamp: 0 });
+    if (vf.visibleRect?.width !== w || vf.visibleRect?.height !== h) return null;
+    const data = new Uint8Array(w * h * 4);
+    await vf.copyTo(data, { format: 'RGBA', colorSpace: 'srgb' } as VideoFrameCopyToOptions);
+    image.close();
+    return data;
+  } catch { return null; } finally { if (vf && vf !== image) vf.close(); }
+}
+
 let port: MessagePort | null = null;
 scope.onmessage = (e: MessageEvent) => {
   if (!e.data?.port) return;
@@ -101,7 +119,9 @@ scope.onmessage = (e: MessageEvent) => {
     const t0 = performance.now();
     try {
       const r = await decode(j);
-      port!.postMessage({ id: j.id, ok: true, image: r.image, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, type: await sniff(j.blob), ms: performance.now() - t0 }, [r.image as Transferable]);
+      const raw = j.raw ? await rgba(r.image as VideoFrame | ImageBitmap, r.w, r.h) : null;
+      if (raw) port!.postMessage({ id: j.id, ok: true, raw, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, type: await sniff(j.blob), ms: performance.now() - t0 }, [raw.buffer]);
+      else port!.postMessage({ id: j.id, ok: true, image: r.image, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, type: await sniff(j.blob), ms: performance.now() - t0 }, [r.image as Transferable]);
     } catch (err) {
       port!.postMessage({ id: j.id, ok: false, error: String((err as Error)?.message || err), ms: performance.now() - t0 });
     }
