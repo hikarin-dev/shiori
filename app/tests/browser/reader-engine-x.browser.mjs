@@ -332,6 +332,23 @@ test('stats for nerds: Y opens it with the engine\'s figures, its close button c
   assert.match(rows[2], /^\d+$/, 'frames a second');
   assert.match(await page.$eval('.rx-stats [data-field="changes"]', el => el.textContent), /^\d+ \/ \d+$/, 'shelves evicted and small words switched in the last second');
   assert.equal(await page.evaluate(() => localStorage.getItem('shiori:readerStats')), 'true');
+  for (const width of [1280, 360]) {
+    await page.setViewport({ width, height: 900 });
+    const overflow = await page.$eval('.rx-stats', el => {
+      const bounds = el.getBoundingClientRect();
+      const sample = el.querySelector('[data-field="page"]');
+      const saved = sample.textContent;
+      sample.firstChild.data = '436 / 1183 · 16 kept';
+      const clipped = [...el.querySelectorAll('dt, dd, .rx-spark')].filter(node => {
+        const r = node.getBoundingClientRect();
+        return r.width && (r.right > bounds.right - 8 || r.right > innerWidth || node.scrollWidth > node.clientWidth + 1);
+      }).map(node => node.dataset.field || node.tagName);
+      sample.firstChild.data = saved;
+      return clipped;
+    });
+    assert.deepEqual(overflow, [], 'labels, values and graphs fit inside the stats panel');
+  }
+  await page.setViewport({ width: 1280, height: 900 });
   await page.click('.rx-stats-close');
   await until(page, () => !document.querySelector('.rx-stats'), null, { what: 'closed by its button' });
   await page.keyboard.press('y');

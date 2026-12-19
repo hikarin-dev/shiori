@@ -889,8 +889,9 @@ html.reader-engine-x .scrub-segment.debug-loaded { --loaded-colour: var(--debug-
    left under its chapter pill (then beside the rail and under the pill, where the pill steps when crowded). It takes
    no click but its close button, and its figures change in place (tabular, so nothing shifts). */
 .rx-stats {
-  position: fixed; left: var(--sn-left, 12px); top: calc(var(--topbar-h, 0px) + var(--sn-top, 12px)); z-index: 40; pointer-events: none;
-  min-width: 300px; max-width: 420px; padding: 8px 10px; border-radius: var(--radius-6);
+  --stats-left: var(--sn-left, 12px);
+  position: fixed; left: var(--stats-left); top: calc(var(--topbar-h, 0px) + var(--sn-top, 12px)); z-index: 40; pointer-events: none;
+  box-sizing: border-box; width: min(420px, 100% - var(--stats-left) - 12px); padding: 8px 10px; border-radius: var(--radius-6);
   background: color-mix(in srgb, var(--popover) 78%, transparent); color: var(--popover-foreground);
   border: 1px solid var(--border); font: 11px/1.45 var(--font-mono); font-variant-numeric: tabular-nums;
 }
@@ -901,15 +902,15 @@ html.reader-engine-x .scrub-segment.debug-loaded { --loaded-colour: var(--debug-
 }
 html.reader-side-nav .rx-stats { top: var(--sn-top); }
 html.reader-side-nav[data-sn-pos="top"] .rx-stats { top: calc(var(--sn-top) + var(--sn-size) + 10px); }
-html.reader-side-nav[data-sn-pos="left"] .rx-stats { top: calc(var(--sn-top) + var(--sn-pill-h, var(--sn-size)) + 10px); left: calc(var(--sn-left) + var(--sn-size) + 10px); }
+html.reader-side-nav[data-sn-pos="left"] .rx-stats { top: calc(var(--sn-top) + var(--sn-pill-h, var(--sn-size)) + 10px); --stats-left: calc(var(--sn-left) + var(--sn-size) + 10px); }
 /* Figure, then its sparkline where it has one (the last ten seconds, YouTube's way); the engine's and the
    renderer's rows, which can say why the experimental engine or WebGPU isn't drawing, wrap across both. */
-.rx-stats dl { display: grid; grid-template-columns: max-content 1fr 64px; gap: 0 10px; margin: 0; align-items: center; }
+.rx-stats dl { display: grid; grid-template-columns: min(18ch, 39%) minmax(0, 1fr) min(64px, 16%); gap: 0 10px; margin: 0; align-items: center; overflow-wrap: anywhere; }
 .rx-stats dt { color: var(--muted-foreground); }
-.rx-stats dd { margin: 0; white-space: nowrap; }
+.rx-stats dd { margin: 0; }
 .rx-stats dd:is([data-field="engine"], [data-field="renderer"]) { grid-column: 2 / 4; white-space: normal; overflow-wrap: anywhere; }
 .rx-stats dd:is([data-field="engine"], [data-field="renderer"]) + .rx-spark { display: none; }
-.rx-spark { display: block; width: 64px; height: 12px; }
+.rx-spark { display: block; width: 100%; min-width: 0; height: 12px; }
 .scrub-segment.debug-loaded:is(.active, .tip) { background: color-mix(in srgb, var(--loaded-colour) 55%, #000); }
 /* The number of the page pointed at: one pill for the whole bar. It rises out of the bar at the first
    page pointed at, glides along it from page to page (_glideTip), and sinks back where it is. */
