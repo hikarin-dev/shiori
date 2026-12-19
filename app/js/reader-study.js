@@ -57,7 +57,7 @@ export function liveStudyPages(apply) {
     if (!rec || order < state.applied || (job != null && rec.pipeline?.job !== job)) return;
     if (!rec.bubbles?.length && rec.translated == null) return;
     state.applied = order;
-    const study = rec.bubbles?.length ? { url, bg: rec.studyBg != null, bubbles: rec.bubbles,
+    const study = rec.bubbles?.length ? { url, bg: rec.studyBg != null ? true : null, bubbles: rec.bubbles,
       page: rec.studyPage, job: rec.pipeline?.job, translated: rec.translated != null } : null;
     await apply(gid, n, url, study);
   };

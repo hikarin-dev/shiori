@@ -376,23 +376,6 @@ function _takeDimensions(ch, dims) {
   }
 }
 
-// Swap an <img> to the current-variant blob, decoding it first so the picture never blanks during
-// a translation-view toggle. The element keeps its measured size, so nothing shifts.
-async function _swapImg(imgEl, page) {
-  if (!imgEl || !page) return;
-  const url = await pageBlobUrl(page); if (_rsStopped) return;
-  if (!url) return;
-  if (!await _readyInBox(url, imgEl)) {
-    try { const pre = new Image(); pre.src = url; await pre.decode(); } catch {}
-  }
-  if (_rsStopped || url !== _pageUrlCache.get(_variantKey(page))) return;
-  const at = _shownAt[mode] || currentPage;
-  const visible = mode === 'double' ? _spreadAt(at) : null;
-  const n = visible ? (imgEl === imgLeft ? visible.lead : visible.trail) : at;
-  if (mode === 'strip' || pages[n - 1] !== page) return;
-  imgEl.src = url;
-  _showRendition(imgEl);
-}
 // Picture url made ready to show in img's box at screen size: true once its copy is held, false where the
 // original is the way to show it (decoded by the caller).
 async function _readyInBox(url, img) {
@@ -1913,8 +1896,7 @@ async function _refreshTranslations(gid, only = null, records = null) {
     const shown = mode === 'double' ? Object.values(_spreadAt(at)) : [at];
     if (!shown.some(n => urls.has(pages[n - 1]?.url))) return;
   }
-  _swapVisibleVariant();
-  _refreshBubbleLayers();
+  await _redrawView();
 }
 
 viewport.addEventListener('contextmenu', (e) => {
@@ -2186,6 +2168,7 @@ function _putPages(m, n, lead, trail, [lUrl, rUrl], nav) {
   _shownAt[m] = n;
   _scrollPageModeToStart();
   if (_bubbleLayersOn()) _refreshBubbleLayers();
+  else if (document.body.classList.contains('study-bubbles-active')) _clearBubbleLayers();
   return imgs;
 }
 
@@ -5128,19 +5111,42 @@ viewport.addEventListener('click', (e) => {
   setThumbsOpen(false);
 }, { capture: true, signal: _rsSignal });
 
-// Seamless variant switch: re-point the on-screen pages at the current variant in place —
-// decoded first so nothing blanks, keeping each page's measured size and the scroll position.
-// Both variants stay cached (keyed per variant), so toggling back is instant.
-function _swapVisibleVariant() {
-  if (mode === 'strip') {
+// Decode a whole spread and its overlays before replacing any of the visible
+// layers. Another switch, a new page result or navigation can overtake this work.
+let _variantSwap = 0;
+async function _redrawView() {
+  const swap = ++_variantSwap, m = mode;
+  if (_bubbleLayersOn() && !_studyLoaded) await _loadStudy();
+  if (_rsStopped || swap !== _variantSwap || mode !== m) return;
+  if (m === 'strip') {
     _syncStripWindow(true);
-  } else if (mode === 'single') {
-    _swapImg(mainImg, pages[(_shownAt.single || currentPage) - 1]);
-  } else if (mode === 'double') {
-    const { lead, trail } = _spreadAt(_shownAt.double || currentPage);
-    if (lead) _swapImg(imgLeft, pages[lead - 1]);
-    if (trail) _swapImg(imgRight, pages[trail - 1]);
+    _refreshBubbleLayers();
+    return;
   }
+  const at = _shownAt[m] || currentPage;
+  const { lead, trail } = m === 'double' ? _spreadAt(at) : { lead: at, trail: 0 };
+  const shown = [lead, trail].filter(Boolean);
+  const images = await Promise.all(shown.map(async n => {
+    const page = pages[n - 1], img = m === 'single' ? mainImg : n === lead ? imgLeft : imgRight;
+    const url = await pageBlobUrl(page);
+    if (_rsStopped || swap !== _variantSwap || !page || !url) return null;
+    if (_bubbleLayersOn()) await _readLayerPictures(page);
+    if (_rsStopped || swap !== _variantSwap) return null;
+    const faces = _pageFaces(n);
+    await Promise.all([
+      _whenDecoded(_overlayImageUrls(n)),
+      faces && _atMost(faces, FACE_WAIT_MS),
+      img.getAttribute('src') !== url && _readyInBox(url, img).then(ready => ready || _decodeFull(url)),
+    ]);
+    return { img, page, url };
+  }));
+  if (_rsStopped || swap !== _variantSwap || m !== mode || at !== (_shownAt[m] || currentPage)) return;
+  if (images.some(item => item && _pageUrlCache.get(_variantKey(item.page)) !== item.url)) return;
+  for (const item of images) if (item && item.img.getAttribute('src') !== item.url) {
+    item.img.src = item.url;
+    _showRendition(item.img);
+  }
+  _refreshBubbleLayers();
 }
 
 // ── Translate ⇄ Study view (one segmented toggle, mutually exclusive or both off) ──
@@ -5155,14 +5161,6 @@ function setView(target) {
   _redrawView();
   _updateViewToggle();
   platform.kv.set({ readerView: target });
-}
-
-// The pages on screen drawn again in the variant and with the overlays the view now asks for.
-function _redrawView() {
-  _swapVisibleVariant();      // re-point images to the right variant (study forces original)
-  _refreshBubbleLayers();     // builds overlays when they're on, tears them down otherwise
-  // Overlays come from the study layers; if they are still loading, build them once they land.
-  if (_bubbleLayersOn() && !_studyLoaded) _loadStudy().then(() => { if (_rsStopped) return; if (_bubbleLayersOn()) _refreshBubbleLayers(); });
 }
 
 // Reflect the current view on the segmented toggle (slides the indicator + tooltips).
@@ -5188,27 +5186,29 @@ studySeg.addEventListener('click', () => { if (hasStudy) setView(studyMode ? 'of
 // A page's pictures are held from the read that shows it (pageBlobUrl). A layer that shows them but
 // finds them not held (its page read before its study data was read again) is built once they are.
 const _picturesRead = new Map();   // page urls being read for their pictures
-function _layerWaitsForPictures(page) {
-  if (!picturesMissing(page.url)) return false;
-  if (!studyMode && translationView(studyFor(page.url), translateDisplay).overlay !== 'images') return false;
-  if (_picturesRead.has(page.url)) return true;
-  const read = api.pages.get(page.gid, page.pageNum, page.url, ['studyBg', 'texts']).catch(() => null);
-  _picturesRead.set(page.url, read);
-  read.then((record) => {
+function _readLayerPictures(page) {
+  if (!picturesMissing(page.url)) return null;
+  if (!studyMode && translationView(studyFor(page.url), translateDisplay).overlay !== 'images') return null;
+  if (_picturesRead.has(page.url)) return _picturesRead.get(page.url);
+  const read = api.pages.get(page.gid, page.pageNum, page.url, ['studyBg', 'texts']).catch(() => null).then(record => {
     if (_picturesRead.get(page.url) !== read) return;
     _picturesRead.delete(page.url);
-    if (_rsStopped) return;
-    notePictures(page.url, record);
-    if (_bubbleLayersOn()) _refreshBubbleLayers();
+    if (!_rsStopped) notePictures(page.url, record);
   });
-  return true;
+  _picturesRead.set(page.url, read);
+  return read;
 }
 
 // Build one page's overlay (reader-layers.js), with the page-turning areas under its balloons in page modes.
 function _renderBubbleLayer(wrap, pageNum) {
   const page = pages[pageNum - 1];
   if (!page) return;
-  if (_layerWaitsForPictures(page)) return;
+  const read = _readLayerPictures(page);
+  if (read) {
+    const swap = _variantSwap;
+    read.then(() => { if (!_rsStopped && swap === _variantSwap && _bubbleLayersOn()) _refreshBubbleLayers(); });
+    return;
+  }
   wrap.dataset.feedbackPage = String(pageNum);
   const zones = mode === 'strip' ? null
     : mode === 'single' ? [() => goTo(_flipTarget(_sideDir('left'))), () => goTo(_flipTarget(_sideDir('right')))]

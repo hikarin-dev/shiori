@@ -19,12 +19,15 @@ const { _buildStudyText, _buildStudySrc, _buildBubbleShape, _sharedShapes, _posi
 test('live study reads only the stored page and a late notification from a stale job cannot cancel the current page', async (t) => {
   const { liveStudyPages } = await import('../js/reader-study.js');
   const { pages } = await import('../js/api.js');
-  const pending = [], seen = [];
+  const pending = [], seen = [], backgrounds = [];
   t.mock.method(pages, 'get', (gid, n, url, pictures) => {
     assert.deepEqual([gid, n, url, pictures], ['g', 7, 'p', []]);
     return new Promise(resolve => pending.push(resolve));
   });
-  const receive = liveStudyPages((gid, n, url, study) => seen.push(study?.bubbles[0].tr || 'image'));
+  const receive = liveStudyPages((gid, n, url, study) => {
+    seen.push(study?.bubbles[0].tr || 'image');
+    backgrounds.push(study?.bg);
+  });
   const stored = tr => ({ pipeline: { job: 'new' }, studyBg: true, bubbles: [{ tr }] });
   const a = receive('g', 7, 'p', 'new'), stale = receive('g', 7, 'p', 'old');
   pending[1](stored('one'));
@@ -43,6 +46,10 @@ test('live study reads only the stored page and a late notification from a stale
   pending[4]({ pipeline: { job: 'new' } });
   await d;
   assert.deepEqual(seen, ['one', 'three'], 'an incomplete write keeps the last usable result');
+  const noBg = receive('g', 7, 'p', 'new');
+  pending[5]({ ...stored('no background'), studyBg: null });
+  await noBg;
+  assert.deepEqual(backgrounds, [true, true, null], 'the page source check treats any non-null background as present');
 });
 
 const box = { x: 0, y: 0, w: 0.2, h: 0.3 };

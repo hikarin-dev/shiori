@@ -37,12 +37,13 @@ async function seed(gid, study = false) {
   await page.close();
 }
 
-async function reader(t, { engineX, gid, view, display }) {
+async function reader(t, { engineX, gid, view, display, displaySize = true }) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); });
   await page.setViewport({ width: 1280, height: 900 });
   await page.evaluateOnNewDocument((o) => {
     localStorage.setItem('shiori:readerEngineX', String(o.engineX));
+    localStorage.setItem('shiori:readerDisplaySize', String(o.displaySize));
     localStorage.setItem('shiori:readerMode', '"single"');
     localStorage.setItem('shiori:readerFitMode', '"height"');
     localStorage.setItem('shiori:readerThumbsOpen', 'false');
@@ -52,7 +53,7 @@ async function reader(t, { engineX, gid, view, display }) {
     localStorage.setItem('shiori:readerTranslateDisplay', JSON.stringify(o.display));
     localStorage.setItem('shiori:readerDim', '0');
     window.__loads = (window.__loads || 0) + 1;
-  }, { engineX, view, display });
+  }, { engineX, view, display, displaySize });
   await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
   await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none'
     && document.getElementById('pageCounter')?.textContent.trim().length > 0, null, { what: 'the reader' });
@@ -96,6 +97,45 @@ async function finish(page, gid, n, kind) {
 
 for (const engineX of [false, true]) {
   const name = engineX ? 'the experimental engine' : 'the reader\'s own engine';
+  test(`${name}: toggling from study to a cold rendered translation never exposes the original`, { skip: !chromePath() }, async (t) => {
+    const gid = String(Number(GID) + (engineX ? 7 : 6));
+    await seed(gid, true);
+    const setup = await openPage(browser, origin);
+    await setup.goto(`${origin}/tasks`, { waitUntil: 'load' });
+    await setup.evaluate(async gid => {
+      const api = await import('/app/js/api.js');
+      const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+      g.fillStyle = '#48c'; g.fillRect(0, 0, 800, 1150);
+      await api.derived.putTranslation(gid, 2, { image: await c.convertToBlob(), pipeline: { job: 'pair' } });
+      g.fillStyle = '#4a4'; g.fillRect(0, 0, 800, 1150);
+      await api.derived.putStudy(gid, 2, { bg: await c.convertToBlob(), page: { w: 800, h: 1150 }, bubbles: [
+        { box: { x: .2, y: .2, w: .6, h: .1 }, region: { x: .15, y: .15, w: .7, h: .2 }, tr: 'Pair', src: '二' },
+      ] }, 'pair');
+    }, gid);
+    await setup.close();
+    const page = await reader(t, { engineX, gid, view: 'study', display: 'image', displaySize: false });
+    assert.ok(near(await middle(page), GREEN), 'starts in study');
+    await page.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = async function () {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return decode.call(this);
+      };
+    });
+    await page.keyboard.press('t');
+    const seen = [];
+    for (let i = 0; i < 40; i++) {
+      const colour = await middle(page);
+      seen.push(colour);
+      if (near(colour, BLUE)) break;
+    }
+    assert.ok(near(seen.at(-1), BLUE), 'the rendered page replaces the study page');
+    assert.ok(seen.every(c => near(c, GREEN) || near(c, BLUE)), `only the two complete views, saw ${JSON.stringify(seen)}`);
+    await page.keyboard.press('b');
+    for (let k = 0; k < 40 && !near(await middle(page), GREEN); k++) await sleep(30);
+    assert.ok(near(await middle(page), GREEN), 'study can be restored');
+  });
+
   test(`${name}: study already open takes a one-page batch without waiting for progress`, { skip: !chromePath() }, async (t) => {
     const gid = String(Number(GID) + (engineX ? 5 : 4));
     await seed(gid, true);
