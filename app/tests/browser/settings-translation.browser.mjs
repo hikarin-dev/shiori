@@ -44,6 +44,9 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The page at `path` with `storage` (raw localStorage values by key, set once before it loads),
 // Translation shown.
+// Developer mode, where the benchmark and a server of one's own are offered (app/js/dev-mode.js).
+const dev = (storage) => ({ ...storage, 'shiori:devMode': '1' });
+
 async function open(t, path, { storage = {}, viewport, galleries = false } = {}) {
   const page = await openPage(browser, origin, { allow: [tr.origin, ...(away ? [away.origin] : [])] });
   t.after(() => page.close().catch(() => {}));
@@ -235,7 +238,7 @@ test(`the status badge through checking, online and offline`, async (t) => {
   if (skip(t)) return;
   tr.state.delay = 600;
   t.after(() => { tr.state.delay = 0; tr.state.online = true; });
-  const page = await open(t, NEW, { storage: configured() });
+  const page = await open(t, NEW, { storage: dev(configured()) });
   await until(page, () => document.getElementById('translateStatusBadge').textContent === '○ Checking…', null, { what: 'checking' });
   await until(page, () => document.getElementById('translateStatusBadge').textContent === '● Server online', null, { what: 'online' });
   assert.equal(await page.$eval('#translationBenchmark', (el) => !el.hidden && getComputedStyle(el).display !== 'none'), true, 'the benchmark, for a local server that answers');
@@ -262,14 +265,38 @@ test(`nothing is contacted before a server is configured, and no address or toke
   assert.equal(await page.$eval('#translateCapsNote', (n) => n.textContent), 'Connect to a translation server to choose models.');
   await page.keyboard.press('Escape');
   await until(page, () => !(document.querySelector('#translateBox[data-open]')), null, { what: 'closed' });
-  // A server of one's own is closed (app/js/translate-server.js): the section is the account's row.
+  // A server of one's own is offered in developer mode only (app/js/dev-mode.js): the section is the account's row.
   assert.deepEqual(await page.evaluate(() => ['translateServerInput', 'translateTokenInput', 'checkTranslateBtn', 'translateAccountRow'].map((id) => !!document.getElementById(id))), [false, false, false, true]);
+});
+
+test('developer mode: the version in About pressed seven times offers a server of one\'s own, seven more take it away', async (t) => {
+  if (skip(t)) return;
+  const page = await open(t, NEW, { storage: {} });
+  const fields = () => page.evaluate(() => ['translateServerInput', 'translateTokenInput', 'checkTranslateBtn'].map((id) => !!document.getElementById(id)));
+  const pressVersion = async (times) => {
+    await page.click('#aboutBtn');
+    await until(page, () => !!document.getElementById('aboutVersion')?.textContent, null, { what: 'About' });
+    for (let i = 0; i < times; i++) await page.click('#aboutVersion');
+    const said = await page.evaluate(() => document.querySelector('[data-slot="status-pill"]')?.textContent);
+    await page.keyboard.press('Escape');
+    await until(page, () => !document.querySelector('#aboutBox[data-open]'), null, { what: 'About closed' });
+    return said;
+  };
+  assert.deepEqual(await fields(), [false, false, false]);
+  assert.equal(await pressVersion(6), '1 more to turn on developer mode', 'six presses: one to go');
+  assert.deepEqual(await fields(), [false, false, false], 'six are not enough');
+  assert.equal(await pressVersion(7), 'Developer mode on');
+  assert.deepEqual(await fields(), [true, true, true], 'the fields come');
+  assert.equal(await page.evaluate(() => localStorage.getItem('shiori:devMode')), '1', 'kept on this device');
+  assert.equal(await pressVersion(7), 'Developer mode off');
+  assert.deepEqual(await fields(), [false, false, false], 'and go');
+  assert.deepEqual(page.problems.filter((p) => !/Failed to load resource/.test(p)), []);
 });
 
 test('the benchmark only for a server on this machine: one elsewhere that answers gets none', async (t) => {
   if (skip(t)) return;
   if (!away) { t.skip('no second loopback address'); return; }
-  const page = await open(t, NEW, { storage: configured(away.origin) });
+  const page = await open(t, NEW, { storage: dev(configured(away.origin)) });
   await until(page, () => document.getElementById('translateStatusBadge').textContent === '● Server online', null, { what: 'online' });
   await pause(200);
   assert.equal(await page.$eval('#translationBenchmark', (el) => el.hidden || getComputedStyle(el).display === 'none'), true, NEW);
@@ -392,7 +419,7 @@ async function loadBenchmark(page) {
 
 test('the benchmark: a run and its report, View last report, Compare JSON…, Escape', async (t) => {
   if (skip(t)) return;
-  const page = await open(t, NEW, { storage: configured(), galleries: true });
+  const page = await open(t, NEW, { storage: dev(configured()), galleries: true });
   await until(page, () => !document.getElementById('translationBenchmark').hidden, null, { what: 'the card' });
   assert.equal(await page.$eval('#benchmarkLast', (b) => b.disabled), true, 'no report yet');
   await loadBenchmark(page);
@@ -433,7 +460,7 @@ test('the benchmark: a run and its report, View last report, Compare JSON…, Es
 
 test('the benchmark: Stop cancels the job under way and leaves a report saying so; the estimate as 1.3\'s', async (t) => {
   if (skip(t)) return;
-  const page = await open(t, NEW, { storage: configured(), galleries: true });
+  const page = await open(t, NEW, { storage: dev(configured()), galleries: true });
   await page.click('#benchmarkLoad');
   await until(page, () => /galleries\.$/.test(document.getElementById('benchmarkStatus').textContent), null, { what: 'loaded' });
   const now = await page.$eval('.benchmark-estimate', (p) => p.textContent);
@@ -465,7 +492,7 @@ test('the benchmark: Stop cancels the job under way and leaves a report saying s
 
 test('the benchmark: going to another page of the app while it runs asks first; staying keeps it running, leaving cancels its job', async (t) => {
   if (skip(t)) return;
-  const page = await open(t, NEW, { storage: configured(), galleries: true });
+  const page = await open(t, NEW, { storage: dev(configured()), galleries: true });
   await until(page, () => !document.getElementById('translationBenchmark').hidden, null, { what: 'the card' });
   await loadBenchmark(page);
   tr.state.hold = true;

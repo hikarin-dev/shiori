@@ -1,11 +1,16 @@
 // The About dialog (Settings' header): the brand, the app's version and a link to its repository, then
 // the changelog, which scrolls on its own. A sectioned dialog 520px wide (lg): focus held inside it
 // and taken first by its close (1.3's), Escape or a press beside it closes it, and focus goes back to
-// About. Its text on Settings' 1.5 line; the changelog drawn as 1.3's (./changelog.css).
-import { useEffect, useState } from 'react';
+// About. Its text on Settings' 1.5 line; the changelog drawn as 1.3's (./changelog.css). The version,
+// pressed seven times in a row, turns developer mode on or off (app/js/dev-mode.js), the last three
+// counted down on the status pill.
+import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { StatusToast } from '@/components/ui/toast';
+import { useT } from '@/lib/i18n';
+import { devMode, setDevMode } from '@lib/dev-mode.js';
 import { readAbout, type About } from '@/lib/about';
 import './changelog.css';
 
@@ -25,8 +30,30 @@ function useAbout() {
   return about;
 }
 
+// Seven presses of the version, each within 1.5s of the last and About open the while, switch developer mode.
+const PRESSES = 7, GAP = 1500;
+function useVersionPresses(open: boolean) {
+  const t = useT();
+  const presses = useRef({ n: 0, at: 0 });
+  useEffect(() => { presses.current.n = 0; }, [open]);   // (each opening counts from the start)
+  const [said, setSaid] = useState({ text: '', seq: 0 });
+  const press = () => {
+    const now = performance.now(), p = presses.current;
+    p.n = now - p.at > GAP ? 1 : p.n + 1;
+    p.at = now;
+    const on = devMode(), left = PRESSES - p.n;
+    if (left <= 0) {
+      p.n = 0;
+      setDevMode(!on);
+      setSaid((s) => ({ text: t(on ? 'dev.off' : 'dev.on'), seq: s.seq + 1 }));
+    } else if (left <= 3) setSaid((s) => ({ text: t(on ? 'dev.off_in' : 'dev.on_in', { n: left }), seq: s.seq + 1 }));
+  };
+  return { said, press };
+}
+
 export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const about = useAbout();
+  const { said, press } = useVersionPresses(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent id="aboutBox" size="lg" layout="sectioned" className="leading-[1.5]" initialFocus={() => document.getElementById('aboutClose')}>
@@ -34,7 +61,7 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <div className="about-brand flex min-w-0 items-center gap-[8px]">
             <div className="brand-icon"><img alt="" src="icons/shiori-logo.svg" /></div>
             <DialogTitle id="aboutTitle" className="flex-none tracking-[-0.3px] text-primary">Shiori</DialogTitle>
-            <Badge id="aboutVersion" size="sm">{about?.version ?? ''}</Badge>
+            <Badge id="aboutVersion" size="sm" onClick={press}>{about?.version ?? ''}</Badge>
           </div>
           <div className="flex shrink-0 items-center gap-[4px]">
             {/* Over the corner X's wider press under a finger (the X is 4px off it): its own press stays whole. */}
@@ -46,6 +73,7 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         </DialogHeader>
         <DialogBody id="aboutChangelog" className="changelog" dangerouslySetInnerHTML={{ __html: about?.changelog ?? '' }} />
       </DialogContent>
+      <StatusToast text={said.text} seq={said.seq} />
     </Dialog>
   );
 }

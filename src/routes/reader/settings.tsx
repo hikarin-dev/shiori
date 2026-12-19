@@ -38,6 +38,7 @@ import { Eyebrow } from '@/components/ui/text';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useT, type Translate } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useDevMode } from '@/lib/dev-mode';
 import { getActions, getTab, hasValues, isOpen, registerParts, setTab, subscribe, useSettingsValue, type SettingsActions, type SettingsValues } from './settings-store';
 
 // ── Icons (1.3's drawings: Lucide's lines) ──
@@ -450,6 +451,7 @@ const FONTS = [
 
 const Display = memo(function Display({ act, t, pickers }: { act: SettingsActions; t: Translate; pickers: Pickers }) {
   const ids = useId();
+  const dev = useDevMode();   // (Show loaded pages: developer mode's)
   const imageOrText = (value: string, image: string, attr: string, onPick: (v: string) => void) => (
     <Choices value={value} size="sm" attr={attr} onPick={onPick} items={[{ value: image, label: t('set.image') }, { value: 'text', label: t('set.text') }]} />
   );
@@ -512,7 +514,7 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
         </div>
       </Section>
       <Section title={t('rd.sec_debug')}>
-        <BoundSwitch pick={(v) => v.debugLoaded} id="readerDebugLoaded" label={t('rd.debug_loaded')} tip={t('rd.debug_loaded_desc')} onChange={act.debugLoaded} />
+        {dev && <BoundSwitch pick={(v) => v.debugLoaded} id="readerDebugLoaded" label={t('rd.debug_loaded')} tip={t('rd.debug_loaded_desc')} onChange={act.debugLoaded} />}
         <BoundSwitch pick={(v) => v.displaySize} id="readerDisplaySize" label={t('rd.debug_display_size')} tip={t('rd.debug_display_size_desc')} onChange={act.displaySize} />
       </Section>
       {/* not on a touch screen, where the sheet would grow to the whole window: there it is Settings → Reader's */}
