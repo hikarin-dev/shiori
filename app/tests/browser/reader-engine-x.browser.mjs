@@ -324,6 +324,7 @@ test('stats for nerds: Y opens it with the engine\'s figures, its close button c
   assert.match(rows[0], /\S/, 'the engine named');
   assert.match(rows[1], /WebGPU|WebGL2/, 'the renderer named');
   assert.match(rows[2], /^\d+$/, 'frames a second');
+  assert.match(await page.$eval('.rx-stats [data-field="changes"]', el => el.textContent), /^\d+ \/ \d+$/, 'shelves evicted and small words switched in the last second');
   assert.equal(await page.evaluate(() => localStorage.getItem('shiori:readerStats')), 'true');
   await page.click('.rx-stats-close');
   await until(page, () => !document.querySelector('.rx-stats'), null, { what: 'closed by its button' });

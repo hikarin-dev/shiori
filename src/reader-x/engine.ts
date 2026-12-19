@@ -1720,6 +1720,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     setStat('grey', `${s.greyPct}%`);
     setStat('page', `${s.page} / ${s.count} · ${t('stats.resident', { n: s.resident })}`);
     setStat('gpu', `${mb(s.texMB)} / ${mb(s.texBudgetMB)} MB`);
+    setStat('changes', `${s.evicted} / ${s.switched}`);
     setStat('gpu_text', s.textBudgetMB ? `${mb(s.textMB)} / ${mb(s.textBudgetMB)} MB · ${s.glyphs}` : '–');   // (the atlas's texels holding fields, and how many)
     setStat('ram', `${mb(s.fileMB)} / ${mb(s.fileBudgetMB)} MB · ${s.files}`);
     setStat('decoders', `${s.busy} / ${s.threads}`);

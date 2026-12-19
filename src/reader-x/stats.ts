@@ -15,7 +15,7 @@ const ROWS = [
   ['painted', 'stats.painted'], ['passed', 'stats.passed'], ['grey', 'stats.grey'], ['page', 'stats.page'],
   ['gpu', 'stats.gpu'], ['gpu_text', 'stats.gpu_text'], ['ram', 'stats.ram'], ['decoders', 'stats.decoders'], ['queue', 'stats.queue'],
   ['decodes', 'stats.decodes'], ['drops', 'stats.drops'], ['upload', 'stats.upload'], ['reads', 'stats.reads'],
-  ['camera', 'stats.camera'],
+  ['camera', 'stats.camera'], ['changes', 'stats.changes'],
 ] as const;
 export type StatsField = (typeof ROWS)[number][0];
 

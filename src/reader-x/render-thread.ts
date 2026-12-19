@@ -253,6 +253,7 @@ export function renderThread(scope: Scope) {
     return all;
   }
   function letGo(sh: Shelf) {
+    if (statsOn) ST.evicted.push(performance.now());
     for (const bk of sh.keys) bitmapAt.delete(bk);
     sh.keys = []; sh.x = 0; evictions++; starved.clear(); waiting.clear();
     if (probe) textEv.push([performance.timeOrigin + performance.now(), 'shelf', sh.y, sh.h]);
@@ -539,9 +540,21 @@ export function renderThread(scope: Scope) {
         const bk = bitmapKey(E, bitPen(o, sh)[2], 0, key, g[o + 5], lcdOf(g, o, E));
         if (!bitmap(bk, true) && !blank.has(bk)) small = false;
       }
-      if (probe) {
-        let k = 0; for (let j = 0; j < n; j++) if (g[j * GLYPH + 3] * W < SMALL_PX) k++;
-        if (k) { smallBy.push([q.i, fill ? 'fill' : small ? 'bitmaps' : 'curves', k]); const was = lastSmall.get(q.i); if (was !== undefined && was !== small) { swaps[small ? 1 : 0] += k; textEv.push([performance.timeOrigin + performance.now(), 'swap', q.i, small ? 'b' : 'c', k, Math.round(performance.now() - viewAt)]); } nowSmall.set(q.i, small); }
+      if (probe || statsOn) {
+        let k = 0;
+        for (let j = 0; j < n; j++) if (g[j * GLYPH + 3] * W < SMALL_PX) k++;
+        if (k) {
+          if (probe) smallBy.push([q.i, fill ? 'fill' : small ? 'bitmaps' : 'curves', k]);
+          const was = lastSmall.get(q.i);
+          if (was !== undefined && was !== small) {
+            if (statsOn) ST.switched.push([performance.now(), k]);
+            if (probe) {
+              swaps[small ? 1 : 0] += k;
+              textEv.push([performance.timeOrigin + performance.now(), 'swap', q.i, small ? 'b' : 'c', k, Math.round(performance.now() - viewAt)]);
+            }
+          }
+          nowSmall.set(q.i, small);
+        }
       }
       // (balloon after balloon, its outlines under its glyphs: a later balloon's outline over an earlier one's text, as
       // the DOM draws them)
@@ -598,7 +611,7 @@ export function renderThread(scope: Scope) {
         q.runs = runs; lcdIdx.length = 0; lcdCol.length = 0;
       }
     }
-    if (probe) lastSmall = nowSmall;
+    if (probe || statsOn) lastSmall = nowSmall;
     return { inst: glyphBuf.subarray(0, glyphN * GLYPH_F), keys: fill ? keys : null };
   }
   // Views switched in place: the pictures of the views left are kept for the pages near the screen (kept: by
@@ -1336,6 +1349,7 @@ export function renderThread(scope: Scope) {
   const ST = {
     frames: [] as { t: number; dt: number; pages: number[]; greys: number[]; grey: number; n: number }[],
     passed: [] as [number, number][], at: null as null | { y: number; s: number },   // [time, page] for each page the view passed over
+    evicted: [] as number[], switched: [] as [number, number][],
     decodes: [] as number[], drops: [] as number[], formats: {} as Record<string, { n: number; ms: number }>, lastDraw: 0,
   };
   function noteFrame(t: number, quads: Quad[]) {
@@ -1365,6 +1379,8 @@ export function renderThread(scope: Scope) {
   function postStats() {
     const now = performance.now(), since = now - 1000;
     ST.frames = ST.frames.filter((f) => f.t >= since);
+    ST.evicted = ST.evicted.filter(t => t >= since);
+    ST.switched = ST.switched.filter(([t]) => t >= since);
     ST.passed = ST.passed.filter(([t]) => t >= since); ST.decodes = ST.decodes.filter((x) => x >= since); ST.drops = ST.drops.filter((x) => x >= since);
     const dts = ST.frames.map((f) => f.dt).filter((d) => d > 0 && d < 1000).sort((a, b) => a - b);
     const q = (p: number) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(dts.length * p))] : 0);
@@ -1382,6 +1398,7 @@ export function renderThread(scope: Scope) {
     const page = S ? stripPage(view, S, cam.y) : (SP[cam.s]?.[0] ?? SP[cam.s - 1]?.at(-1) ?? 0);
     const aim = S ? stripPage(view, S, Math.max(0, cam.ty + vel * (latency + fileLat) / 1000)) : (SP[Math.max(0, Math.min(SP.length - 1, cam.s + Math.sign(vel) * Math.ceil(lead)))]?.[0] ?? page);
     post({ type: 'stats', s: {
+      evicted: ST.evicted.length, switched: ST.switched.reduce((n, [, k]) => n + k, 0),
       fps: ST.frames.length, p50: q(0.5), p95: q(0.95), slow: dts.filter((d) => d > 20).length,
       painted: painted.size, passed: passed.size, missed, unseen, greyFrames, greyPct: all ? Math.round(grey / all * 100) : 0, page: page + 1, count, resident, files,
       texMB: (texBytes - keptBytes) / 2 ** 20, texBudgetMB: pageBudget() / 2 ** 20, textMB: be?.text === 'gpu' && viewKey !== 'off' ? atlasUsed() + storeTop * 16 / 2 ** 20 : 0, textBudgetMB: be?.text === 'gpu' && viewKey !== 'off' ? (be.atlasSize ** 2 + be.storeSize * 16) / 2 ** 20 : 0, glyphs: bitmapAt.size + placed.size, fileMB: fileBytes / 2 ** 20, fileBudgetMB: fileBudget * budgetShare / 2 ** 20,
@@ -1561,7 +1578,7 @@ export function renderThread(scope: Scope) {
         break;
       }
       case 'lose': loseNow(); break;
-      case 'stats': statsOn = !!m.on; ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
+      case 'stats': statsOn = !!m.on; ST.evicted = []; ST.switched = []; if (!probe) lastSmall.clear(); ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
       case 'dump': post({ type: 'dump', state: { putLog, sceneLog, unsizedShown, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, curvesOnlyN: [...shapes.values()].filter((v) => v && !v.canvas).length, evictions, atlasSide: be?.atlasSize ?? 0, atlasGrows, swaps, pageBudgetMB: pageBudget() / 2 ** 20, avgFile, fileBudgetMB: fileBudget * budgetShare / 2 ** 20, textShareMB: textShare() / 2 ** 20, texBudgetMB: texBudget / 2 ** 20, picMB: [...pics.values()].reduce((a, p) => a + (p.tex?.bytes || 0), 0) / 2 ** 20, texSizes: P.map((p, i) => (p.tex ? `${i}:${p.tex.w}x${p.tex.h}` : '')).filter(Boolean).join(' '), missingFrames, staleDrawn, lacks: [...lacks], smallBy, bitmapKeys: [...bitmapAt.keys()].slice(0, 4), atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), busy: P.map((p, i) => (p.busy ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;

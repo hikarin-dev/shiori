@@ -412,6 +412,7 @@ export default {
   'stats.gpu': 'GPU pages',
   'stats.ram': 'Page files',
   'stats.gpu_text': 'GPU text',
+  'stats.changes': 'Shelves evicted / text swaps per s',
   'stats.decoders': 'Decoders busy',
   'stats.queue': 'Queue · uploads',
   'stats.decodes': 'Decodes',
