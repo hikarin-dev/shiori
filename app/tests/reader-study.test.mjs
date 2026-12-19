@@ -16,6 +16,35 @@ globalThis.document = {
 };
 const { _buildStudyText, _buildStudySrc, _buildBubbleShape, _sharedShapes, _positionBubbleIndicator } =
   await import('../js/reader-study.js');
+test('live study reads only the stored page and a late notification from a stale job cannot cancel the current page', async (t) => {
+  const { liveStudyPages } = await import('../js/reader-study.js');
+  const { pages } = await import('../js/api.js');
+  const pending = [], seen = [];
+  t.mock.method(pages, 'get', (gid, n, url, pictures) => {
+    assert.deepEqual([gid, n, url, pictures], ['g', 7, 'p', []]);
+    return new Promise(resolve => pending.push(resolve));
+  });
+  const receive = liveStudyPages((gid, n, url, study) => seen.push(study?.bubbles[0].tr || 'image'));
+  const stored = tr => ({ pipeline: { job: 'new' }, studyBg: true, bubbles: [{ tr }] });
+  const a = receive('g', 7, 'p', 'new'), stale = receive('g', 7, 'p', 'old');
+  pending[1](stored('one'));
+  await stale;
+  pending[0](stored('one'));
+  await a;
+  assert.deepEqual(seen, ['one']);
+
+  const b = receive('g', 7, 'p', 'new'), c = receive('g', 7, 'p', 'new');
+  pending[3](stored('three'));
+  await c;
+  pending[2](stored('two'));
+  await b;
+  assert.deepEqual(seen, ['one', 'three'], 'an older reply never overwrites a newer one');
+  const d = receive('g', 7, 'p', 'new');
+  pending[4]({ pipeline: { job: 'new' } });
+  await d;
+  assert.deepEqual(seen, ['one', 'three'], 'an incomplete write keeps the last usable result');
+});
+
 const box = { x: 0, y: 0, w: 0.2, h: 0.3 };
 const builders = {
   translation: style => _buildStudyText({ tr: 'Hello world!', box, style }, true, 1000),

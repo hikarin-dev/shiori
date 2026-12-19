@@ -26,7 +26,7 @@ import { openPageMenu, closePageMenu, pageStatus, clearPageStatus } from '@lib/r
 import { openPageProperties, propertiesOpen, closePageProperties } from '@lib/reader-properties.js';
 import { openFeedback, feedbackOpen, closeFeedback } from '@lib/reader-feedback.js';
 import { feedbackKey, feedbackTarget } from '@lib/feedback.js';
-import { studyFor, studyPrefs, picturesMissing, forgetStudy, loadStudyRecords, _setStudyTextSelectable } from '@lib/reader-study.js';
+import { studyFor, studyPrefs, picturesMissing, forgetStudy, loadStudyRecords, liveStudyPages, _setStudyTextSelectable } from '@lib/reader-study.js';
 import { translationView } from '@lib/page-image.js';
 import { toggleStats } from '@lib/reader-stats.js';
 import { READER_DOCUMENT } from '@lib/reader.js';
@@ -474,6 +474,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let filesSent = 0;
   const sentAt = new Map<number, number>();
   const readLog: [number, number][] = [];   // files read: when, bytes (stats for nerds' library read speed)
+  const revisions = new Map<number, number>();   // incremented when a stored translation replaces a pending read
   const readingP = new Map<number, Promise<unknown>>();   // (a page's file being read: its study pictures come with it)
   function pumpFiles() {
     while (reading.size < READS) {
@@ -484,7 +485,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       const pic = picOf();   // (the picture this view shows: a file read for a view since left is let go)
       const p = readFile(i);
       readingP.set(i, p);
-      p.then((blob) => { reading.delete(i); readingP.delete(i); if (blob) readLog.push([performance.now(), blob.size]); if (!stopped) { sentAt.set(i, ++filesSent); want = want.filter((k) => k !== i); worker?.postMessage({ type: 'file', i, blob, pic }); pumpFiles(); } });
+      p.then((blob) => {
+        reading.delete(i);
+        if (stopped) return;
+        if (readingP.get(i) !== p) { pumpFiles(); return; }
+        readingP.delete(i);
+        if (blob) readLog.push([performance.now(), blob.size]);
+        sentAt.set(i, ++filesSent);
+        want = want.filter((k) => k !== i);
+        worker?.postMessage({ type: 'file', i, blob, pic });
+        pumpFiles();
+      });
     }
   }
   // (until the gallery is open, the view asked for last: a press on T, B or their buttons as the engine starts
@@ -531,6 +542,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
   async function readFile(i: number): Promise<Blob | null> {
     if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
+    const rev = revisions.get(i), key = keyOf();
     try {
       // a translation: the picture the view shows (pageSource: the translated one, or the clean background its text
       // goes over), with the study pictures its layer shows (notePictures); study mode: the original, and those
@@ -544,8 +556,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       // wasn't asked for, and true read as an address gave the page's HTML, a picture never decoded, the page grey
       // for good (2026-12-17))
       if (srcOf(rec) === true) rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['blob', 'studyBg', 'texts'] : ['translated', 'studyBg', 'blob']);
+      if (stopped) return null;
+      if (revisions.get(i) !== rev) return picOf() === 'o' && rec?.blob instanceof Blob ? rec.blob : null;
       if (rec && rec.translated == null && rec.studyBg == null) readPlain.add(i); else readPlain.delete(i);
-      if (rec && textOn) notePictures(urls[i], layerPictures(i, rec));
+      if (rec && textOn && keyOf() === key) notePictures(urls[i], layerPictures(i, rec));
       const src = srcOf(rec);
       return src && src !== true ? await imageToBlob(src) : null;
     } catch { return null; }
@@ -1213,20 +1227,48 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (stopped) return;
     const done = list.filter((_, j) => now[j] && (now[j].translated != null || now[j].studyBg != null));
     if (!done.length) return;
-    for (const i of done) readPlain.delete(i);
+    await refreshPages(g, done);
+  }
+  const liveStudy = liveStudyPages(async (g: string, n: number, url: string, study: unknown) => {
+    const i = (series ? chs.find((c) => String(c.id) === g)?.start ?? -1 : 0) + n - 1;
+    if (stopped || urls[i] !== url || numOf(i) !== n || String(gidOf(i)) !== g) return;
+    translatable = true;
+    await refreshPages(g, [i], new Map([[g, study ? [study] : []]]));
+  });
+  async function refreshPages(g: string, done: number[], records?: Map<string, unknown[]>) {
+    for (const i of done) {
+      readPlain.delete(i);
+      revisions.set(i, (revisions.get(i) || 0) + 1);
+      if (picOf() !== 'o') readingP.delete(i);
+    }
     forgetStudy(done.map((i) => urls[i]));
-    studyLists = null;   // (a view switched to later reads its records again)
-    try { await loadStudyRecords([g]); } catch {}
+    if (!records) studyLists = null;
+    else if (studyLists?.has(g)) {
+      const changed = new Set(done.map((i) => urls[i]));
+      studyLists.set(g, [...(studyLists.get(g) || []).filter((s) => !changed.has(s.url)), ...records.get(g)!]);
+    }
+    try { await loadStudyRecords([g], records); } catch {}
     if (stopped) return;
-    if (!studyable && done.some((i) => studyFor(urls[i])?.bubbles?.length)) { studyable = true; viewsOf = { gid, translatable, studyable }; syncSide(); }
+    if (done.some((i) => studyFor(urls[i])?.bubbles?.length)) studyable = true;
+    viewsOf = { gid, translatable, studyable };
+    syncSide();
     // what changes on screen: the picture in the translation view (its original until now), the text where the view
     // lays one and the page's layer is built (those near); the views left keep none of these pages
     const texted = new Set(layers ? layers.refresh(done) : []);
-    for (const i of texted) textured.delete(i);   // (its text read again, the old shown till the new comes)
-    worker?.postMessage({ type: 'refresh', list: done.map((i) => ({ i, pic: translated, text: textOn && texted.has(i) })) });
+    for (const i of done) {
+      textured.delete(i);
+      for (const key of ['tr-text', 'tr-image', 'study']) sentScene.delete(`${key}:${i}`);
+      if (firstBlob?.i === i) firstBlob = null;
+    }
+    worker?.postMessage({ type: 'refresh', list: done.map((i) => ({ i, pic: picOf() !== 'o', text: textOn && texted.has(i) })) });
     if (layers) textNear(true);
   }
   const dropJobs = platform.jobs.subscribe((event: any) => {
+    if (event?.type === 'TRANSLATION_STORED' && ownGid(String(event.gid))) {
+      const g = String(event.gid), start = series ? chs.find((c) => String(c.id) === g)!.start : 0;
+      void liveStudy(g, event.pageNum, urls[start + event.pageNum - 1], event.job);
+      return;
+    }
     if (event?.kind !== 'translate' || !ownGid(String(event.gid))) return;
     if (event.status === 'started' || event.status === 'progress') { queueLive(String(event.gid)); return; }
     if (event.status === 'done' || (pageJob < 0 && (event.status === 'error' || event.status === 'cancelled'))) void live(String(event.gid));
@@ -1391,12 +1433,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       // own reads behind them)
       pictures: (i: number) => (async () => {
         try {
+          const rev = revisions.get(i), key = keyOf();
           await readingP.get(i);
-          if (!picturesMissing(urls[i])) return;
+          if (stopped || rev !== revisions.get(i) || key !== keyOf() || !picturesMissing(urls[i])) return;
           const none = layerPictures(i, null);
           if (none) { notePictures(urls[i], none); return; }
           const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['studyBg', 'texts'] : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated'));
-          if (rec && !stopped) notePictures(urls[i], rec);
+          if (rec && !stopped && rev === revisions.get(i) && key === keyOf()) notePictures(urls[i], rec);
         } catch {}
       })(),
     });
@@ -1405,7 +1448,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
   // The layers are built for the pages near, as those change (never a frame's task), read for their text
   // (readScenes), and placed for the pointer only at rest.
-  let nearKey = '', placeTimer = 0, placed = false, inPlace = false, studyLists: unknown = null;
+  let nearKey = '', placeTimer = 0, placed = false, inPlace = false, studyLists: Map<string, any[]> | null = null;
   function onScreen(y: number, s: number) {
     if (!S) return SP[s] || [];
     const out: number[] = [];
@@ -1653,7 +1696,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     hoverKey = '';
     idleBuild.clear(); idleSkip.clear();
     worker?.postMessage({ type: 'showView', pic: picOf(), key: keyOf(), text: textOn });
-    layers?.stop(); layers = null; nearKey = '';
+    layers?.stop(); layers = null; nearKey = ''; textured.clear();
     if (textOn) { startLayers({ study: studyLists }); placed = true; textNear(true); } else layerHost.remove();
     syncSide(); update();
   }
@@ -1836,9 +1879,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // (a chapter whose translation is under way too: its view offered, each page as it comes, live)
     translatable = o.refs.some((_: unknown, k: number) => !!o.metas[k]?.translated || !!o.translating?.[k]);
     // (study layers listed later, below, where the opening had none: known already if the engine started again)
-    studyable = (Array.isArray(o.study) && o.study.some((l: unknown) => Array.isArray(l) ? l.length > 0 : !!l)) || (viewsOf?.gid === gid && viewsOf.studyable);
+    studyable = (o.study instanceof Map && [...o.study.values()].some((l) => l?.length)) || (viewsOf?.gid === gid && viewsOf.studyable);
     opened = true;
     viewsOf = { gid, translatable, studyable };
+    if (o.study instanceof Map) studyLists = o.study;
     if (o.first?.record) {
       if (o.first.record.translated == null && o.first.record.studyBg == null) readPlain.add(cur);
       if (textOn) notePictures(urls[cur], layerPictures(cur, o.first.record));
@@ -1847,7 +1891,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       if (b instanceof Blob) firstBlob = { i: cur, blob: b };
     }
     // study mode offered where the gallery has study layers (read here where the opening didn't)
-    if (!studyable) api.derived.studyList(gid).then((l: unknown[]) => { if (!stopped && l?.length) { studyable = true; viewsOf = { gid, translatable, studyable }; syncSide(); } }).catch(() => {});
+    if (!studyable && !o.study) api.derived.studyList(gid).then((l: unknown[]) => {
+      if (stopped || !l?.length) return;
+      if (!series && !studyLists) studyLists = new Map([[gid, l]]);
+      studyable = true; viewsOf = { gid, translatable, studyable }; syncSide();
+    }).catch(() => {});
     releaseOpening(opening);
     mode = ['single', 'double', 'strip'].includes(saved.readerMode) ? saved.readerMode : 'strip';
     fit = ['off', 'width', 'height'].includes(saved.readerFitMode) ? saved.readerFitMode : 'off';

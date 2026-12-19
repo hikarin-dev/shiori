@@ -11,7 +11,7 @@ import { initTooltips } from './tooltip.js';
 import { initDropdowns } from './dropdown.js';
 import { escHtml, safeExternalUrl } from './sanitize.js';
 import {
-  setStudyPrefs, studyPrefs, studyFor, loadStudyRecords, _ensureWrap, _removeBubbleLayers,
+  setStudyPrefs, studyPrefs, studyFor, loadStudyRecords, liveStudyPages, _ensureWrap, _removeBubbleLayers,
   _removeWrapBubbleLayer, _layerUrls, _setStudyTextSelectable, forgetStudy, hasAnyStudy,
   notePictures, picturesMissing, dropPictures, facesReady,
   startStudy, stopStudy,
@@ -310,12 +310,12 @@ function pageBlobUrl(page) {
   if (!_libraryOpen) return Promise.resolve('');
   let read = _pageUrlReads.get(key);
   if (!read) {
-    read = _readPageUrl(page, key).finally(() => { if (_pageUrlReads.get(key) === read) _pageUrlReads.delete(key); });
+    read = _readPageUrl(page, key, () => _pageUrlReads.get(key) === read).finally(() => { if (_pageUrlReads.get(key) === read) _pageUrlReads.delete(key); });
     _pageUrlReads.set(key, read);
   }
   return read;
 }
-async function _readPageUrl(page, key) {
+async function _readPageUrl(page, key, current) {
   _pageReadsInFlight++;   // the thumbnail warm-up waits for these
   let record;
   try {
@@ -327,10 +327,14 @@ async function _readPageUrl(page, key) {
   finally { _pageReadsInFlight--; }
   // Its study pictures come with it where its layers show them, held before any layer of the page is
   // built (they aren't in the study list: reader-study.js loadStudyRecords).
+  // A result stored during the read supersedes it, including the layer pictures.
+  if (_variantKey(page) !== key) return '';
+  if (!current()) return pageBlobUrl(page);
   notePictures(page.url, record);
   if (record && record.translated == null && record.studyBg == null) _readPlain.add(page.url); else _readPlain.delete(page.url);
   const src = record ? _variantSrc(record) : null;
   const blob = await imageToBlob(src); if (_rsStopped) return;
+  if (!current()) return pageBlobUrl(page);
   const url = blob ? URL.createObjectURL(blob) : '';
   if (_pageUrlCache.has(key)) {                // a concurrent load won the race — reuse its URL
     if (url) URL.revokeObjectURL(url);
@@ -381,7 +385,11 @@ async function _swapImg(imgEl, page) {
   if (!await _readyInBox(url, imgEl)) {
     try { const pre = new Image(); pre.src = url; await pre.decode(); } catch {}
   }
-  if (_rsStopped) return;
+  if (_rsStopped || url !== _pageUrlCache.get(_variantKey(page))) return;
+  const at = _shownAt[mode] || currentPage;
+  const visible = mode === 'double' ? _spreadAt(at) : null;
+  const n = visible ? (imgEl === imgLeft ? visible.lead : visible.trail) : at;
+  if (mode === 'strip' || pages[n - 1] !== page) return;
   imgEl.src = url;
   _showRendition(imgEl);
 }
@@ -1737,6 +1745,11 @@ function _replayQueuedPageStores() {
 
 _rsDisposers.push(platform.jobs.subscribe((event) => {
   if (event?.type === 'PAGE_STORED') _dispatchPageStored(event);
+  else if (event?.type === 'TRANSLATION_STORED') {
+    const gid = String(event.gid), ch = _chapters.find(c => String(c.id) === gid);
+    const p = ch && pages[ch.start + event.pageNum - 1];
+    if (p && String(p.gid) === gid) void _liveStudy(gid, event.pageNum, p.url, event.job);
+  }
   else if (event?.kind === 'translate') _onTranslateEvent(event);
 }));
 
@@ -1859,28 +1872,49 @@ async function _liveTranslations(gid) {
   await _refreshTranslations(gid, urls);
 }
 
-async function _refreshTranslations(gid, only = null) {
+const _liveStudy = liveStudyPages(async (gid, n, url, study) => {
+  if (_rsStopped) return;
+  _readPlain.delete(url);
+  await _refreshTranslations(gid, new Set([url]), new Map([[gid, study ? [study] : []]]));
+});
+async function _refreshTranslations(gid, only = null, records = null) {
   const ch = _chapters.find(c => String(c.id) === gid);
   if (!ch) return;
-  ch.meta = (await api.meta.get(gid).catch(() => null)) || ch.meta; if (_rsStopped) return;
-  _translateAvailable = _hasTranslation();
+  if (!records) ch.meta = (await api.meta.get(gid).catch(() => null)) || ch.meta;
+  if (_rsStopped) return;
+  _translateAvailable = !!records || _hasTranslation();
   const urls = only || new Set(pages.slice(ch.start, ch.start + ch.count).map(p => p?.url).filter(Boolean));
   const stale = [];
   for (const url of urls) {
+    _picturesRead.delete(url);
+    _pageUrlReads.delete('o:' + url);
     for (const prefix of ['t:', 'b:']) {
+      _pageUrlReads.delete(prefix + url);
       const u = _pageUrlCache.get(prefix + url);
       if (u) stale.push(u);
       _pageUrlCache.delete(prefix + url);
     }
   }
   forgetStudy(urls);
-  await loadStudyRecords([gid]); if (_rsStopped) return;
+  await loadStudyRecords([gid], records); if (_rsStopped) return;
   hasStudy = hasAnyStudy();
   _syncStudyAvailability();
-  if (mode === 'strip') _stripImgs.forEach((img, i) => { if (urls.has(pages[_viewBase + i]?.url)) delete img.dataset.vk; });
+  setTimeout(() => stale.forEach(u => URL.revokeObjectURL(u)), 5000);   // after the swap has decoded
+  if (!_bubbleLayersOn()) return;
+  if (mode === 'strip') {
+    let mounted = false;
+    for (const i of _mountedIdx) if (urls.has(pages[_viewBase + i]?.url)) {
+      delete _stripImgs[i].dataset.vk;
+      mounted = true;
+    }
+    if (only && !mounted) return;
+  } else if (only) {
+    const at = _shownAt[mode] || currentPage;
+    const shown = mode === 'double' ? Object.values(_spreadAt(at)) : [at];
+    if (!shown.some(n => urls.has(pages[n - 1]?.url))) return;
+  }
   _swapVisibleVariant();
   _refreshBubbleLayers();
-  setTimeout(() => stale.forEach(u => URL.revokeObjectURL(u)), 5000);   // after the swap has decoded
 }
 
 viewport.addEventListener('contextmenu', (e) => {
@@ -3951,6 +3985,7 @@ async function _mountOne(idx, gen, swap) {
     }
     if (_rsStopped || _stripGen !== gen) return;
   }
+  if (vk !== _variantKey(page) || url !== _pageUrlCache.get(vk)) return;
   // Moving faster than copies are made, a row's original isn't painted until the strip comes to rest: the
   // browser would decode it whole as the row went by (some 100 ms a 28 MP page, on the threads the copies
   // need), and the row passes in a frame or two. Its copy shows over it once made.
@@ -5152,13 +5187,15 @@ studySeg.addEventListener('click', () => { if (hasStudy) setView(studyMode ? 'of
 
 // A page's pictures are held from the read that shows it (pageBlobUrl). A layer that shows them but
 // finds them not held (its page read before its study data was read again) is built once they are.
-const _picturesRead = new Set();   // page urls being read for their pictures
+const _picturesRead = new Map();   // page urls being read for their pictures
 function _layerWaitsForPictures(page) {
   if (!picturesMissing(page.url)) return false;
   if (!studyMode && translationView(studyFor(page.url), translateDisplay).overlay !== 'images') return false;
   if (_picturesRead.has(page.url)) return true;
-  _picturesRead.add(page.url);
-  api.pages.get(page.gid, page.pageNum, page.url, ['studyBg', 'texts']).catch(() => null).then((record) => {
+  const read = api.pages.get(page.gid, page.pageNum, page.url, ['studyBg', 'texts']).catch(() => null);
+  _picturesRead.set(page.url, read);
+  read.then((record) => {
+    if (_picturesRead.get(page.url) !== read) return;
     _picturesRead.delete(page.url);
     if (_rsStopped) return;
     notePictures(page.url, record);

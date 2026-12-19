@@ -74,8 +74,13 @@ async function finish(page, gid, n, kind) {
   await page.evaluate(async ({ gid, n, kind, N }) => {
     const api = await import('/app/js/api.js'), platform = await import('/app/js/platform.js');
     const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
-    g.fillStyle = kind === 'image' ? '#48c' : '#4a4'; g.fillRect(0, 0, 800, 1150);
+    g.fillStyle = kind === 'replacement' ? '#959' : kind === 'image' ? '#48c' : '#4a4'; g.fillRect(0, 0, 800, 1150);
     const blob = await c.convertToBlob({ type: 'image/png' });
+    if (kind === 'replacement') {
+      const { storeTranslatedPage } = await import('/app/js/translate.js');
+      await storeTranslatedPage(gid, n, new Uint8Array(await blob.arrayBuffer()), null, { job: 'replacement' });
+      return;   // No progress event. This may be a one-page batch.
+    }
     if (kind === 'image') await api.derived.putTranslation(gid, n, { image: blob, pipeline: { job: 'live', lines: [], read: [], regions: [] } });
     else await api.derived.putStudy(gid, n, { bg: blob, page: { w: 800, h: 1150 }, bubbles: [
       { box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Live ${n}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } },
@@ -115,6 +120,12 @@ for (const engineX of [false, true]) {
     await until(page, () => document.getElementById('pageCounter').textContent.trim().startsWith('3'), null, { what: 'page 3' });
     for (let k = 0; k < 40 && !near(await middle(page), BLUE); k++) await sleep(60);
     assert.ok(near(await middle(page), BLUE), 'page 3 shows its translation');
+    await finish(page, gid, 3, 'replacement');
+    const start = performance.now();
+    let colour;
+    do { colour = await middle(page); } while (!near(colour, [153, 85, 153]) && performance.now() - start < 2000);
+    assert.ok(near(colour, [153, 85, 153]), 'a replacement appears without waiting for progress or job completion');
+    t.diagnostic(`saved replacement to screen ${Math.round(performance.now() - start)} ms`);
   });
 
   test(`${name}: a translation under way shown as text, each page's text and clean page come together as it is finished`, { skip: !chromePath() }, async (t) => {
@@ -126,6 +137,30 @@ for (const engineX of [false, true]) {
     for (let k = 0; k < 80 && !near(await middle(page), GREEN); k++) await sleep(60);
     assert.ok(near(await middle(page), GREEN), 'the clean page shows');
     await until(page, () => [...document.querySelectorAll('.page-wrap')].some((w) => /Live 2/.test(w.textContent)), null, { what: 'page 2\'s text' });
+    // A layered result arrives in two frames. A job may end after this one page.
+    await page.evaluate(async (gid) => {
+      const { storeTranslatedPage } = await import('/app/js/translate.js');
+      await storeTranslatedPage(gid, 2, new Uint8Array(), null, { job: 'layers' });
+    }, gid);
+    assert.ok(near(await middle(page), GREEN), 'keeps previous result until layers arrive');
+    await page.evaluate(async (gid) => {
+      const { storeStudyPage } = await import('/app/js/translate.js');
+      const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+      g.fillStyle = '#48c'; g.fillRect(0, 0, 800, 1150);
+      await storeStudyPage(gid, 2, { bg: await c.convertToBlob(), page: { w: 800, h: 1150 }, bubbles: [
+        { box: { x: .2, y: .2, w: .6, h: .1 }, region: { x: .15, y: .15, w: .7, h: .2 },
+          tr: 'Updated', src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } },
+      ] }, 'layers');
+    }, gid);
+    const started = performance.now();
+    for (let k = 0; k < 40 && !near(await middle(page), BLUE); k++) await sleep(40);
+    assert.ok(near(await middle(page), BLUE), 'new layers shown without a job status');
+    t.diagnostic(`stored layers to screen ${Math.round(performance.now() - started)} ms`);
+    await until(page, () => [...document.querySelectorAll('.page-wrap')].some(w => w.textContent.includes('Updated')), null, { what: 'the updated text' });
+    await page.keyboard.press('b');
+    await page.keyboard.press('t');
+    for (let k = 0; k < 40 && !near(await middle(page), BLUE); k++) await sleep(40);
+    assert.ok(near(await middle(page), BLUE), 'latest version after a rapid switch');
     assert.equal(await page.evaluate(() => window.__same === true), true, 'not loaded again');
   });
 }

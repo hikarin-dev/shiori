@@ -38,7 +38,7 @@ import { buildConfig, migrateTranslateSettings, batchCap, unavailableChoices } f
 import {
   hasConfiguredServer, serverUrlFromSettings, isLocalServer, authHeaders, errorDetail, fitForUpload, uploadableMagic,
   PAGE_BYTE_CAP, resolvePipeline, translationEntry, newJobId, finishGallery, imageMime,
-  pollFrames, pageFrame, studyLayers, storeTranslatedPage,
+  pollFrames, pageFrame, studyLayers, storeTranslatedPage, storeStudyPage,
 } from './translate.js';
 
 export class LiveError extends Error {
@@ -390,7 +390,7 @@ async function _poll(s) {
       const study = await studyLayers(payload);
       if (gallery) {
         const n = study ? await numOf(key) : null;
-        const put = n == null ? null : await store(async () => { await api.derived.putStudy(s.gid, n, study, server.job); return {}; });
+        const put = n == null ? null : await store(async () => { await storeStudyPage(s.gid, n, study, server.job); return {}; });
         if (server.awaiting.has(index)) {
           if (put && !put.refused) finish(index, true);
           else finish(index, false, put?.refused ? 'refused' : 'no_image');

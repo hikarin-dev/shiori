@@ -20,7 +20,7 @@ import {
   decodePageData, encodePageData, planPage, translationGroups, keptConfig, referencedTranslations, contextBefore,
 } from './page-data.js';
 import { hasTranslation } from './page-image.js';
-import { translateResume, jobsPending } from './platform.js';
+import { translateResume, jobsPending, jobs } from './platform.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
 import { getCapabilities } from './capabilities.js';
 import { BENCHMARK_LOCK } from './benchmark-core.js';
@@ -262,9 +262,18 @@ export function pageFrame(data, token) {
 // produced it (`staged`, its status-9 frame) — or, when none came back (snapshots are off, or a
 // worker with other builds), only which translation made it. `own` and `source` as for
 // derived.putTranslation. Resolves its { stale }.
-export function storeTranslatedPage(gid, n, image, staged, { job, own, source }) {
-  return api.derived.putTranslation(gid, n, { image: image.length ? new Blob([image], { type: _imgMime(image) }) : null,
+export async function storeTranslatedPage(gid, n, image, staged, { job, own, source }) {
+  const put = await api.derived.putTranslation(gid, n, { image: image.length ? new Blob([image], { type: _imgMime(image) }) : null,
     pipeline: staged ? { job, ...staged.record, masks: staged.masks } : { job }, own, source });
+  // An empty image is a promise of layers in the following frame. Keep the previous
+  // page on screen until that write succeeds. Progress can cover many frames.
+  if (image.length && !put?.stale) jobs.signal({ type: 'TRANSLATION_STORED', gid, pageNum: n, job });
+  return put;
+}
+
+export async function storeStudyPage(gid, n, study, job) {
+  await api.derived.putStudy(gid, n, study, job);
+  jobs.signal({ type: 'TRANSLATION_STORED', gid, pageNum: n, job });
 }
 
 // A status-6 frame's study layers as the library keeps them ({ bg, bubbles, page }), or null when
@@ -707,7 +716,7 @@ export async function pollTranslation(galleryId, send = () => {}) {
           const study = await studyLayers(payload);
           if (study) {
             const n = await at(url);
-            if (n != null && await ownsToken()) await store(() => api.derived.putStudy(gid, n, study, job));
+            if (n != null && await ownsToken()) await store(() => storeStudyPage(gid, n, study, job));
           }
         }
       } else if (st === 0) { try { summary = JSON.parse(dec.decode(data)); } catch {} }

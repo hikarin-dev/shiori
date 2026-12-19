@@ -39,12 +39,37 @@ export const studyPrefs = () => ({ display: studyDisplay, original: studyOrigina
 export const studyFor = (pageUrl) => _pageStudy.get(pageUrl) || null;
 export const hasAnyStudy = () => _pageStudy.size > 0;
 
+// A page can gain an image and then its study layers in separate writes. Read only
+// this page's metadata, in the same shape as studyList, and ignore an older reply.
+export function liveStudyPages(apply) {
+  const pending = new Map();
+  return async (gid, n, url, job) => {
+    if (!url) return;
+    const key = `${gid}:${n}`;
+    const state = pending.get(key) || { reading: 0, issued: 0, applied: 0 };
+    pending.set(key, state);
+    const order = ++state.issued;
+    state.reading++;
+    const rec = await api.pages.get(gid, n, url, []).catch(() => null);
+    if (!--state.reading) pending.delete(key);
+    // Only a newer usable result supersedes an outstanding read. A late
+    // notification from another job may have arrived while this read ran.
+    if (!rec || order < state.applied || (job != null && rec.pipeline?.job !== job)) return;
+    if (!rec.bubbles?.length && rec.translated == null) return;
+    state.applied = order;
+    const study = rec.bubbles?.length ? { url, bg: rec.studyBg != null, bubbles: rec.bubbles,
+      page: rec.studyPage, job: rec.pipeline?.job, translated: rec.translated != null } : null;
+    await apply(gid, n, url, study);
+  };
+}
+
 // Load every chapter's stored study layers: their balloons and page sizes, one cursor pass per
 // chapter, no picture read (a gallery's every background, read and sent up front, held the desktop
 // library's first page for seconds). A page's pictures come with its record (notePictures), turned
 // into object URLs lazily when a layer first shows them.
 // `lists`: the study lists already read (chapter id → list; reader-opening.js), where they were: a chapter's is
 // read here where it has none.
+/** @param {Map<string, any[]> | null} [lists] */
 export async function loadStudyRecords(chapterIds, lists = null) {
   for (const id of chapterIds) {
     for (const rec of (lists?.get(id) ?? await api.derived.studyList(id))) {

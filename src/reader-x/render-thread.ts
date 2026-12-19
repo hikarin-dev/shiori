@@ -640,6 +640,12 @@ export function renderThread(scope: Scope) {
   function freeKept(m: Map<number, Tex>, i: number) { const t = m.get(i); if (t) { m.delete(i); texBytes -= t.bytes; keptBytes -= t.bytes; be?.free(t); } }
   function setView(m: { pic: string; key: string; text: boolean }) {
     if (m.key === viewKey) return;
+    hover = null;
+    for (const i of R.keys()) {
+      dropRefresh(i);
+      drop(i);
+      scenes.delete(i);
+    }
     drawnTex.clear();   // (a page drawn in the view left is held by the flip, never shown with the new view's text by held)
     const near = (i: number) => distance(i) <= KEEP_NEAR;
     // what this view showed, kept for the pages near; the new view's own, kept from before, taken back
@@ -662,6 +668,10 @@ export function renderThread(scope: Scope) {
     keptScenes.set(viewKey, scenes); stale.clear();
     scenes = keptScenes.get(m.key) || new Map();
     keptScenes.delete(m.key);
+    lastTexted = '';   // the main thread resets its set on every switch
+    // The previous interaction layer revoked its picture URLs. A cached scene
+    // can be reused only if none of its patches needs to be fetched again.
+    for (const [i, sc] of scenes) if (sc.pics?.some(p => !pics.get(picId(p))?.tex)) scenes.delete(i);
     // (a page's text kept from a size since left (a zoom since): not taken, the view before held for it till it is read
     // again at this one. Taken, its lines showed a device px off for some 80 ms, then moved to their place)
     for (const [i, sc] of scenes) if (sc.w && Math.abs(sc.w - boxW(i)) > 0.5) scenes.delete(i);
@@ -693,7 +703,7 @@ export function renderThread(scope: Scope) {
   const absent = new Set<number>();
   // Pages whose translation came while the gallery is read (a translation under way, R): each goes on showing its
   // picture until its new one is in, then it is swapped in (its text, read again, replaces the old as it comes).
-  type Refresh = { next: Tex | null };
+  type Refresh = { next: Tex | null; text: boolean; scene?: Scene };
   const R = new Map<number, Refresh>();
   // (a page with text waits for it at any speed, so it never shows without it (reader spec §3): the main thread builds
   // the text of the pages it can have in time (engine.ts textPages), the rest show grey; a text is never let go while
@@ -707,6 +717,9 @@ export function renderThread(scope: Scope) {
   function refreshed(i: number) {
     const r = R.get(i);
     if (!r?.next) return;
+    if (r.text && (!r.scene || !textReady(i, r.scene))) return;
+    if (r.scene) scenes.set(i, r.scene); else scenes.delete(i);
+    stale.delete(i);
     R.delete(i);
     const old = P[i].tex; if (old) { texBytes -= old.bytes; be?.free(old); }
     P[i].tex = r.next; P[i].used = performance.now();
@@ -1088,6 +1101,11 @@ export function renderThread(scope: Scope) {
   function drop(i: number) {
     const t = P[i].tex;
     if (!t) return;
+    if (R.has(i)) {
+      // A refresh followed by a turn may never finish its off-screen layer.
+      // Discard both old and staged data so a return reads the current page.
+      dropRefresh(i); scenes.delete(i); stale.delete(i);
+    }
     if (probe) evictLog.push([i, performance.timeOrigin + performance.now(), S ? rowAt(S, cam.y) : cam.s, P.filter((p) => p.tex).length, Math.round(vel), Math.round(texBytes / 2 ** 20), Math.round(pageBudget() / 2 ** 20)]);
     P[i].tex = null; texBytes -= t.bytes;
     be?.free(t);
@@ -1119,6 +1137,13 @@ export function renderThread(scope: Scope) {
     if (!m.g) { map.delete(m.i); if (m.key === viewKey) nextScene.delete(m.i); dirty = true; kick(); return; }
     const sc: Scene = { keys: m.keys, g: m.g, b: m.b, pics: m.pics, cards: m.cards, w: m.w };
     sceneView.set(sc, m.key);
+    const refresh = m.key === viewKey && R.get(m.i);
+    if (refresh && refresh.text) {
+      refresh.scene = sc;
+      refreshed(m.i);
+      kick();
+      return;
+    }
     const was = map.get(m.i);
     if (probe && was && m.key === viewKey) {   // (a page's text read again: how far its glyphs moved, in thousandths of its width)
       let d = 0; const n = Math.min(was.g.length, m.g.length);
@@ -1155,7 +1180,7 @@ export function renderThread(scope: Scope) {
       // passed, or no longer wanted at this size: not worth the upload
       if (!rank.has(u.i) || g.tw !== u.tw || g.th !== u.th) { u.image.close(); if (statsOn) ST.drops.push(performance.now()); continue; }
       let tex: Tex;
-      const pk = picKey;   // (a view switched while it uploads: its picture is the view left's, never shown in the new one)
+      const pk = picKey, pending = R.get(u.i);   // (a view switched while it uploads: its picture is the view left's, never shown in the new one)
       try {
         const tu = performance.now();
         const pr = be.upload(u.image, u.w, u.h, u.tw, u.th);
@@ -1169,7 +1194,7 @@ export function renderThread(scope: Scope) {
         continue;
       }
       if (stopped) { be?.free(tex); return; }
-      if (picKey !== pk) { be?.free(tex); continue; }
+      if (picKey !== pk || pending !== R.get(u.i)) { be?.free(tex); continue; }
       tex.of = pk;
       const rf = R.get(u.i);
       if (rf) { if (rf.next) { texBytes -= rf.next.bytes; be?.free(rf.next); } rf.next = tex; texBytes += tex.bytes; refreshed(u.i); dirty = true; continue; }
@@ -1274,6 +1299,7 @@ export function renderThread(scope: Scope) {
     schedule();
     if (!uploading && uploads.length) { uploading = true; uploadSome().finally(() => { uploading = false; kick(); }); }
     if (nextScene.size) sceneIn();
+    for (const i of R.keys()) refreshed(i);
     const ss = shownSpread();
     if (ss !== shownS) { shownS = ss; dirty = true; }
     const quads = onScreen(cam.y, ss);
@@ -1559,10 +1585,16 @@ export function renderThread(scope: Scope) {
           if (!P[i]) continue;
           if (text && scenes.has(i)) stale.add(i);
           dropRefresh(i);
+          nextScene.delete(i);
+          for (const map of keptScenes.values()) map.delete(i);
+          if (!text && !pic) scenes.delete(i);
           for (const k of kept.values()) freeKept(k, i);   // (the views left showed it untranslated)
           if (!pic) continue;   // (its text, read again, replaces the old as it comes)
-          if (!P[i].tex) { if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; P[i].asked = false; } continue; }   // (not shown yet: read as it comes)
-          R.set(i, { next: null });
+          for (const p of ports) if (p.job?.i === i) p.job.id = -1;
+          for (let k = uploads.length - 1; k >= 0; k--) if (uploads[k].i === i) uploads.splice(k, 1)[0].image.close();
+          P[i].busy = false; P[i].fails = 0;
+          if (P[i].tex && screenIdx.has(i)) R.set(i, { next: null, text });
+          else { drop(i); scenes.delete(i); stale.delete(i); }
           if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; } P[i].asked = false; lastWant = '';
         }
         dirty = true; kick();

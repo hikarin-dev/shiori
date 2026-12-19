@@ -163,7 +163,10 @@ export function textLayers(o: {
   // pages translated since they were read (engine.ts live): their layers built again, those near; which need text now
   function refresh(list: number[]) {
     for (const i of list) { const w = wraps.get(i); if (w) { _removeWrapBubbleLayer(w, urls[i]); w.remove(); wraps.delete(i); } }
-    if (need) { need = new Set(urls.map((_, i) => i).filter(has)); tell(); }
+    if (need) {
+      for (const i of list) { if (has(i)) need.add(i); else need.delete(i); }
+      tell();
+    }
     return list.filter((i) => need?.has(i));
   }
   return {
