@@ -763,7 +763,7 @@ export function renderThread(scope: Scope) {
   const pageBudget = () => Math.max(0, texBudget - textShare()) * budgetShare;
   let probe = false, stopped = false, hidden = false;
   // The camera: strip, a world y; page modes, a spread and a y within it. `t*`: where it is going.
-  const cam = { y: 0, ty: 0, s: 0, x: 0, smooth: false, exact: false };   // (x: a spread wider than the window panned across)
+  const cam = { y: 0, ty: 0, s: 0, x: 0, smooth: false, exact: false, pageStep: false };   // (x: a spread wider than the window panned across)
   // How fast it moves (strip: px a second; page modes: spreads a second), signed, and when it last moved.
   let vel = 0, lastMove = 0, wentDir = 1;
   // A glide (a page step, a jump, the wheel): the current engine's _glideStripTo, a critically damped spring at
@@ -887,6 +887,7 @@ export function renderThread(scope: Scope) {
   // never gives way to it, and it is let go (into the pages' budget, farthest first) as the pointer leaves or moves on
   const MOTION_MS = 200;
   const movingNow = () => performance.now() - lastMove < MOTION_MS && Math.abs(vel) > 0;
+  let readGroup: { first: number; dir: number; pages: number[] } | null = null;
   function wanted(): { order: number[]; files: number[] } {
     const order: number[] = [], files: number[] = [];
     const seen = new Set<number>();
@@ -894,8 +895,40 @@ export function renderThread(scope: Scope) {
     // A run can finish well before its velocity sample expires. Once two or
     // three expected notches are missing, prioritise the actual landing spread.
     const moving = movingNow() && track.length > 1 && performance.now() - lastMove < Math.min(80, Math.max(24, inGap * 2.5));
-    const dir = vel < 0 ? -1 : 1;
-    if (S) {
+    const dir = vel ? Math.sign(vel) : wentDir;
+    // When input outruns the decoders, keep a whole group of adjacent
+    // pages in the read queue. Moving its head on every wheel tick can
+    // read just one page of each spread and leave every decoder idle.
+    const here = S ? rowAt(S, cam.ty) : cam.s;
+    const size = S ? 1 : SP[here]?.length || 1;
+    const speed = Math.abs(vel) / (S ? Math.max(1, S.h[here]) : 1);
+    const batch = Math.max(2, Math.ceil(ports.length / size));
+    if (!moving) readGroup = null;
+    if (moving && (!S || cam.pageStep) && speed * (latency + fileLat) / 1000 > batch) {
+      const end = S ? count - 1 : SP.length - 1;
+      const pages = (k: number) => S ? [k] : SP[k] || [];
+      const lead = Math.min(3 * batch, Math.ceil(speed * (fileLat + latency / 2) / 1000));
+      const head = Math.max(0, Math.min(end, here + dir * lead));
+      if (!readGroup || readGroup.dir !== dir || (readGroup.first - here) * dir < 0 ||
+          (readGroup.first - here) * dir > 5 * batch ||
+          readGroup.pages.every(i => P[i]?.blob || P[i]?.tex || absent.has(i))) {
+        readGroup = { first: head, dir, pages: [] };
+        for (let d = 0; d < Math.min(batch, Math.ceil(6 / size)); d++) for (const i of pages(head + dir * d)) {
+          if (i >= 0 && i < count) readGroup.pages.push(i);
+        }
+      }
+      for (let d = 0; d < FILES_AHEAD + batch; d++) for (const i of pages(readGroup.first + dir * d)) add(i, files);
+      seen.clear();
+      // Use the files already in memory while the next group is coming.
+      // A double turn needs both halves, even when reads finish out of order.
+      for (let d = 0; d <= 6 * batch; d++) {
+        const group = pages(here + dir * d);
+        if (group.every(i => P[i]?.blob || P[i]?.tex || absent.has(i))) for (const i of group) add(i, order);
+      }
+      for (const i of files) add(i, order);
+      for (let d = 0; d <= batch; d++) for (const i of pages(here + dir * d)) add(i, order);
+      for (const i of order) if (!files.includes(i)) files.push(i);
+    } else if (S) {
       const rm = room(view);
       const lead = moving ? vel * latency / 1000 : 0;
       const max = Math.max(0, S.total - rm);
@@ -921,16 +954,15 @@ export function renderThread(scope: Scope) {
       for (let k = 1; k <= FILES_BEHIND; k++) add(dir > 0 ? first - k : last + k, files);
       if (moving) for (let i = files.length - 1; i >= 0; i--) if (dir > 0 ? files[i] < firstF : files[i] > lastF) if (!P[files[i]].blob) files.splice(i, 1);
     } else {
-      const lead = moving ? Math.abs(vel) * latency / 1000 : 0;
-      const s = Math.max(0, Math.min(SP.length - 1, cam.s + (lead >= 1 ? dir * Math.ceil(lead) : 0)));
+      // Keep the work in consecutive spreads. A slow decode can take longer
+      // than it takes to traverse the entire cache. In that case target a
+      // decoder batch ahead and use the finished spreads along the way.
       const spread = (k: number) => SP[k] || [];
-      // turning faster than spreads can be decoded, or than a spread a frame, only one spread in `stride` can show:
-      // those are decoded, at fixed places (multiples of the stride) so the list holds still as the camera moves
-      const len = SP[cam.s]?.length || 1;
-      const stride = moving ? Math.max(perFrame(), Math.ceil(Math.abs(vel) * len * latency / 1000 / Math.max(1, ports.length))) : 1;
-      const snap = (k: number) => (dir > 0 ? Math.ceil(k / stride) : Math.floor(k / stride)) * stride;
-      // (the first and last spreads stand for the places past the ends: a gallery's end is where a fast turn stops)
-      const at = (from: number, k: number) => Math.max(0, Math.min(SP.length - 1, snap(from) + dir * k * stride));
+      const len = spread(cam.s).length || 1;
+      const batch = Math.max(1, Math.ceil(ports.length / len));
+      const lead = moving ? Math.min(batch, Math.abs(vel) * latency / 1000) : 0;
+      const s = Math.max(0, Math.min(SP.length - 1, cam.s + (lead >= 1 ? dir * Math.ceil(lead) : 0)));
+      const at = (from: number, k: number) => from + dir * k;
       for (const i of spread(s)) add(i, order);
       // A single turn gives no measured speed. Warm a contiguous run at rest
       // instead of decoding a scattered set at an assumed 62.5 spreads/s.
@@ -946,14 +978,20 @@ export function renderThread(scope: Scope) {
       const ahead = moving ? pipeline : panning ? (view.mode === 'double' ? 2 : 3) : Math.min(pipeline, Math.ceil(14 / n));
       // files from the spread the camera will be on once a file asked now is read and decoded: spreads passed before
       // then are not read at all
-      const leadF = moving ? Math.abs(vel) * (latency + fileLat) / 1000 : 0;
+      const leadF = moving ? lead + Math.min(batch, Math.abs(vel) * fileLat / 1000) : 0;
       const sF = Math.max(0, Math.min(SP.length - 1, cam.s + (leadF >= 1 ? dir * Math.ceil(leadF) : 0)));
       const spanF = Math.ceil(FILES_AHEAD / n);
       for (let k = 1; k <= ahead; k++) for (const i of spread(at(s, k))) add(i, order);
       if (moving) for (let k = 0; k <= spanF; k++) for (const i of spread(at(sF, k))) add(i, order);
-      if (!moving) for (let k = 1; k <= BEHIND; k++) for (const i of spread(s - dir * k)) add(i, order);
+      if (!moving) {
+        for (let k = 1; k <= BEHIND; k++) for (const i of spread(s - dir * k)) add(i, order);
+        if (!panning) for (let k = ahead + 1; k <= spanF; k++) for (const i of spread(at(s, k))) add(i, order);
+      }
       seen.clear();
-      if (moving) for (let k = 0; k <= spanF; k++) for (const i of spread(at(sF, k))) add(i, files);
+      if (moving) {
+        for (let k = 0; k <= spanF; k++) for (const i of spread(at(sF, k))) add(i, files);
+        for (const i of order) add(i, files);
+      }
       else {
         for (const i of order) add(i, files);
         for (let k = 1; k <= spanF; k++) for (const i of spread(s + dir * k)) add(i, files);
@@ -972,9 +1010,6 @@ export function renderThread(scope: Scope) {
     return { order, files: files.slice(0, fit) };
   }
 
-  // Spreads passed a frame, turning (1 at rest or slower than a spread a frame).
-  let frameMs = 16.7;
-  const perFrame = () => Math.max(1, Math.floor(Math.abs(vel) * frameMs / 1000));
   // The spread a frame shows: never an empty page (the owner, 2026-12-14). A cold spread keeps the picture shown
   // before it on screen, turning, scrubbing or jumping, at rest too, until its pages are in, and each spread that
   // comes ready on the way to the camera's shows (the current engine's rule, reader-spec §3); the counter keeps the
@@ -1065,26 +1100,31 @@ export function renderThread(scope: Scope) {
   }
   const shownNow = () => new Set([...onScreen(cam.y, cam.s), ...(shownS >= 0 ? onScreen(cam.y, shownS) : [])].map(idxOf));
   // A fast run can reverse all the way back before a large page can be
-  // decoded again. Use one of the four protected slots for the page we
-  // started on while moving. Never load a page just to keep it here.
-  let originPage = -1;
+  // decoded again. Reserve both halves of the starting spread from the
+  // four protected slots. Never load a page just to keep it here.
+  let originPages: number[] = [];
   function keepOf(order: number[], shown: Set<number>) {
     const back = behindOne(shown);
     // Reserve a return slot only when input can cross two screens or
     // spreads before it counts as stopped. At reading speed that slot
     // would push a nearby page out of the cache just as movement ends.
     const fast = Math.abs(vel) * MOTION_MS / 1000 >= 2 * (S ? view.vh : 1);
-    const home = fast && movingNow() && P[originPage]?.tex && !shown.has(originPage) && !back.includes(originPage);
-    const keep = new Set([...shown, ...order.slice(0, home ? 3 : 4), ...restPages(), ...back]);
-    if (home) keep.add(originPage);
-    return keep;
+    const home = fast && movingNow() ? originPages.filter(i => P[i]?.tex && !shown.has(i) && !back.includes(i)) : [];
+    return new Set([...shown, ...order.slice(0, 4 - home.length), ...restPages(), ...back, ...home]);
   }
   // (the rest let go farthest first: with text's share taken from the pages' budget, every page behind (but the one
   // kept) gives way before any page ahead, as many pages ahead as with text off, fewer kept behind. Text off, the
   // farthest first, behind counting double)
   function farness() {
     const first = textShare() > 0, here = S ? rowAt(S, cam.y) : (SP[cam.s]?.[0] ?? 0);
-    return (i: number) => { const d = distance(i); return first && d > Math.abs(i - here) ? 1e6 + d : d; };
+    // Retain a run around the start of a sustained burst for a reversal.
+    // Pages close to the current position always come first.
+    const home = readGroup && movingNow() && originPages[0];
+    return (i: number) => {
+      const d = distance(i);
+      const priority = first && d > Math.abs(i - here) ? 1e6 + d : d;
+      return typeof home === 'number' ? Math.min(priority, 2 * ports.length + Math.abs(i - home)) : priority;
+    };
   }
   // Charge patches to their page, both when admitting it and when letting it go. Counting
   // only those already uploaded admits a page again as soon as its patches are discarded.
@@ -1113,7 +1153,9 @@ export function renderThread(scope: Scope) {
   function fitting(order: number[]): number[] {
     const shown = shownNow(), keep = keepOf(order, shown), far = farness(), { room: had, rested } = pagesRoom(shown);
     const cost = (i: number) => { const { tw, th } = target(i); return (rested.has(i) ? 0 : P[i].tex?.bytes ?? tw * th * 4) + pictureCost(i); };
-    const all = [...new Set([...P.map((_, i) => i).filter((i) => P[i].tex), ...order])].sort((a, b) => +keep.has(b) - +keep.has(a) || far(a) - far(b));
+    const ahead = readGroup && movingNow() ? new Set(order.slice(0, ports.length)) : null;
+    const rank = (i: number) => keep.has(i) ? 0 : ahead?.has(i) ? 1 : 2;
+    const all = [...new Set([...P.map((_, i) => i).filter((i) => P[i].tex), ...order])].sort((a, b) => rank(a) - rank(b) || far(a) - far(b));
     let room = had;
     const fit = new Set<number>();
     for (const i of all) { room -= cost(i); if (room < 0 && !keep.has(i)) break; fit.add(i); }
@@ -1214,6 +1256,17 @@ export function renderThread(scope: Scope) {
         if (k !== cam.s && SP[k]?.every(shows)) break;
         for (const i of SP[k] || []) between.push(i);
       }
+    }
+    if (S && cam.pageStep && movingNow() && onScreenNow.length) {
+      const dir = Math.sign(vel), from = idxOf(onScreenNow[0]), to = rowAt(S, cam.y);
+      for (let i = to, n = 0; (i - from) * dir > 0 && n < HOLD_LOOK; i -= dir, n++) between.push(i);
+      for (let k = 1; k <= ports.length; k++) between.push(to + dir * k);
+    }
+    if (!S && movingNow()) {
+      // A decode can finish early. Keep it between the camera and its
+      // projected target even after the prediction has moved past it.
+      const dir = Math.sign(vel);
+      for (let k = 1; k <= ports.length; k++) for (const i of SP[cam.s + dir * k] || []) between.push(i);
     }
     const rank = new Map<number, number>();
     for (const i of [...onScreen(cam.y, cam.s).map(idxOf), ...between, ...wanted().order]) if (!rank.has(i)) rank.set(i, rank.size);
@@ -1333,7 +1386,6 @@ export function renderThread(scope: Scope) {
     if (pics.size) sweepPics();
     const dt = last ? Math.min(100, t - last) : 16;
     last = t;
-    frameMs = frameMs * 0.9 + Math.max(4, Math.min(50, dt)) * 0.1;
     if (cam.y !== cam.ty) {
       if (cam.smooth) glide(glideFirst ? 1 / 60 : dt / 1000);
       else if (!pace(dt)) { cam.y = cam.ty; camV = 0; }
@@ -1347,7 +1399,7 @@ export function renderThread(scope: Scope) {
     for (const i of R.keys()) refreshed(i);
     const ss = shownSpread();
     if (ss !== shownS) { shownS = ss; dirty = true; }
-    const quads = onScreen(cam.y, ss);
+    let quads = onScreen(cam.y, ss);
     screenIdx = new Set((S || ss === cam.s ? quads : [...quads, ...onScreen(cam.y, cam.s)]).map(idxOf));   // (and the spread turned to: its fields may let others go, or it never shows)
     if (probe) {   // (probing: pages come to the screen with their text held at another size only, not yet read again)
       const now = performance.now();
@@ -1369,9 +1421,23 @@ export function renderThread(scope: Scope) {
     // Keep the last complete canvas while the camera and layer requests advance.
     // Missing pages in a partial gallery get their spinner immediately. Bound
     // the hold after input stops in case a file request never completes.
-    const waitForStrip = S && !flip && performance.now() - lastMove < 1000 &&
+    let waitForStrip = S && !flip && performance.now() - lastMove < 1000 &&
       onScreenNow.length && onScreenNow.every(q => q.tex) &&
       quads.some(q => !q.tex && !absent.has(idxOf(q)) && (P[idxOf(q)].fails || 0) < BAD_FILE);
+    // During discrete strip turns, show the farthest complete stop reached
+    // on the way to a cold page. A continuous pan keeps its exact offset.
+    if (S && waitForStrip && cam.pageStep && movingNow()) {
+      const dir = Math.sign(vel), from = idxOf(onScreenNow[0]), to = rowAt(S, cam.y);
+      for (let i = to - dir, n = 0; (i - from) * dir > 0 && n < HOLD_LOOK; i -= dir, n++) {
+        if (!P[i]?.tex || !shows(i)) continue;
+        const stop = onScreen(S.y[i], ss);
+        if (stop.length && stop.every(q => q.tex)) {
+          quads = stop;
+          waitForStrip = false;
+          break;
+        }
+      }
+    }
     const incomplete = waitForStrip || (S && quads.some(q => held(idxOf(q)) && !shows(idxOf(q))));
     let pendingSmall = false;
     if (dirty && !sizeDue && !flip) for (const q of quads as Q[]) {
@@ -1448,7 +1514,7 @@ export function renderThread(scope: Scope) {
       // (the rows on screen now, and those crossed between the last frame's screen and this one's: not the rows on
       // the last frame's screen again, which that frame counted, else a row painted just before the window counts
       // as passed in it and never painted: the steady "1 missed" at speed)
-      const H = view.vh - view.top, d = cam.y - was.y, jump = Math.abs(d) > 2 * view.vh;
+      const H = view.vh - view.top, d = cam.y - was.y, jump = !cam.pageStep && Math.abs(d) > 2 * view.vh;
       const a = !jump && d > H ? was.y + H : cam.y, b = !jump && d < -H ? was.y : cam.y + H;
       for (let i = rowAt(S, Math.max(0, a)); i < count && S.y[i] < b; i++) ST.passed.push([t, i]);
     } else if (Math.abs(cam.s - was.s) <= 8 || !ST.at) {
@@ -1570,7 +1636,7 @@ export function renderThread(scope: Scope) {
           // (a press there, the camera going to it: kept till it is there)
           const landing = restAt >= 0 && (S ? Math.abs(rowAt(S, Math.max(0, m.ty - view.top)) - restAt) <= 1 : (SP[m.s] || []).includes(restAt));
           if (!landing) restAt = -1;
-          if (!vel || now - lastMove > MOTION_MS) originPage = S ? stripPage(view, S, cam.y) : SP[cam.s]?.[0] ?? -1;
+          if (!vel || now - lastMove > MOTION_MS) originPages = S ? [stripPage(view, S, cam.y)] : SP[cam.s] || [];
           // Never let the forward samples predict the first backward turn.
           if (now - lastMove > MOTION_MS || step * vel < 0) track.length = 0;
           else inGap = inGap * 0.8 + Math.min(100, now - lastMove) * 0.2;
@@ -1586,7 +1652,7 @@ export function renderThread(scope: Scope) {
           lastMove = now;
         }
         if (m.smooth && cam.y === cam.ty) glideFirst = true;   // a glide from rest: its first frame counts as 1/60 s
-        cam.ty = m.ty; cam.smooth = !!m.smooth; cam.exact = !!m.exact; cam.x = m.x || 0;
+        cam.ty = m.ty; cam.pageStep = !!m.pageStep; cam.smooth = !!m.smooth; cam.exact = !!m.exact; cam.x = m.x || 0;
         if (m.s !== cam.s) { cam.s = m.s; cam.y = m.ty; }
         if (cam.y === cam.ty || m.exact || m.laid || (!m.smooth && !(S && step && pace(0)))) { cam.y = m.ty; camV = 0; }
         dirty = true; kick();

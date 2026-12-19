@@ -772,13 +772,14 @@ test('a cold strip jump keeps the previous picture until the destination file ar
   assert.deepEqual(held, before, 'the strip replaced its picture with a placeholder while waiting for a file');
 });
 
-for (const mode of ['strip', 'single']) {
+for (const mode of ['strip', 'single', 'double']) {
   test(`a rapid round trip in ${mode} holds its starting picture under cache pressure`, { skip: !chromePath() }, async (t) => {
     const page = await reader(t, { gid: LONG, extra: {
       'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': '"width"',
       'shiori:readerSmoothScroll': 'false', 'shiori:readerEngineXMemory': '2',
     } });
-    await until(page, () => __rx.drawn(2), null, { what: 'the starting picture' });
+    const start = await until(page, () => __rx.drawn(2) && __rx.drawnList(), null, { what: 'the starting picture' });
+    if (mode === 'double') assert.equal(start.length, 2);
     await page.mouse.move(640, 450);
     await page.mouse.down();
     await page.evaluate(async () => {
@@ -791,11 +792,11 @@ for (const mode of ['strip', 'single']) {
       }
     });
     await page.mouse.up();
-    await until(page, () => __rx.cur === 2 && __rx.drawn(2), null, { what: 'back on page two' });
+    await until(page, pages => pages.includes(__rx.cur) && pages.every(n => __rx.drawn(n)), start, { what: 'back on the starting pages' });
     await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
     const puts = await until(page, () => window.__rxDump?.putLog.map(e => e[0] + 1), null, { what: 'uploads' });
     assert.ok(puts.some(n => n >= 20), 'the reader reached cold pages');
-    assert.equal(puts.filter(n => n === 2).length, 1, 'the return needs no second upload');
+    for (const i of start) assert.equal(puts.filter(n => n === i).length, 1, `the return needs no second upload of page ${i}`);
   });
 }
 
@@ -1095,6 +1096,62 @@ async function seedTextLong() {
   }, { gid: TXL, n: NTXL });
   await page.close();
 }
+// Count each direction separately. A page left on screen during a hold,
+// a completed upload or a picture without its lettering cannot fill a gap.
+for (const mode of ['single', 'double', 'strip']) for (const view of ['translate', 'study']) {
+  test(`${mode} ${view} paints the pages passed during held wheel turns in both directions`, { skip: !chromePath() }, async t => {
+    await seedTextLong();
+    const page = await reader(t, { gid: TXL, view, extra: {
+      'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': mode === 'strip' ? '"width"' : '"height"',
+      'shiori:readerTranslateDisplay': '"text"', 'shiori:readerStudyOriginal': '"text"',
+      'shiori:readerStudyDisplay': '"text"', 'shiori:readerSmoothScroll': 'false',
+    } });
+    await until(page, () => __rx.drawn(2), null, { what: 'the starting page' });
+    await page.mouse.move(640, 450);
+    await page.mouse.down();
+    const result = await page.evaluate(async step => {
+      const now = () => performance.timeOrigin + performance.now(), wait = ms => new Promise(r => setTimeout(r, ms));
+      const legs = [], start = __rx.cur, offset = __rx.log.length;
+      for (const deltaY of [120, -120]) {
+        const leg = { at: now(), passed: new Set(), painted: new Set(), frames: 0, missing: 0 };
+        for (let n = 0; n < 20 / step; n++) {
+          document.elementFromPoint(640, 450).dispatchEvent(new WheelEvent('wheel',
+            { deltaY, buttons: 1, bubbles: true, cancelable: true, clientX: 640, clientY: 450 }));
+          for (let j = 0; j < step; j++) leg.passed.add(__rx.cur - 1 + j);
+          await wait(32 * step);
+        }
+        leg.end = now();
+        legs.push(leg);
+      }
+      await wait(400); // the render worker sends its frame log every 250 ms
+      for (const buf of __rx.log.slice(offset)) for (let k = 0; k < buf.length;) {
+        const leg = legs.find(l => buf[k] >= l.at && buf[k] < l.end), count = buf[k + 1];
+        k += 3;
+        if (leg) {
+          leg.frames++;
+          if (!count) leg.missing++;
+          for (let j = k; j < k + 3 * count; j += 3) {
+            if (!buf[j + 1] || !buf[j + 2]) leg.missing++;
+            else if (leg.passed.has(buf[j])) leg.painted.add(buf[j]);
+          }
+        }
+        k += 3 * count;
+      }
+      return { start, end: __rx.cur, legs: legs.map(l => ({
+        passed: l.passed.size, painted: l.painted.size, missing: l.missing, frames: l.frames,
+      })) };
+    }, mode === 'double' ? 2 : 1);
+    await page.mouse.up();
+    assert.equal(result.end, result.start);
+    for (const leg of result.legs) {
+      t.diagnostic(`${leg.painted}/${leg.passed} pages with text in ${leg.frames} frames`);
+      assert.equal(leg.passed, 20);
+      assert.equal(leg.missing, 0);
+      assert.ok(leg.painted >= 14, 'most intermediate pages were painted with lettering');
+    }
+  });
+}
+
 async function rangeOf(t, view, memory = '2') {
   const page = await reader(t, { gid: TXL, view, extra: { 'shiori:readerEngineXMemory': memory, 'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '0.5', 'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"' } });
   await page.mouse.move(640, 450);

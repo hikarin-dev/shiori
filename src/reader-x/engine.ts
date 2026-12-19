@@ -308,13 +308,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let sentY = 0, sentS = 0;
   // (exact: the browser scrolled the document, a scrollbar dragged or a touch's pan: the camera goes there at once)
   // (laid: where a layout change (a zoom) puts the camera, the same point on the reading line: there at once, not a move)
-  function sendCam(smoothly: boolean | 'wheel' = false, exact = false, laid = false) {
+  function sendCam(smoothly: boolean | 'wheel' = false, exact = false, laid = false, pageStep = false) {
     pickY = null;   // (another move: the pages no longer glide to a clicked thumb)
     camY = Math.max(0, Math.min(scrollMax(), camY));
     if (camY > sentY || spread !== sentS) sn.movedOn();   // (an unpinned top bar goes as the pages move on)
     sentY = camY; sentS = spread;
     const glide = smoothly === true && smooth && !reducedMotion();
-    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide, exact, laid });
+    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide, exact, laid, pageStep });
     html.classList.toggle('reader-strip-gliding', !!S && glide);   // (the strip gliding to a page, as the current engine marks it)
     sizeDoc();
     const page = pageAtCam();
@@ -323,10 +323,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
 
   // ── Turning and scrolling ──
-  function goTo(i: number, smoothly = false) {
+  function goTo(i: number, smoothly = false, pageStep = false) {
     th?.stopEase();   // (a let-go scrub still easing gives way to a glide or a jump)
     i = Math.max(0, Math.min(count - 1, i));
-    if (S) { camY = S.y[i]; cur = i; sendCam(smoothly); pageChanged(); return; }
+    if (S) { camY = S.y[i]; cur = i; sendCam(smoothly, false, false, pageStep); pageChanged(); return; }
     const s = spreadOf(SP, i);
     if (s !== spread) { spread = s; camY = 0; camX = 0; }
     cur = lead(spread);
@@ -336,7 +336,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // (held: a key's own repeat, which stops at a chapter's edge, or on its transition page; a fresh press goes on)
   function turn(dir: number, held = false) {
     th?.stopEase();
-    if (S) { if (held && chAt(cur + dir) !== chAt(cur)) return; goTo(cur + dir, true); return; }
+    if (S) { if (held && chAt(cur + dir) !== chAt(cur)) return; goTo(cur + dir, true, true); return; }
     if (held && onCard()) return;
     const s = Math.max(0, Math.min(SP.length - 1, spread + dir));
     if (s === spread || (held && SP[s].length && chAt(lead(s)) !== chAt(lead(spread)))) return;
@@ -753,7 +753,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       heldAcc += d;
       if (Math.abs(heldAcc) < stepOf(d)) return;
       heldAcc = 0;
-      if (S) { heldPage = Math.max(0, Math.min(count - 1, heldPage + Math.sign(d))); goTo(heldPage, true); } else turn(Math.sign(d));
+      if (S) { heldPage = Math.max(0, Math.min(count - 1, heldPage + Math.sign(d))); goTo(heldPage, true, true); } else turn(Math.sign(d));
       return;
     }
     e.preventDefault();
