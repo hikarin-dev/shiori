@@ -885,7 +885,7 @@ export function renderThread(scope: Scope) {
     const add = (i: number, list: number[]) => { if (i >= 0 && i < count && !seen.has(i)) { seen.add(i); list.push(i); } };
     // A run can finish well before its velocity sample expires. Once two or
     // three expected notches are missing, prioritise the actual landing spread.
-    const moving = movingNow() && (!!S || (track.length > 1 && performance.now() - lastMove < Math.min(80, Math.max(24, inGap * 2.5))));
+    const moving = movingNow() && track.length > 1 && performance.now() - lastMove < Math.min(80, Math.max(24, inGap * 2.5));
     const dir = vel < 0 ? -1 : 1;
     if (S) {
       const rm = room(view);
@@ -1335,7 +1335,14 @@ export function renderThread(scope: Scope) {
     // Opening and ordinary page turns need the same small type as a zoom or a
     // view switch. Ask every visible page together. Leave the last complete canvas
     // alone until the bitmaps arrive, including when a resize would clear it.
-    const incomplete = S && quads.some(q => held(idxOf(q)) && !shows(idxOf(q)));
+    // A strip can move farther in a tick than the decode queue can supply.
+    // Keep the last complete canvas while the camera and layer requests advance.
+    // Missing pages in a partial gallery get their spinner immediately. Bound
+    // the hold after input stops in case a file request never completes.
+    const waitForStrip = S && !flip && performance.now() - lastMove < 1000 &&
+      onScreenNow.length && onScreenNow.every(q => q.tex) &&
+      quads.some(q => !q.tex && !absent.has(idxOf(q)) && (P[idxOf(q)].fails || 0) < BAD_FILE);
+    const incomplete = waitForStrip || (S && quads.some(q => held(idxOf(q)) && !shows(idxOf(q))));
     let pendingSmall = false;
     if (dirty && !sizeDue && !flip) for (const q of quads as Q[]) {
       if (q.tex && q.sc && textReady(q.i, q.sc) && !smallIn(q.i, q.sc)) pendingSmall = true;

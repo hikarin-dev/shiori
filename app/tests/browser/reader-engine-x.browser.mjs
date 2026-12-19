@@ -93,7 +93,8 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {}, siz
 const runsX = (page) => page.evaluate(() => document.documentElement.classList.contains('reader-engine-x'));
 // The colour on screen at the window's middle (the page: drawn there in single page, fit height).
 async function middle(page) {
-  const shot = await page.screenshot({ encoding: 'base64', clip: { x: 630, y: 440, width: 20, height: 20 }, captureBeyondViewport: false });   // (beyond the viewport, the page is resized for the shot)
+  const y = await page.evaluate(() => scrollY + 440);   // a strip uses the document's native scroll position
+  const shot = await page.screenshot({ encoding: 'base64', clip: { x: 630, y, width: 20, height: 20 }, captureBeyondViewport: false });   // (beyond the viewport, the page is resized for the shot)
   return page.evaluate(async (b64) => {
     const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
     const o = new OffscreenCanvas(1, 1).getContext('2d');
@@ -727,6 +728,31 @@ test('the first turn after a pause asks for the actual spread before predicting 
   await page.evaluate(() => { window.__rxDump = null; __rx.goTo(__rx.cur + 1); __rx.dump(); });
   const d = await until(page, () => window.__rxDump && { here: __rxDump.here, first: __rxDump.want.order[0] }, null, { what: 'first turn' });
   assert.equal(d.first, d.here, 'a single step supplies no measured turn rate');
+});
+
+test('a cold strip jump keeps the previous picture until the destination file arrives', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { gid: LONG, extra: {
+    'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"width"', 'shiori:readerSmoothScroll': 'false',
+  } });
+  await until(page, () => __rx.drawn(2), null, { what: 'the second page' });
+  const before = await middle(page);
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage, pending = [];
+    Worker.prototype.postMessage = function (...args) {
+      if (args[0]?.type === 'file' && args[0].i === 48) pending.push(() => send.apply(this, args));
+      else send.apply(this, args);
+    };
+    window.__releasePage = () => { Worker.prototype.postMessage = send; pending.forEach(f => f()); };
+    window.__pageWaiting = () => pending.length > 0;
+    __rx.goTo(49);
+  });
+  await until(page, () => __rx.cur === 49 && __pageWaiting(), null, { what: 'the cold page requested' });
+  await sleep(90);
+  const held = await middle(page);
+  await page.evaluate(() => __releasePage());
+  await until(page, () => __rx.drawn(49), null, { what: 'the new page drawn' });
+  assert.notDeepEqual(await middle(page), before, 'a different page was drawn after delivery');
+  assert.deepEqual(held, before, 'the strip replaced its picture with a placeholder while waiting for a file');
 });
 
 test('a rapid wheel reversal aims the next decodes back immediately while the button stays down', { skip: !chromePath() }, async (t) => {
