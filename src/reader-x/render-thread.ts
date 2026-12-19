@@ -863,7 +863,9 @@ export function renderThread(scope: Scope) {
     const order: number[] = [], files: number[] = [];
     const seen = new Set<number>();
     const add = (i: number, list: number[]) => { if (i >= 0 && i < count && !seen.has(i)) { seen.add(i); list.push(i); } };
-    const moving = movingNow();
+    // A run can finish well before its velocity sample expires. Once two or
+    // three expected notches are missing, prioritise the actual landing spread.
+    const moving = movingNow() && (!!S || performance.now() - lastMove < Math.min(80, Math.max(24, inGap * 2.5)));
     const dir = vel < 0 ? -1 : 1;
     if (S) {
       const rm = room(view);
@@ -1489,7 +1491,9 @@ export function renderThread(scope: Scope) {
           // (a press there, the camera going to it: kept till it is there)
           const landing = restAt >= 0 && (S ? Math.abs(rowAt(S, Math.max(0, m.ty - view.top)) - restAt) <= 1 : (SP[m.s] || []).includes(restAt));
           if (!landing) restAt = -1;
-          if (now - lastMove > 200) track.length = 0; else inGap = inGap * 0.8 + Math.min(100, now - lastMove) * 0.2;
+          // Never let the forward samples predict the first backward turn.
+          if (now - lastMove > 200 || step * vel < 0) track.length = 0;
+          else inGap = inGap * 0.8 + Math.min(100, now - lastMove) * 0.2;
           track.push([now, S ? cam.ty : cam.s]);
           while (track.length > 1 && now - track[0][0] > 250) track.shift();
           const [t0, p0] = track[0], span = now - t0;

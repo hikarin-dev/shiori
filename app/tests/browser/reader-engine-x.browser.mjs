@@ -716,6 +716,32 @@ for (const mode of ['single', 'double']) {
   });
 }
 
+test('a rapid wheel reversal aims the next decodes back immediately while the button stays down', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { gid: LONG });
+  await until(page, () => __rx.drawn(__rx.cur), null, { what: 'the first spread' });
+  await page.mouse.move(640, 450);
+  await page.mouse.down();
+  const run = await page.evaluate(async () => {
+    const wheel = deltaY => document.elementFromPoint(640, 450).dispatchEvent(new WheelEvent('wheel',
+      { deltaY, buttons: 1, bubbles: true, cancelable: true, clientX: 640, clientY: 450 }));
+    const start = __rx.cur;
+    for (let i = 0; i < 12; i++) { wheel(120); await new Promise(r => setTimeout(r, 8)); }
+    const far = __rx.cur;
+    wheel(-120);
+    window.__rxDump = null;
+    __rx.dump();
+    return [far - start, far - __rx.cur];
+  });
+  await page.mouse.up();
+  assert.deepEqual(run, [12, 1], 'the camera accepted every notch');
+  const d = await until(page, () => window.__rxDump && { v: __rxDump.vel, here: __rxDump.here, first: __rxDump.want.order[0] }, null, { what: 'the first reverse input' });
+  await sleep(95);
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const aim = await until(page, () => window.__rxDump && [__rxDump.want.order[0], __rxDump.here], null, { what: 'after the last notch' });
+  assert.ok(d.v < 0 && d.first <= d.here, `camera at ${d.here}, aiming at ${d.first} at ${d.v} pages per second`);
+  assert.equal(aim[0], aim[1], 'the landing page is first once input stops');
+});
+
 // (item 4, 2026-12-17) a cold far press in page modes took ~310 ms against the current engine's 80-160: the jump, from
 // rest, was read as 16 ms of turning (thousands of spreads a second), the decodes aimed past the gallery's end until
 // the camera counted as stopped 200 ms later. Pressed far from rest, the camera isn't moving, and the spread pressed
