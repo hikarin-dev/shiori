@@ -716,6 +716,14 @@ for (const mode of ['single', 'double']) {
   });
 }
 
+test('the first turn after a pause asks for the actual spread before predicting a run', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { gid: LONG });
+  await until(page, () => __rx.drawn(__rx.cur), null, { what: 'first page' });
+  await page.evaluate(() => { window.__rxDump = null; __rx.goTo(__rx.cur + 1); __rx.dump(); });
+  const d = await until(page, () => window.__rxDump && { here: __rxDump.here, first: __rxDump.want.order[0] }, null, { what: 'first turn' });
+  assert.equal(d.first, d.here, 'a single step supplies no measured turn rate');
+});
+
 test('a rapid wheel reversal aims the next decodes back immediately while the button stays down', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { gid: LONG });
   await until(page, () => __rx.drawn(__rx.cur), null, { what: 'the first spread' });

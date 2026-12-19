@@ -878,7 +878,7 @@ export function renderThread(scope: Scope) {
     const add = (i: number, list: number[]) => { if (i >= 0 && i < count && !seen.has(i)) { seen.add(i); list.push(i); } };
     // A run can finish well before its velocity sample expires. Once two or
     // three expected notches are missing, prioritise the actual landing spread.
-    const moving = movingNow() && (!!S || performance.now() - lastMove < Math.min(80, Math.max(24, inGap * 2.5)));
+    const moving = movingNow() && (!!S || (track.length > 1 && performance.now() - lastMove < Math.min(80, Math.max(24, inGap * 2.5))));
     const dir = vel < 0 ? -1 : 1;
     if (S) {
       const rm = room(view);
@@ -917,10 +917,12 @@ export function renderThread(scope: Scope) {
       // (the first and last spreads stand for the places past the ends: a gallery's end is where a fast turn stops)
       const at = (from: number, k: number) => Math.max(0, Math.min(SP.length - 1, snap(from) + dir * k * stride));
       for (const i of spread(s)) add(i, order);
-      // ahead: at rest a few spreads; turning, enough to keep every decode thread busy (a page shows for less than a
-      // frame at the owner's speeds: the more pages ahead are ready, the more frames show one)
-      const ahead = moving ? Math.max(3, Math.ceil(ports.length * 2 / (SP[s]?.length || 1))) : view.mode === 'double' ? 2 : 3;
+      // A single turn gives no measured speed. Warm a contiguous run at rest
+      // instead of decoding a scattered set at an assumed 62.5 spreads/s.
+      // Allow up to 100 ms at 140 pages/s, still bounded by fitting().
       const n = spread(s).length || 1;
+      const pipeline = Math.max(3, Math.ceil(ports.length * 2 / n));
+      const ahead = moving ? pipeline : Math.min(pipeline, Math.ceil(14 / n));
       // files from the spread the camera will be on once a file asked now is read and decoded: spreads passed before
       // then are not read at all
       const leadF = moving ? Math.abs(vel) * (latency + fileLat) / 1000 : 0;
