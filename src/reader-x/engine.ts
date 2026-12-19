@@ -510,7 +510,10 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     try { const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], ['blob']); return rec ? await imageToBlob(rec.blob ?? rec.dataUrl) : null; } catch { return null; }
   }
   function fieldsFor(i: number): string[] {
-    if (studyOn) return ['blob', 'studyBg', 'texts'];
+    if (studyOn) {
+      if (studyClean()) return studyFor(urls[i])?.bg ? ['studyBg'] : ['blob', 'studyBg'];
+      return ['blob', 'studyBg', 'texts'];
+    }
     if (!translated) return ['blob'];
     const study = studyFor(urls[i]);
     if (!study) return ['translated', 'blob'];
@@ -522,6 +525,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // The pictures a page's text layer shows, of its record: a translation's text set as text over its clean page
   // shows none (the clean page is the page's own picture here), so none is kept for it nor read for it (layers.ts)
   function layerPictures(i: number, rec: any) {
+    if (studyOn && studyClean()) return { studyBg: null, bubbles: [] };
     const study = !studyOn && translated ? studyFor(urls[i]) : null;
     return study && translationView(study, display).overlay !== 'images' ? { studyBg: null, bubbles: [] } : rec;
   }
@@ -1837,8 +1841,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     viewsOf = { gid, translatable, studyable };
     if (o.first?.record) {
       if (o.first.record.translated == null && o.first.record.studyBg == null) readPlain.add(cur);
-      if (textOn) notePictures(urls[cur], o.first.record);
-      const b = translated ? pageSource(o.first.record, true, display) : o.first.record.blob;
+      if (textOn) notePictures(urls[cur], layerPictures(cur, o.first.record));
+      const b = translated ? pageSource(o.first.record, true, display)
+        : (studyOn && studyClean() && o.first.record.studyBg) || o.first.record.blob;
       if (b instanceof Blob) firstBlob = { i: cur, blob: b };
     }
     // study mode offered where the gallery has study layers (read here where the opening didn't)

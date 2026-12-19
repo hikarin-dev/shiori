@@ -1502,6 +1502,15 @@ async function seedTextBig() {
   }, { gid: TXB, n: NTXB });
   await page.close();
 }
+test('opening directly in study mode uses the clean page once, including on the first frame with text', { skip: !chromePath() }, async (t) => {
+  await seedTextBig();
+  const page = await reader(t, { gid: TXB, view: 'study', extra: { 'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"' } });
+  await until(page, () => __rx.drawn(2) && window.__shownWraps().some(w => w.querySelector('.study-text.src')), null, { what: 'first study page with its text' });
+  const [rgb] = await colourAt(page, [[640, 610]]);
+  assert.ok(rgb[0] < 100 && rgb[1] > 140, `the clean green page behind the text, got ${rgb}`);
+  assert.equal(await page.$$eval('.rx-layers .study-page-bg', a => a.length), 0, 'no duplicate full-page backgrounds in the interaction layer');
+});
+
 // D (the owner, 2026-12-15): switching study mode on and off flickered, the original page and the study text shown
 // at once for a moment. Each frame across study on, off, on and the translation on and off is either view whole:
 // the page's original (orange) with no text, or its clean picture (green) with its text; never one with the other,

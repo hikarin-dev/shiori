@@ -14,8 +14,8 @@ let _mode = 'single';   // the reader's mode while a layer is built (a strip's p
 
 // ── Study mode: reveal translated bubbles one at a time over the clean original ──
 function _mountTextBubble(box, b, idx, pageUrl, bgLayer, fgLayer, pg, srcOpts, hasPageBg) {
-  const urls = _layerUrls(pageUrl);
-  const hasBg = !!(urls && urls.bgUrl);
+  const urls = hasPageBg ? null : _layerUrls(pageUrl);
+  const hasBg = hasPageBg || !!urls?.bgUrl;
   if (hasBg && !hasPageBg) {
     const clip = _clipInset(b.region);
     const bg = document.createElement('img');
@@ -179,7 +179,7 @@ function _renderTranslateTextLayer(wrap, pageUrl, translateDisplay, fallbackW) {
 // Build one page's overlay: a bg sub-layer, a text sub-layer, and the clickable boxes on top.
 // Each hover/click indicator follows whichever source or translation region is currently visible
 // and is positioned by page fraction (percent), so it tracks zoom/resize with no recompute.
-export function buildPageLayer(wrap, pageUrl, { study: studyView, translateDisplay, mode, srcMeta = null, zones = null, pageW: fallbackW = 0 }) {
+export function buildPageLayer(wrap, pageUrl, { study: studyView, translateDisplay, mode, srcMeta = null, zones = null, pageW: fallbackW = 0, cleanPageDrawn = false }) {
   _mode = mode;
   if (!studyView) { _renderTranslateTextLayer(wrap, pageUrl, translateDisplay, fallbackW); return; }
   const study = studyFor(pageUrl);
@@ -210,9 +210,10 @@ export function buildPageLayer(wrap, pageUrl, { study: studyView, translateDispl
   const srcOpts = { lang: srcLang, furi: studyPrefs().furigana && srcLang === 'ja' };
   // When both sides are selectable text, the cleaned Study image is the page background. One
   // full-page layer is both cheaper and more accurate than stacking one clipped copy per bubble.
-  const urls = origText && studyPrefs().display === 'text' ? _layerUrls(pageUrl) : null;
-  const hasPageBg = !!(urls && urls.bgUrl);
-  if (hasPageBg) {
+  // A renderer already drawing the clean image needs only the interactive text.
+  const urls = origText && !cleanPageDrawn && studyPrefs().display === 'text' ? _layerUrls(pageUrl) : null;
+  const hasPageBg = cleanPageDrawn || !!urls?.bgUrl;
+  if (urls?.bgUrl) {
     const bg = document.createElement('img');
     bg.className = 'study-layer-img study-page-bg';
     bg.src = urls.bgUrl;
