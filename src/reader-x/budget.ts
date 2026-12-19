@@ -3,7 +3,7 @@
 // threads, 32 GB, a discrete GPU; Chrome, 2560×1440):
 //   1440p playing  renderer + GPU process 718 MB, GPU memory 300–317 MB, CPU 0.35 of a core
 //   2160p playing  932 MB, 441–493 MB, 0.38 of a core;   2160p seeking  1175 MB, ≤ 637 MB, 0.57 of a core
-// The engine's ceiling is the 4K video's while seeking plus about 25 %: renderer + GPU process ≤ 1470 MB, GPU
+// The reference ceiling is the 4K video's while seeking plus about 25 %: renderer + GPU process ≤ 1470 MB, GPU
 // memory ≤ 800 MB. Its own pictures are what it can count of that: the pages on the GPU (TEXTURE_MB) and the
 // pages' files kept in memory (FILES_MB), the rest being the browser's own (a blank reader's renderer + GPU
 // process is some 400 MB). Fixed figures, not a share of a big machine; less where the browser says the machine
@@ -11,6 +11,12 @@
 // cores, at most 8 (a 4-core laptop 2), more while more speed it up (render-worker.ts tuneBusy, up to every core but
 // one) or by the person's choice (Settings → Reader, the experimental engine's decode threads). TEXTURE_MB was 112
 // until 2026-12-14: the GPU process then reached 802 MB moving; at 96 it keeps to 703–781.
+// Hardware targets for testing. These are sizing assumptions, not enforced system requirements.
+// Minimum target: 4 logical CPUs, 8 GiB system RAM, an integrated GPU at 1080p. Starts with 2 decoders.
+// Recommended target: 8+ logical CPUs, 16 GiB RAM, accelerated WebGPU at 1440p. Starts with 4–8 decoders.
+// At least 140 display refreshes per second are needed to show 140 distinct single pages in a second.
+// Automatic keeps the same cache limits above 8 GiB because the browser can report 8 for both machines.
+// The smaller 2 and 4 GiB profiles reduce the caches further. Test them in reader-engine-x-budget.test.mjs.
 export const BASELINE = { processMB: 1175, gpuMB: 637, cpuCores: 0.57 } as const;
 export const CEILING = { processMB: 1470, gpuMB: 800 } as const;
 // (a view's text costs the GPU its glyphs' atlas, 4 MB growing to a sixth of the pages' budget (render-thread.ts
