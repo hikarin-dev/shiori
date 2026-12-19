@@ -879,8 +879,8 @@ body.thumb-dragging * {
    animating backgrounds) — the page the jump was for showed that much later. */
 .scrub-segment.tip { transition: background 0.12s; }
 /* Debug (Reader settings → Debug): the pages the reader holds, loaded and ready to show. */
-.scrub-segment.debug-loaded { background: var(--debug); }
-html.reader-engine-x .scrub-segment.debug-loaded { --debug: var(--debug-x); }   /* the experimental engine's: purple */
+.scrub-segment.debug-loaded { --loaded-colour: var(--debug); background: var(--loaded-colour); }
+html.reader-engine-x .scrub-segment.debug-loaded { --loaded-colour: var(--debug-x); }   /* the experimental engine's: purple */
 
 /* Stats for nerds (src/reader-x/stats.ts): a see-through panel held by the top left, as far from the window's edges
    as the side navigation's panels (--sn-top, --sn-left: clear of a progress bar on that edge, however far it grows),
@@ -909,7 +909,7 @@ html.reader-side-nav[data-sn-pos="left"] .rx-stats { top: calc(var(--sn-top) + v
 .rx-stats dd:is([data-field="engine"], [data-field="renderer"]) { grid-column: 2 / 4; white-space: normal; overflow-wrap: anywhere; }
 .rx-stats dd:is([data-field="engine"], [data-field="renderer"]) + .rx-spark { display: none; }
 .rx-spark { display: block; width: 64px; height: 12px; }
-.scrub-segment.debug-loaded:is(.active, .tip) { background: color-mix(in srgb, var(--debug) 55%, #000); }
+.scrub-segment.debug-loaded:is(.active, .tip) { background: color-mix(in srgb, var(--loaded-colour) 55%, #000); }
 /* The number of the page pointed at: one pill for the whole bar. It rises out of the bar at the first
    page pointed at, glides along it from page to page (_glideTip), and sinks back where it is. */
 #scrubTip {

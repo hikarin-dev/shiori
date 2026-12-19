@@ -120,7 +120,9 @@ const DEVICE_SETTINGS = new Set([
   'translateAccount', 'translateAccountSite',                                              // this device's link to a translation account (its key is this device's too)
   'readerDebugLoaded',                                                                     // a debug view of this device's reader
   'readerDisplaySize',                                                                     // a debug switch of this device's reader (pages at screen size)
-  'readerEngineX', 'readerEngineXThreads',                                                 // the experimental reader engine on this device, and its decode threads
+  'devMode',                                                                               // enables this device's developer settings
+  'readerEngineX', 'readerEngineXThreads', 'readerEngineXGpu', 'readerEngineXRam',          // this device's renderer and hardware budgets
+  'readerEngineXThread', 'readerEngineXDecoder', 'readerEngineXAtlas',                       // renderer test overrides
   'readerEngineXMemory', 'readerEngineXBackend', 'readerEngineXGrey',                      // its testing overrides: this machine's memory, WebGL2 only, grey pages
   'readerStats',                                                                           // its stats panel open on this device
 ]);

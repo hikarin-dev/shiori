@@ -59,6 +59,9 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {}, siz
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.setViewport({ width: size[0], height: size[1] });
   await page.evaluateOnNewDocument((o) => {
+    // A previous test may have forced a small atlas, a different study display or a
+    // zoom. The profile shares settings between tabs, including with the reference engine.
+    for (const k of Object.keys(localStorage)) if (k.startsWith('shiori:reader') || k.startsWith('shiori-reader-')) localStorage.removeItem(k);
     localStorage.setItem('shiori:readerEngineX', 'true');
     localStorage.setItem('shiori-reader-nav', o.nav);
     localStorage.setItem('shiori:readerMode', '"single"');
@@ -1140,7 +1143,7 @@ test('single page with a translation\'s text or study on, under the experimental
 // rows (three to six pages on screen, landscape ones) and the pages held further off never had theirs; and a bitmap that
 // found no room in the atlas was never asked again, its page on screen never drawn. Here every balloon's words hold
 // characters the faces lack (Hangul), twelve balloons a page, a quarter of the pages have no text, and pages are landscape and portrait)
-const RARE = '1790000000984', RARE3 = '1790000000983', NRARE = 30;
+const RARE = '1790000000964', RARE3 = '1790000000963', NRARE = 30;
 async function seedRare(gid = RARE, balloons = 12) {
   const page = await openPage(browser, origin);
   await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
@@ -1232,9 +1235,6 @@ for (const mode of ['single', 'double']) {
       for (const [k, o] of Object.entries(on)) {
         const [from, to] = span(o);
         t.diagnostic(`${view} ${k}: at ${o.cur}, the run ${o.run} (${o.list})${o.held ? `; pictures held ${o.held}; text held ${o.text}` : ''}`);
-        // (after a zoom and a jump, measured, not asserted: in the whole file's run a page or more near, its picture and
-        // its text held, at times still waits for its bitmaps (alone, every run whole): plans/reader-engine-x.md §14.5)
-        if (k === 'zoom' || k === 'jump') continue;
         assert.ok(whole(o), `${view}, ${k}: one run around page ${o.cur} from ${from} to +${to} (${o.list}; pictures held ${o.held}; text held ${o.text})`);
       }
     }
@@ -1617,7 +1617,7 @@ for (const backend of ['webgpu', 'webgl2', 'none']) {
 }
 
 test('a page whose file can\'t be decoded under the experimental engine: read again once, then left, the pages around shown', { skip: !chromePath() }, async (t) => {
-  const BAD = '1790000000976';
+  const BAD = '1790000000966';
   {
     const page = await openPage(browser, origin);
     await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
@@ -1644,7 +1644,7 @@ test('a page whose file can\'t be decoded under the experimental engine: read ag
   assert.deepEqual(await middle(page), [204, 136, 68], 'the next page shown');
 });
 
-const WORDS = '1790000000977', NW = 40;
+const WORDS = '1790000000967', NW = 40;
 async function seedWords() {
   {
     const page = await openPage(browser, origin);
@@ -1757,6 +1757,7 @@ for (const backend of ['webgpu', 'webgl2', 'none']) test(`a translation lettered
         await api.derived.putStudy(CTX, k, { bg, page: { w: 800, h: 1150 }, bubbles: [{ box: { x: 0.04, y: 0.05, w: 0.92, h: 0.6 }, region: { x: 0.04, y: 0.05, w: 0.92, h: 0.6 }, tr: words.join(' '), src: 'やあ', style: { fontSize: 44, fg: [255, 0, 0], bg: [74, 170, 68], font: { name: 'Context', url: FACE } } }] });
       }
     }, { CTX, NC, FACE, face });
+    await page.close();
   }
   const page = await reader(t, { gid: CTX, view: 'translate', extra: { 'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"height"', 'shiori:readerTranslateDisplay': '"text"', ...(backend === 'webgpu' ? {} : { 'shiori:readerEngineXBackend': JSON.stringify(backend) }) } });
   assert.equal(await runsX(page), true);
@@ -1830,7 +1831,7 @@ for (const backend of ['webgpu', 'webgl2']) test(`small vertical Japanese with a
     assert.equal(await runsX(page), x);
     if (x && backend !== 'webgpu') assert.match(await page.evaluate(() => __rx.tier), /webgl2/);
     await page.mouse.move(1275, 450);
-    await until(page, () => document.querySelectorAll('.study-text.src').length >= 3 && (!document.querySelector('.study-text.src .study-outline') || true), null, { what: 'the balloons' });
+    await until(page, () => document.querySelectorAll('.study-text.src').length >= 3, null, { what: 'the balloons' });
     await sleep(2500);
     const b64 = await page.screenshot({ encoding: 'base64', captureBeyondViewport: false });
     if (x) { await page.evaluate(() => { window.__rxDump = null; __rx.dump(); }); t.diagnostic(JSON.stringify(await until(page, () => window.__rxDump && { smallBy: window.__rxDump.smallBy, glyphs: window.__rxDump.glyphs, curves: window.__rxDump.curves, words: window.__rxDump.words, unshapedN: window.__rxDump.unshapedN, curvesOnlyN: window.__rxDump.curvesOnlyN, tier: __rx.tier }, null, { what: 'the dump' }))); }

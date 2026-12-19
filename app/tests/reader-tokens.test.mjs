@@ -19,6 +19,8 @@ const filesUnder = (dir) => readdirSync(join(repo, dir), { withFileTypes: true, 
 const { ROUTES } = await import('../../src/routes.ts');
 const SHEETS = [...ROUTES.reader.sheets];
 const SCRIPTS = readdirSync(join(repo, 'app', 'js')).filter((f) => /^(reader|page-nav)/.test(f)).map((f) => `app/js/${f}`);
+// Both engines use the reader's own sheet and custom properties.
+SCRIPTS.push(...filesUnder('src/reader-x').filter(f => f.endsWith('.ts')));
 
 const css = SHEETS.map((f) => noComments(read(f))).join('\n');
 const js = SCRIPTS.map((f) => noComments(read(f))).join('\n');
@@ -32,7 +34,7 @@ const DEFINED = new Set([...names(css, /(?:^|[;{\s])(--[\w-]+)\s*:/g), ...names(
 for (const key of ['pill', 'zoom', 'rail']) for (const d of ['w', 'h']) DEFINED.add(`--sn-${key}-${d}`);
 
 // The one page's names: every custom property its stylesheets and components name.
-const onePageFiles = filesUnder('src').filter((f) => ['.css', '.ts', '.tsx'].includes(extname(f)));
+const onePageFiles = filesUnder('src').filter((f) => !SCRIPTS.includes(f) && ['.css', '.ts', '.tsx'].includes(extname(f)));
 const ONE_PAGE = new Set(onePageFiles.flatMap((f) => [...noComments(read(f)).matchAll(/(--[a-zA-Z][\w-]*)/g)].map((m) => m[1].replace(/\\$/, ''))));
 // Written on <html> by scrollbar.js, a module both use, and read by both for the same thing.
 const SHARED = new Set(['--page-scrollbar-gap', '--page-scrollbar-width', '--scrollbar-unit']);
@@ -43,6 +45,7 @@ const TOKEN_VALUE = new Map([...tokens.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].m
 test('the reader\'s sheets are the route table\'s, and its scripts are found', () => {
   assert.deepEqual(SHEETS, ['app/reader.css']);
   assert.ok(SCRIPTS.includes('app/js/reader.js') && SCRIPTS.includes('app/js/page-nav.js'));
+  assert.ok(SCRIPTS.includes('src/reader-x/engine.ts') && SCRIPTS.includes('src/reader-x/layers.ts'));
   assert.ok(READ.has('--primary') && DEFINED.has('--sn-size') && DEFINED.has('--thumb-h'), 'what is read and defined is found');
 });
 

@@ -158,9 +158,10 @@ export function _layerUrls(pageUrl) {
 // A box in page fractions cut to the page: a backend may give a line or a bubble that runs past an edge, and
 // nothing of a translation is ever drawn outside its page (in fit height it would make the page scroll).
 export function _onPage(r) {
+  if (r.x >= 0 && r.y >= 0 && r.w >= 0 && r.h >= 0 && r.x + r.w <= 1 && r.y + r.h <= 1) return r;
   const x0 = Math.max(0, Math.min(1, r.x)), y0 = Math.max(0, Math.min(1, r.y));
   const x1 = Math.max(x0, Math.min(1, r.x + r.w)), y1 = Math.max(y0, Math.min(1, r.y + r.h));
-  return x0 === r.x && y0 === r.y && x1 - x0 === r.w && y1 - y0 === r.h ? r : { ...r, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  return { ...r, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
 // CSS clip-path inset that exposes only region r of a full-page (100%) layer image.
