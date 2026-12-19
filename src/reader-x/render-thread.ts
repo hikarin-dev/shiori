@@ -1046,9 +1046,18 @@ export function renderThread(scope: Scope) {
     if (back < 0 || back >= count) return [];
     return S ? [back] : SP.find((sp) => sp.includes(back)) || [back];
   }
-  // (those kept whatever the budget: on screen, the first four asked for, where the pointer rests, the one just behind)
   const shownNow = () => new Set([...onScreen(cam.y, cam.s), ...(shownS >= 0 ? onScreen(cam.y, shownS) : [])].map(idxOf));
-  const keepOf = (order: number[], shown: Set<number>) => new Set([...shown, ...order.slice(0, 4), ...restPages(), ...behindOne(shown)]);
+  // A fast run can reverse all the way back before a large page can be
+  // decoded again. Use one of the four protected slots for the page we
+  // started on while moving. Never load a page just to keep it here.
+  let originPage = -1;
+  function keepOf(order: number[], shown: Set<number>) {
+    const back = behindOne(shown);
+    const home = movingNow() && P[originPage]?.tex && !shown.has(originPage) && !back.includes(originPage);
+    const keep = new Set([...shown, ...order.slice(0, home ? 3 : 4), ...restPages(), ...back]);
+    if (home) keep.add(originPage);
+    return keep;
+  }
   // (the rest let go farthest first: with text's share taken from the pages' budget, every page behind (but the one
   // kept) gives way before any page ahead, as many pages ahead as with text off, fewer kept behind. Text off, the
   // farthest first, behind counting double)
@@ -1539,6 +1548,7 @@ export function renderThread(scope: Scope) {
           // (a press there, the camera going to it: kept till it is there)
           const landing = restAt >= 0 && (S ? Math.abs(rowAt(S, Math.max(0, m.ty - view.top)) - restAt) <= 1 : (SP[m.s] || []).includes(restAt));
           if (!landing) restAt = -1;
+          if (!vel || now - lastMove > 200) originPage = S ? stripPage(view, S, cam.y) : SP[cam.s]?.[0] ?? -1;
           // Never let the forward samples predict the first backward turn.
           if (now - lastMove > 200 || step * vel < 0) track.length = 0;
           else inGap = inGap * 0.8 + Math.min(100, now - lastMove) * 0.2;

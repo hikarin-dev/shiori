@@ -755,6 +755,33 @@ test('a cold strip jump keeps the previous picture until the destination file ar
   assert.deepEqual(held, before, 'the strip replaced its picture with a placeholder while waiting for a file');
 });
 
+for (const mode of ['strip', 'single']) {
+  test(`a rapid round trip in ${mode} holds its starting picture under cache pressure`, { skip: !chromePath() }, async (t) => {
+    const page = await reader(t, { gid: LONG, extra: {
+      'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': '"width"',
+      'shiori:readerSmoothScroll': 'false', 'shiori:readerEngineXMemory': '2',
+    } });
+    await until(page, () => __rx.drawn(2), null, { what: 'the starting picture' });
+    await page.mouse.move(640, 450);
+    await page.mouse.down();
+    await page.evaluate(async () => {
+      for (const deltaY of [120, -120]) {
+        for (let n = 0; n < 24; n++) {
+          document.elementFromPoint(640, 450).dispatchEvent(new WheelEvent('wheel',
+            { deltaY, buttons: 1, bubbles: true, cancelable: true, clientX: 640, clientY: 450 }));
+          await new Promise(r => setTimeout(r, 18));
+        }
+      }
+    });
+    await page.mouse.up();
+    await until(page, () => __rx.cur === 2 && __rx.drawn(2), null, { what: 'back on page two' });
+    await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+    const puts = await until(page, () => window.__rxDump?.putLog.map(e => e[0] + 1), null, { what: 'uploads' });
+    assert.ok(puts.some(n => n >= 20), 'the reader reached cold pages');
+    assert.equal(puts.filter(n => n === 2).length, 1, 'the return needs no second upload');
+  });
+}
+
 test('a rapid wheel reversal aims the next decodes back immediately while the button stays down', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { gid: LONG });
   await until(page, () => __rx.drawn(__rx.cur), null, { what: 'the first spread' });
