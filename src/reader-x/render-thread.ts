@@ -72,7 +72,7 @@ export function renderThread(scope: Scope) {
   // its glyphs, summed)
   let lastSmall = new Map<number, boolean>(), swaps = [0, 0];
   let smallBy: [number, string, number][] = [];   // (probing: each page of the last frame, its small text by bitmaps or by curves, and how many glyphs)
-  let missing = 0, missingFrames = 0, staleDrawn = 0, textOff: boolean | 'outline' = false;   // (probing: frames drawn with a glyph of their pages missing; glyphs drawn from a cell let go; the text not drawn (or its outline), to compare the page's own)
+  let wrongPhase = 0, missing = 0, missingFrames = 0, staleDrawn = 0, textOff: boolean | 'outline' = false;   // (probing: frames drawn with a glyph of their pages missing; glyphs drawn from a cell let go; the text not drawn (or its outline), to compare the page's own)
   const askedGlyphs = new Set<string>(), lacks = new Map<string, string>();   // (probing: the last frame's glyphs drawn without, and why)
   // (probing: small text drawn by its curves only; and every word's first place drawn, against its page's corner in
   // device px, by its curves or its bitmap ('c', 'b'), across, upright in a column or a quarter turn ('h', 'v', 's'),
@@ -93,8 +93,8 @@ export function renderThread(scope: Scope) {
   let restFrame = 0;
   const glyphWork = { ms: 0, n: 0 };   // (the glyph worker's time drawing bitmaps, and how many: the dump's)
   let glyphPort: MessagePort | null = null;
-  const readyIn = new WeakMap<Scene, number>();   // (a scene found whole, since the last shelf let go)
-  const smallAsked = new WeakMap<Scene, number>();
+  let readyIn = new WeakMap<Scene, number>();   // (a scene found whole, since the last shelf let go)
+  let smallAsked = new WeakMap<Scene, number>();
   // (small text's fill set by subpixels, as the DOM's is where the browser does (the glyph worker tells): an upright
   // glyph's, its key carrying its colour's lightness; a sideways one, turned, in grey, as the browser sets turned text;
   // text of SMALL_PX or more in grey: a word not shaped is a bitmap at every size, and three texels a pixel its field at
@@ -134,13 +134,6 @@ export function renderThread(scope: Scope) {
     if (starved.has(bk)) { if (!on || performance.now() - repackedAt <= REPACK_MS) return null; starved.delete(bk); }
     if (on) { mayEvict.add(bk); waiting.delete(bk); } else if (!movingNow()) restAsk.add(bk);
     if (!askedGlyphs.has(bk) && !waiting.has(bk)) { askedGlyphs.add(bk); asks.push(bk); }
-    return null;
-  }
-  // (a word not shaped: its bitmap at its pen, else at another quarter of a px till that comes)
-  function bitmapNear(px: number, q: number, r: number, key: string, sx: number, on: boolean, lcd = ''): Ent | null {
-    const e = bitmap(bitmapKey(px, q, r, key, sx, lcd), on);
-    if (e) return e;
-    for (let k = 0; k < 4; k++) { const o = bitmapAt.get(bitmapKey(px, k, r, key, sx, lcd)); if (o) { if (on) o.shelf.used = frameNo; return o; } }
     return null;
   }
   // (a place rounded to the device's px, its float's last bits let go first: a word's line falling on a half px (a browser
@@ -222,7 +215,12 @@ export function renderThread(scope: Scope) {
       // (a word not shaped: its bitmaps, its fill and its outline, at its size)
       if (!near) { ok = false; continue; }
       const E = g[o + 3] * W, q = g[o + 4] ? 0 : phase(o), ow = g[o + 10] * W, sx = g[o + 5];
-      for (const r of ow > 0 ? [ow, 0] : [0]) { const lc = r ? '' : lcdOf(g, o, E); if (!bitmapNear(E, q, r, key, sx, on, lc) && !blank.has(bitmapKey(E, q, r, key, sx, lc))) ok = false; }
+      // The bitmap contains the fractional part of its pen. Substituting
+      // one from a different quarter moves the word when its own arrives.
+      for (const r of ow > 0 ? [ow, 0] : [0]) {
+        const bk = bitmapKey(E, q, r, key, sx, r ? '' : lcdOf(g, o, E));
+        if (!bitmap(bk, on) && !blank.has(bk)) ok = false;
+      }
     }
     sendAsks();
     if (ok) { readyIn.set(sc, evictions); askSmall(); }
@@ -588,10 +586,12 @@ export function renderThread(scope: Scope) {
           continue;
         }
         const [bx, by, bq] = bitPen(o, sh), r = pass === 0 ? ow * W : 0, lc = pass === 1 ? lcdOf(g, o, E) : '';
-        const e = sh ? bitmapAt.get(bitmapKey(E, bq, 0, key, sx, lc)) : bitmapNear(E, bq, r, key, sx, true, lc);
+        const e = sh ? bitmapAt.get(bitmapKey(E, bq, 0, key, sx, lc)) : bitmap(bitmapKey(E, bq, r, key, sx, lc), true);
         if (!e) { if (probe && !blank.has(bitmapKey(E, bq, r, key, sx, lc))) { missing++; lacks.set(key, starved.has(bitmapKey(E, bq, r, key, sx, lc)) ? 'starved' : 'bitmap'); } continue; }
         e.shelf.drawn = e.shelf.used = frameNo;
+        const phase = probe ? +e.bk.split('\u0002', 2)[1] : bq;
         if (liveShelves) {
+          if (phase !== bq) wrongPhase++;
           // A lookup in bitmapAt just returned this entry. Check its actual
           // texel range against the current shelf after a grow or compaction.
           const side = be!.atlasSize;
@@ -600,7 +600,10 @@ export function renderThread(scope: Scope) {
         }
         if (e.lcd) { lcdIdx.push(glyphN); lcdCol.push(((col[0] * 255) << 16 | (col[1] * 255) << 8 | (col[2] * 255)) + col[3] * 16777216); }   // (by subpixels: blended a channel each, in its place in the order)
         bitmapGlyph(e, Math.floor(bx), by, turn, col);   // (its pen's quarter of a px drawn into it: the cell on whole px)
-        if (probe && pass === 1) logAt(q.i, j, bx - X0, by - Y0, 'b', orient, E);
+        if (probe && pass === 1) {
+          // Include the quarter-pixel origin baked into the bitmap itself.
+          logAt(q.i, j, Math.floor(bx) + phase / 4 - X0, by - Y0, 'b', orient, E);
+        }
       }
       q.glyphs = [from, glyphN - from];
       // (its instances in runs, each drawn as its kind, in the order they paint: [by subpixels, first, count]. A run by
@@ -807,6 +810,10 @@ export function renderThread(scope: Scope) {
 
   // ── The world ──
   function relayout() {
+    // The same scene can move horizontally by a fraction of a device
+    // pixel, even with unchanged width. Check the new bitmap positions.
+    readyIn = new WeakMap();
+    smallAsked = new WeakMap();
     S = view.mode === 'strip' ? strip(view, dims) : null;
     SP = view.mode === 'strip' ? [] : spreads(view, count);
     ST.at = null;   // (the pages moved under the camera: none passed by it)
@@ -975,7 +982,7 @@ export function renderThread(scope: Scope) {
   // spread held may lose its text before the main thread hears it is held (its layers let go as the camera passed
   // on): then no frame is sent until a spread is ready, and the screen keeps the one it has (heldBack).
   const HOLD_LOOK = 256;   // spreads looked back along the way for one ready
-  let shownS = -1;
+  let shownS = -1, paintedS = -1;
   const spreadReady = (k: number) => !!SP[k] && SP[k].every(shows);
   let heldOnce = false;   // a ready spread has been sent (before it, placeholders show: the layers are built from the frames)
   // Keep the last complete canvas when both the destination and the previous
@@ -983,11 +990,23 @@ export function renderThread(scope: Scope) {
   const heldBack = (ss: number) => !S && heldOnce && !spreadReady(ss);
   function shownSpread(): number {
     if (S) return cam.s;
-    const ready = spreadReady;
-    if (ready(cam.s) || shownS < 0) return cam.s;
-    const dir = Math.sign(cam.s - shownS);
-    for (let k = cam.s, n = 0; k !== shownS && n < HOLD_LOOK; k -= dir, n++) if (ready(k)) return k;
-    return ready(shownS) ? shownS : cam.s;
+    // A decoded spread can still be waiting for its small lettering.
+    // Seek from the last one actually submitted, so a new pending spread
+    // cannot hide a complete one between it and the user.
+    const ready = (k: number) => {
+      if (!SP[k]) return false;
+      if (flip || !needText?.size) return spreadReady(k);
+      let whole = true;
+      for (const i of SP[k]) {
+        const sc = scenes.get(i);
+        if (!shows(i) || (sc && !R.has(i) && !smallIn(i, sc))) whole = false;
+      }
+      return whole;
+    };
+    if (ready(cam.s) || paintedS < 0) return cam.s;
+    const dir = Math.sign(cam.s - paintedS);
+    for (let k = cam.s - dir, n = 0; k !== paintedS && n < HOLD_LOOK; k -= dir, n++) if (ready(k)) return k;
+    return spreadReady(paintedS) ? paintedS : cam.s;
   }
 
   // What a page's decode holds until it is on the GPU, at most: a JPEG decoded at the largest DCT scale still at
@@ -1370,7 +1389,8 @@ export function renderThread(scope: Scope) {
       // the pages this frame shows sharp (what a test or a bench reads as "shown")
       const drawn = quads.filter((q) => q.tex && sharp(idxOf(q))).map(idxOf).join(',');
       if (drawn !== lastDrawn) { lastDrawn = drawn; post({ type: 'drawn', list: drawn }); }
-      if (!S && spreadReady(ss)) heldOnce = true;
+      if (!S && spreadReady(ss)) { heldOnce = true; paintedS = ss; }
+      else if (S) paintedS = -1;
     }
     if (statsOn) notePassed(t);
     if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
@@ -1648,7 +1668,7 @@ export function renderThread(scope: Scope) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.evicted = []; ST.switched = []; if (!probe) lastSmall.clear(); ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, unsizedShown, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, curvesOnlyN: [...shapes.values()].filter((v) => v && !v.canvas).length, evictions, atlasSide: be?.atlasSize ?? 0, atlasGrows, swaps, pageBudgetMB: pageBudget() / 2 ** 20, avgFile, fileBudgetMB: fileBudget * budgetShare / 2 ** 20, textShareMB: textShare() / 2 ** 20, texBudgetMB: texBudget / 2 ** 20, picMB: [...pics.values()].reduce((a, p) => a + (p.tex?.bytes || 0), 0) / 2 ** 20, texSizes: P.map((p, i) => (p.tex ? `${i}:${p.tex.w}x${p.tex.h}` : '')).filter(Boolean).join(' '), missingFrames, staleDrawn, lacks: [...lacks], smallBy, bitmapKeys: [...bitmapAt.keys()].slice(0, 4), atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, unsizedShown, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, curvesOnlyN: [...shapes.values()].filter((v) => v && !v.canvas).length, evictions, atlasSide: be?.atlasSize ?? 0, atlasGrows, swaps, pageBudgetMB: pageBudget() / 2 ** 20, avgFile, fileBudgetMB: fileBudget * budgetShare / 2 ** 20, textShareMB: textShare() / 2 ** 20, texBudgetMB: texBudget / 2 ** 20, picMB: [...pics.values()].reduce((a, p) => a + (p.tex?.bytes || 0), 0) / 2 ** 20, texSizes: P.map((p, i) => (p.tex ? `${i}:${p.tex.w}x${p.tex.h}` : '')).filter(Boolean).join(' '), missingFrames, staleDrawn, wrongPhase, lacks: [...lacks], smallBy, bitmapKeys: [...bitmapAt.keys()].slice(0, 4), atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), busy: P.map((p, i) => (p.busy ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;

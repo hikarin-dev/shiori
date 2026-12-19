@@ -1373,6 +1373,54 @@ test('single page with a translation\'s text or study on, under the experimental
   }
 });
 
+// Same words and size at different horizontal positions. A cold turn can
+// find a bitmap from a previous page at another quarter of a device pixel.
+const PHASES = '1790000000962';
+async function seedPhases() {
+  const page = await openPage(browser, origin);
+  await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await page.evaluate(async gid => {
+    const api = await import('/app/js/api.js');
+    if (await api.meta.get(gid)) return;
+    const w = 800, h = 1150, c = new OffscreenCanvas(w, h), g = c.getContext('2d');
+    g.fillStyle = '#ddd'; g.fillRect(0, 0, w, h);
+    const bg = await c.convertToBlob();
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X fractional pens' }, numPages: 60, translated: true });
+    for (let k = 1; k <= 60; k++) {
+      await api.pages.put(gid, k, bg);
+      await api.derived.putStudy(gid, k, { bg, page: { w, h }, bubbles: Array.from({ length: 6 }, (_, j) => {
+        const box = { x: 0.1 + Math.floor(k / 20) * (j + 1) * 0.001, y: 0.1 + j * 0.12, w: 0.75, h: 0.1 };
+        return { box, region: box, tr: '안녕 가나다라마', src: '가나다 안녕하세요', style: { fontSize: 28, fg: [0, 0, 0] } };
+      }) });
+    }
+  }, PHASES);
+  await page.close();
+}
+for (const mode of ['single', 'double']) for (const view of ['translate', 'study']) {
+  test(`${mode} ${view} draws the final lettering position on the first frame of a turn`, { skip: !chromePath() }, async t => {
+    await seedPhases();
+    const page = await reader(t, { gid: PHASES, view, extra: {
+      'shiori:readerMode': JSON.stringify(mode), 'shiori:readerTranslateDisplay': '"text"',
+      'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"',
+    } });
+    for (const n of [26, 52, 28, 2]) {
+      await page.evaluate(n => __rx.goTo(n), n);
+      await until(page, n => __rx.drawn(n), n, { what: 'a complete turn' });
+      await sleep(120);
+    }
+    await page.evaluate(() => { __rx.wordsAt(); __rx.dump(); });
+    const { first, last, wrong, misses, unshaped } = await until(page, () => window.__rxWords && window.__rxDump && {
+      ...__rxWords, wrong: __rxDump.wrongPhase, misses: __rxDump.missingFrames, unshaped: __rxDump.unshapedN,
+    }, null, { what: 'lettering positions' });
+    const end = new Map(last);
+    const changed = first.filter(([k, [x, y]]) => Math.abs(x - end.get(k)[0]) > 0.01 || Math.abs(y - end.get(k)[1]) > 0.01);
+    assert.ok(first.length && unshaped, 'exercised fallback type');
+    assert.equal(misses, 0);
+    assert.equal(wrong, 0, `${changed.length} words moved after first paint`);
+    assert.deepEqual(changed, []);
+  });
+}
+
 // (the owner, 2026-12-19: a narrow window (500 × 1235), the strip, study or translate: below the page read the screen
 // was empty where the next page was, its picture held; and in single and double page the bar's marks scattered, a page
 // loaded, one to three not. A page with text shows once its text is ready, and a word its face lacks is a bitmap: those
