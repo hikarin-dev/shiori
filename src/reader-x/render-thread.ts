@@ -878,7 +878,8 @@ export function renderThread(scope: Scope) {
   const restPages = () => (restAt < 0 || restAt >= count ? [] : S ? [restAt, restAt + 1].filter((i) => i < count) : SP[SP.findIndex((sp) => sp.includes(restAt))] || []);
   // Kept for it in a small budget of its own, apart from the pages' (those two pages at most): what the camera needs
   // never gives way to it, and it is let go (into the pages' budget, farthest first) as the pointer leaves or moves on
-  const movingNow = () => performance.now() - lastMove < 200 && Math.abs(vel) > 0;
+  const MOTION_MS = 200;
+  const movingNow = () => performance.now() - lastMove < MOTION_MS && Math.abs(vel) > 0;
   function wanted(): { order: number[]; files: number[] } {
     const order: number[] = [], files: number[] = [];
     const seen = new Set<number>();
@@ -1053,7 +1054,11 @@ export function renderThread(scope: Scope) {
   let originPage = -1;
   function keepOf(order: number[], shown: Set<number>) {
     const back = behindOne(shown);
-    const home = movingNow() && P[originPage]?.tex && !shown.has(originPage) && !back.includes(originPage);
+    // Reserve a return slot only when input can cross two screens or
+    // spreads before it counts as stopped. At reading speed that slot
+    // would push a nearby page out of the cache just as movement ends.
+    const fast = Math.abs(vel) * MOTION_MS / 1000 >= 2 * (S ? view.vh : 1);
+    const home = fast && movingNow() && P[originPage]?.tex && !shown.has(originPage) && !back.includes(originPage);
     const keep = new Set([...shown, ...order.slice(0, home ? 3 : 4), ...restPages(), ...back]);
     if (home) keep.add(originPage);
     return keep;
@@ -1319,7 +1324,7 @@ export function renderThread(scope: Scope) {
       glideFirst = false;
       dirty = true;
     }
-    if (performance.now() - lastMove > 200 && vel) { vel = 0; restFrame = frameNo; waiting.clear(); }
+    if (performance.now() - lastMove > MOTION_MS && vel) { vel = 0; restFrame = frameNo; waiting.clear(); }
     schedule();
     if (!uploading && uploads.length) { uploading = true; uploadSome().finally(() => { uploading = false; kick(); }); }
     if (nextScene.size) sceneIn();
@@ -1548,9 +1553,9 @@ export function renderThread(scope: Scope) {
           // (a press there, the camera going to it: kept till it is there)
           const landing = restAt >= 0 && (S ? Math.abs(rowAt(S, Math.max(0, m.ty - view.top)) - restAt) <= 1 : (SP[m.s] || []).includes(restAt));
           if (!landing) restAt = -1;
-          if (!vel || now - lastMove > 200) originPage = S ? stripPage(view, S, cam.y) : SP[cam.s]?.[0] ?? -1;
+          if (!vel || now - lastMove > MOTION_MS) originPage = S ? stripPage(view, S, cam.y) : SP[cam.s]?.[0] ?? -1;
           // Never let the forward samples predict the first backward turn.
-          if (now - lastMove > 200 || step * vel < 0) track.length = 0;
+          if (now - lastMove > MOTION_MS || step * vel < 0) track.length = 0;
           else inGap = inGap * 0.8 + Math.min(100, now - lastMove) * 0.2;
           track.push([now, S ? cam.ty : cam.s]);
           while (track.length > 1 && now - track[0][0] > 250) track.shift();
