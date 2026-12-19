@@ -18,19 +18,22 @@ before(async () => {
 after(async () => { await browser?.close(); server?.close(); });
 
 // a gallery of orange pages, none translated, with its translation under way (as the library keeps a job's place)
-async function seed(gid) {
+async function seed(gid, study = false) {
   const page = await openPage(browser, origin);
   await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
-  await page.evaluate(async ({ gid, N }) => {
+  await page.evaluate(async ({ gid, N, study }) => {
     const api = await import('/app/js/api.js'), platform = await import('/app/js/platform.js');
     const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
     g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 1150);
     const orange = await c.convertToBlob({ type: 'image/png' });
     await api.meta.put({ galleryId: gid, title: { english: 'Live translation fixture' }, numPages: N, translated: false });
     for (let n = 1; n <= N; n++) await api.pages.put(gid, n, orange);
+    if (study) await api.derived.putStudy(gid, 1, { bg: orange, page: { w: 800, h: 1150 }, bubbles: [
+      { box: { x: .2, y: .2, w: .6, h: .1 }, region: { x: .15, y: .15, w: .7, h: .2 }, tr: 'Ready', src: '一' },
+    ] });
     // (its pages still being sent: nothing polls a server for it)
     await platform.translateResume.set({ gid, token: 'live-test', cursor: 0, phase: 'uploading', live: false });
-  }, { gid, N });
+  }, { gid, N, study });
   await page.close();
 }
 
@@ -44,6 +47,8 @@ async function reader(t, { engineX, gid, view, display }) {
     localStorage.setItem('shiori:readerFitMode', '"height"');
     localStorage.setItem('shiori:readerThumbsOpen', 'false');
     localStorage.setItem('shiori:readerView', JSON.stringify(o.view));
+    localStorage.setItem('shiori:readerStudyOriginal', '"text"');
+    localStorage.setItem('shiori:readerStudyDisplay', '"text"');
     localStorage.setItem('shiori:readerTranslateDisplay', JSON.stringify(o.display));
     localStorage.setItem('shiori:readerDim', '0');
     window.__loads = (window.__loads || 0) + 1;
@@ -91,6 +96,31 @@ async function finish(page, gid, n, kind) {
 
 for (const engineX of [false, true]) {
   const name = engineX ? 'the experimental engine' : 'the reader\'s own engine';
+  test(`${name}: study already open takes a one-page batch without waiting for progress`, { skip: !chromePath() }, async (t) => {
+    const gid = String(Number(GID) + (engineX ? 5 : 4));
+    await seed(gid, true);
+    const page = await reader(t, { engineX, gid, view: 'study', display: 'text' });
+    assert.equal(await page.evaluate(() => document.body.classList.contains('study-mode')), true);
+    assert.ok(near(await middle(page), ORANGE));
+    await page.evaluate(async gid => {
+      const { storeTranslatedPage, storeStudyPage } = await import('/app/js/translate.js');
+      await storeTranslatedPage(gid, 2, new Uint8Array(), null, { job: 'page' });
+      const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+      g.fillStyle = '#4a4'; g.fillRect(0, 0, 800, 1150);
+      await storeStudyPage(gid, 2, { bg: await c.convertToBlob(), page: { w: 800, h: 1150 }, bubbles: [
+        { box: { x: .2, y: .2, w: .6, h: .1 }, region: { x: .15, y: .15, w: .7, h: .2 },
+          tr: 'Page two', src: '第二', style: { fontSize: 40, fg: [0, 0, 0] } },
+      ] }, 'page');
+    }, gid);
+    const start = performance.now();
+    let colour;
+    do { colour = await middle(page); } while (!near(colour, GREEN) && performance.now() - start < 2500);
+    assert.ok(near(colour, GREEN), `study shows the newly stored background, got ${colour}`);
+    t.diagnostic(`study write to screen ${Math.round(performance.now() - start)} ms`);
+    await until(page, () => document.querySelector('[data-feedback-page="2"]')?.textContent.includes('Page two'), null, { what: 'the new study layer' });
+    assert.equal(await page.evaluate(() => window.__same === true), true);
+  });
+
   test(`${name}: a translation under way is offered, and a page finished while it is read shows its translation in place`, { skip: !chromePath() }, async (t) => {
     const gid = String(Number(GID) + (engineX ? 1 : 0));
     await seed(gid);
