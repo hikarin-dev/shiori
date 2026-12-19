@@ -30,7 +30,7 @@ export function renderThread(scope: Scope) {
   const post = (m: unknown, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
   // (fails: its file's decodes failed in this view: read again once, then left (BAD_FILE), its placeholder shown)
-  type Page = { tex: Tex | null; busy: boolean; blob: Blob | null; asked: boolean; used: number; fails?: number };
+  type Page = { tex: Tex | null; busy: boolean; blob: Blob | null; used: number; fails?: number };
   const BAD_FILE = 2;
   type Port = { port: MessagePort; job: { id: number; i: number; tw: number; th: number; at: number; blobMs: number; bytes: number } | null };
   type Done = { i: number; image: { close(): void }; w: number; h: number; tw: number; th: number; at?: number };
@@ -662,13 +662,13 @@ export function renderThread(scope: Scope) {
         const t = P[i].tex; P[i].tex = null;
         if (t) { if (near(i)) { k.set(i, t); keptBytes += t.bytes; } else { texBytes -= t.bytes; be?.free(t); } }
         if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; }
-        P[i].asked = false; P[i].busy = false; P[i].fails = 0;
+        P[i].busy = false; P[i].fails = 0;
       }
       const back = kept.get(m.pic);
       if (back) { for (const [i, t] of back) { P[i].tex = t; keptBytes -= t.bytes; } kept.delete(m.pic); }
       for (const p of ports) if (p.job) p.job.id = -1;   // (decodes of the view left: let go as they come)
       uploads.splice(0).forEach((u) => u.image.close());
-      askedAt.clear(); lastWant = '';
+      lastWant = '';
     }
     for (const [i, sc] of nextScene) scenes.set(i, sc);
     nextScene.clear();
@@ -796,9 +796,9 @@ export function renderThread(scope: Scope) {
   const track: [number, number][] = [];   // [when, where] of the camera's recent moves
   // What a page takes from its decode beginning to its picture on the GPU (ms), as measured.
   let latency = 90;
-  // a file's read, ms, from asked to here (the main thread reads a few at a time, in the order asked)
+  // A read starts when one of the main thread's read slots opens. Counting
+  // time queued behind other files made the camera aim dozens of pages too far.
   let fileLat = 60;
-  const askedAt = new Map<number, number>();
   let jobId = 0, losses = 0;
   // greyOn: grey pages kept as one channel (shiori:readerEngineXGrey true). Off: measured 2026-12-14 slower and over
   // the memory caps (a check and a copy for every page, and their textures made and let go), plans/reader-engine-x.md.
@@ -1009,9 +1009,6 @@ export function renderThread(scope: Scope) {
     const ask = files.filter((i) => !P[i].blob && (P[i].fails || 0) < BAD_FILE);
     const key = ask.join(',');
     if (key !== lastWant) { lastWant = key; post({ type: 'want', list: ask, got: filesGot }); }
-    const now = performance.now();
-    for (const i of askedAt.keys()) if (!ask.includes(i)) askedAt.delete(i);   // let go by the main thread
-    for (const i of ask) { if (!askedAt.has(i)) askedAt.set(i, now); P[i].asked = true; }
     // decodes: each free thread takes the nearest page that needs one and whose file is in, while the pictures
     // being decoded and waiting for the GPU stay within DECODE_BYTES (a WebP page is decoded whole: 32 MB at 8 MP)
     let held = uploads.reduce((a, u) => a + u.w * u.h * 4, 0) + ports.reduce((a, p) => a + (p.job ? p.job.bytes : 0), 0);
@@ -1124,7 +1121,7 @@ export function renderThread(scope: Scope) {
     if (fileBytes > fileBudget * budgetShare) {
       const keep = new Set(files.slice(0, 8));
       const held = P.map((_, i) => i).filter((i) => P[i].blob && !keep.has(i) && !P[i].busy).sort((a, b) => distance(b) - distance(a));
-      for (const i of held) { if (fileBytes <= fileBudget * budgetShare) break; fileBytes -= P[i].blob!.size; P[i].blob = null; P[i].asked = false; }
+      for (const i of held) { if (fileBytes <= fileBudget * budgetShare) break; fileBytes -= P[i].blob!.size; P[i].blob = null; }
     }
   }
   function drop(i: number) {
@@ -1293,7 +1290,7 @@ export function renderThread(scope: Scope) {
       const p = P[job.i];
       if (probe) textEv.push([performance.timeOrigin + performance.now(), 'decodeFail', job.i, String((m as { error?: string }).error)]);
       if (p.blob) { fileBytes -= p.blob.size; p.blob = null; }
-      p.asked = false; p.fails = (p.fails || 0) + 1; lastWant = '';
+      p.fails = (p.fails || 0) + 1; lastWant = '';
       kick(); return;
     }
     if (stopped) { m.image.close(); return; }
@@ -1520,7 +1517,7 @@ export function renderThread(scope: Scope) {
         canvas = m.canvas || new OffscreenCanvas(Math.max(1, Math.round(m.view.vw * m.dpr)), Math.max(1, Math.round(m.view.vh * m.dpr)));
         view = m.view; dpr = m.dpr; res = dpr; count = m.count; dims = m.dims.map((d: Dim | null) => d || undefined);
         ground = m.ground; card = m.card; onlyGl = m.backend === 'webgl2'; noGpu = m.backend === 'none' || m.backend === 'fail'; noDraw = m.backend === 'fail'; greyOn = m.grey === true; texBudget = m.textureBytes; fileBudget = m.fileBytes; probe = !!m.probe; atlasSide = probe && m.atlas || 0;
-        P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, asked: false, used: 0 }));
+        P = Array.from({ length: count }, () => ({ tex: null, busy: false, blob: null, used: 0 }));
         for (const i of m.absent || []) absent.add(i);
         addPorts(m.ports);
         if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => { if ('lcd' in e.data) { lcdText = !!e.data.lcd; dirty = true; kick(); return; } if (e.data.shaped) { onShaped(e.data.shaped, e.data.curves || [], e.data.own || []); return; } glyphWork.ms += e.data.ms || 0; glyphWork.n += e.data.glyphs.length; onGlyphs(e.data.glyphs); }; }
@@ -1579,10 +1576,8 @@ export function renderThread(scope: Scope) {
         filesGot++; lastWant = '';   // (the list told again with its count: a page left out as on its way is asked again if it is still wanted)
         const p = P[m.i];
         if (!p) break;
-        p.asked = false;
-        const at = askedAt.get(m.i);
-        if (at !== undefined) { askedAt.delete(m.i); if (m.blob) fileLat = fileLat * 0.8 + (performance.now() - at) * 0.2; }
-        if (m.pic && m.pic !== picKey) break;   // (read for a view left)
+        if (m.pic && m.pic !== picKey) break;
+        if (m.blob && Number.isFinite(m.readMs)) fileLat = fileLat * 0.8 + m.readMs * 0.2;   // (read for a view left)
         if (m.blob && !p.blob) { p.blob = m.blob; fileBytes += m.blob.size; avgFile = avgFile * 0.9 + m.blob.size * 0.1; }
         kick();
         break;
@@ -1596,7 +1591,7 @@ export function renderThread(scope: Scope) {
       case 'rest': restAt = m.i; dirty = true; kick(); break;
       case 'present': absent.delete(m.i); dirty = true; kick(); break;   // a page still to come came
       case 'count': {   // a gallery of no declared length grew (pages past its end came)
-        while (P.length < m.count) P.push({ tex: null, busy: false, blob: null, asked: false, used: 0 });
+        while (P.length < m.count) P.push({ tex: null, busy: false, blob: null, used: 0 });
         while (dims.length < m.count) dims.push(undefined);
         for (let i = count; i < m.count; i++) if (!(m.present || []).includes(i)) absent.add(i);
         count = m.count; relayout(); dirty = true; kick();
@@ -1632,7 +1627,7 @@ export function renderThread(scope: Scope) {
           P[i].busy = false; P[i].fails = 0;
           if (P[i].tex && screenIdx.has(i)) R.set(i, { next: null, text });
           else { drop(i); scenes.delete(i); stale.delete(i); }
-          if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; } P[i].asked = false; lastWant = '';
+          if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; } lastWant = '';
         }
         dirty = true; kick();
         break;

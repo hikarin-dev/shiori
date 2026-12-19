@@ -483,6 +483,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       want = want.filter((k) => k !== i);
       reading.add(i);
       const pic = picOf();   // (the picture this view shows: a file read for a view since left is let go)
+      const started = performance.now();
       const p = readFile(i);
       readingP.set(i, p);
       p.then((blob) => {
@@ -493,7 +494,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
         if (blob) readLog.push([performance.now(), blob.size]);
         sentAt.set(i, ++filesSent);
         want = want.filter((k) => k !== i);
-        worker?.postMessage({ type: 'file', i, blob, pic });
+        worker?.postMessage({ type: 'file', i, blob, pic, readMs: performance.now() - started });
         pumpFiles();
       });
     }

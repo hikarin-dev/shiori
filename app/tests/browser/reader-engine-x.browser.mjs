@@ -782,6 +782,27 @@ for (const mode of ['strip', 'single']) {
   });
 }
 
+test('file latency measures reads in progress without charging each page for the entire queue', { skip: !chromePath() }, async t => {
+  const page = await reader(t, { gid: LONG });
+  await until(page, () => __rx.drawn(2), null, { what: 'the opening page' });
+  await page.evaluate(async () => {
+    const { pages } = await import('/app/js/api.js');
+    const get = pages.get;
+    window.__reads = 0;
+    pages.get = async (...args) => {
+      await new Promise(r => setTimeout(r, 40));
+      const result = await get(...args);
+      window.__reads++;
+      return result;
+    };
+    __rx.goTo(34);
+  });
+  await until(page, () => window.__reads >= 20, null, { what: 'five batches of delayed reads' });
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const ms = await until(page, () => window.__rxDump?.fileLat, null, { what: 'estimate of file latency' });
+  assert.ok(ms >= 30 && ms < 120, `each read takes about 40 ms, estimated ${Math.round(ms)} ms`);
+});
+
 test('a rapid wheel reversal aims the next decodes back immediately while the button stays down', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { gid: LONG });
   await until(page, () => __rx.drawn(__rx.cur), null, { what: 'the first spread' });
