@@ -261,15 +261,21 @@ export function renderThread(scope: Scope) {
   function smallIn(i: number, sc: Scene) {
     if (!be || be.text === 'fill' || smallAs === 'curves') return true;
     const W = boxOf(i).w * res, g = sc.g, X0 = leftOf(i);
-    let all = true;
+    let all = true, outOfRoom = false;
     for (let o = 0; o < g.length; o += GLYPH) {
       const E = g[o + 3] * W;
       if (E >= SMALL_PX || !partsOf(sc.keys[g[o]], false)?.canvas) continue;
       const bk = bitmapKey(E, g[o + 4] ? 0 : quarterOf(sc, o, X0, W), 0, sc.keys[g[o]], g[o + 5], lcdOf(g, o, E));
-      if (!bitmap(bk, true) && !blank.has(bk) && !starved.has(bk)) all = false;
+      if (!bitmap(bk, true) && !blank.has(bk)) {
+        if (starved.has(bk)) outOfRoom = true;
+        else all = false;
+      }
     }
     sendAsks();
-    return all;
+    // A turn can transiently exhaust the atlas. Try a complete spread
+    // along the way before drawing the landing page in a different weight.
+    // The curve fallback remains available once input pauses or stops.
+    return all && !(outOfRoom && !S && movingNow() && track.length > 1 && performance.now() - lastMove < 60);
   }
   function letGo(sh: Shelf) {
     if (statsOn) ST.evicted.push(performance.now());
@@ -374,6 +380,10 @@ export function renderThread(scope: Scope) {
       const evicts = mayEvict.delete(g.key), late = restAsk.delete(g.key), cw = g.lcd ? g.w * 3 : g.w;
       let sh = shelfFor(cw + 1, g.h, evicts ? frameNo - 2 : late ? restFrame : -Infinity);
       if (!sh && !evicts) { waiting.add(g.key); continue; }
+      // A fast turn can fill the atlas with three consecutive spreads.
+      // Before falling back to curves, reclaim the oldest one. Keep all
+      // shelves used on this frame and the preceding frame intact.
+      if (!sh && evicts && !S && movingNow()) sh = shelfFor(cw + 1, g.h, frameNo - 1);
       if (!sh && performance.now() - repackedAt > REPACK_MS) {
         repackedAt = performance.now();
         compact(Math.ceil(g.h / 8) * 8);
