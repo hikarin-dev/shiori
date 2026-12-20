@@ -4,11 +4,12 @@
 // A JPEG is decoded straight at the smallest of its own scales (1/2, 1/4, 1/8: the decoder's DCT scaling)
 // still at least as large as the page is shown, so a 28 MP page shown 1000 px tall decodes a quarter of the
 // pixels. A page larger than the GPU takes is made smaller here instead.
+import { greyPlane } from './luma';
 import { headerSize } from '@lib/page-size.js';
 
 const scope = self as unknown as { onmessage: ((e: MessageEvent) => void) | null };
 
-type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; shrink?: boolean; raw?: boolean };
+type Job = { id: number; blob: Blob; tw: number; th: number; maxDim: number; shrink?: boolean; raw?: boolean; planes?: boolean };
 // A JPEG still more than this many times its box's area after the DCT's scaling is made its box's size here (below)
 const FIT_OVER = 1.5;
 type Decoder = { decode(o?: { frameIndex?: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } }>; close(): void };
@@ -16,8 +17,7 @@ type Decoder = { decode(o?: { frameIndex?: number }): Promise<{ image: { display
 let ImageDecoderC = (globalThis as unknown as { ImageDecoder?: { new(init: object): Decoder; isTypeSupported(t: string): Promise<boolean> } }).ImageDecoder;
 
 // A file's type from its first bytes (the library keeps files whose own type may be missing or wrong).
-async function sniff(blob: Blob): Promise<string> {
-  const b = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+function sniff(b: Uint8Array, blob: Blob): string {
   if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
   if (b[0] === 0x89 && b[1] === 0x50) return 'image/png';
   if (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 && b[9] === 0x45) return 'image/webp';
@@ -38,14 +38,31 @@ async function jpegSize(blob: Blob): Promise<{ w: number; h: number } | null> {
   return null;
 }
 
-async function decode(j: Job): Promise<{ image: unknown; w: number; h: number; how: string; ow?: number; oh?: number }> {
-  const type = await sniff(j.blob);
+async function decode(j: Job, type: string, header: Uint8Array): Promise<{ image: unknown; w: number; h: number; how: string; ow?: number; oh?: number }> {
   let full: { w: number; h: number } | null = null;
   // A page of a kind decoded whole (WebP, PNG, AVIF: no DCT scaling) and well over its box: decoded straight to the
   // box's size here ('high', as the reader's own copies at screen size are made), so it is held, sent and put on the
   // GPU at that size and not at its own (32 MB an 8 MP page).
   // (its own size from its header: a view's picture (a translation's) may be another size than its page's original)
-  const own = type !== 'image/jpeg' ? headerSize(new Uint8Array(await j.blob.slice(0, 4096).arrayBuffer())) as { w: number; h: number } | null | undefined : null;
+  const own = type !== 'image/jpeg' ? headerSize(header) as { w: number; h: number } | null | undefined : null;
+  // An opaque WebP can stay in the decoder's native planes until the GPU
+  // samples it. Avoid an intermediate resized bitmap and an RGBA readback.
+  if (j.planes && ImageDecoderC && type === 'image/webp' &&
+      header[12] === 0x56 && header[13] === 0x50 && header[14] === 0x38 && header[15] === 0x20 &&
+      own && own.w * own.h >= 2000000 && own.w * own.h <= 12000000 &&
+      Math.max(own.w, own.h) <= j.maxDim) {
+    try {
+      const bytes = await j.blob.arrayBuffer();
+      const dec = new ImageDecoderC({ data: bytes, transfer: [bytes], type });
+      try {
+        const { image } = await dec.decode({ frameIndex: 0 });
+        if ((image as VideoFrame).format === 'I420') {
+          return { image, w: image.displayWidth, h: image.displayHeight, how: 'native', ow: own.w, oh: own.h };
+        }
+        image.close();
+      } finally { dec.close(); }
+    } catch { /* fall through to the bitmap decoder */ }
+  }
   if (own && j.tw > 0 && j.th > 0 && own.w * own.h > 2.25 * j.tw * j.th && j.tw <= j.maxDim && j.th <= j.maxDim) {
     const image = await createImageBitmap(j.blob, { resizeWidth: j.tw, resizeHeight: j.th, resizeQuality: 'high' });
     return { image, w: j.tw, h: j.th, how: 'cib-fit', ow: own.w, oh: own.h };
@@ -109,6 +126,20 @@ async function rgba(image: VideoFrame | ImageBitmap, w: number, h: number): Prom
   } catch { return null; } finally { if (vf && vf !== image) vf.close(); }
 }
 
+async function monochrome(frame: VideoFrame) {
+  const { displayWidth: w, displayHeight: h, colorSpace: c } = frame;
+  if (w % 2 || h % 2 || frame.visibleRect?.width !== w || frame.visibleRect?.height !== h ||
+      c.fullRange !== false || c.matrix !== 'smpte170m' || c.primaries !== 'bt709' || c.transfer !== 'iec61966-2-1') return null;
+  try {
+    const data = new Uint8Array(frame.allocationSize());
+    const layout = await frame.copyTo(data);
+    if (layout.length !== 3 || layout[0].offset || layout[0].stride !== w ||
+        layout[1].offset !== w * h || layout[2].offset !== w * h * 1.25 ||
+        layout[1].stride !== w / 2 || layout[2].stride !== w / 2) return null;
+    return greyPlane(data, w * h);
+  } catch { return null; }
+}
+
 let port: MessagePort | null = null;
 scope.onmessage = (e: MessageEvent) => {
   if (!e.data?.port) return;
@@ -118,10 +149,20 @@ scope.onmessage = (e: MessageEvent) => {
     const j = m.data as Job;
     const t0 = performance.now();
     try {
-      const r = await decode(j);
-      const raw = j.raw ? await rgba(r.image as VideoFrame | ImageBitmap, r.w, r.h) : null;
-      if (raw) port!.postMessage({ id: j.id, ok: true, raw, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, type: await sniff(j.blob), ms: performance.now() - t0 }, [raw.buffer]);
-      else port!.postMessage({ id: j.id, ok: true, image: r.image, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, type: await sniff(j.blob), ms: performance.now() - t0 }, [r.image as Transferable]);
+      const header = new Uint8Array(await j.blob.slice(0, 4096).arrayBuffer());
+      const type = sniff(header, j.blob), r = await decode(j, type, header);
+      if (r.how === 'native') {
+        const frame = r.image as VideoFrame;
+        const mono = await monochrome(frame);
+        if (mono) {
+          frame.close();
+          port!.postMessage({ id: j.id, ok: true, mono, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: 'mono', type, ms: performance.now() - t0 }, [mono.buffer]);
+          return;
+        }
+      }
+      const raw = j.raw && r.how !== 'native' ? await rgba(r.image as VideoFrame | ImageBitmap, r.w, r.h) : null;
+      if (raw) port!.postMessage({ id: j.id, ok: true, raw, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, type, ms: performance.now() - t0 }, [raw.buffer]);
+      else port!.postMessage({ id: j.id, ok: true, image: r.image, w: r.w, h: r.h, ow: r.ow, oh: r.oh, how: r.how, type, ms: performance.now() - t0 }, [r.image as Transferable]);
     } catch (err) {
       port!.postMessage({ id: j.id, ok: false, error: String((err as Error)?.message || err), ms: performance.now() - t0 });
     }

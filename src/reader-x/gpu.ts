@@ -332,6 +332,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
     layout: device.createPipelineLayout({ bindGroupLayouts: [lzLayout] }),
     vertex: { module: lzMod, entryPoint: 'vs' }, fragment: { module: lzMod, entryPoint: 'fs', targets: [{ format: fmt }] }, primitive: { topology: 'triangle-list' } });
   const lzMid = lzPipe('rgba16float'), lzOut = lzPipe('rgba8unorm');
+  const lzMidGrey = lzPipe('r16float'), lzOutGrey = lzPipe('r8unorm');
   const lzU = [0, 1].map(() => device.createBuffer({ size: 32, usage: U.UNIFORM | U.COPY_DST }));
 
   const drawMod = device.createShaderModule({ code: DRAW_WGSL });
@@ -445,13 +446,13 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
   device.lost.then((info: { reason?: string; message?: string }) => { if (!dead) { dead = true; lostFn?.(`${info?.reason || 'unknown'}${info?.message ? `: ${info.message}` : ''}`); } });
   device.addEventListener?.('uncapturederror', (e: any) => errFn?.(`${e.error?.constructor?.name || 'error'}: ${e.error?.message || ''}`));
   const quadData = new Float32Array(STRIDE / 4 * MAX_QUADS);
-  const scratches: ({ w: number; h: number; tex: any } | null)[] = [null, null];
+  const scratches: ({ w: number; h: number; format: string; tex: any } | null)[] = [null, null];
   const scratch = (k: number, w: number, h: number, format: string, usage: number) => {
     const s = scratches[k];
-    if (s && s.w === w && s.h === h) return s.tex;
+    if (s && s.w === w && s.h === h && s.format === format) return s.tex;
     s?.tex.destroy();
     const tex = device.createTexture({ size: [w, h], format, usage });
-    scratches[k] = { w, h, tex };
+    scratches[k] = { w, h, format, tex };
     return tex;
   };
   // textures let go, kept for the next page of their size (pages of a gallery mostly share one)
@@ -476,25 +477,30 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       const resized = dw !== sw || dh !== sh;
       // the decoded page and the pass between are scratch, kept while pages come at one size (the queue keeps
       // each use in order); a kept page's own texture comes from those let go at its size where there is one
-      const full = resized ? scratch(0, sw, sh, 'rgba8unorm', usage | T.COPY_DST) : take(sw, sh) || device.createTexture({ size: [sw, sh], format: 'rgba8unorm', usage: usage | T.COPY_DST });
-      const raw = (src as { raw?: Uint8Array }).raw;   // (a page's pixels as bytes: decode-worker.ts rgba; a texture's rows have no alignment to keep)
-      if (raw) device.queue.writeTexture({ texture: full }, raw, { bytesPerRow: sw * 4, rowsPerImage: sh }, [sw, sh]);
+      const mono = (src as { mono?: Uint8Array }).mono;
+      const raw = mono || (src as { raw?: Uint8Array }).raw;
+      const format = mono ? 'r8unorm' : 'rgba8unorm', channels = mono ? 1 : 4;
+      const kept = () => (!mono && take(dw, dh)) || device.createTexture({ size: [dw, dh], format, usage: usage | T.COPY_DST });
+      const full = resized ? scratch(0, sw, sh, format, usage | T.COPY_DST) : kept();
+      if (raw) device.queue.writeTexture({ texture: full }, raw, { bytesPerRow: sw * channels, rowsPerImage: sh }, [sw, sh]);
       else device.queue.copyExternalImageToTexture({ source: src }, { texture: full }, [sw, sh]);
       let out = full;
       if (resized) {
-        const mid = scratch(1, dw, sh, 'rgba16float', usage);
-        out = take(dw, dh) || device.createTexture({ size: [dw, dh], format: 'rgba8unorm', usage: usage | T.COPY_DST });
+        const mid = scratch(1, dw, sh, mono ? 'r16float' : 'rgba16float', usage);
+        out = kept();
         device.queue.writeBuffer(lzU[0], 0, new Float32Array([sw, sh, 1, 0, sw / dw, 0, 0, 0]));
         device.queue.writeBuffer(lzU[1], 0, new Float32Array([dw, sh, 0, 1, sh / dh, 0, 0, 0]));
         const enc = device.createCommandEncoder();
-        pass(enc, lzMid, full, lzU[0], mid);
-        pass(enc, lzOut, mid, lzU[1], out);
+        pass(enc, mono ? lzMidGrey : lzMid, full, lzU[0], mid);
+        pass(enc, mono ? lzOutGrey : lzOut, mid, lzU[1], out);
         device.queue.submit([enc.finish()]);
       }
-      const bad = await device.popErrorScope(), oom = await device.popErrorScope();
+      // Pop both nested scopes before yielding. Another upload can run while
+      // the driver is reporting validation errors for this one.
+      const [bad, oom] = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
       if (oom || bad) { out.destroy(); throw new Error(oom ? 'out-of-memory' : `gpu: ${bad.message}`); }
-      const t: Tex = { w: dw, h: dh, bytes: dw * dh * 4, handle: { tex: out, group: groupFor(out.createView()), grey: false } };
-      if (grey && !alpha) greyen(t);
+      const t: Tex = { w: dw, h: dh, bytes: dw * dh * channels, handle: { tex: out, group: groupFor(out.createView()), grey: !!mono } };
+      if (grey && !alpha && !mono) greyen(t);
       return t;
     },
     free(t) {

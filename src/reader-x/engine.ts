@@ -19,7 +19,7 @@ import { initPageNav } from '@lib/page-nav.js';
 import { takeOpening, readOpening, releaseOpening, pageSource } from '@lib/reader-opening.js';
 import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
 import type { KeysHost } from '@/routes/reader/keys-store';
-import { budget } from './budget';
+import { budget, burstBytes } from './budget';
 import { statsOpen, setStat, graphSample } from './stats';
 import { wireSpeedDrag, speedLabel, autoPageSeconds } from '@lib/reader-speed-drag.js';
 import { openPageMenu, closePageMenu, pageStatus, clearPageStatus } from '@lib/reader-page-menu.js';
@@ -1969,7 +1969,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const off = main ? null : canvas.transferControlToOffscreen();
     if (textOn) startLayers(o);
     worker.postMessage({ type: 'init', gen: viewGen, pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
-      textureBytes: B.textureBytes, fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing, atlas: probing && Number(localStorage.getItem('shiori:readerEngineXAtlas')) || 0,
+      textureBytes: B.textureBytes, burst: burstBytes(), fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing, atlas: probing && Number(localStorage.getItem('shiori:readerEngineXAtlas')) || 0,
       backend: ({ '"webgl2"': 'webgl2', '"none"': 'none', '"fail"': 'fail' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', glyphPort }, [...(off ? [off] : []), ...ports, ...(glyphPort ? [glyphPort] : [])]);
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue / 100 });
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)

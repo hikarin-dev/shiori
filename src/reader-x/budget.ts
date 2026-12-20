@@ -8,8 +8,8 @@
 // pages' files kept in memory (FILES_MB), the rest being the browser's own (a blank reader's renderer + GPU
 // process is some 400 MB). Fixed figures, not a share of a big machine; less where the browser says the machine
 // has less memory (navigator.deviceMemory, which says 8 for anything from 8 GB up). Decoding: about half the
-// cores, at most 8 (a 4-core laptop 2), more while more speed it up (render-worker.ts tuneBusy, up to every core but
-// one) or by the person's choice (Settings → Reader, the experimental engine's decode threads). TEXTURE_MB was 112
+// cores, at most 8 (a 4-core laptop 2), more while more speed it up (render-worker.ts tuneBusy, up to 12 and leaving one core
+// free if possible) or by the person's choice (Settings → Reader, the experimental engine's decode threads). TEXTURE_MB was 112
 // until 2026-12-14: the GPU process then reached 802 MB moving; at 96 it keeps to 703–781.
 // Hardware targets for testing. These are sizing assumptions, not enforced system requirements.
 // Minimum target: 4 logical CPUs, 8 GiB system RAM, an integrated GPU at 1080p. Starts with 2 decoders.
@@ -36,8 +36,18 @@ export const gpuSteps = () => GPU_STEPS.filter((mb) => mb > autoGpuMB());
 export const ramSteps = () => RAM_STEPS.filter((mb) => mb > autoRamMB() && mb <= memGB() * 128);
 const chosen = (key: string, steps: number[]) => { const v = Number(localStorage.getItem(`shiori:${key}`)); return steps.includes(v) ? v : 0; };
 
+// Allow a busy WebGPU reader to move up to 32 MiB from queued decodes
+// into reusable page textures. Only the automatic GPU setting participates.
+// Missing hardware information, small profiles and manual limits stay fixed.
+export function burstBytes() {
+  const memory = Number(localStorage.getItem('shiori:readerEngineXMemory')) ||
+    (navigator as unknown as { deviceMemory?: number }).deviceMemory || 0;
+  if ((navigator.hardwareConcurrency || 0) < 8 || memory < 8 || chosen(GPU_KEY, gpuSteps())) return 0;
+  return 32 * 2 ** 20;
+}
+
 // threads: those started with; adapt: whether the engine may add more while they speed it up (Automatic), up to
-// maxThreads (every core but one)
+// maxThreads (up to 12 automatic workers, leaving a logical CPU free where possible)
 export type Budget = { textureBytes: number; fileBytes: number; threads: number; maxThreads: number; adapt: boolean };
 
 // The decode threads the engine starts with: the person's choice where they made one (1 to every core).
@@ -50,5 +60,5 @@ export function budget(chosenThreads?: number | null): Budget {
   const threads = chosenThreads && chosenThreads > 0 ? Math.min(cores, Math.round(chosenThreads)) : defaultThreads(cores);
   const adapt = !(chosenThreads && chosenThreads > 0);
   const gpu = (chosen(GPU_KEY, gpuSteps()) || autoGpuMB()) * 2 ** 20, ram = (chosen(RAM_KEY, ramSteps()) || autoRamMB()) * 2 ** 20;
-  return { textureBytes: gpu, fileBytes: ram, threads, maxThreads: Math.max(threads, cores - 1), adapt };
+  return { textureBytes: gpu, fileBytes: ram, threads, maxThreads: Math.max(threads, Math.min(12, cores - 1)), adapt };
 }

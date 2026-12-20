@@ -103,6 +103,61 @@ async function middle(page) {
   }, shot);
 }
 
+test('full size and resized WebP pages preserve greys and colour when switching formats', { skip: !chromePath() }, async t => {
+  const gid = '1790000000959';
+  const seed = await openPage(browser, origin);
+  await seed.goto(`${origin}/tasks`, { waitUntil: 'load' });
+  await seed.evaluate(async gid => {
+    const api = await import('/app/js/api.js');
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X monochrome and colour' }, numPages: 4 });
+    const canvas = new OffscreenCanvas(1280, 1664), ctx = canvas.getContext('2d');
+    for (const [k, fill] of ['#222', '#888', '#d12e20', '#eee'].entries()) {
+      ctx.fillStyle = fill; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // Canvas exports an extended file with a colour profile. Use the
+      // simple VP8 payload of these opaque sRGB swatches, as in a scan.
+      const encoded = await canvas.convertToBlob({ type: 'image/webp', quality: 0.9 });
+      const bytes = new Uint8Array(await encoded.arrayBuffer()), view = new DataView(bytes.buffer);
+      let at = 12;
+      while (at + 8 <= bytes.length && view.getUint32(at) !== 0x56503820) {
+        const size = view.getUint32(at + 4, true);
+        at += 8 + size + (size & 1);
+      }
+      if (at + 8 > bytes.length) throw Error('no VP8 payload');
+      const size = view.getUint32(at + 4, true);
+      const frame = bytes.subarray(at, at + 8 + size + (size & 1));
+      view.setUint32(4, 4 + frame.length, true);
+      await api.pages.put(gid, k + 1, new Blob([bytes.subarray(0, 12), frame], { type: 'image/webp' }));
+    }
+  }, gid);
+  await seed.close();
+  const sample = async decoder => {
+    const page = await reader(t, { gid, extra: { 'shiori:readerEngineXDecoder': JSON.stringify(decoder) } });
+    const pixels = [];
+    for (const height of [900, 1664]) {
+      await page.setViewport({ width: 1280, height });
+      await sleep(450);
+      for (const n of [2, 3, 1, 4]) {
+        await page.evaluate(n => __rx.goTo(n), n);
+        await until(page, n => __rx.drawn(n), n, { what: 'the new full-resolution picture' });
+        await sleep(60);
+        pixels.push(await middle(page));
+      }
+    }
+    await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+    const count = await until(page, () => window.__rxDump && [__rxDump.monoPages, __rx.losses], null, { what: 'decode path' });
+    assert.equal(count[1], 0, 'device stayed available');
+    t.diagnostic(`${decoder} decoded ${count[0]} monochrome pages including resizes, colours ${JSON.stringify(pixels)}`);
+    if (decoder === 'bitmap') assert.equal(count[0], 0);
+    else assert.ok(count[0] >= 3, 'three monochrome pages took the one-channel path');
+    return pixels;
+  };
+  const rgb = await sample('bitmap'), mono = await sample('auto');
+  for (let k = 0; k < rgb.length; k++) {
+    if (k % 4 === 1) assert.ok(mono[k][0] > mono[k][1] + 100, 'a colour page stays red');
+    assert.ok(rgb[k].every((v, j) => Math.abs(mono[k][j] - v) <= 2), `sample ${k} was ${mono[k]}, expected ${rgb[k]}`);
+  }
+});
+
 // (handed over: no way to draw at all (a test knob), which hands the gallery to the reader's own engine)
 for (const [nav, handed] of [['top', false], ['side', false], ['side', true]]) {
   test(`${nav === 'side' ? 'the side' : 'the top'} navigation${handed ? ', handed to the reader\'s own engine' : ''}: the reader's settings show the experimental engine on, as Settings has it`, { skip: !chromePath() }, async (t) => {
@@ -795,10 +850,37 @@ for (const mode of ['strip', 'single', 'double']) {
     await until(page, pages => pages.includes(__rx.cur) && pages.every(n => __rx.drawn(n)), start, { what: 'back on the starting pages' });
     await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
     const puts = await until(page, () => window.__rxDump?.putLog.map(e => e[0] + 1), null, { what: 'uploads' });
+    assert.equal(await page.evaluate(() => __rxDump.burstPeak), 0, 'the small profile never borrows more space');
     assert.ok(puts.some(n => n >= 20), 'the reader reached cold pages');
     for (const i of start) assert.equal(puts.filter(n => n === i).length, 1, `the return needs no second upload of page ${i}`);
   });
 }
+
+test('automatic cache reserve is temporary under sustained held turns', { skip: !chromePath() }, async t => {
+  const page = await reader(t, { gid: LONG, extra: {
+    'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"width"',
+    'shiori:readerSmoothScroll': 'false', 'shiori:readerEngineXMemory': '8',
+  } });
+  await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 }));
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => window.__rx?.drawn(2), null, { what: 'opening page' });
+  await page.mouse.move(640, 450);
+  await page.mouse.down();
+  await page.evaluate(async () => {
+    for (let k = 0; k < 42; k++) {
+      document.elementFromPoint(640, 450).dispatchEvent(new WheelEvent('wheel',
+        { deltaY: 120, buttons: 1, bubbles: true, cancelable: true, clientX: 640, clientY: 450 }));
+      await new Promise(r => setTimeout(r, 25));
+    }
+  });
+  await page.mouse.up();
+  await sleep(750);
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const d = await until(page, () => window.__rxDump, null, { what: 'settled budgets' });
+  assert.equal(d.burstPeak / 2 ** 20, 32);
+  assert.equal(d.extra, 0);
+  assert.ok(d.texBytes <= d.texBudgetMB * 2 ** 20, 'the temporary space is released at rest');
+});
 
 test('file latency measures reads in progress without charging each page for the entire queue', { skip: !chromePath() }, async t => {
   const page = await reader(t, { gid: LONG });
