@@ -351,6 +351,28 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
   const quadU = device.createBuffer({ size: STRIDE * MAX_QUADS, usage: U.UNIFORM | U.COPY_DST });
   // the text: glyph instances over the atlas (bitmaps) and the store (curves), blended over the pages (premultiplied)
   let atlasSize = Math.min(side, maxDim);
+  // A page can have hundreds of small bitmap glyphs. Coalesce neighbouring
+  // writes on each atlas shelf before drawing or moving the shelf. Keep
+  // the rows unpadded for writeTexture. A reused shelf must flush first.
+  type Cell = { x: number; w: number; h: number; data: Uint8Array };
+  const rowsPending = new Map<number, Cell[]>();
+  let pendingBytes = 0;
+  function flushCells() {
+    for (const [y, row] of rowsPending) {
+      const { x } = row[0], last = row[row.length - 1], w = last.x + last.w - x;
+      let h = row[0].h, data = row[0].data;
+      if (row.length > 1) {
+        for (const c of row) h = Math.max(h, c.h);
+        data = new Uint8Array(w * h);
+        for (const c of row) for (let j = 0; j < c.h; j++) {
+          data.set(c.data.subarray(j * c.w, (j + 1) * c.w), j * w + c.x - x);
+        }
+      }
+      device.queue.writeTexture({ texture: atlas, origin: [x, y] }, data, { bytesPerRow: w }, [w, h]);
+    }
+    rowsPending.clear();
+    pendingBytes = 0;
+  }
   const atlasOf = (n: number) => device.createTexture({ size: [n, n], format: 'r8unorm', usage: T.TEXTURE_BINDING | T.COPY_DST | T.COPY_SRC });
   let atlas = atlasOf(atlasSize);
   let store = device.createBuffer({ size: STORE_FIRST * 16, usage: U.STORAGE | U.COPY_DST }), storeN = STORE_FIRST;
@@ -483,6 +505,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
     text: 'gpu', get atlasSize() { return atlasSize; }, atlasMost: maxDim, get storeSize() { return storeN; },
     resizeAtlas(n, rows = [[0, 0, atlasSize]]) {
       if (dead || n < atlasSize || n > maxDim) return false;
+      flushCells();
       const next = atlasOf(n), enc = device.createCommandEncoder();
       for (const [src, dst, h] of rows) {
         enc.copyTextureToTexture({ texture: atlas, origin: [0, src] }, { texture: next, origin: [0, dst] }, [atlasSize, h]);
@@ -492,10 +515,19 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       return true;
     },
     storeResize(n) { if (dead) return; store.destroy(); store = device.createBuffer({ size: n * 16, usage: U.STORAGE | U.COPY_DST }); glyphGroup = glyphGroupOf(); storeN = n; },
-    atlasPut(x, y, w, h, data) { if (!dead) device.queue.writeTexture({ texture: atlas, origin: [x, y] }, data, { bytesPerRow: w }, [w, h]); },
+    atlasPut(x, y, w, h, data) {
+      if (dead) return;
+      // A shelf can be split or merged on eviction. A new row starts at x=0.
+      if (pendingBytes && (pendingBytes >= 256 * 1024 || x === 0)) flushCells();
+      const row = rowsPending.get(y) || [];
+      row.push({ x, w, h, data });
+      rowsPending.set(y, row);
+      pendingBytes += data.byteLength;
+    },
     storePut(at, data) { if (!dead) device.queue.writeBuffer(store, at * 16, data.buffer, data.byteOffset, data.byteLength); },
     draw(ground, card, quads, dim, glyphs) {
       if (dead) return;
+      if (pendingBytes) flushCells();
       const W = canvas.width, H = canvas.height, n = Math.min(MAX_QUADS, quads.length);
       for (let k = 0; k < n; k++) {
         const q = quads[k], o = k * STRIDE / 4;

@@ -21,13 +21,15 @@ function add(f: Face) {
 
 async function draw(keys: string[]): Promise<GlyphBits[]> {
   await Promise.all(loading);
-  const out: GlyphBits[] = [];
+  // Request the union of codepoints for each face once per batch. This
+  // still loads unicode-range subsets, without an async pause per word.
+  const fonts = new Map<string, string>();
   for (const k of keys) {
     const { font, ch } = bitmapOf(k);
-    await scope.fonts.load(font, ch).catch(() => {});
-    out.push(glyphBits(ctx, k, lcdCtx));
+    fonts.set(font, (fonts.get(font) || '') + ch);
   }
-  return out;
+  await Promise.all([...fonts].map(([font, text]) => scope.fonts.load(font, text).catch(() => {})));
+  return keys.map(k => glyphBits(ctx, k, lcdCtx));
 }
 
 scope.onmessage = (e: MessageEvent) => {
