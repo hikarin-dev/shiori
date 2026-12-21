@@ -1,5 +1,60 @@
 # Changelog
 
+## v1.4.9 — 2026-12-14
+
+### Fixed
+
+- Scrolling the page strip very fast no longer leaves most pages grey while it catches up on pages you've already passed: far more of the pages you scroll past are drawn, and the pages where you stop appear sooner.
+- Dragging the progress bar quickly in single or double page now loads the pages around where you are and where you're heading, instead of pages you've left behind.
+- The loaded pages shown on the progress bar's debug view now match what's actually on screen.
+
+### Changed
+
+- Pages are prepared using more of your computer's processor cores (up to 8), so double page keeps up better when you flip fast.
+
+## v1.4.8 — 2026-12-14
+
+### Changed
+
+- Flipping through pages very fast in single or double page now shows far more of the pages you pass, and the scroll wheel no longer stutters or lags behind on large pages. When you stop, the page you land on appears first.
+- The reader uses less memory while you rest on a page.
+
+### Fixed
+
+- Galleries whose translation is kept in layers no longer fall behind when you flip through them quickly, and the page you stop on appears sooner.
+
+## v1.4.7 — 2026-12-13
+
+### Added
+
+- Page thumbnails are saved once with your library, so a gallery's overview and the reader's thumbnail strip show them at once on later visits. Each gallery's size tip shows how much its thumbnails take, and **Settings → Storage** shows the total with a **Clear thumbnails** button.
+- **Pages at screen size** (Reader settings → Display → Debug, on by default): each page is drawn at the full resolution its size on screen can show, which keeps fast reading smooth with large pages. Turn it off to always draw pages from the original.
+
+### Changed
+
+- Opening a gallery in the reader is faster, most of all a translated gallery in Shiori Desktop's library. The reader starts loading as soon as you point at **Read** on an overview.
+- When you reload the reader, its controls appear sooner.
+- Single and double page load pages ahead in the direction you're reading, as the scroll strip does.
+- With a translation shown as text, a page and its text appear together. While a translated page is still loading, the previous page stays up instead of showing the new one without its text.
+- **Dim pages** stops at 80%, so a dimmed page can't be mistaken for one that hasn't loaded.
+- **Clear All Cache** is now **Delete All Galleries**, and other wording no longer calls your galleries a cache.
+
+### Fixed
+
+- The outline of translated text lines up with its letters at every zoom level, and a thick outline no longer makes zooming lag.
+- Long series scroll smoothly with the thumbnail strip open.
+- Reader settings respond faster, and the page menu, page properties and feedback open faster the first time.
+
+## v1.4.6 — 2026-12-11
+
+### Added
+
+- In Study mode, a translation the reader shows as text uses the same lettering font as the translated page, with its bold and italic. Each font is downloaded once and kept. This works for pages translated from now on with a newer text detector.
+
+### Fixed
+
+- The original text shown over a page is now the same size as the lettering on the scan, instead of noticeably smaller. Pages translated before keep their old size until they are translated again.
+
 ## v1.4.5 — 2026-12-11
 
 ### Fixed

@@ -152,8 +152,14 @@ test('a thumbnail click lands on its page', { skip: !chromePath() }, async t => 
   await page.evaluate(() => document.getElementById('thumbBtn').click());
   const target = 150;
   const thumb = `#thumbStrip .thumb-item:has(img[data-idx="${target - 1}"])`;
-  await until(page, sel => !!document.querySelector(sel), thumb, { what: 'the thumbnail' });
+  await until(page, () => !!document.querySelector('#thumbStrip .thumb-item.active'), null, { what: 'the thumbnails' });
   await new Promise(resolve => setTimeout(resolve, 800));   // the bar has slid open and centred the current page
+  // Only the thumbs near the view are in the page: the strip is scrolled to about its place first.
+  await page.evaluate(({ i, count }) => {
+    const strip = document.getElementById('thumbStrip'), track = strip.querySelector('.thumb-track');
+    strip.scrollLeft = track.offsetLeft + track.offsetWidth * (i + 0.5) / count - strip.clientWidth / 2;
+  }, { i: target - 1, count: PAGE_COUNT });
+  await until(page, sel => !!document.querySelector(sel), thumb, { what: 'the thumbnail' });
   await page.$eval(thumb, item => item.scrollIntoView({ inline: 'center', block: 'nearest' }));
   await new Promise(resolve => setTimeout(resolve, 300));
   const point = await page.$eval(thumb, item => { const r = item.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });

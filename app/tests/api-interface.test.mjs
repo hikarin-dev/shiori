@@ -37,6 +37,36 @@ test('a page\'s study layers are read back through the interface', async () => {
   assert.deepEqual(layers.map(l => [l.url, l.bubbles[0].tr]), [[`local://${gid}/2.webp`, 'Hi']]);
 });
 
+// A PNG's leading bytes, enough for its header to say its size (page-size.js headerSize).
+const png = (w, h) => {
+  const b = new Uint8Array(33);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(b.buffer).setUint32(16, w);
+  new DataView(b.buffer).setUint32(20, h);
+  return new Blob([b], { type: 'image/png' });
+};
+
+test('a gallery\'s study list carries no picture: each comes with its page', async () => {
+  const gid = api.newGalleryId();
+  await api.pages.put(gid, 1, webp());
+  await api.derived.putStudy(gid, 1, { bg: png(30, 40), page: { w: 30, h: 40 },
+    bubbles: [{ box: {}, region: {}, tr: 'Hi', src: 'やあ', text: png(30, 40) }, { box: {}, region: {}, tr: 'Yo', src: 'よ' }] });
+  const [layers] = await api.derived.studyList(gid);
+  assert.equal(layers.bg, true, 'the list says the page has a background');
+  assert.deepEqual(layers.bubbles.map(b => b.text ?? null), [true, null], 'and which balloons have a text layer');
+  const record = await api.pages.get(gid, 1);
+  assert.ok(record.studyBg instanceof Blob && record.studyBg.size > 0, 'the background comes with the page');
+  assert.ok(record.bubbles[0].text instanceof Blob && record.bubbles[0].text.size > 0, 'and so does the text layer');
+});
+
+test('each page\'s pixel size is read from its header, a page whose size can\'t be read left out', async () => {
+  const gid = api.newGalleryId();
+  await api.pages.put(gid, 1, png(300, 400));
+  await api.pages.put(gid, 2, png(800, 400));
+  await api.pages.put(gid, 3, webp());
+  assert.deepEqual(JSON.parse(JSON.stringify(await api.pages.dimensions(gid))), { 1: { w: 300, h: 400 }, 2: { w: 800, h: 400 } });
+});
+
 test('a change can\'t set what the library works out itself', async () => {
   const gid = api.newGalleryId();
   await api.galleries.create(gid, { title: title('T') });

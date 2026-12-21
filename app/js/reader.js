@@ -1,10 +1,8 @@
 // reader.js — offline gallery reader
 
 import * as api from './api.js';
-import { resolveSeries, chapterNumberLabel } from './series.js';
-import { memberKind } from './gallery-model.js';
 import { request as extRequest, send as extSend } from './ext-bridge.js';
-import { siteName, galleryLink, updateSitesStatus, canDownload } from './sites.js';
+import { siteName, galleryLink, updateSitesStatus } from './sites.js';
 import * as platform from './platform.js';
 import { t, getLang } from './i18n.js';
 import { formatCount } from './format.js';
@@ -17,16 +15,20 @@ import {
   _removeWrapBubbleLayer, _layerUrls, _clipInset, _buildStudyText, _buildStudySrc,
   _studySourceRect, _studyTranslationRect, _positionBubbleIndicator, _buildBubbleShape, _sharedShapes,
   _wireSelectableText, _setStudyTextSelectable, _sourceTextLang, _sniffSourceLang, _syncLayerScale, forgetStudy, hasAnyStudy,
+  notePictures, picturesMissing, dropPictures, facesReady,
   startStudy, stopStudy,
 } from './reader-study.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
+import { STORED_THUMB_W, storedThumb, thumbFits } from './page-thumb-store.js';
 import { feedbackKey, editingTarget, feedbackTarget, tagFeedback } from './feedback.js';
 import { openFeedback, feedbackOpen, closeFeedback } from './reader-feedback.js';
 import { openPageProperties, propertiesOpen, closePageProperties } from './reader-properties.js';
 import { openPageMenu, pageStatus, closePageMenu, clearPageStatus } from './reader-page-menu.js';
 import { translationView } from './page-image.js';
-import { resumeAt } from './storage/personal.js';
+import { readOpening, takeOpening, releaseOpening, pageSource, pageVariant } from './reader-opening.js';
+import { READER_PIN_SVG, READER_UNPIN_SVG, snSvg, SN_MODE_SVG, SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from './reader-icons.js';
 import { initPageNav } from './page-nav.js';
+import { createRenditions } from './reader-renditions.js';
 
 // What the reader writes on <html> and <body>, by name: the classes, data attributes and inline
 // style properties it sets, toggles or removes (reader-study.js writes study-sel-lock and
@@ -181,8 +183,6 @@ const _rsEndPageNav = initPageNav(_rsLeave);
 // labels are correct on first paint instead of waiting for the bridge to answer).
 updateSitesStatus();
 
-const READER_PIN_SVG   = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17H19V15L17 13V8L18 7V5H6V7L7 8V13L5 15V17Z"/></svg>';
-const READER_UNPIN_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><line x1="12" y1="17" x2="12" y2="22"/><path d="M9 9v4l-2 2H19"/><path d="M7 7H6V5h8"/></svg>';
 
 const params    = new URLSearchParams(location.search);
 const galleryId = params.get('g');
@@ -208,8 +208,10 @@ let readerNavDirection  = 'ltr'; // 'rtl': the left side / ←, A turns forward
 let readerPageDirection = 'ltr'; // 'rtl': a double spread reads right to left (2 1)
 let readerCoverOffset   = false; // double spreads open on a blank page before each chapter's first
 let readerDebugLoaded   = false; // debug: the bar shows which pages the reader holds (_paintLoaded)
+let readerDisplaySize   = true;  // Reader settings → Debug: pages decoded at the size they're shown (_applyReaderDisplaySize)
 let readerAutoScrollSpeed = 150; // px/s: how fast auto-play reads on (the play buttons, K; _speedLabel)
-let readerDim = 0;               // 0–100: how far the pages are darkened (Reader settings → Dim pages)
+let readerDim = 0;               // 0–READER_DIM_MAX: how far the pages are darkened (Reader settings → Dim pages)
+const READER_DIM_MAX = 80;       // never darker: a page dimmed further reads as one that hasn't loaded
 let _autoRaf = 0;                // the auto-scroll's frame request; non-zero while it runs (_autoScrollFrame)
 let readerPageGap = 4;
 let readerProgressPosition = 'bottom';
@@ -217,8 +219,9 @@ let readerAutoBarPosition = 'bottom';   // the auto-play bar: across the window'
 let readerAutoPauseOnUp = true;         // going back up (a scroll, a page turned back) pauses auto-play
 let readerSmoothScroll = true;          // the strip glides to another page (_glideStripTo), or is there at once
 let _skipOverview = false;              // Settings → Reader: open a series straight to reading (the library reads it)
-// Cached pages may learn their own true aspect ratio as they decode. Missing-page slots share one
-// baseline measured before the first render, so changing reader modes cannot change their geometry.
+// Cached pages know their true aspect ratio before the first render where their header could be read
+// (_takeDimensions), and otherwise learn it as they decode. Missing-page slots share one baseline
+// taken before the first render, so changing reader modes cannot change their geometry.
 const _pageRatios = new Map();   // page index (0-based) → "w / h"
 const A4_PLACEHOLDER_RATIO = '210 / 297';
 const A4_PLACEHOLDER_WIDTH_RATIO = 210 / 297;
@@ -253,7 +256,7 @@ const _translateAsText = () => _showTranslated() && translateDisplay === 'text';
 // Bubble overlays back two displays: study mode's revealable bubbles, and the translate view's
 // text over the inpainted page (DOM text, or the balloons' text layers of a page kept as them).
 const _bubbleLayersOn = () => studyMode || _showTranslated();
-const _variantKey = (page) => page?.url ? (_translateAsText() ? 'b:' : _showTranslated() ? 't:' : 'o:') + page.url : '';
+const _variantKey = (page) => page?.url ? `${pageVariant(_showTranslated(), translateDisplay)}:${page.url}` : '';
 let _libraryOpen = false;   // the library has answered (init); page reads wait for it
 let _stripGen  = 0; // bumped on every buildStrip call to cancel stale loads
 
@@ -262,12 +265,13 @@ let _stripGen  = 0; // bumped on every buildStrip call to cancel stale loads
 // and later callers cannot rescan or overlap the same large library.
 let _studyLoadPromise = null;
 let _studyLoaded = false;
-function _loadStudy() {
+// `lists`: the chapters' study lists the opening read (chapter id → list), where it did.
+function _loadStudy(lists = null) {
   if (_studyLoadPromise) return _studyLoadPromise;
   if (!_libraryOpen) return Promise.resolve(false);
   _studyLoadPromise = (async () => {
     // Study layers are optional: a gallery whose layers can't be read is read without them.
-    try { hasStudy = await loadStudyRecords(_chapters.map(ch => ch.id)); if (_rsStopped) return; }
+    try { hasStudy = await loadStudyRecords(_chapters.map(ch => ch.id), lists); if (_rsStopped) return; }
     catch { hasStudy = false; }
     _studyLoaded = true;
     _syncStudyAvailability();
@@ -276,24 +280,51 @@ function _loadStudy() {
   return _studyLoadPromise;
 }
 
-// The stored bytes the current variant asks for. A page without a translation of either kind
-// falls back to its untouched original rather than showing nothing.
-function _variantSrc(record) {
-  const original = record.blob ?? record.dataUrl;
-  if (!_showTranslated()) return original;
-  const { source } = translationView({ translated: record.translated != null, bg: record.studyBg, bubbles: record.bubbles }, translateDisplay);
-  return source === 'translated' ? record.translated : source === 'bg' ? record.studyBg : original;
+// The stored bytes the current variant asks for (reader-opening.js pageSource).
+const _variantSrc = (record) => pageSource(record, _showTranslated(), translateDisplay);
+// The pictures of a page's record a read to show it asks the library for (api.pages.get): the one the view
+// shows, and the study pictures where its layers show them (study mode; a translation kept as its balloons'
+// text layers), as the study list tells. All of them where the list isn't read yet.
+function _picturesFor(page) {
+  if (studyMode) return ['blob', 'studyBg', 'texts'];
+  if (!_showTranslated()) return ['blob'];
+  if (!_studyLoaded) return undefined;
+  const study = studyFor(page.url);
+  if (!study) return ['translated', 'blob'];
+  const { source, overlay } = translationView(study, translateDisplay);
+  if (source === 'translated') return ['translated'];
+  if (source === 'bg') return overlay === 'images' ? ['studyBg', 'texts'] : ['studyBg'];
+  return ['blob'];
 }
 
-async function pageBlobUrl(page) {
-  if (!page?.cached || !page.url) return '';
+// A page's picture as an object URL ('' where it has none), read once: asked again while it is read,
+// the read under way answers.
+const _pageUrlReads = new Map();   // variant key → the read under way
+function pageBlobUrl(page) {
+  if (!page?.cached || !page.url) return Promise.resolve('');
   const key = _variantKey(page);
-  if (_pageUrlCache.has(key)) return _pageUrlCache.get(key);
-  if (!_libraryOpen) return '';
+  if (_pageUrlCache.has(key)) return Promise.resolve(_pageUrlCache.get(key));
+  if (!_libraryOpen) return Promise.resolve('');
+  let read = _pageUrlReads.get(key);
+  if (!read) {
+    read = _readPageUrl(page, key).finally(() => { if (_pageUrlReads.get(key) === read) _pageUrlReads.delete(key); });
+    _pageUrlReads.set(key, read);
+  }
+  return read;
+}
+async function _readPageUrl(page, key) {
   _pageReadsInFlight++;   // the thumbnail warm-up waits for these
   let record;
-  try { record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return; }
+  try {
+    record = await api.pages.get(page.gid, page.pageNum, page.url, _picturesFor(page)).catch(() => null); if (_rsStopped) return;
+    // The picture the view shows not among those read (the record says what the study list didn't: a
+    // translation since): read again whole.
+    if (record && _variantSrc(record) === true) { record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return; }
+  }
   finally { _pageReadsInFlight--; }
+  // Its study pictures come with it where its layers show them, held before any layer of the page is
+  // built (they aren't in the study list: reader-study.js loadStudyRecords).
+  notePictures(page.url, record);
   const src = record ? _variantSrc(record) : null;
   const blob = await imageToBlob(src); if (_rsStopped) return;
   const url = blob ? URL.createObjectURL(blob) : '';
@@ -302,57 +333,34 @@ async function pageBlobUrl(page) {
     return _pageUrlCache.get(key);
   }
   _pageUrlCache.set(key, url);
+  _notePageUrl(url, page);
   return url;
 }
 
-// Read intrinsic dimensions without creating a blob URL. Decodes are deliberately capped because
-// createImageBitmap may materialize a full-size frame even though only its dimensions are needed.
-const PLACEHOLDER_DIM_CONCURRENCY = 2;
-
-async function _cachedPageHeightRatio(page) {
-  let bitmap = null;
-  try {
-    const record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return;
-    const blob = await imageToBlob(record?.blob ?? record?.dataUrl); if (_rsStopped) return;
-    if (!blob) return 0;
-    bitmap = await createImageBitmap(blob); if (_rsStopped) return;
-    return bitmap.width > 0 && bitmap.height > 0 ? bitmap.height / bitmap.width : 0;
-  } catch {
-    return 0;
-  } finally {
-    bitmap?.close();
-  }
+// Which page a picture's URL shows: its copy at screen size is made for that page's box (_renditionBox),
+// and its size, where the header told it, says whether one is needed at all.
+const _blobPage = new Map();   // blob: URL → page index (0-based)
+function _notePageUrl(url, page) {
+  const idx = url ? _pageIdxByUrl.get(page?.url) : undefined;
+  if (idx === undefined) return;
+  _blobPage.set(url, idx);
+  const [w, h] = String(_pageRatios.get(idx) || '').split('/').map(Number);
+  _rend.noteNatural(url, w, h);
 }
 
-// Estimate the missing-page aspect ratio from at most a handful of cached pages, spread evenly
-// across the gallery — decoding every cached page here just to take a median needlessly delays the
-// first paint. Even spacing avoids over-weighting front matter (covers/spreads) clustered up front.
-const PLACEHOLDER_SAMPLE_MAX = 5;
-
-async function _measurePlaceholderRatio() {
-  if (!pages.some(page => !page?.cached)) return;
-  const allCached = pages.filter(page => page?.cached && page.url);
-  if (!allCached.length) return;
-  const step = Math.max(1, Math.floor(allCached.length / PLACEHOLDER_SAMPLE_MAX));
-  const cachedPages = [];
-  for (let i = 0; i < allCached.length && cachedPages.length < PLACEHOLDER_SAMPLE_MAX; i += step) {
-    cachedPages.push(allCached[i]);
-  }
-
+// Each page's shape in chapter `ch`, from its pixel size (`dims`, pages.dimensions: read from the
+// page's header, never a decode), taken by its row from the first frame; and the shape of a page with
+// none — a missing page's placeholder, a page whose size couldn't be read — the chapter's median.
+function _takeDimensions(ch, dims) {
   const heights = [];
-  let next = 0;
-  async function worker() {
-    while (next < cachedPages.length) {
-      const page = cachedPages[next++];
-      const height = await _cachedPageHeightRatio(page); if (_rsStopped) return;
-      if (height > 0) heights.push(height);
-    }
+  for (let n = 1; n <= ch.count; n++) {
+    const d = dims?.[n];
+    if (!(d?.w > 0 && d?.h > 0)) continue;
+    heights.push(d.h / d.w);
+    if (pages[ch.start + n - 1]?.cached) _pageRatios.set(ch.start + n - 1, `${d.w} / ${d.h}`);
   }
-  const workerCount = Math.min(PLACEHOLDER_DIM_CONCURRENCY, cachedPages.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker())); if (_rsStopped) return;
-
   // One landscape page is not representative of the missing portrait slots; keep the A4 fallback.
-  if (cachedPages.length === 1 && heights[0] < 1) return;
+  if (heights.length === 1 && heights[0] < 1) return;
   const medianHeight = _median(heights);
   if (medianHeight > 0) {
     _placeholderRatio = `1 / ${medianHeight}`;
@@ -366,8 +374,18 @@ async function _swapImg(imgEl, page) {
   if (!imgEl || !page) return;
   const url = await pageBlobUrl(page); if (_rsStopped) return;
   if (!url) return;
-  try { const pre = new Image(); pre.src = url; await pre.decode(); if (_rsStopped) return; } catch {}
+  if (!await _readyInBox(url, imgEl)) {
+    try { const pre = new Image(); pre.src = url; await pre.decode(); } catch {}
+  }
+  if (_rsStopped) return;
   imgEl.src = url;
+  _showRendition(imgEl);
+}
+// Picture url made ready to show in img's box at screen size: true once its copy is held, false where the
+// original is the way to show it (decoded by the caller).
+async function _readyInBox(url, img) {
+  if (!_displaySizeOn()) return false;
+  return _rend.make(url, _rend.measure(img));
 }
 
 // "w / h" (an aspect-ratio value) → w / h.
@@ -397,12 +415,13 @@ function _showPageImage(img, url) {
     // A page decoded ahead already knows its shape: lay it out at that shape now rather than at the
     // previous page's until this <img> loads (its load event re-seeds the same values). Overlays
     // are placed as fractions of the page, so they'd jump with it.
-    const pre = _decoded.get(url);
+    const pre = _decoded.get(url) || _rend.natural(url);
     if (pre?.naturalWidth) {
       img.style.aspectRatio = `${pre.naturalWidth} / ${pre.naturalHeight}`;
       _setPageRatioVars(img, pre);
     }
   }
+  _showRendition(img);   // its copy at screen size, in the same task: the picture paints with the page
   return placeholder;
 }
 
@@ -419,7 +438,136 @@ function _showSpreadHalf(img, n, url) {
   if (n) return _showPageImage(img, url);
   img.classList.remove('page-placeholder');
   img.src = _defaultBlankSrc();
+  _showRendition(img);
   return false;
+}
+
+// ── Pages at screen size (Reader settings → Debug; reader-renditions.js) ──
+// A page shown smaller than its pixels is decoded at the size it is shown, in device pixels (the reader's
+// zoom, the browser's and the pixel ratio included), never above its own size, and drawn 1:1 over its
+// <img>; where no copy at that size is held the original shows, in full. Each page is decoded for the box
+// it will have where it is put: a strip row's own box, and in single and double page the box the page
+// mode gives a page of its shape (_boxOf). Switched off, every page is decoded in full, as before.
+const _rend = createRenditions({
+  Worker, ResizeObserver, setTimeout, clearTimeout, ensureWrap: _ensureWrap,
+  onSettle: () => _redrawRenditions(), onChange: () => { _noteLoaded(); _keepCopiesSoon(); }, rank: (u) => _copyRank(u),
+  room: () => (_leadTurns() ? Math.ceil(_rend.atOnce() / 2) : Infinity),
+});
+const _displaySizeOn = () => readerDisplaySize && _rend.on();
+// Asked once the task's changes are in (a microtask, before the frame): a spread's two halves are put one
+// after the other, and each moves the other (they are centred together), so a half measured before its
+// partner is put has a box it won't keep.
+const _renditionsDue = new Set();
+function _showRendition(img) {
+  if (!_renditionsDue.size) queueMicrotask(() => {
+    const due = [..._renditionsDue];
+    _renditionsDue.clear();
+    for (const one of due) {
+      if (_displaySizeOn()) _rend.render(one);
+      else if (one._rend) _rend.show(one);
+    }
+  });
+  _renditionsDue.add(img);
+}
+// The box a copy of picture u is made for (its CSS size, and the device pixels it is painted at), where a
+// copy is the way to show it.
+function _renditionBox(u) {
+  if (!_displaySizeOn()) return null;
+  const idx = _blobPage.get(u);
+  const box = idx === undefined ? null : _boxOf(idx + 1);
+  return box && _rend.applies(u, box.w, box.h) ? box : null;
+}
+// The box page p is shown in, in the mode shown: a strip row's own; in single and double page where the
+// page modes will lay it out. Its device pixels depend on where it falls (its edges are rounded to the
+// screen's pixels), so the place is worked out as the stylesheet lays it: single page centred across, a
+// spread's two pages centred together with the gap between, and both centred down the room they have
+// while they fit it. (A page the same size as the one its img shows now is where that one is.)
+// (The browser lays out in 64ths of a device pixel, and halves a space by dropping what falls below one.)
+const _lu = (v) => { const d = window.devicePixelRatio || 1; return Math.trunc(v * d * 64 + 1e-6) / (64 * d); };
+function _boxOf(p) {
+  if (mode === 'strip') return _rend.measure(_stripImgs[p - 1 - _viewBase]);
+  if (mode !== 'single' && mode !== 'double') return null;
+  const size = _slotSize(p);
+  if (!size) return null;
+  if (mode === 'single') {
+    const now = _rend.measure(mainImg);
+    if (now && Math.abs(now.w - size.w) < 0.01 && Math.abs(now.h - size.h) < 0.01) return now;
+    const inner = singleInner.getBoundingClientRect();
+    const x = inner.left + _lu((inner.width - size.w) / 2);
+    const y = _pageTop(singleView, [mainImg], size.h);
+    return y === null ? _rend.predict(null, size.w, size.h) : _rend.boxAt(x, y, size.w, size.h);
+  }
+  const { lead, trail } = _spreadAt(p);
+  const other = p === lead ? trail : lead;
+  const pair = (other && _slotSize(other)) || size;   // a lone page's blank half is shaped like it
+  const [L, R] = p === lead ? [size, pair] : [pair, size];
+  const slot = p === lead ? imgLeft : imgRight, partner = p === lead ? imgRight : imgLeft;
+  const now = _rend.measure(slot), then = _rend.measure(partner);
+  const same = (a, b) => a && Math.abs(a.w - b.w) < 0.01 && Math.abs(a.h - b.h) < 0.01;
+  if (same(now, size) && same(then, pair)) return now;
+  const inner = doubleInner.getBoundingClientRect();
+  const gap = parseFloat(getComputedStyle(doubleInner).columnGap) || 0;
+  const left = inner.left + _lu((inner.width - (L.w + gap + R.w)) / 2);
+  const rtl = document.body.classList.contains('reader-page-rtl');   // (the lead page drawn on the right)
+  const x = (p === lead) !== rtl ? left : left + (rtl ? R.w : L.w) + gap;
+  const y = _pageTop(doubleView, [imgLeft, imgRight], Math.max(L.h, R.h));
+  return y === null ? _rend.predict(null, size.w, size.h) : _rend.boxAt(x, y, size.w, size.h);
+}
+// Where a page (or spread) h CSS px tall starts down the page modes' room: centred in it while it fits
+// (as the pages shown now are), else null (it starts at the room's top and scrolls; not worked out).
+function _pageTop(view, shownImgs, h) {
+  const room = parseFloat(getComputedStyle(view).minHeight) || 0;
+  const shown = shownImgs.map(img => (img.offsetWidth ? img.getBoundingClientRect() : null)).filter(Boolean);
+  if (!shown.length || !(h <= room)) return null;
+  const top = Math.min(...shown.map(r => r.top)), tall = Math.max(...shown.map(r => r.height));
+  if (!(tall <= room)) return null;
+  const roomTop = top - _lu((room - tall) / 2);   // (the room's own top, as the browser halves the space)
+  return roomTop + _lu((room - h) / 2);
+}
+// The size single or double page gives page p (CSS px), from its shape: null while its shape is unknown.
+function _slotSize(p) {
+  const n = _naturalSize(p);
+  return n ? _slotBox(n[0], n[1]) : null;
+}
+// Page p's own size in pixels (from its header, or its picture once read): null while unknown.
+function _naturalSize(p) {
+  const [w, h] = String(_pageRatios.get(p - 1) || '').split('/').map(Number);
+  if (w > 0 && h > 0) return [w, h];
+  const url = _pageUrlCache.get(_variantKey(pages[p - 1]));
+  const n = url && (_rend.natural(url) || _decoded.get(url));
+  return n?.naturalWidth ? [n.naturalWidth, n.naturalHeight] : null;
+}
+// The box single or double page gives a page of nw × nh pixels: the page modes' own rules, read off a hidden
+// page wrap of that shape in the mode's row holding an image of that size (reader.css .page-size-probe), so
+// they are stated once and the height is the browser's own. Single page unfitted sizes the page whatever its
+// shape (its width is #mainImg's own). Read once a frame a shape.
+const _slotBoxes = new Map();
+let _slotBoxesFrame = 0;
+const _sizeProbes = {};
+function _slotBox(nw, nh) {
+  const key = `${mode}:${readerFitMode}:${nw}/${nh}`;
+  let box = _slotBoxes.get(key);
+  if (box !== undefined) return box;
+  let probe = _sizeProbes[mode];
+  if (!probe?.isConnected) {
+    probe = _sizeProbes[mode] = _rsOwn(document.createElement('div'));
+    probe.className = 'page-wrap page-size-probe';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.appendChild(document.createElement('img'));
+    (mode === 'single' ? singleInner : doubleInner).appendChild(probe);
+  }
+  const img = probe.firstElementChild;
+  probe.style.removeProperty('display');
+  img.width = nw; img.height = nh;
+  probe.style.setProperty('--page-ratio', nw / nh);
+  if (mode === 'single' && readerFitMode === 'off') probe.style.width = `${_fitItemForImg(mainImg).getBoundingClientRect().width}px`;
+  else probe.style.removeProperty('width');
+  const r = img.getBoundingClientRect();
+  probe.style.display = 'none';   // (laid out, it would be part of what the room scrolls over)
+  box = r.width > 0 ? { w: r.width, h: r.height } : null;
+  _slotBoxes.set(key, box);
+  if (!_slotBoxesFrame) _slotBoxesFrame = requestAnimationFrame(() => { _slotBoxesFrame = 0; _slotBoxes.clear(); });
+  return box;
 }
 
 // Decode images off-screen; once done, an <img> given the same URL paints complete in its first
@@ -427,26 +575,51 @@ function _showSpreadHalf(img, n, url) {
 // asked for last, a flip or two's worth): an image nothing holds can drop out of the browser's cache
 // before the flip, and it also tells a swap each page's true shape up front (see _showPageImage).
 // Asking again for one already held keeps it, so the neighbours of the page being read outlast
-// pages preloaded for a jump (_preloadOnRest).
-const _decoded = new Map();   // image URL → its decoded Image
+// pages preloaded for a jump (_preloadOnRest). An image is decoded once: asked for again while it is
+// decoded, the decode under way answers (asking again had made 8 of 10 decodes a repeat at a held key,
+// each then taking 0.9–1.5 s instead of some 20 ms).
+const _decoded = new Map();    // image URL → its decoded Image
+const _decoding = new Map();   // image URL → its decode under way
 const DECODED_KEEP = 32;
-function _decodeUrls(urls) {
-  for (const u of urls) {
-    const held = u && _decoded.get(u);
-    if (held) { _decoded.delete(u); _decoded.set(u, held); }
+function _keepDecoded(u, img) {
+  _decoded.set(u, img);
+  while (_decoded.size > DECODED_KEEP) _decoded.delete(_decoded.keys().next().value);
+  _noteLoaded();
+}
+function _decodeUrl(u) {
+  const box = _renditionBox(u);
+  if (box) {
+    if (_rend.held(u, box)) return null;
+    // (null: let go, its page passed before it was begun; nothing else is asked for it)
+    const job = _rend.make(u, box).then(ok => { if (ok === false && !_rsStopped) return _decodeFull(u); });
+    return _decoded.has(u) ? null : job;   // decoded in full already: it shows at once, its copy follows
   }
-  return Promise.all(urls.filter(u => u && !_decoded.has(u)).map(u => {
+  return _decodeFull(u);
+}
+function _decodeFull(u) {
+  const held = _decoded.get(u);
+  if (held) { _decoded.delete(u); _decoded.set(u, held); return null; }
+  let job = _decoding.get(u);
+  if (!job) {
     const img = new Image();
     img.src = u;
-    return img.decode().then(() => {
-      _decoded.set(u, img);
-      while (_decoded.size > DECODED_KEEP) _decoded.delete(_decoded.keys().next().value);
-      _noteLoaded();
-    }, () => {});
-  }));
+    job = img.decode().then(() => { if (!_rsStopped) _keepDecoded(u, img); }, () => {})
+      .finally(() => { if (_decoding.get(u) === job) _decoding.delete(u); });
+    _decoding.set(u, job);
+  }
+  return job;
 }
+const _decodeUrls = (urls) => Promise.all(urls.filter(Boolean).map(_decodeUrl));
+// Whether picture u shows complete the frame it is put on screen: its copy at screen size held for the box
+// it will have, or the original decoded.
+function _isHeld(u) {
+  if (_decoded.has(u)) return true;
+  const box = _renditionBox(u);
+  return !!box && _rend.held(u, box);
+}
+const _isMaking = (u) => _decoding.has(u) || _rend.making(u);
 // null when every image is already decoded (swap now), else the promise of decoding the rest.
-const _whenDecoded = (urls) => urls.every(u => !u || _decoded.has(u)) ? null : _decodeUrls(urls);
+const _whenDecoded = (urls) => urls.every(u => !u || _isHeld(u)) ? null : _decodeUrls(urls);
 
 // The images a page's overlay shows the moment it mounts: the inpainted background under
 // original-as-text (study mode), or the balloons' text layers of a page kept as study layers
@@ -460,20 +633,279 @@ function _overlayImageUrls(pageNum) {
   return studyPrefs().original === 'text' ? [urls.bgUrl] : [];
 }
 
-// Pages a flip or two away from n (a double spread's next trail included): kept decoded, overlays
-// too, so turning the page has nothing left to wait for.
-function _nearPages(n) {
-  const near = [];
-  for (let p = Math.max(1, n - 3); p <= Math.min(pages.length, n + 4); p++) near.push(p);
-  return near;
+// How many pictures page p lays over itself (a translation's text layers, study's background): the browser
+// decodes them in full, each as large as the page, a page's several at once.
+const _overlayPictures = (p) => (p >= 1 && p <= pages.length ? _overlayImageUrls(p).length : 0);
+
+// Whether page p is shown with an overlay of its own (study layers, a translation as text or as the
+// balloons' text layers): its picture and that overlay go on screen in the same frame (goTo).
+function _pageHasOverlay(p) {
+  const page = pages[p - 1];
+  const study = page?.url && _bubbleLayersOn() ? studyFor(page.url) : null;
+  if (!study) return false;
+  return studyMode ? study.bubbles?.length > 0 : !!translationView(study, translateDisplay).overlay;
+}
+// The faces page p's text is lettered in, asked for: null when they are ready (or it has none).
+const _pageFaces = (p) => (_pageHasOverlay(p) ? facesReady(pages[p - 1].url) : null);
+// A face is fetched once and kept (study-fonts.js); the first time, a page waits this long at most for
+// it, and then shows with its text held unseen until the face is in (_buildStudyText).
+const FACE_WAIT_MS = 1000;
+const _atMost = (promise, ms) => Promise.race([promise, new Promise(done => setTimeout(done, ms))]);
+
+// ── Page modes: what is read and decoded ahead ──
+// As in the strip, the pages ahead in the direction of travel come first and reach further than those
+// behind, and the reach ahead grows with the speed of turning: WARM_LEAD_S of turning at the rate of the
+// last turns (_turnRate; 0 once they stop), never fewer than WARM_AHEAD turns, never more than _decoded
+// holds. Each page is read
+// once and decoded once, its overlay's images and its text's faces with it, WARM_AT_ONCE pages at a time,
+// nearest first. A turn aims the list again: the pages not begun are dropped, and one begun whose page
+// has fallen out of reach is read but not decoded.
+const WARM_AT_ONCE = 4;
+const WARM_AHEAD = 3, WARM_BEHIND = 2;   // in turns
+const WARM_LEAD_S = 0.4;
+const WARM_RATE_MS = 1000;      // the turns remembered
+let _pageDir = 1;                // 1 turning on, -1 back; kept at rest
+const _turnTimes = [];           // when the recent page-by-page turns were made
+let _warmList = [], _warmAt = 0, _warmActive = 0, _warmReach = new Set();
+
+// ── Page modes turned faster than pages are made (step I, 2026-12-13) ──
+// A copy at screen size can't be stopped once begun, and takes some time to make (`_rend.serviceMs()`: a
+// 28 MP page some 150–300 ms). Turned faster than that, the reader is pages further on by the time a copy
+// begun for the page shown is made. So while it turns, a copy is begun only for a page the reader will
+// still be short of, or on, when it is made: `_leadTurns()` turns ahead of the page shown (the rate of the
+// last turns × the time a copy takes), the nearest to that point first (_copyRank, asked by the workers'
+// queue each time one is free); one for a page the reader has passed is let go before it is begun. A page
+// turned to cold whose copy is on its way keeps the page before it on screen until the copy is made, then
+// shows if the reader is still on it or it lies on the way (`_onTheWay`): the browser never decodes a
+// whole original as it paints, which held up every frame and the input with it. Once the turns stop
+// (no turn for three of their intervals, LAND_MS at least) the page landed on comes first.
+const LAND_MS = 50;
+const LEAD_MARGIN = 1.5;         // a copy aimed this much further on: the turns speed up, copies slow down with more under way
+const TURN_RATE_MS = 300;        // the turns the rate is read from
+let _landTimer = 0;
+// Turns a second now, from the last few (TURN_RATE_N, within TURN_RATE_MS): 0 at rest (no turn for three
+// of their intervals).
+const TURN_RATE_N = 6;
+function _turnRate(t = performance.now()) {
+  if (mode === 'strip' || _barPress) return _stripRate(t);
+  const k = _turnTimes.length;
+  if (k < 2) return 0;
+  const last = _turnTimes[k - 1];
+  let i = k - 1;
+  while (i > 0 && k - i <= TURN_RATE_N && last - _turnTimes[i - 1] <= TURN_RATE_MS) i--;
+  if (i === k - 1) return 0;
+  const iv = Math.max(1, (last - _turnTimes[i]) / (k - 1 - i));
+  return t - last > Math.max(LAND_MS, 3 * iv) ? 0 : 1000 / iv;
+}
+// The strip (and a drag along the bar) passes several pages in a frame at speed, each counted at the frame's
+// time: its rate is the pages passed in the last TURN_RATE_MS (over the time since the first, in a move
+// just begun).
+function _stripRate(t) {
+  const k = _turnTimes.length;
+  if (!k) return 0;
+  let n = 0;
+  while (n < k && t - _turnTimes[k - 1 - n] <= TURN_RATE_MS) n++;
+  if (n < 2) return 0;
+  const rate = 1000 * n / Math.max(50, t - _turnTimes[k - n]);
+  return t - _turnTimes[k - 1] > Math.max(LAND_MS, 3000 / rate) ? 0 : rate;
+}
+// Turns the reader makes while a copy begun now is made: 0 at rest or turning slower than copies are made.
+function _leadTurns() {
+  if (!_displaySizeOn()) return 0;
+  const rate = _turnRate();
+  // (none where the page lays pictures over itself: those are not copies, and show as they come ready, below)
+  if (_overlayPictures(currentPage)) return 0;
+  const turns = rate * (_rend.serviceMs() || 250) / 1000;
+  // (the strip's at most what its window reads ahead, URL_EVICT_BEYOND)
+  return turns >= 1 ? Math.min(mode === 'strip' ? URL_EVICT_BEYOND / 2 : Infinity, Math.ceil(turns * LEAD_MARGIN) + 1) : 0;
+}
+// Turns from what is shown to page p in the direction of travel (0: shown; below 0: passed).
+function _turnsTo(p) {
+  if (mode === 'double') {
+    const { lead, trail } = _spreadAt(currentPage);
+    if (p === lead || p === trail) return 0;
+    const d = (p - currentPage) * _pageDir;
+    return d > 0 ? Math.ceil((d - 1) / 2) : Math.floor((d + 1) / 2);
+  }
+  return (p - currentPage) * _pageDir;
+}
+// The workers' queue's order for page modes (reader-renditions.js `rank`): while turning, the pages at or
+// past where the reader will be once the copy is made, nearest that point first, the rest waiting, those
+// passed let go; at rest, the page shown first, then nearest first in the direction of travel, those
+// behind counting double, and none outside what is read ahead (or preloaded where the pointer rests).
+let _preloadPages = new Set();
+function _copyRank(u) {
+  const idx = _blobPage.get(u);
+  if (idx === undefined) return 0;
+  if (mode === 'strip') {
+    // The strip (step M): the row the reading line will be on when a copy begun now is made comes first, the
+    // nearest it next; one it would pass before its copy is made waits, and one passed is let go. (Aimed
+    // with LEAD_MARGIN, a row is still begun while it can be made in time, with none: at speed the line
+    // passes a row in a few milliseconds, and a row asked for at the aim is behind it by the time a
+    // worker is free.)
+    const k = (idx + 1 - currentPage) * _stripDir, lead = _leadTurns();
+    if (lead) return k < 0 ? -1 : k < _turnRate() * (_rend.serviceMs() || 250) / 1000 ? Infinity : Math.abs(k - lead);
+    return k >= 0 ? k : -2 * k;
+  }
+  if (mode !== 'single' && mode !== 'double') return 0;
+  const p = idx + 1, k = _turnsTo(p), lead = _leadTurns();
+  if (lead) return k < 0 ? -1 : k < lead ? Infinity : k - lead;
+  // A page laying pictures over itself, turned past while turning fast: its copy is made while the page is
+  // still on the way from what is shown to the page turned to (it shows as it comes ready), nearest that first.
+  if (k < 0 && _overlayPictures(p) && _turnRate()) {
+    const at = _shownAt[mode];
+    return at && (p - at) * _pageDir > 0 ? -k : Infinity;
+  }
+  if (k && !_warmReach.has(p) && !_preloadPages.has(p)) return Infinity;
+  return k >= 0 ? k : -2 * k;
+}
+// The turns stopped: what is read ahead is aimed at the page landed on, and its copy comes first. Copies
+// still under way for pages further on are stopped where the page landed on isn't made yet: each slows
+// the others, and that page is the one waited for now.
+function _onLanded() {
+  _landTimer = 0;
+  if (_turnRate()) { _landSoon(); return; }
+  if (mode === 'strip') {
+    for (const img of stripView.querySelectorAll('.page-img.rend-wait')) img.classList.remove('rend-wait');
+    _lastSyncCenter = Infinity; _syncStripWindow(); _rend.pump(); return;
+  }
+  if (mode !== 'single' && mode !== 'double') return;
+  _warmNeighbors(currentPage);
+  _rend.pump();
+  const wake = _landWake; _landWake = null; wake?.();
+}
+// A page without text turned to cold while turning fast waits for its copy only until the turns stop:
+// then it shows at once (decoded as it paints), its copy following.
+let _landWake = null, _landWait = null;
+function _landed() {
+  if (!_landWake) _landWait = new Promise(r => { _landWake = r; });
+  return _landWait;
+}
+function _landSoon() {
+  clearTimeout(_landTimer);
+  const k = _turnTimes.length;
+  const iv = k > 1 ? _turnTimes[k - 1] - _turnTimes[k - 2] : 0;
+  _landTimer = setTimeout(_onLanded, Math.max(LAND_MS, 3 * iv) + 1);
 }
 
-// Pre-create blob URLs (and warm the decode cache) for pages around n and their overlays, so
-// page flips and double-page spreads never show a blank frame.
-function _warmNeighbors(n) {
-  for (const p of _nearPages(n)) {
-    pageBlobUrl(pages[p - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u, ..._overlayImageUrls(p)]); });
+// The strip moved its reading line from page `from` to `to`: each page passed counts as a turn (a scroll
+// passes several in a frame at speed); further than STRIP_JUMP pages at once is a jump.
+const STRIP_JUMP = 6;
+const BAR_DRAG_JUMP = 40;   // pages a move of a drag along the bar may pass and still be the drag going on
+function _noteStripMove(from, to) {
+  if (Math.abs(to - from) > STRIP_JUMP) { _turnTimes.length = 0; return; }
+  const t = performance.now();
+  for (let i = Math.abs(to - from); i > 0; i--) _turnTimes.push(t);
+  while (t - _turnTimes[0] > WARM_RATE_MS) _turnTimes.shift();
+  _landSoon();
+}
+function _noteTurn(from, to) {
+  if (to === from) return;
+  _pageDir = Math.sign(to - from);
+  // A drag along the progress bar passes several pages a move: each counts, as the strip's do (step M).
+  if (_barPress && Math.abs(to - from) <= BAR_DRAG_JUMP) {
+    const t = performance.now();
+    for (let i = Math.abs(to - from); i > 0; i--) _turnTimes.push(t);
+    while (t - _turnTimes[0] > WARM_RATE_MS) _turnTimes.shift();
+    return;
   }
+  if (Math.abs(to - from) > 2) { _turnTimes.length = 0; return; }   // a jump, not a turn
+  const t = performance.now();
+  _turnTimes.push(t);
+  while (t - _turnTimes[0] > WARM_RATE_MS) _turnTimes.shift();
+}
+
+// The pages around n kept decoded, nearest first in the direction of travel (pages behind count double).
+// Turning faster than copies are made, those from where the reader will be once a copy begun now is made
+// (`_leadTurns`), as many on as the workers make at once, nearest that point first; none behind it.
+function _nearPages(n) {
+  const { per, lead, behind, ahead } = _warmSpan();
+  const near = [];
+  for (let d = lead ? 0 : -behind; d <= ahead; d++) {
+    if (d > 0 && d < lead) continue;   // (passed before they are made)
+    const p = n + d * _pageDir;
+    if (p >= 1 && p <= pages.length) near.push(p);
+  }
+  const cost = lead ? (p) => Math.abs((p - n) * _pageDir - lead) : (p) => _warmCost(p, n);
+  return near.sort((a, b) => cost(a) - cost(b));
+}
+const _warmCost = (p, n) => ((p - n) * _pageDir >= 0 ? Math.abs(p - n) : 2 * Math.abs(p - n));
+// How far read ahead reaches, in pages: `behind` and `ahead` of the page shown in the direction of travel,
+// and `lead`, the pages turned past while a copy begun now is made.
+function _warmSpan() {
+  const per = mode === 'double' ? 2 : 1;
+  const rate = _turnRate();   // (0 once the turns stop: the reach comes back in with them)
+  const lead = _leadTurns() * per;
+  const behind = lead || rate ? 0 : WARM_BEHIND * per;   // (behind only at rest: turning, the pages passed are let go)
+  const reach = per * Math.max(WARM_AHEAD, Math.ceil(rate * WARM_LEAD_S) + 1) + per - 1;
+  const ahead = lead ? Math.min(URL_EVICT_BEYOND - per, lead + Math.max(reach, _rend.atOnce() * per))
+    : Math.min(DECODED_KEEP - behind - per, reach);
+  return { per, lead, behind, ahead };
+}
+// Copies at screen size are kept for the pages read ahead and those shown (or preloaded where the pointer
+// rests), no more (step K, 2026-12-13): a copy costs 4 bytes a pixel of its box, more than the browser's own
+// decoded original of a page near the screen's size, and up to 32 were kept whatever the reach. Kept behind:
+// the pages read ahead behind (two turns at rest); the rest are let go as the reader moves on.
+// Pages decoded in full are kept the same way (step N, 2026-12-14): up to DECODED_KEEP of the most recently
+// asked for, they stayed wherever they were decoded, far from the page after a drag along the bar.
+function _keepCopiesNear(n) {
+  // (behind: the pages read behind at rest, kept while turning too, so coming to rest asks none again)
+  const { per, ahead } = _warmSpan(), behind = WARM_BEHIND * per;
+  const at = _shownAt[mode] || n;
+  const shown = mode === 'double' ? Object.values(_spreadAt(at)) : [at];
+  const keep = (u) => {
+    const idx = _blobPage.get(u);
+    if (idx === undefined) return true;
+    const p = idx + 1, d = (p - n) * _pageDir;
+    // (and those on the way from what is shown to page n, which show as they come ready: only while what is
+    // shown is behind n in the direction of travel; turned back, what lies between is left behind)
+    return (d >= -behind && d <= ahead) || shown.includes(p) || (!_barPress && (p - at) * (n - p) > 0 && (n - at) * _pageDir > 0) || _preloadPages.has(p);
+  };
+  for (const u of [..._decoded.keys()]) if (!keep(u)) _decoded.delete(u);
+  if (_displaySizeOn()) _rend.keepOnly(keep);
+  _noteLoaded();
+}
+
+// Aim what is read and decoded ahead at page n.
+// (A copy begun before the reader came to rest, made after: let go too, once the task is done.)
+let _keepCopiesDue = false;
+function _keepCopiesSoon() {
+  if (_keepCopiesDue || (mode !== 'single' && mode !== 'double') || _turnRate()) return;
+  _keepCopiesDue = true;
+  setTimeout(() => { _keepCopiesDue = false; if (!_rsStopped && !_turnRate()) _keepCopiesNear(currentPage); });
+}
+function _warmNeighbors(n) {
+  _keepCopiesNear(n);
+  _warmList = _nearPages(n);
+  _warmReach = new Set(_warmList);
+  _warmAt = 0;
+  _pumpWarm();
+}
+function _pumpWarm() {
+  while (_warmActive < WARM_AT_ONCE && _warmAt < _warmList.length) {
+    const p = _warmList[_warmAt++];
+    const page = pages[p - 1];
+    if (!page?.cached) continue;
+    const url = _pageUrlCache.get(_variantKey(page));
+    if (url !== undefined && (!url || _isHeld(url) || _isMaking(url))) {   // warm, or being made so
+      _pageFaces(p);
+      if (url) _decodeUrls(_overlayImageUrls(p));
+      continue;
+    }
+    _warmActive++;
+    _warmOne(p).finally(() => { _warmActive--; if (!_rsStopped) _pumpWarm(); });
+  }
+}
+async function _warmOne(p) {
+  const url = await pageBlobUrl(pages[p - 1]); if (_rsStopped) return;
+  if (!url || !_warmReach.has(p)) return;   // the reader has moved on
+  _pageFaces(p);
+  const all = [url, ..._overlayImageUrls(p)];
+  const job = _decodeUrls(all);
+  // A copy waits its turn in the workers' queue, which orders them (_copyRank): no need to hold a place here.
+  // A picture the browser decodes in full (a page's text layers) holds one, so those
+  // come nearest first, a few pages at a time.
+  if (all.some(u => u && !_renditionBox(u))) await job;
 }
 
 // ── Preloading where the pointer rests ──
@@ -489,7 +921,8 @@ let _hoverTimer = 0;
 function _preloadOnRest(n, thumbsToo) {
   clearTimeout(_hoverTimer);
   _hoverTimer = setTimeout(() => {
-    for (const p of _pagesShownAt(n)) {
+    _preloadPages = new Set(_pagesShownAt(n));
+    for (const p of _preloadPages) {
       pageBlobUrl(pages[p - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u, ..._overlayImageUrls(p)]); });
     }
     if (thumbsToo) _warmThumbsAround(n - 1);
@@ -511,11 +944,14 @@ function _pagesShownAt(n) {
   return shown.length ? shown : [n];
 }
 
-// ── Thumbnails: a small WebP copy of each page, made in a worker (thumb-worker.js) — a canvas encode
-// on this thread waits for idle time, which a page being read rarely has: about a second a thumbnail.
-// Copies are sized to the strip's thumbs (1.5× their device pixels, stepped, so one copy serves a
-// range of strip heights) and remade larger when the strip is made taller — a few KB each. They live
-// in a memory LRU bounded by count and bytes; nothing is written anywhere.
+// ── Thumbnails: a small WebP copy of each page. While the strip's thumbs are no wider than the page's
+// stored thumbnail, that one shows (page-thumb-store.js, shared with the overview): read from the library,
+// or made once from the page and stored there — about 19 KB a page, on the write meters. A taller strip
+// (or one pinch-zoomed in) gets copies made in memory as before, never written: 1.5× its thumbs' device
+// pixels, stepped, so one copy serves a range of strip heights, remade larger when the strip is made
+// taller. Copies are made in a worker (thumb-worker.js) — a canvas encode on this thread waits for idle
+// time, which a page being read rarely has: about a second a thumbnail. Both live in a memory LRU bounded
+// by count and bytes.
 const _thumbBlobCache = new Map();   // page.url → { url: blob: URL, width, bytes } (Map order = LRU order)
 let   _thumbCacheBytes = 0;
 const _thumbGenQueue  = [];          // { page, resolve }
@@ -523,18 +959,21 @@ const _thumbInFlight  = new Map();   // page.url → promise of its blob: URL
 let   _thumbGenActive = 0;
 const THUMB_GEN_MAX   = 4;           // in flight — kept low so thumb generation never starves the
                                      // reader's own page loads of library reads and decoder time
-// Thumbnails are what a scrub through a whole gallery looks at, so every page keeps one: a few KB
-// each at the strip's usual height, so a long gallery's set is tens of MB at most.
+// Thumbnails are what a scrub through a whole gallery looks at, so every page keeps one: about 19 KB
+// each at the stored width, so a long gallery's set is tens of MB at most (past what the cache keeps, the
+// warm-up stops: the rest are read from the library as the strip comes to them).
 const THUMB_CACHE_MAX   = 4000;
 const THUMB_CACHE_BYTES = 64 * 1024 * 1024;
 const THUMB_SCALE = 1.5, THUMB_STEP = 32, THUMB_MAX_W = 768;
 const THUMB_FORMAT = { format: 'image/webp', quality: 0.82 };
 
-// The width a copy needs for the strip as it is now, like the overview's tiles: its on-screen pixels
-// × THUMB_SCALE, stepped. The strip is counter-zoomed to a fixed physical size, so its thumbs are
-// (_thumbHeight - 7) device pixels tall at a 52:74 aspect — larger only when pinch-zoomed in.
+// The width a copy needs for the strip as it is now, like the overview's tiles: the thumbs' on-screen pixels ×
+// THUMB_SCALE, stepped — or the stored thumbnail's while that is no narrower (thumbFits). The
+// strip is counter-zoomed to a fixed physical size, so its thumbs are (_thumbHeight - 7) device pixels
+// tall at a 52:74 aspect — larger only when pinch-zoomed in.
 function _thumbWidth() {
-  const w = (_thumbHeight - 7) * 52 / 74 * (window.visualViewport?.scale || 1);
+  const w = _thumbItemW() * (window.visualViewport?.scale || 1);
+  if (thumbFits(w)) return STORED_THUMB_W;
   return Math.min(THUMB_MAX_W, Math.ceil(w * THUMB_SCALE / THUMB_STEP) * THUMB_STEP);
 }
 // Pinch-zoomed further than the copies were made for: remake them larger once it settles.
@@ -554,7 +993,7 @@ function _cachedThumb(pageUrl) {
 
 function _thumbImgFor(pageUrl) {
   const idx = _pageIdxByUrl.get(pageUrl);
-  return idx == null ? null : thumbStrip.querySelector(`.thumb-item img[data-idx="${idx}"]`);
+  return idx == null ? null : _thumbImgAt(idx);
 }
 
 function _cacheThumb(pageUrl, entry) {
@@ -591,8 +1030,7 @@ function _releaseThumb(pageUrl, oldUrl, newUrl) {
 function _warmThumbsAround(gi) {
   const { base, count } = _thumbScope();
   const width = _thumbWidth();
-  const pitch = _thumbItems.length > 1 ? _thumbItems[1].offsetLeft - _thumbItems[0].offsetLeft : 0;
-  const reach = pitch > 0 ? Math.ceil((thumbStrip.clientWidth || window.innerWidth) / pitch) : 24;
+  const reach = Math.ceil((thumbStrip.clientWidth || window.innerWidth) / _thumbGeom().pitch);
   const want = new Set();
   for (let g = Math.max(base, gi - reach); g <= Math.min(base + count - 1, gi + reach); g++) {
     const page = pages[g];
@@ -643,8 +1081,13 @@ async function _processThumbQueue() {
     const width = _thumbWidth();
     const cached = _cachedThumb(page.url);
     if (cached && cached.width >= width) { resolve(cached.url); return; }
-    const source = _libraryOpen ? await _thumbSource(page) : null; if (_rsStopped) return;
-    const small = source ? await _resizeInWorker(source, width) : null; if (_rsStopped) return;
+    let small = null;
+    if (_libraryOpen && width === STORED_THUMB_W) small = await storedThumb(page.gid, page.pageNum, page.url, { original: () => _thumbSource(page), resize: _resizeInWorker });
+    else if (_libraryOpen) {
+      const source = await _thumbSource(page); if (_rsStopped) return;
+      small = source ? await _resizeInWorker(source, width) : null;
+    }
+    if (_rsStopped) return;
     if (!small) { resolve(cached?.url || ''); return; }
     const entry = { url: URL.createObjectURL(small), width, bytes: small.size };
     _cacheThumb(page.url, entry);
@@ -663,7 +1106,7 @@ async function _thumbSource(page) {
   const held = _pageUrlCache.get('o:' + page.url);
   if (held) { try { return await (await fetch(held)).blob(); } catch {} }   // revoked meanwhile: read it
   if (_rsStopped) return;
-  const record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return;
+  const record = await api.pages.get(page.gid, page.pageNum, page.url, ['blob']).catch(() => null); if (_rsStopped) return;
   return imageToBlob(record?.blob ?? record?.dataUrl);
 }
 
@@ -761,6 +1204,8 @@ function _warmNextThumb() {
 function _nextThumbToWarm() {
   const { base, count } = _thumbScope();
   if (!count) return null;
+  // Not past what the cache keeps: one made then would let go of another the warm-up made, which it would make again.
+  if (_thumbBlobCache.size >= THUMB_CACHE_MAX || _thumbCacheBytes >= THUMB_CACHE_BYTES * 0.9) return null;
   const width = _thumbWidth();
   const center = Math.max(base, Math.min(base + count - 1, currentPage - 1));
   const limit = Math.min(count, THUMB_WARM_MAX);
@@ -891,15 +1336,20 @@ function _scheduleStudyLoad() {
 }
 
 // ── Init ──
+// What it reads first is its opening (reader-opening.js): read ahead where the reader was about to be opened
+// (a link to it pressed or rested on), else read now. The loading screen waits for it, never for any page but
+// the first.
 async function init() {
   if (!galleryId) { showEmpty(); return; }
 
   tbGallery.textContent = `#${galleryId}`;
   document.title        = `Shiori — #${galleryId}`;
 
+  const opening = takeOpening(galleryId, initialPageParam) || readOpening(galleryId, initialPageParam);
   loadingText.textContent = t('rd.opening_db');
-  try { await api.meta.get(galleryId); if (_rsStopped) return; _libraryOpen = true; }
-  catch (e) { showEmpty(); return; }
+  if (!await opening.opened) { releaseOpening(opening); if (!_rsStopped) showEmpty(); return; }
+  if (_rsStopped) { releaseOpening(opening); return; }
+  _libraryOpen = true;
 
   loadingText.textContent = t('rd.loading_pages');
   const gid = String(galleryId);
@@ -909,73 +1359,48 @@ async function init() {
     if (g?.missing) import('./notice.js').then(({ showToast }) => { if (_rsStopped) return; showToast({ text: t('rd.files_missing'), closeLabel: t('common.close') }); });
   }).catch(() => {});
 
-  // Series membership FIRST: a series is read as ONE continuous page list — every cached
-  // chapter's pages concatenated in series order — so a chapter transition is just the next
-  // scroll row (or page flip), never a reload.
-  try { _series = await resolveSeries(galleryId); if (_rsStopped) return; } catch { _series = null; }
-  // A series is read one kind of member at a time: the chapters, or the volumes — whichever the
-  // opened gallery is.
-  const readKind = _series ? memberKind(_series.chapters.find(c => String(c.id) === gid)) : 'chapter';
-  // A locked chapter (series.js) keeps its number, as in the overview, but is never read: it is in neither the list
-  // nor the way on or back.
-  const members = _series ? _series.chapters.filter(c => memberKind(c) === readKind) : [];
-  const chapterRefs = _series
-    ? members.map((c, i) => ({ id: String(c.id), num: chapterNumberLabel(c) ?? i + 1, title: c.title || '', kind: readKind }))
-      .filter((c, i) => !members[i].locked)
-    : [{ id: gid, num: 1, title: '' }];
-  _seriesTotal = _series ? members.length : 1;
+  const o = await opening.ready;
+  if (_rsStopped || !o) { releaseOpening(opening); if (!_rsStopped) showEmpty(); return; }
 
-  // Page list (key-only cursor, no image bytes) and metadata for every chapter, in parallel.
-  const [lists, metas] = await Promise.all([
-    Promise.all(chapterRefs.map(c => api.pages.list(c.id).catch(() => []))),
-    Promise.all(chapterRefs.map(c => api.meta.get(c.id).catch(() => null))),
-  ]); if (_rsStopped) return;
-
-  // Merge into the flat list by chapter-local page number. Metadata supplies the true total;
-  // cached keys fill their fixed slots and every gap remains a placeholder until its page arrives.
-  // With no declared total, a chapter holds up to its highest cached page and grows as later pages
-  // or its total arrive (_growChapters). With nothing cached either, a chapter of a series the library
-  // holds reads as one loading page — navigable, and announced like any page so it can fill in (where
-  // something fetches for it); a gallery of its own does when it can still be downloaded, and has nothing
-  // to show if not (nor has a chapter whose gallery is gone).
+  // A series is read as ONE continuous page list — every chapter's pages concatenated in series order — so
+  // a chapter transition is just the next scroll row (or page flip), never a reload. Each chapter's slots:
+  // its pages where the library holds them, every gap a placeholder until its page arrives
+  // (reader-opening.js chapterPages); a chapter with nothing to show is left out.
+  _series = o.series;
+  _seriesTotal = o.members;
   pages = [];
   _chapters = [];
   _pageIdxByUrl.clear();
-  chapterRefs.forEach((c, i) => {
-    const cachedByNum = new Map();
-    let highestCached = 0;
-    for (const { pageNum, url } of lists[i]) {
-      // Pages are read by this key (api.pages.get): the first of two keys for one page answers, as in the library.
-      if (!cachedByNum.has(pageNum)) cachedByNum.set(pageNum, { gid: c.id, pageNum, url, cached: true });
-      highestCached = Math.max(highestCached, pageNum);
-    }
-    const declaredTotal = Number(metas[i]?.numPages);
-    const trueTotal = Number.isSafeInteger(declaredTotal) && declaredTotal > 0 ? declaredTotal : 0;
-    const count = Math.max(highestCached, trueTotal) || ((_series && metas[i]) || canDownload(metas[i]) ? 1 : 0);
+  let startCh = null;
+  o.refs.forEach((c, i) => {
+    const { held, total, count } = o.pages[i];
     if (!count) return;
-    const slots = Array.from({ length: count }, (_, pageIdx) =>
-      cachedByNum.get(pageIdx + 1) || { gid: c.id, pageNum: pageIdx + 1, url: null, cached: false }
-    );
-    _chapters.push({
+    const slots = Array.from({ length: count }, (_, pageIdx) => {
+      const url = held.get(pageIdx + 1);
+      return url ? { gid: c.id, pageNum: pageIdx + 1, url, cached: true } : { gid: c.id, pageNum: pageIdx + 1, url: null, cached: false };
+    });
+    const ch = {
       ...c,
       // A chapter with no title of its own reads as the gallery's own title (what the overview
       // and the library chapter picker show), not as a blank divider subtitle.
-      title: c.title || pickTitle(metas[i], getLang()) || '',
+      title: c.title || pickTitle(o.metas[i], getLang()) || '',
       start: pages.length,
       count,
-      missing: count - cachedByNum.size,
-      growing: !trueTotal,   // its length isn't known yet
-      meta: metas[i],
-    });
+      missing: count - held.size,
+      growing: !total,   // its length isn't known yet
+      meta: o.metas[i],
+    };
+    _chapters.push(ch);
+    if (i === o.start) startCh = ch;
     pages.push(...slots);
   });
   pages.forEach((p, i) => { if (p.url) _pageIdxByUrl.set(p.url, i); });
   _replayQueuedPageStores();
-  const placeholderRatioReady = _measurePlaceholderRatio();
 
-  if (pages.length === 0) {
+  if (!startCh) {
+    releaseOpening(opening);
     // Point the empty screen's source link at the gallery that was actually asked for.
-    const meta = metas[chapterRefs.findIndex(c => c.id === gid)] || null;
+    const meta = o.metas[o.refs.findIndex(c => c.id === gid)] || null;
     const visitUrl = galleryLink(meta, 1, meta?.sourceId || gid);
     const emptyLink = document.getElementById('emptyLink');
     if (visitUrl) {
@@ -989,23 +1414,15 @@ async function init() {
     return;
   }
 
-  // The chapter ?g asks for — one with nothing to show (no pages, and no way to download them) falls
-  // back to the first — and, when no page is asked for, where the person left off in it.
-  const startCh = _chapters.find(c => c.id === gid) || _chapters[0];
-  const marks = initialPageParam ? null : api.personal.get(startCh.id).catch(() => null);
-  const saved = await platform.kv.get(['readerMode', 'readerLastPageMode', 'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth', 'readerDirection', 'readerNavDirection', 'readerPageDirection', 'readerCoverOffset', 'readerDebugLoaded', 'readerAutoScrollSpeed', 'readerDim', 'readerPageGap', 'readerProgressPosition', 'readerView', 'readerTranslateDisplay', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana', 'readerChapterDivider', 'readerStripMode', 'readerAutoBarPosition', 'readerAutoPauseOnUp', 'readerSkipOverview', 'readerSmoothScroll']); if (_rsStopped) return;
-
-  // A saved study view needs its layers before the first paint, and so does a translate view that
-  // draws its text from them — otherwise the inpainted page would paint with empty bubbles until
-  // the scan lands. Every other view can render its first page before the full-library scan runs
-  // during idle time.
+  // The view it opens in (reader-opening.js openingView), its flags set before the first paint so pages
+  // load in the right variant with no swap flash. A saved study view, and a translate view that draws its
+  // text from them, have their study layers before the first paint (the opening read them), or the
+  // inpainted page would paint with empty bubbles until the scan lands; every other view reads them
+  // during idle time. (A study view of a gallery found to have no study layers opens off, below: both
+  // show the original.)
+  const saved = o.saved;
   _translateAvailable = _chapters.some(ch => !!ch.meta?.translated);
-  if (saved.readerTranslateDisplay === 'text') translateDisplay = 'text';
-  const initTranslate = saved.readerView === 'translate' || (!saved.readerView && _translateAvailable);
-  const studyFirst = saved.readerView === 'study' || initTranslate;
-  if (studyFirst) await _loadStudy();
-  if (_rsStopped) return;
-  _syncStudyAvailability();
+  translateDisplay = o.view.display;
   setStudyPrefs({
     display:  saved.readerStudyDisplay === 'text' ? 'text' : 'hardcoded_images',
     original: saved.readerStudyOriginal === 'text' ? 'text' : 'image',
@@ -1027,43 +1444,53 @@ async function init() {
   _applyReaderPageDirection(saved.readerPageDirection || saved.readerDirection || 'ltr', false);
   _applyReaderCoverOffset(saved.readerCoverOffset === true, false);
   _applyReaderDebugLoaded(saved.readerDebugLoaded === true, false);
+  _applyReaderDisplaySize(saved.readerDisplaySize !== false, false);
   _applyReaderPageGap(saved.readerPageGap ?? 4, false);
   _applyReaderAutoScrollSpeed(saved.readerAutoScrollSpeed ?? 150, false);
   _applyReaderDim(saved.readerDim ?? 0, false);
   _applyReaderProgressPosition(saved.readerProgressPosition || 'bottom', false);
   if (saved.readerLastPageMode) lastPageMode = saved.readerLastPageMode;
+  studyMode     = o.view.view === 'study';
+  translateView = o.view.view === 'translate';
+  if (o.view.studyFirst) await _loadStudy(o.study); if (_rsStopped) { releaseOpening(opening); return; }
 
-  // Resolve the initial view, defaulting to the full translation when available. Set the flags
-  // before the first paint so pages load in the right variant with no swap flash.
-  let initView = saved.readerView;
-  if (initView === 'study' && !hasStudy) initView = 'off';
-  if (initView === 'translate' && !_translateAvailable) initView = 'off';
-  if (!initView) initView = _translateAvailable ? 'translate' : 'off';
-  studyMode     = initView === 'study';
-  translateView = initView === 'translate';
+  // The position, resolved BEFORE the first render — a chapter-scoped strip and the thumbnails both
+  // build around it. ?g targets a chapter (startCh); ?page / ?p is a page within THAT chapter ('last' =
+  // its final page); with neither, it opens where the person left off (the opening read the person's own
+  // marks: storage/personal.js resumeAt).
+  if (String(initialPageParam).toLowerCase() === 'last') startCh.entry = 'end';
+  currentPage = startCh.start + o.within;
+  // The first page, read (and being decoded) with the opening: its picture taken as this reader's own.
+  const first = o.first;
+  if (first?.src && _variantKey(pages[currentPage - 1]) === `${first.variant}:${first.url}`) {
+    _rsUrls.add(first.src);   // revoked with the rest of this reader's (stop)
+    notePictures(first.url, first.record);
+    _pageUrlCache.set(_variantKey(pages[currentPage - 1]), first.src);
+    _notePageUrl(first.src, pages[currentPage - 1]);
+    // Its decode is this reader's: asked for again, it answers (_decodeUrl).
+    if (first.decoded) {
+      const job = first.decoded.then((img) => { if (img && !_rsStopped && !_decoded.has(first.src)) _keepDecoded(first.src, img); })
+        .finally(() => { if (_decoding.get(first.src) === job) _decoding.delete(first.src); });
+      _decoding.set(first.src, job);
+    }
+  } else {
+    releaseOpening(opening);
+    pageBlobUrl(pages[currentPage - 1]).then(u => { if (_rsStopped) return; _decodeUrls([u]); });
+  }
+  if (studyMode && !hasStudy) studyMode = false;
   document.body.classList.toggle('study-mode', studyMode);
-
-  // Resolve the initial position BEFORE the first render — a chapter-scoped strip and the
-  // thumbnails both build around it. ?g targets a chapter (startCh); ?page / ?p is a page within
-  // THAT chapter ('last' = its final page); with neither, it opens where the person left off
-  // (resumeAt: the person's own marks, read beside the settings).
-  const fromEnd = String(initialPageParam).toLowerCase() === 'last';
-  if (fromEnd) startCh.entry = 'end';
-  const within = fromEnd ? startCh.count
-    : initialPageParam ? Math.max(1, Math.min(startCh.count, parseInt(initialPageParam, 10) || 1))
-    : resumeAt(await marks, startCh.count); if (_rsStopped) return;
-  await placeholderRatioReady; if (_rsStopped) return;
+  _syncStudyAvailability();
+  if (startCh.id === gid) _takeDimensions(startCh, o.dims);   // (the sizes read are the opened gallery's)
   loadingScreen.style.display = 'none';
-  currentPage = startCh.start + within;
   setMode(saved.readerMode || 'strip', true);
   goTo(currentPage, true);
   _urlLive = true;
   _syncUrl();
   if (mode === 'strip') requestAnimationFrame(_scrollStripToCurrent);
   _updateViewToggle();
-  if (_bubbleLayersOn()) _refreshBubbleLayers();
+  if (_bubbleLayersOn() && mode === 'strip') _refreshBubbleLayers();   // (single and double page: with the page, goTo)
   _recomputeFold();  // the title is set now — (re)measure the fold breakpoint for the new title
-  if (!studyFirst) _scheduleStudyLoad();
+  if (!o.view.studyFirst) _scheduleStudyLoad();
   // Defer restoring thumbnail-open state — its eager IDB reads otherwise fight the strip's
   // own loader for IDB bandwidth, delaying the first visible page by several seconds.
   if (saved.readerThumbsOpen) setTimeout(() => setThumbsOpen(true), 1500);
@@ -1148,7 +1575,7 @@ function _handlePageStored(event) {
     _pageUrlCache.delete(prefix + url);
   }
 
-  const thumb = thumbStrip.querySelector(`.thumb-item img[data-idx="${pageIdx}"]`);
+  const thumb = _thumbImgAt(pageIdx);
   if (thumb) {
     delete thumb.dataset.queued;
     if (thumbsOpen) _enqueueThumb(thumb);
@@ -1356,7 +1783,7 @@ async function _translationRunning(gid) {
 async function _openPageMenu(n, x, y) {
   const page = pages[n - 1];
   const { gid, number } = _pagePlace(n);
-  const [record, busy] = await Promise.all([api.pages.get(gid, number).catch(() => null), _translationRunning(gid)]); if (_rsStopped) return;
+  const [record, busy] = await Promise.all([api.pages.get(gid, number, undefined, []).catch(() => null), _translationRunning(gid)]); if (_rsStopped) return;
   const own = !!record?.own;
   openPageMenu(x, y, [t('page.menu_title', { n: formatCount(number) }), own ? t('page.keeps_own') : ''].filter(Boolean).join(' · '), [
     { label: t('page.translate'), detail: t(busy ? 'page.translate_busy' : 'page.translate_detail'), disabled: busy,
@@ -1600,7 +2027,7 @@ const _nextLayoutFrame = () => new Promise(resolve => requestAnimationFrame(() =
 
 function _waitForImgDecode(img) {
   if (!img || !img.src || (img.complete && img.naturalWidth > 0)) return Promise.resolve();
-  if (img.decode) return img.decode().catch(() => {});
+  if (img.decode && !img._rend) return img.decode().catch(() => {});   // (its copy shows: the original isn't decoded)
   return new Promise(resolve => {
     const done = () => {
       img.removeEventListener('load', done);
@@ -1652,6 +2079,43 @@ function _scrollPageModeWhenImgsLoad(imgs, nav) {
   imgs.forEach(img => img.addEventListener('load', () => _scrollPageModeToStartSoon(nav), { once: true, signal: _rsSignal }));
 }
 
+// What single and double page show: the page (or the spread) at n, in each mode, as last put on screen.
+const _shownAt = { single: 0, double: 0 };
+
+// The faces of these pages' text not ready yet: null when they all are.
+function _facesOf(ps) {
+  const waits = ps.map(_pageFaces).filter(Boolean);
+  return waits.length ? Promise.all(waits) : null;
+}
+
+// Whether the page (or spread) at n, turned past while it was made ready, lies between what is shown and
+// the page turned to, its pictures still this reader's: then it shows on the way.
+function _onTheWay(m, n, spread, urls) {   // spread: [lead, trail], urls alongside
+  const at = _shownAt[m];
+  if (!at || (n - at) * (currentPage - n) <= 0) return false;
+  return spread.every((p, i) => !p || !urls[i] || _pageUrlCache.get(_variantKey(pages[p - 1])) === urls[i]);
+}
+
+// Put the page (or the spread) at n on screen with its overlays, in one task: the picture and its text
+// paint in the same frame. Returns the pictures shown.
+function _putPages(m, n, lead, trail, [lUrl, rUrl], nav) {
+  let imgs;
+  if (m === 'single') {
+    imgs = [mainImg];
+    _scrollPageModeWhenImgsLoad(imgs, nav);
+    singleInner.classList.toggle('page-placeholder', _showPageImage(mainImg, lUrl));
+  } else {
+    imgs = [lead && imgLeft, trail && imgRight].filter(Boolean);
+    _scrollPageModeWhenImgsLoad(imgs, nav);
+    doubleInner.classList.toggle('left-placeholder', _showSpreadHalf(imgLeft, lead, lUrl));
+    doubleInner.classList.toggle('right-placeholder', _showSpreadHalf(imgRight, trail, rUrl));
+  }
+  _shownAt[m] = n;
+  _scrollPageModeToStart();
+  if (_bubbleLayersOn()) _refreshBubbleLayers();
+  return imgs;
+}
+
 async function goTo(n, skipDivider = false) {
   if (!pages.length) return;
   if (!skipDivider && _interceptPageDivider(n)) return;   // boundary flips show the transition page
@@ -1661,15 +2125,21 @@ async function goTo(n, skipDivider = false) {
   if (_pageDivider !== null) _hidePageDivider();          // any other navigation dismisses it
   const nav = _beginPageNav();
   n = _landingPage(n);
+  _noteTurn(currentPage, n);
   currentPage = n;
   _lastTurnAt = performance.now();
+  if (mode === 'single' || mode === 'double') _landSoon();
 
   // Page modes swap page, overlays and scroll together. A warm page (a normal flip: its
   // neighbours are decoded ahead) has its overlay's images decoded already, so everything lands
   // in one frame — the old overlay never sits on the new page, and the new one never paints
   // before its images. A cold one (a fast click-wheel scrub past the warm pages, a first open)
-  // shows at once instead; its overlay follows once its images are decoded, the old one dropped
-  // right away. Waiting on a cold page would leave a quick scrub showing nothing at all.
+  // with an overlay of its own (study layers, a translation's text) keeps the page before it, with
+  // its overlay, on screen until its picture is decoded and its text's faces are in (FACE_WAIT_MS at
+  // most), then shows picture and text in the same frame; meanwhile the counter, the bar and the keys
+  // have moved on. While a scrub keeps going past cold pages, each that comes ready on the way to the
+  // page turned to shows, so the pages move with it. A cold page without one shows at once, decoded
+  // as it paints. Navigation never waits: a turn is never held up by the one before it.
   try {
     // Update navigation UI immediately; image loads asynchronously below
     updateCounter();
@@ -1677,48 +2147,38 @@ async function goTo(n, skipDivider = false) {
     highlightThumb(n - 1);
     _thumbsFollowPage(n - 1);
 
-    if (mode === 'single') {
-      const url = await pageBlobUrl(pages[n - 1]); if (_rsStopped) return;
-      if (currentPage !== n || mode !== 'single') return;
-      const cold = _whenDecoded([url, ..._overlayImageUrls(n)]);
-      _scrollPageModeWhenImgsLoad([mainImg], nav);
-      const placeholder = _showPageImage(mainImg, url);
-      singleInner.classList.toggle('page-placeholder', placeholder);
-      _scrollPageModeToStart();
+    if (mode === 'single' || mode === 'double') {
+      const m = mode;
       _warmNeighbors(n);
-      if (cold) {
-        _clearBubbleLayers();
-        await cold; if (_rsStopped) return;
-        if (currentPage !== n || mode !== 'single') return;
+      const { lead, trail } = m === 'double' ? _spreadAt(n) : { lead: n, trail: 0 };
+      const urls = await Promise.all([lead, trail].map(p => p ? pageBlobUrl(pages[p - 1]) : '')); if (_rsStopped) return;
+      const shown = [lead, trail].filter(Boolean);
+      const together = shown.some(_pageHasOverlay);
+      // Turned faster than its copy is made: shown once it is, as a page with text is (step I).
+      const hold = together || (_leadTurns() > 0 && urls.some(u => u && _renditionBox(u)));
+      if (mode !== m || (currentPage !== n && !hold)) return;
+      const all = [...urls, m === 'double' && !(lead && trail) ? _defaultBlankSrc() : '', ...shown.flatMap(_overlayImageUrls)];
+      // Turned to while turning fast, with none of its pictures under way (read ahead aims past it): it will be
+      // passed before they are made, so none is begun; it shows if landed on (step L).
+      if (hold && _leadTurns() > 0 && all.some(u => u && !_isHeld(u) && !_isMaking(u))) {
+        await _landed(); if (_rsStopped || mode !== m || currentPage !== n) return;
       }
-      if (_bubbleLayersOn()) _refreshBubbleLayers();
-      await _waitForImgLayout([mainImg]); if (_rsStopped) return;
-      if (currentPage !== n || mode !== 'single') return;
-      _scrollPageModeToStart();
-    } else if (mode === 'double') {
-      const { lead, trail } = _spreadAt(n);
-      const [lUrl, rUrl] = await Promise.all([lead, trail].map(p => p ? pageBlobUrl(pages[p - 1]) : '')); if (_rsStopped) return;
-      if (currentPage !== n || mode !== 'double') return;
-      const cold = _whenDecoded([lUrl, rUrl, lead && trail ? '' : _defaultBlankSrc(),
-        ...(lead ? _overlayImageUrls(lead) : []), ...(trail ? _overlayImageUrls(trail) : [])]);
-      const pageImgs = [lead && imgLeft, trail && imgRight].filter(Boolean);
-      _scrollPageModeWhenImgsLoad(pageImgs, nav);
-      const leftPlaceholder  = _showSpreadHalf(imgLeft, lead, lUrl);
-      const rightPlaceholder = _showSpreadHalf(imgRight, trail, rUrl);
-      doubleInner.classList.toggle('left-placeholder', leftPlaceholder);
-      doubleInner.classList.toggle('right-placeholder', rightPlaceholder);
-      _scrollPageModeToStart();
-      _warmNeighbors(n);
-      if (cold) {
-        _clearBubbleLayers();
-        await cold; if (_rsStopped) return;
-        if (currentPage !== n || mode !== 'double') return;
+      const pic = _whenDecoded(all);
+      const faces = together ? _facesOf(shown) : null;
+      if (hold && (pic || faces)) {
+        const ready = Promise.all([pic, faces && _atMost(faces, FACE_WAIT_MS)]);
+        await (together ? ready : Promise.race([ready, _landed()])); if (_rsStopped) return;
+        // (on the way only with its copies made: one let go, passed before it was begun, isn't)
+        if (mode !== m || (currentPage !== n && !(_onTheWay(m, n, [lead, trail], urls) && all.every(u => !u || !_renditionBox(u) || _isHeld(u))))) return;
       }
-      if (_bubbleLayersOn()) _refreshBubbleLayers();
-      await _waitForImgLayout(pageImgs); if (_rsStopped) return;
-      if (currentPage !== n || mode !== 'double') return;
-      if (!lead) _shapeBlankLike(imgLeft, imgRight);
-      if (!trail) _shapeBlankLike(imgRight, imgLeft);
+      const imgs = _putPages(m, n, lead, trail, urls, nav);
+      if (pic && !hold) { await pic; if (_rsStopped) return; }   // (its decode, not asked again of the page shown)
+      await _waitForImgLayout(imgs); if (_rsStopped) return;
+      if (currentPage !== n || mode !== m) return;
+      if (m === 'double') {
+        if (!lead) _shapeBlankLike(imgLeft, imgRight);
+        if (!trail) _shapeBlankLike(imgRight, imgLeft);
+      }
       _scrollPageModeToStart();
     }
   } finally {
@@ -1843,16 +2303,19 @@ document.addEventListener('click', (e) => { if (!e.defaultPrevented && e.target.
 // Thumbnails cover a SCOPE of the merged list: the whole series when the strip flows the series
 // continuously, the current chapter everywhere else (single/double, and the per-chapter strip).
 // Items are indexed locally; callers keep passing GLOBAL 0-based page indices.
-let _thumbItems = [];      // materialized .thumb-item elements (local index within the scope)
+// Only the thumbs near the view are in the page (_placeThumbs); every thumb's place is known from its index.
+let _thumbTrack = null;    // the row the thumbs stand in, while the scope is built (the strip open)
+const _thumbEls = new Map(); // local index → its .thumb-item, for the thumbs in the page
 let _thumbBase  = 0;       // global page offset of the tracked thumbnail scope
 let _thumbCount = 0;       // page count of the tracked thumbnail scope
 let _activeThumbIdx = -1;  // local index
+const _thumbN = () => (_thumbTrack ? _thumbCount : 0);   // thumbs built
 function highlightThumb(idx) {
   const local = idx - _thumbBase;
   if (local === _activeThumbIdx) return;
-  if (_activeThumbIdx >= 0) _thumbItems[_activeThumbIdx]?.classList.remove('active');
-  _activeThumbIdx = (local >= 0 && local < _thumbItems.length) ? local : -1;
-  if (_activeThumbIdx >= 0) _thumbItems[_activeThumbIdx].classList.add('active');
+  if (_activeThumbIdx >= 0) _thumbEls.get(_activeThumbIdx)?.classList.remove('active');
+  _activeThumbIdx = (local >= 0 && local < _thumbN()) ? local : -1;
+  if (_activeThumbIdx >= 0) (_thumbEls.get(_activeThumbIdx) || _placeThumbs(true, _activeThumbIdx))?.classList.add('active');
 }
 
 // ── Lazy follow ──
@@ -1885,10 +2348,10 @@ function _followReader(x) {
   _thumbFollowX = picking ? null : x;
   if (reached) _thumbFollow = true;
   let to = null;
-  const active = _thumbItems[_activeThumbIdx];
-  if (active && !_thumbFollow) {
-    const aL = active.offsetLeft, aR = aL + active.offsetWidth;
-    const half = active.offsetWidth / 2, lead = half + (parseFloat(getComputedStyle(thumbStrip).columnGap) || 0);
+  if (_activeThumbIdx >= 0 && !_thumbFollow) {
+    const { w: tw, pitch } = _thumbGeom();
+    const aL = _thumbLeft(_activeThumbIdx), aR = aL + tw;
+    const half = tw / 2, lead = half + pitch - tw;
     if ((aR <= left || aL >= left + w) && !stepped) _thumbFollow = true;
     else if (x + half + lead > left + w) to = x + half + lead - w;   // pushing the strip on to the right
     else if (x - half - lead < left) to = x - half - lead;           // or to the left
@@ -1899,14 +2362,14 @@ function _followReader(x) {
   if (Math.abs(to - left) < 0.5) return;
   cancelAnimationFrame(_swipeRaf);
   cancelAnimationFrame(_wheelRaf); _wheelRaf = null; _wheelTarget = null;
-  thumbStrip.scrollLeft = to;
+  _scrollThumbsTo(to);
 }
 
 // A page mode moved to page idx (global). The strip follows the page scroll instead (_setIndicator).
 function _thumbsFollowPage(idx) {
   if (mode === 'strip' || _thumbDragging || !thumbsOpen) return;
-  const t = _thumbItems[idx - _thumbBase];
-  if (t) _followReader(t.offsetLeft + t.offsetWidth / 2);
+  const local = idx - _thumbBase;
+  if (local >= 0 && local < _thumbN()) _followReader(_thumbLeft(local) + _thumbGeom().w / 2);
 }
 
 // Opened, or rebuilt for another scope: the followed point goes to the centre, followed from there.
@@ -1915,8 +2378,7 @@ function _centreThumbsOnReader() {
   _thumbFollow = true;
   _thumbFollowX = null;
   if (mode === 'strip') { _setIndicator(_scrollYToProportion(window.scrollY + _pinOffset())); return; }
-  const t = _thumbItems[_activeThumbIdx];
-  if (t) _followReader(t.offsetLeft + t.offsetWidth / 2);
+  if (_activeThumbIdx >= 0) _followReader(_thumbLeft(_activeThumbIdx) + _thumbGeom().w / 2);
 }
 
 // Single source of truth for the current page: the page at the scrubber position — the reading
@@ -1936,6 +2398,7 @@ function _setCurrentPageFromProportion(p) {
   if (row > Math.floor(at) && _stripRowShows(row) < _stripRowShows(row - 1)) row--;
   const pg = _viewBase + row + 1;
   if (pg === currentPage) return;
+  _noteStripMove(currentPage, pg);
   currentPage = pg;
   updateCounter();
   highlightThumb(pg - 1);
@@ -1961,13 +2424,14 @@ function _thumbScope() {
 function _syncThumbScope() {
   const s = _thumbScope();
   const changed = s.base !== _thumbBase || s.count !== _thumbCount;
-  if (!changed && (!thumbsOpen || _thumbItems.length)) return false;
+  if (!changed && (!thumbsOpen || _thumbTrack)) return false;
   _thumbBase = s.base;
   _thumbCount = s.count;
   if (!thumbsOpen) {
-    if (changed && _thumbItems.length) {
+    if (changed && _thumbTrack) {
       thumbStrip.replaceChildren();
-      _thumbItems = [];
+      _thumbTrack = null;
+      _thumbEls.clear();
       _thumbViewport = null;
       _activeThumbIdx = -1;
     }
@@ -1986,7 +2450,7 @@ function buildThumbs() {
   _thumbBase = s.base;
   _thumbCount = s.count;
   thumbStrip.innerHTML = '';
-  _thumbItems = [];
+  _thumbEls.clear();
   _activeThumbIdx = -1;
 
   // Viewport indicator first — stays as first child, sized & positioned via JS.
@@ -1995,29 +2459,110 @@ function buildThumbs() {
   thumbStrip.appendChild(_thumbViewport);
   _attachIndicatorListener();
 
-  for (let i = 0; i < s.count; i++) {
-    const gi = s.base + i;             // global page index — what the generator loads by
-    const div = document.createElement('div');
-    div.className = 'thumb-item';
-    div.dataset.idx = gi;
-    const img = document.createElement('img');
-    img.dataset.idx = gi;
-    // A copy let go meanwhile can't load: show nothing rather than a broken image, and ask again.
-    img.addEventListener('error', () => { img.removeAttribute('src'); delete img.dataset.queued; });
-    div.appendChild(img);
-    const num = document.createElement('span');
-    num.className = 'thumb-num';
-    num.textContent = i + 1;           // numbering is scope-local (chapter page or series page)
-    div.appendChild(num);
-    thumbStrip.appendChild(div);
-    _thumbItems.push(div);
-  }
+  _thumbTrack = document.createElement('div');
+  _thumbTrack.className = 'thumb-track';
+  thumbStrip.appendChild(_thumbTrack);
+  _layoutThumbTrack();
   highlightThumb(Math.min(s.base + s.count, Math.max(s.base + 1, currentPage)) - 1);
+  _placeThumbs(true);
 
   // Generation is NOT started here: thumbs are enqueued when the strip opens (visible-first), and
   // the warm-up has usually made them all by then (_scheduleThumbWarm).
 }
 
+
+// ── The thumbs in the page ──
+// Every thumb is as wide as the next and the gaps are even, so each one's place is its index × a thumb and a
+// gap, from the strip's height (_thumbHeight: --thumb-h): nothing is measured. The track is as long as all of
+// them; only those within a strip's width of the view (THUMB_REACH each side) and the active one are in it,
+// each placed at its own left. The view moves by the strip's own scroll (_placeThumbs from its scroll event,
+// and at once wherever the reader scrolls it: _scrollThumbsTo, so a jump never paints a frame without them).
+// All in the strip's own px (it is zoomed by --zoom-inv; offsetLeft and scrollLeft are in the same).
+const THUMB_REACH = 1;
+let _thumbGeo = null;
+let _thumbLo = 0, _thumbHi = -1;   // the stretch in the page (local indices)
+const _thumbItemW = () => (_thumbHeight - 7) * 52 / 74;   // reader.css .thumb-item's width
+function _thumbGeom() {
+  if (!_thumbGeo) {
+    const cs = getComputedStyle(thumbStrip), w = _thumbItemW();
+    _thumbGeo = { a: parseFloat(cs.paddingLeft) || 0, w, pitch: w + (parseFloat(cs.columnGap) || 0) };
+  }
+  return _thumbGeo;
+}
+// A thumb's left edge in the strip's content (local index).
+const _thumbLeft = (i) => { const g = _thumbGeom(); return g.a + i * g.pitch; };
+// The <img> of the thumb of global page index gi, where it is in the page.
+const _thumbImgAt = (gi) => _thumbEls.get(gi - _thumbBase)?.firstElementChild || null;
+
+// The track's length and the thumbs' places, after the strip's height (or the scope) changed.
+function _layoutThumbTrack() {
+  _thumbGeo = null;
+  if (!_thumbTrack) return;
+  const { pitch, w } = _thumbGeom();
+  _thumbTrack.style.width = `${_thumbCount ? (_thumbCount - 1) * pitch + w : 0}px`;
+  for (const [i, el] of _thumbEls) el.style.left = `${i * pitch}px`;
+}
+
+function _makeThumb(i) {
+  const gi = _thumbBase + i;           // global page index — what the generator loads by
+  const div = document.createElement('div');
+  div.className = i === _activeThumbIdx ? 'thumb-item active' : 'thumb-item';
+  div.dataset.idx = gi;
+  div.style.left = `${i * _thumbGeom().pitch}px`;
+  const img = document.createElement('img');
+  img.dataset.idx = gi;
+  // A copy let go meanwhile can't load: show nothing rather than a broken image, and ask again.
+  img.addEventListener('error', () => { img.removeAttribute('src'); delete img.dataset.queued; });
+  div.appendChild(img);
+  const num = document.createElement('span');
+  num.className = 'thumb-num';
+  num.textContent = i + 1;             // numbering is scope-local (chapter page or series page)
+  div.appendChild(num);
+  return div;
+}
+
+// Put the thumbs within reach of the view in the page, and take those beyond it out. Nothing changes while
+// the view stays within half a reach of the stretch in the page, unless `force`. With `want` (a local
+// index), that thumb is put in too, and returned.
+function _placeThumbs(force = false, want = -1) {
+  if (!_thumbTrack) return null;
+  const n = _thumbCount;
+  const view = _thumbStripW || thumbStrip.clientWidth || window.innerWidth, left = thumbStrip.scrollLeft;
+  if (!force) {
+    const [lo, hi] = _thumbsWithin(left - view * THUMB_REACH / 2, left + view + view * THUMB_REACH / 2);
+    if (lo >= _thumbLo && hi <= _thumbHi) return null;
+  }
+  const [lo, hi] = _thumbsWithin(left - view * THUMB_REACH, left + view + view * THUMB_REACH);
+  _thumbLo = lo; _thumbHi = hi;
+  const keep = (i) => (i >= lo && i <= hi) || i === _activeThumbIdx || i === want;
+  for (const [i, el] of _thumbEls) if (!keep(i) || i >= n) { el.remove(); _thumbEls.delete(i); }
+  const wanted = [];
+  for (let i = lo; i <= hi; i++) wanted.push(i);
+  for (const i of [_activeThumbIdx, want]) if (i >= 0 && i < n && (i < lo || i > hi) && !wanted.includes(i)) wanted.push(i);
+  wanted.sort((x, y) => x - y);
+  // The track's thumbs stay in page order: each new one goes before the first with a later index.
+  let next = _thumbTrack.firstElementChild;
+  const made = [];
+  for (const i of wanted) {
+    while (next && Number(next.dataset.idx) - _thumbBase < i) next = next.nextElementSibling;
+    if (next && Number(next.dataset.idx) - _thumbBase === i) { next = next.nextElementSibling; continue; }
+    const el = _makeThumb(i);
+    _thumbTrack.insertBefore(el, next);
+    _thumbEls.set(i, el);
+    made.push(el);
+  }
+  // A thumb come into the page shows its copy at once where there is one, and asks for one where not.
+  if (thumbsOpen) for (const el of made) _enqueueThumb(el.firstElementChild);
+  return want >= 0 ? _thumbEls.get(want) || null : null;
+}
+
+// The strip scrolled by the reader: the thumbs at its new place are in the page before the frame paints.
+function _scrollThumbsTo(x) {
+  thumbStrip.scrollLeft = x;
+  _placeThumbs();
+}
+let _thumbStripW = 0;   // the strip's width, as its observer last told it
+new ResizeObserver(() => { _thumbStripW = thumbStrip.clientWidth; _placeThumbs(true); }).observe(thumbStrip);
 
 // Show a thumb's copy when there is one; ask for one (or a larger one, after the strip grew) when not.
 function _enqueueThumb(img) {
@@ -2036,7 +2581,7 @@ function _enqueueThumb(img) {
 // The strip was made taller than its copies were made for: remake the ones it shows (the warm-up
 // remakes the rest). Each thumb keeps its current copy until the larger one lands.
 function _refreshThumbSizes() {
-  thumbStrip.querySelectorAll('.thumb-item img[data-queued]').forEach(img => { delete img.dataset.queued; });
+  for (const el of _thumbEls.values()) delete el.firstElementChild.dataset.queued;
   if (thumbsOpen) {
     _enqueueAllThumbs();
     _prioritizeVisibleThumbs();
@@ -2045,18 +2590,15 @@ function _refreshThumbSizes() {
 }
 
 function _enqueueAllThumbs() {
-  thumbStrip.querySelectorAll('.thumb-item img').forEach(_enqueueThumb);
+  for (const el of _thumbEls.values()) _enqueueThumb(el.firstElementChild);
 }
 
-// The thumbs (local indices, first to last) that reach into [lo, hi] of the strip's content. Every
-// thumb is as wide as the first and the gaps are even, so it's arithmetic: measuring each thumb in
-// turn ran a fresh layout per thumb whenever showing one (a src set) had changed the page in between,
-// on every frame the strip scrolled.
+// The thumbs (local indices, first to last) that reach into [lo, hi] of the strip's content: arithmetic,
+// as every thumb is as wide as the next and the gaps are even (_thumbGeom).
 function _thumbsWithin(lo, hi) {
-  const n = _thumbItems.length;
+  const n = _thumbN();
   if (!n) return [0, -1];
-  const a = _thumbItems[0].offsetLeft, w = _thumbItems[0].offsetWidth;
-  const pitch = n > 1 ? _thumbItems[1].offsetLeft - a : w || 1;
+  const { a, w, pitch } = _thumbGeom();
   return [Math.max(0, Math.ceil((lo - w - a) / pitch)), Math.min(n - 1, Math.floor((hi - a) / pitch))];
 }
 
@@ -2065,7 +2607,7 @@ function _enqueueNearbyThumbs() {
   if (!thumbsOpen) return;
   const [first, last] = _thumbsWithin(thumbStrip.scrollLeft - thumbStrip.clientWidth, thumbStrip.scrollLeft + 2 * thumbStrip.clientWidth);
   for (let i = first; i <= last; i++) {
-    const img = _thumbItems[i].querySelector('img');
+    const img = _thumbEls.get(i)?.firstElementChild;
     if (img) _enqueueThumb(img);
   }
 }
@@ -2075,7 +2617,7 @@ function _prioritizeVisibleThumbs() {
   const [first, last] = _thumbsWithin(thumbStrip.scrollLeft, thumbStrip.scrollLeft + thumbStrip.clientWidth);
   const visibleUrls = new Set();
   for (let i = first; i <= last; i++) {
-    const img = _thumbItems[i].querySelector('img');
+    const img = _thumbEls.get(i)?.firstElementChild;
     if (img && !img.getAttribute('src')) visibleUrls.add(pages[parseInt(img.dataset.idx)]?.url);
   }
   if (!visibleUrls.size) return;
@@ -2121,6 +2663,7 @@ function applyThumbHeight(h) {
   }
 
   document.documentElement.style.setProperty('--thumb-h', _thumbHeight + 'px');
+  _layoutThumbTrack();
 
   if (centerFraction !== null) {
     const newCenterContent = centerFraction * thumbStrip.scrollWidth;
@@ -2128,6 +2671,7 @@ function applyThumbHeight(h) {
     thumbStrip.scrollLeft = Math.max(0, Math.min(maxScroll, newCenterContent - thumbStrip.clientWidth / 2));
     _thumbFollowX = null;   // measured at the old size
   }
+  _placeThumbs(true);
 }
 
 // ── Thumb strip ↔ page scroll sync ──────────────────────────────────────────
@@ -2145,12 +2689,10 @@ function _stripAnchors() {
   const z    = rect.width / (thumbStrip.offsetWidth || rect.width);
   // The indicator's full visual width: a thumb's (it may be cropped at the strip's end, see
   // _placeIndicator, so it isn't measured on the indicator itself).
-  const iW   = (_thumbItems[0]?.offsetWidth ?? _thumbViewport?.offsetWidth ?? 0) * z;
-  const thumbs = _thumbItems;   // cached .thumb-item array — same set as the DOM, no per-frame query
-  const a = thumbs.length > 1 ? thumbs[0].offsetLeft : 0;
-  const b = thumbs.length > 1 ? thumbs[thumbs.length - 1].offsetLeft
-          : thumbs.length === 1 ? thumbs[0].offsetLeft
-          : Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
+  const n    = _thumbN();
+  const iW   = (n ? _thumbGeom().w : _thumbViewport?.offsetWidth ?? 0) * z;
+  const a = n > 1 ? _thumbLeft(0) : 0;
+  const b = n > 0 ? _thumbLeft(n - 1) : Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
   return { z, iW, a, b };
 }
 
@@ -2262,9 +2804,9 @@ function _anchoredPath(points, anchor) {
 function _placeIndicator(contentLeft) {
   if (!_thumbViewport) return;
   _thumbViewport.style.left = contentLeft + 'px';
-  const last = _thumbItems[_thumbItems.length - 1];
-  const full = _thumbItems[0]?.offsetWidth || 0;
-  const room = last ? last.offsetLeft + last.offsetWidth - contentLeft : full;
+  const n = _thumbN();
+  const full = n ? _thumbGeom().w : 0;
+  const room = n ? _thumbLeft(n - 1) + full - contentLeft : full;
   _thumbViewport.style.width = full && room < full ? `${Math.max(0, room)}px` : '';
 }
 
@@ -2310,7 +2852,7 @@ function _dragToCursor(clientX) {
     const visualLeft = Math.max(lo, Math.min(vEnd, clientX - rect.left - _dragGrabOffset));
     p = _mapThrough(visualLeft, _anchoredPath(vEnd > hi ? [[lo, 0], [hi, 1], [vEnd, pEnd]] : [[lo, 0], [hi, 1]], _scrubAnchor));
     contentLeft = _proportionToContentLeft(p, a, b);
-    thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z));
+    _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z)));
   } else {
     const end = b + (pEnd - 1) * (b - a);
     const left = Math.max(a, Math.min(end, (clientX - rect.left - _dragGrabOffset) / z));
@@ -2332,7 +2874,7 @@ function _scrubFollowScroll() {
   const p = _scrollYToProportion(window.scrollY + _pinOffset());
   _setCurrentPageFromProportion(p);
   _scheduleStripSync();
-  if (!_thumbItems.length) return;
+  if (!_thumbN()) return;
   if (_barPress?.out) { _barFollowScroll(_barPress, p); return; }
   const { z, a, b } = _stripAnchors();
   const rect = thumbStrip.getBoundingClientRect();
@@ -2340,7 +2882,7 @@ function _scrubFollowScroll() {
   const visualLeft = (_scrubCursorX ?? rect.left + rect.width / 2) - rect.left - (_dragGrabOffset ?? 0);
   _scrubAnchor = [visualLeft, p];
   const maxScrollX = Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
-  thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z));
+  _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z)));
   _placeIndicator(contentLeft);
 }
 
@@ -2351,7 +2893,7 @@ function _scrubFollowScroll() {
 // strip's true ends.
 function _scrubThumbsTo(t, clientX, moveReader = true) {
   const n = _thumbCount;
-  if (!n || !_thumbItems.length) return;
+  if (!n || !_thumbN()) return;
   const pEnd = _scrubEndP();
   const p = n > 1 ? Math.max(0, Math.min(pEnd, t / (n - 1))) : 0;
   const { z, iW, a, b } = _stripAnchors();
@@ -2361,7 +2903,7 @@ function _scrubThumbsTo(t, clientX, moveReader = true) {
   const maxScrollX = Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
   const lo = a * z, hi = Math.max(lo, (b - maxScrollX) * z) + (pEnd - 1) * (b - a) * z;
   const visualLeft = Math.max(lo, Math.min(hi, (clientX ?? rect.left + rect.width / 2) - rect.left - iW / 2));
-  thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z));
+  _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, contentLeft - visualLeft / z)));
   if (moveReader) _scrubReaderTo(p);
 }
 
@@ -2443,11 +2985,11 @@ function _clickSnapToThumb(clientX) {
   const { z } = _stripAnchors();
   const rect     = thumbStrip.getBoundingClientRect();
   const contentX = (clientX - rect.left) / z + thumbStrip.scrollLeft;
-  const thumbs   = _thumbItems;
-  let idx = thumbs.length - 1;
-  for (let i = 0; i < thumbs.length; i++) {
-    if (contentX < thumbs[i].offsetLeft + thumbs[i].offsetWidth) { idx = i; break; }
-  }
+  // The first thumb whose right edge is past the point (the last, past them all).
+  const n = _thumbN();
+  if (!n) return;
+  const { a, w, pitch } = _thumbGeom();
+  const idx = Math.max(0, Math.min(n - 1, Math.floor((contentX - a - w) / pitch) + 1));
 
   _stopThumbFollow();
   if (mode === 'strip') {
@@ -2475,7 +3017,7 @@ function _launchSwipeMomentum(velocity) {
   function step() {
     if (Math.abs(velocity) < MIN_V) return;
     const maxScrollX = Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
-    thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, thumbStrip.scrollLeft + velocity));
+    _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, thumbStrip.scrollLeft + velocity)));
     velocity *= FRICTION;
     _swipeRaf = requestAnimationFrame(step);
   }
@@ -2518,7 +3060,7 @@ function _startThumbInteraction(initialEvent) {
       const dt  = Math.max(1, performance.now() - lastT);
       velocity  = dx / dt * 16; // px per frame at 60fps
       const maxScrollX = Math.max(0, thumbStrip.scrollWidth - thumbStrip.offsetWidth);
-      thumbStrip.scrollLeft = Math.max(0, Math.min(maxScrollX, thumbStrip.scrollLeft + dx));
+      _scrollThumbsTo(Math.max(0, Math.min(maxScrollX, thumbStrip.scrollLeft + dx)));
       lastX = ev.clientX;
       lastT = performance.now();
     }
@@ -2554,6 +3096,7 @@ function _startThumbInteraction(initialEvent) {
 
 let _thumbScrollRaf = null;
 thumbStrip.addEventListener('scroll', () => {
+  _placeThumbs();   // a scroll of the strip's own (a finger's, the browser's): before this frame paints
   if (_thumbScrollRaf) return;
   _thumbScrollRaf = requestAnimationFrame(() => {
     _thumbScrollRaf = null;
@@ -2572,9 +3115,9 @@ function _wheelGlide() {
   _wheelTarget = Math.max(0, Math.min(max, _wheelTarget));
   const diff = _wheelTarget - thumbStrip.scrollLeft;
   const from = thumbStrip.scrollLeft;
-  if (Math.abs(diff) >= 0.5) thumbStrip.scrollLeft += diff * 0.2;   // ease ~20% of the remaining distance per frame
+  if (Math.abs(diff) >= 0.5) _scrollThumbsTo(from + diff * 0.2);   // ease ~20% of the remaining distance per frame
   // Close enough, or a step finer than the strip scrolls by (whole pixels): settle on the target.
-  if (Math.abs(diff) < 0.5 || thumbStrip.scrollLeft === from) { thumbStrip.scrollLeft = _wheelTarget; _wheelRaf = null; _wheelTarget = null; return; }
+  if (Math.abs(diff) < 0.5 || thumbStrip.scrollLeft === from) { _scrollThumbsTo(_wheelTarget); _wheelRaf = null; _wheelTarget = null; return; }
   _wheelRaf = requestAnimationFrame(_wheelGlide);
 }
 // Mid-scrub the wheel scrolls the pages and the scrub picks up from wherever they go
@@ -2837,18 +3380,13 @@ topbar.addEventListener('pointerleave', (e) => {
 // mode (one button stepping single → double → strip), translate and study (one at a time, or
 // neither), thumbnails, auto-scroll, settings, shortcuts and the pin. The chapter pill sits above
 // them; fit and zoom at the bottom right.
-const _snSvg = (inner) => `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 const SN_MODES = {
-  single: { next: 'double', tip: 'kb.single', svg: _snSvg('<path d="M2 3v18"/><rect width="12" height="18" x="6" y="3" rx="2"/><path d="M22 3v18"/>') },
-  double: { next: 'strip',  tip: 'kb.double', svg: _snSvg('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>') },
-  strip:  { next: 'single', tip: 'kb.strip',  svg: _snSvg('<path d="M3 2h18"/><rect width="18" height="12" x="3" y="6" rx="2"/><path d="M3 22h18"/>') },
+  single: { next: 'double', tip: 'kb.single', svg: SN_MODE_SVG.single },
+  double: { next: 'strip',  tip: 'kb.double', svg: SN_MODE_SVG.double },
+  strip:  { next: 'single', tip: 'kb.strip',  svg: SN_MODE_SVG.strip },
 };
-const SN_PLAY  = _snSvg('<polygon points="7 4 20 12 7 20" fill="currentColor" stroke="none"/>');
-const SN_PAUSE = _snSvg('<rect x="6.5" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/>');
-const TB_PLAY  = SN_PLAY.replace(/width="18" height="18"/, 'width="14" height="14"');
-const TB_PAUSE = SN_PAUSE.replace(/width="18" height="18"/, 'width="14" height="14"');
-const SN_FIT_WIDTH  = _snSvg('<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>');
-const SN_FIT_HEIGHT = _snSvg('<path d="M12 2v20"/><path d="m8 18 4 4 4-4"/><path d="m8 6 4-4 4 4"/>');
+const SN_FIT_WIDTH  = snSvg('<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>');
+const SN_FIT_HEIGHT = snSvg('<path d="M12 2v20"/><path d="m8 18 4 4 4-4"/><path d="m8 6 4-4 4 4"/>');
 
 function _snOn(btn, on) {
   btn.classList.toggle('is-on', on);
@@ -3289,6 +3827,10 @@ const STRIP_CONCURRENCY = 4;   // full-page loads under way at once, across pass
 const URL_EVICT_BEYOND = 100;  // cached blob URLs farther than this are revoked (encoded bytes only)
 let _mountAhead = 12, _mountBehind = 6, _decodeAhead = 4;   // in pages; re-measured each pass
 let _winLo = 0, _winHi = -1, _winC = 0;   // the window's local rows and its centre, as last aimed
+// The way the window faces: the direction of travel, and during a far glide (_glideBack) back towards
+// where it comes from, so the rows it passes last before it lands, which it slows down over, are read and
+// decoded first.
+let _winDir = 1;
 
 function _measureStripReach(row) {   // row: local index at the reading line
   const perScreen = window.innerHeight / Math.max(1, _stripWraps[row]?.offsetHeight || window.innerHeight);
@@ -3298,8 +3840,17 @@ function _measureStripReach(row) {   // row: local index at the reading line
 }
 
 // How far row i is from the reading row c, rows behind counting double: loads and decodes go ahead
-// in the direction of travel first.
-const _stripCost = (i, c) => ((i - c) * _stripDir >= 0 ? Math.abs(i - c) : 2 * Math.abs(i - c));
+// in the direction the window faces first (_winDir).
+const _stripCost = (i, c) => ((i - c) * _winDir >= 0 ? Math.abs(i - c) : 2 * Math.abs(i - c));
+// The same while the strip moves faster than copies at screen size are made (step M, `_winLead` rows: the
+// rows its reading line passes while one is made): rows it will pass first aren't read (Infinity), and
+// the rest count from the row it will be on when one begun now is made.
+let _winLead = 0;
+function _rowCost(i, c) {
+  if (!_winLead) return _stripCost(i, c);
+  const k = (i - c) * _winDir;
+  return k < _winLead ? Infinity : k - _winLead;
+}
 
 // ── Flying ──
 // Scrubbing (dragging the scrollbar, the progress bar or the thumbnails across hundreds of pages),
@@ -3410,8 +3961,9 @@ function _evictFarUrls(centerIdx) {
   for (const [key, url] of _pageUrlCache) {
     const idx = _pageIdxByUrl.get(key.slice(2));   // strip the variant prefix
     if (idx === undefined || Math.abs(idx - centerIdx) <= URL_EVICT_BEYOND) continue;
-    if (url) { try { URL.revokeObjectURL(url); } catch {} }
+    if (url) { try { URL.revokeObjectURL(url); } catch {} _rend.forget(url); _blobPage.delete(url); }
     _pageUrlCache.delete(key);
+    dropPictures(key.slice(2));
     _noteLoaded();
   }
 }
@@ -3419,8 +3971,12 @@ function _evictFarUrls(centerIdx) {
 // Release a strip row: its page leaves memory.
 function _releaseStripRow(idx) {
   const img = _stripImgs[idx];
+  const url = img.getAttribute('src');
   _removeWrapBubbleLayer(_stripWraps[idx], pages[_viewBase + idx]?.url);
   img.removeAttribute('src');
+  _rend.show(img);       // its copy at screen size goes with it
+  _rend.unwatch(img);
+  if (url) _rend.release(url);
   delete img.dataset.vk;
   _decodeWaits.get(img)?.();
   _mountedIdx.delete(idx);
@@ -3444,18 +4000,35 @@ async function _mountOne(idx, gen, swap) {
     if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + idx + 1);
     return;
   }
-  const near = _stripCost(idx, _winC) <= _decodeAhead;
-  if (swap && near && img.getAttribute('src')) {
-    const pre = new Image(); pre.src = url;   // decode the replacement before swapping in
-    try { await pre.decode(); if (_rsStopped) return; } catch {}
-    if (_stripGen !== gen) return;
+  // A page with text over it shows once its text's faces are in (FACE_WAIT_MS at most), picture and
+  // text together.
+  const faces = _pageFaces(_viewBase + idx + 1);
+  if (faces) {
+    await _atMost(faces, FACE_WAIT_MS); if (_rsStopped) return;
+    if (_stripGen !== gen || idx < _winLo || idx > _winHi) return;
   }
+  const near = _rowCost(idx, _winC) <= _decodeAhead;
+  if (swap && near && img.getAttribute('src')) {
+    if (!await _readyInBox(url, img)) {   // the replacement made ready before swapping in
+      const pre = new Image(); pre.src = url;
+      try { await pre.decode(); } catch {}
+    }
+    if (_rsStopped || _stripGen !== gen) return;
+  }
+  // Moving faster than copies are made, a row's original isn't painted until the strip comes to rest: the
+  // browser would decode it whole as the row went by (some 100 ms a 28 MP page, on the threads the copies
+  // need), and the row passes in a frame or two. Its copy shows over it once made.
+  img.classList.toggle('rend-wait', !!_winLead && _displaySizeOn());
   img.src = url;
   img.dataset.vk = vk;
   _mountedIdx.add(idx);
+  if (_displaySizeOn()) _rend.watch(img);
+  _rend.show(img);   // a copy held at its box shows at once
   const wrap = _stripWraps[idx];
   if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + idx + 1);
-  if (near) await _decodeRow(img);
+  // (moving faster than copies are made, a copy waits its turn in the workers' queue, which orders them:
+  // no load's place is held for it)
+  if (near) { const made = _decodeRow(img); if (!_winLead) await made; }
 }
 
 // Wait for a strip image to decode. Chrome never settles a decode() whose src is removed within a
@@ -3463,12 +4036,18 @@ async function _mountOne(idx, gen, swap) {
 // holds one of the shared slots until it ends, so a few of those would stop every page loading.
 // Releasing a row (_syncStripWindow) ends the wait on it.
 const _decodeWaits = new WeakMap();   // img → ends the wait on its decode
+const _rowDecoded = new WeakMap();    // img → the src its original was decoded for (it paints at once)
 function _decodeRow(img) {
   _decodeWaits.get(img)?.();
   return new Promise(done => {
     const end = () => { if (_decodeWaits.get(img) === end) _decodeWaits.delete(img); done(); };
     _decodeWaits.set(img, end);
-    img.decode().then(end, end);
+    // At screen size: its copy, or (shown at or above its own size) the original.
+    // (a copy let go, its row passed before it was begun: nothing else is asked for it)
+    const decoded = () => { _rowDecoded.set(img, src); _noteLoaded(); end(); };
+    const src = img.getAttribute('src');
+    if (_displaySizeOn()) _rend.render(img).then(ok => (ok || ok === null ? end() : (img.classList.remove('rend-wait'), img.decode().then(decoded, end))), end);
+    else img.decode().then(decoded, end);
   });
 }
 
@@ -3485,13 +4064,16 @@ function _syncStripWindow(swap = false, aim = currentPage) {
   const gen = ++_stripGen;
   const center = Math.max(1, Math.min(_viewCount, aim - _viewBase));   // local, 1-based
   const c = _winC = center - 1;
+  _winDir = _glideEl?.isConnected && _glideBack ? _glideBack : _stripDir;
   _measureStripReach(c);
-  const lo = _winLo = Math.max(0, c - (_stripDir > 0 ? _mountBehind : _mountAhead));
-  const hi = _winHi = Math.min(_viewCount - 1, c + (_stripDir > 0 ? _mountAhead : _mountBehind));
+  _winLead = _leadTurns();
+  const ahead = Math.max(_mountAhead, _winLead + _decodeAhead);
+  const lo = _winLo = Math.max(0, c - (_winDir > 0 ? _mountBehind : ahead));
+  const hi = _winHi = Math.min(_viewCount - 1, c + (_winDir > 0 ? ahead : _mountBehind));
 
   // Missing pages show their spinner only this near the screen (reader.css).
   const near = new Set();
-  for (let i = lo; i <= hi; i++) if (_stripCost(i, c) <= _decodeAhead) near.add(_stripWraps[i]);
+  for (let i = lo; i <= hi; i++) if (_rowCost(i, c) <= _decodeAhead) near.add(_stripWraps[i]);
   for (const wrap of _nearRows) if (!near.has(wrap)) wrap.classList.remove('near');
   for (const wrap of near) wrap.classList.toggle('near', true);   // no write when it's already there
   _nearRows = near;
@@ -3507,20 +4089,26 @@ function _syncStripWindow(swap = false, aim = currentPage) {
     _releaseStripRow(idx);
   }
   _evictFarUrls(_viewBase + c);
+  // Pages at screen size: a row's copy is kept while it is within twice the decode reach, then let go (as the
+  // browser lets go of a decoded original it no longer draws); it is made again as the row comes back near.
+  for (const idx of _mountedIdx) {
+    const img = _stripImgs[idx], k = (idx - c) * _winDir;
+    if (img?._rend && (_winLead ? k < -2 * _decodeAhead || k > _winLead + 2 * _decodeAhead : _stripCost(idx, c) > 2 * _decodeAhead)) _rend.letGo(img);
+  }
 
   const pending = [];
   for (let i = lo; i <= hi; i++) {
     const img = _stripImgs[i];
     if (img.getAttribute('src') && img.dataset.vk === _variantKey(pages[_viewBase + i])) {
       // Already mounted: re-warm the decode cache near the viewport (no-op when still resident).
-      if (_stripCost(i, c) <= _decodeAhead) img.decode().catch(() => {});
+      if (_rowCost(i, c) <= _decodeAhead) { if (_displaySizeOn()) _rend.render(img); else img.decode().catch(() => {}); }
       const wrap = _stripWraps[i];
       if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + i + 1);
       continue;
     }
-    pending.push(i);
+    if (_rowCost(i, c) < Infinity) pending.push(i);
   }
-  pending.sort((a, b) => _stripCost(a, c) - _stripCost(b, c));
+  pending.sort((a, b) => _rowCost(a, c) - _rowCost(b, c));
   let at = 0;
   function next() {
     if (_stripGen !== gen) return;
@@ -3713,8 +4301,8 @@ function _applyReaderCoverOffset(on, persist = true) {
 }
 
 // ── Debug: loaded pages on the bar (Reader settings → Debug) ──
-// The pages whose image the reader holds, loaded and ready to show, turn blue on the bar: a strip
-// row's, or one decoded ahead for a flip or a jump (_decoded). Off, it costs a flag check; on, one
+// The pages whose picture would paint at once turn blue on the bar (step M: not those only read): a strip
+// row's, or one decoded or made at screen size ahead for a flip or a jump. Off, it costs a flag check; on, one
 // pass over the bar's segments in a frame where something loaded or was let go.
 let _loadedRaf = 0;
 function _applyReaderDebugLoaded(on, persist = true) {
@@ -3729,16 +4317,50 @@ function _noteLoaded() {
   if (readerDebugLoaded && !_loadedRaf) _loadedRaf = requestAnimationFrame(_paintLoaded);
 }
 
+// ── Debug: pages at screen size (Reader settings → Debug) ──
+// On (the owner's choice, 2026-12-12), a page shown smaller than its pixels is decoded at the size it is
+// shown (_rend above); off, every page is decoded in full, as before step F. Kept as a switch so the owner
+// can compare the two on their own screens. Turned off, the pages on screen are decoded in full before
+// their copies go, so none of them blanks.
+function _applyReaderDisplaySize(on, persist = true) {
+  readerDisplaySize = !!on;
+  if (persist) platform.kv.set({ readerDisplaySize });
+  _syncReaderSettingsUI();
+  if (readerDisplaySize) {
+    _rend.setEnabled(true);
+    for (const img of [mainImg, imgLeft, imgRight]) { _ensureWrap(img); _rend.watch(img); }
+    if (persist) _redrawRenditions();
+    return;
+  }
+  const shown = mode === 'strip'
+    ? [..._mountedIdx].filter(i => _stripCost(i, _winC) <= _decodeAhead).map(i => _stripImgs[i])
+    : (mode === 'single' ? [mainImg] : [imgLeft, imgRight]);
+  Promise.all(shown.filter(img => img._rend).map(img => img.decode().catch(() => {})))
+    .then(() => { if (!_rsStopped && !readerDisplaySize) { _rend.setEnabled(false); _redrawRenditions(); } });
+}
+// The pages shown, and those read ahead, asked for again at the size they are shown now (or, switched off,
+// in full): after boxes changed and settled (a zoom, a resize, a pinch let go), or the switch was turned.
+function _redrawRenditions() {
+  if (!pages.length || _rsStopped) return;
+  if (mode === 'strip') { _lastSyncCenter = Infinity; _syncStripWindow(); }
+  else if (mode === 'single' || mode === 'double') {
+    for (const img of mode === 'single' ? [mainImg] : [imgLeft, imgRight]) _showRendition(img);
+    _warmNeighbors(currentPage);
+  }
+}
+
 function _paintLoaded() {
   _loadedRaf = 0;
   const ch = _chapters[_curChIdx];
   const held = new Set();
   if (readerDebugLoaded) {
+    // (what would paint at once: a strip row showing its copy, or its original decoded; a page decoded, or
+    // its copy held for the box it is shown in. A file read but not decoded paints nothing for a while.)
     for (const idx of _mountedIdx) {
-      const img = _stripImgs[idx];
-      if (img?.complete && img.naturalWidth) held.add(_viewBase + idx);
+      const img = _stripImgs[idx], src = img?.getAttribute('src');
+      if (src && ((img._rend && img._rend.url === src) || _rowDecoded.get(img) === src)) held.add(_viewBase + idx);
     }
-    for (const [key, url] of _pageUrlCache) if (url && _decoded.has(url)) held.add(_pageIdxByUrl.get(key.slice(2)));
+    if (mode !== 'strip') for (const [key, url] of _pageUrlCache) if (url && _isHeld(url)) held.add(_pageIdxByUrl.get(key.slice(2)));
   }
   const segs = scrubSegments.children;
   for (let i = 0; i < segs.length; i++) {
@@ -3755,7 +4377,7 @@ function _applyReaderAutoScrollSpeed(next, persist = true) {
 }
 // Dim pages: the pages (and what's drawn over them) darkened by this much, 0–100 %.
 function _applyReaderDim(next, persist = true) {
-  readerDim = Math.max(0, Math.min(100, Math.round(Number(next) || 0)));
+  readerDim = Math.max(0, Math.min(READER_DIM_MAX, Math.round(Number(next) || 0)));
   document.documentElement.style.setProperty('--reader-dim', String(1 - readerDim / 100));
   document.body.classList.toggle('reader-dim', readerDim > 0);
   if (persist) platform.kv.set({ readerDim });
@@ -3977,6 +4599,9 @@ function _stripJumpTo(n) {
 // as soon as the page isn't where it left it.
 const STRIP_GLIDE_RATE = 22;   // spring rate (1/s): one step is 95 % done in about 0.2 s
 let _glideEl = null, _glideRaf = null, _glideY = 0, _glideV = 0, _glideAt = null;
+// A glide to a page further than the decode reach: the way back from its page to where it comes from
+// (1 down, -1 up; 0 for a nearer one, a page step, which reads on the way it goes).
+let _glideBack = 0;
 
 function _stopStripGlide() {
   cancelAnimationFrame(_glideRaf);
@@ -3990,6 +4615,8 @@ function _glideStripTo(el) {
   // Smooth page scrolling off (Reader settings), or less motion asked for: there at once.
   if (!readerSmoothScroll || matchMedia('(prefers-reduced-motion: reduce)').matches) { _stopStripGlide(); el.scrollIntoView(); return; }
   _glideEl = el;
+  const away = el.getBoundingClientRect().top - _pinOffset();
+  _glideBack = Math.abs(away) > DECODE_SCREENS * window.innerHeight ? -Math.sign(away) : 0;
   // The glide follows the target's live geometry. Automatic scroll anchoring as images load
   // would look like user scrolling to the cancellation check and strand a long jump midway.
   document.documentElement.classList.add('reader-strip-gliding');
@@ -4034,6 +4661,7 @@ function _scrollStripToPage(n) {
   const t = stripView.querySelector(`[data-page="${n}"]`);
   if (!t) return false;
   _glideStripTo(t);
+  _noteStripMove(currentPage, n);
   currentPage = n;
   updateCounter();
   highlightThumb(n - 1);
@@ -4535,9 +5163,9 @@ function _swapVisibleVariant() {
   if (mode === 'strip') {
     _syncStripWindow(true);
   } else if (mode === 'single') {
-    _swapImg(mainImg, pages[currentPage - 1]);
+    _swapImg(mainImg, pages[(_shownAt.single || currentPage) - 1]);
   } else if (mode === 'double') {
-    const { lead, trail } = _spreadAt(currentPage);
+    const { lead, trail } = _spreadAt(_shownAt.double || currentPage);
     if (lead) _swapImg(imgLeft, pages[lead - 1]);
     if (trail) _swapImg(imgRight, pages[trail - 1]);
   }
@@ -4747,12 +5375,30 @@ function _renderTranslateTextLayer(wrap, page) {
   wrap.appendChild(layer);
 }
 
+// A page's pictures are held from the read that shows it (pageBlobUrl). A layer that shows them but
+// finds them not held (its page read before its study data was read again) is built once they are.
+const _picturesRead = new Set();   // page urls being read for their pictures
+function _layerWaitsForPictures(page) {
+  if (!picturesMissing(page.url)) return false;
+  if (!studyMode && translationView(studyFor(page.url), translateDisplay).overlay !== 'images') return false;
+  if (_picturesRead.has(page.url)) return true;
+  _picturesRead.add(page.url);
+  api.pages.get(page.gid, page.pageNum, page.url, ['studyBg', 'texts']).catch(() => null).then((record) => {
+    _picturesRead.delete(page.url);
+    if (_rsStopped) return;
+    notePictures(page.url, record);
+    if (_bubbleLayersOn()) _refreshBubbleLayers();
+  });
+  return true;
+}
+
 // Build one page's overlay: a bg sub-layer, a text sub-layer, and the clickable boxes on top.
 // Each hover/click indicator follows whichever source or translation region is currently visible
 // and is positioned by page fraction (percent), so it tracks zoom/resize with no recompute.
 function _renderBubbleLayer(wrap, pageNum) {
   const page = pages[pageNum - 1];
   if (!page) return;
+  if (_layerWaitsForPictures(page)) return;
   wrap.dataset.feedbackPage = String(pageNum);
   if (!studyMode) { _renderTranslateTextLayer(wrap, page); return; }
   const study = studyFor(page.url);
@@ -4842,11 +5488,13 @@ function _overlayStripRows() {
 // Drop every overlay. The layer images of the pages shown (and, in page modes, of the warm pages
 // around them) keep their URLs, so the overlays rebuilt next paint from images already decoded.
 function _clearBubbleLayers() {
-  const keepPages = mode === 'strip' ? _overlayStripRows().map(idx => Number(_stripWraps[idx]?.dataset.page)) : _nearPages(currentPage);
+  const shown = mode === 'double' ? Object.values(_spreadAt(_shownAt.double || currentPage)) : [_shownAt.single];
+  const keepPages = mode === 'strip' ? _overlayStripRows().map(idx => Number(_stripWraps[idx]?.dataset.page)) : [..._nearPages(currentPage), ...shown];
   _removeBubbleLayers(new Set(keepPages.map(p => pages[p - 1]?.url).filter(Boolean)));
 }
 
-// Rebuild the overlays for whichever page images are mounted in the current view.
+// Rebuild the overlays for whichever page images are mounted in the current view (in single and double
+// page, the page shown: a cold turn's page shows once it is ready, goTo).
 function _refreshBubbleLayers() {
   _clearBubbleLayers();
   if (!_bubbleLayersOn()) return;
@@ -4856,9 +5504,9 @@ function _refreshBubbleLayers() {
       if (wrap) _renderBubbleLayer(wrap, parseInt(wrap.dataset.page));
     }
   } else if (mode === 'single') {
-    _renderBubbleLayer(_ensureWrap(mainImg), currentPage);
+    _renderBubbleLayer(_ensureWrap(mainImg), _shownAt.single || currentPage);
   } else if (mode === 'double') {
-    const { lead, trail } = _spreadAt(currentPage);
+    const { lead, trail } = _spreadAt(_shownAt.double || currentPage);
     if (lead) _renderBubbleLayer(_ensureWrap(imgLeft), lead);
     if (trail) _renderBubbleLayer(_ensureWrap(imgRight), trail);
   }
@@ -4884,12 +5532,12 @@ function _settingsValues() {
   return {
     mode, fit: readerFitMode,
     zoom: { scale: _readerZoomScale(), min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
-    gap: readerPageGap, dim: readerDim, speed: readerAutoScrollSpeed, speedLabel: _speedLabel(),
+    gap: readerPageGap, dim: readerDim, dimMax: READER_DIM_MAX, speed: readerAutoScrollSpeed, speedLabel: _speedLabel(),
     navDirection: readerNavDirection, pageDirection: readerPageDirection, coverOffset: readerCoverOffset, smoothScroll: readerSmoothScroll,
     overview: !_skipOverview, stripFlow: _stripSeriesFlow, transitions: _chapterDividersOn, pauseOnUp: readerAutoPauseOnUp,
     nav: readerNavLayout, navPlace: { edge: readerNavPos, along: readerNavAlign }, progress: readerProgressPosition, autoBar: readerAutoBarPosition,
     translateDisplay, study: { original: study.original, display: study.display, srcFont: study.srcFont, furigana: study.furigana },
-    debugLoaded: readerDebugLoaded,
+    debugLoaded: readerDebugLoaded, displaySize: readerDisplaySize,
     // What is greyed out: the modern navigation's place (the classic one has none), and the original's
     // font and furigana (for the original shown as text).
     off: { navPlace: readerNavLayout !== 'side', studyText: study.original !== 'text' },
@@ -4926,6 +5574,7 @@ const _settingsActions = {
   translateDisplay: (next) => _applyTranslateDisplay(next),
   study: (key, value) => _applyStudyPref(key, value),
   debugLoaded: (on) => _applyReaderDebugLoaded(on),
+  displaySize: (on) => _applyReaderDisplaySize(on),
 };
 
 function _syncReaderSettingsUI() {
@@ -5451,6 +6100,7 @@ init();
 // would otherwise run on or stay open with nothing to end it.
 function _rsBeforeStop() {
   _saveProgress();                       // where the person left off
+  _rend.close();                         // the copies at screen size, their workers and observers
   if (_shownGallery) api.galleries.reading(null).catch(() => {});
   _stopScroll();                         // a held key's scroll
   if (_autoRaf) setAutoScroll(false);

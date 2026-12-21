@@ -504,6 +504,8 @@ body.reader-fit-height #stripView > .page-wrap {
 /* The strip is virtualized: rows outside the mounted window hold an <img> with no src. Keep the
    reserved slot as a quiet surface (and never a broken-image glyph) until its page mounts. */
 #stripView .page-img:not([src]) { visibility: hidden; }
+/* Moving faster than copies at screen size are made: the original waits for the strip to rest (reader.js, rend-wait). */
+#stripView .page-img.rend-wait { visibility: hidden; }
 #stripView .page-wrap { background: var(--card); }
 
 /* Missing pages keep their normal geometry and show a quiet loading marker in every mode. */
@@ -536,7 +538,25 @@ body.reader-fit-height #stripView > .page-wrap {
 /* ── Study mode: per-bubble translation overlays (layered) ── */
 /* Each page image lives in a relative wrap so overlays anchor to the image box in every mode. */
 .page-wrap { position: relative; display: block; }
-.bubble-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+
+/* ── Pages at screen size (reader-renditions.js) ──
+   A page shown smaller than its pixels is drawn from a copy decoded at its box's device size, in a canvas
+   of exactly the copy's device pixels at the box's top left (never resampled), clipped to the box. Its
+   <img> stays, with its box and its clicks, and isn't drawn while the copy shows. A copy whose
+   box has just changed is stretched to it (.settling) only until the original is decoded. */
+.page-rendition { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.page-rendition > canvas { display: block; image-rendering: pixelated; }
+.page-rendition > canvas.settling { width: 100% !important; height: 100% !important; image-rendering: auto; }
+img.page-rendered { opacity: 0; }
+/* The size single and double page give a page of a shape (_slotBox): a hidden wrap their own rules
+   size, never laid out in the row (and not laid out at all between measures). */
+#singleInner > .page-size-probe,
+#doubleInner > .page-size-probe { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
+.page-size-probe > img { display: block; width: 100%; height: auto; }
+/* Nothing of a translation is drawn past its page, text overflowing a box cut to the page included (boxes
+   are cut to it by reader-study.js's _onPage): in fit height it would make the page scroll, the scrollbar
+   flashing and the page moving for it. */
+.bubble-layer { position: absolute; inset: 0; overflow: clip; pointer-events: none; z-index: 5; }
 /* Two stacked layers: every revealed bubble's inpaint background sits in .bubble-bg (below)
    and its translated text in .bubble-fg (above), so overlapping bubbles never let one's
    background cover another's text. Region boxes sit between them, allowing selectable DOM text
@@ -594,7 +614,7 @@ body.reader-fit-height #stripView > .page-wrap {
   text-align: center; overflow: visible;
   pointer-events: none;
   user-select: none; -webkit-user-select: none;
-  font-family: "CC Victory Speech", "CC Wild Words", "Anime Ace 2.0 BB", "Anime Ace",
+  font-family: var(--study-face,) "CC Victory Speech", "CC Wild Words", "Anime Ace 2.0 BB", "Anime Ace",
                "Comic Sans MS", "Segoe UI", system-ui, sans-serif;
   font-variant-ligatures: normal;   /* lettered like the renderer, not like the UI */
   font-weight: 400;
@@ -766,13 +786,16 @@ body.thumb-dragging * {
   cursor: grabbing !important;
 }
 
+/* The thumbnails' row: as long as every thumb of the scope and its gap, holding only the thumbs near the
+   view (reader.js _placeThumbs), each at its own place along it (its index × a thumb and a gap). A long
+   series' thousands of thumbs laid out and hit-tested on every frame cost 5–9 ms a frame. */
+.thumb-track { flex-shrink: 0; position: relative; height: calc(var(--thumb-h) - 7px); }
 .thumb-item {
-  flex-shrink: 0;
+  position: absolute; top: 0;
   height: calc(var(--thumb-h) - 7px);
   width: calc((var(--thumb-h) - 7px) * 52 / 74);
   border-radius: 3px; overflow: hidden; border: 2px solid transparent;
   cursor: pointer; transition: border-color 0.22s ease-out; background: #111;
-  position: relative;
 }
 .thumb-item img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 /* A thumb still being made shows the item's own ground, never a broken-image glyph. */
@@ -948,7 +971,7 @@ html.reader-scroll, body.reader-scroll { height: auto; }
 body.thumbs-open.thumb-revealing #scrollTopBtn { transition: --top-shown 0.2s, background 0.12s, color 0.12s; }
 #scrollTopBtn.visible { --top-shown: 1; pointer-events: all; }
 #scrollTopBtn:hover { background: var(--secondary); color: var(--foreground); }
-body.reader-side-nav #scrollTopBtn { display: none; }
+body.reader-side-nav #scrollTopBtn, :root[data-frame="reader"].reader-side-nav #scrollTopBtn { display: none; }
 
 /* ── Loading / Empty ── */
 #loadingScreen {
@@ -1011,7 +1034,11 @@ body.thumbs-open.thumb-revealing { --sn-bottom: calc(var(--thumb-shown, 0px) * v
 /* The pill, the rail and their hover zones, together for hiding and showing; it has no size and takes
    no pointer itself. Each is fixed to the window on its own, held by its nearest edge as zoom is, so a
    phone's toolbar sliding in or out carries each along with its edge. */
-body.reader-side-nav #sideNav {
+/* On a hard load the page paints the frame before the engine has started (src/start.js), with only the
+   names on <html> (html[data-frame="reader"], until the route takes the frame): the navigation shows as
+   the engine will show it, from those (body.reader-side-nav and .reader-side-hidden follow the same
+   settings). */
+body.reader-side-nav #sideNav, :root[data-frame="reader"].reader-side-nav #sideNav {
   display: block; position: relative; z-index: 210; height: 0; pointer-events: none;
   opacity: var(--sn-shown); transition: --sn-shown 0.25s;
 }
@@ -1178,12 +1205,12 @@ html.sn-settling :is(#snChapter, #snRail, #sideZoom) { transition: none !importa
 }
 
 /* Hidden: nothing to see or press, until the pointer comes where they stand. */
-body.reader-side-hidden #sideNav { --sn-shown: 0; }
+body.reader-side-hidden #sideNav, :root[data-frame="reader"].reader-side-nav.reader-controls-hidden #sideNav { --sn-shown: 0; }
 body.reader-side-hidden :is(#snChapter, #snRail) { pointer-events: none; }
 body.reader-side-hidden #sideNav:is(:hover, :has(:focus-visible)), body.reader-side-hidden.sn-pop-open #sideNav { --sn-shown: 1; }
 body.reader-side-hidden #sideNav:is(:hover, :has(:focus-visible)) :is(#snChapter, #snRail),
 body.reader-side-hidden.sn-pop-open :is(#snChapter, #snRail) { pointer-events: auto; }
-body.reader-side-nav.reader-side-hidden .sn-zone { display: block; }
+body.reader-side-nav.reader-side-hidden .sn-zone, :root[data-frame="reader"].reader-side-nav.reader-controls-hidden .sn-zone { display: block; }
 /* Fit and zoom hide with the controls (html.reader-controls-hidden, set before the frame's first
    paint by the route): the modern navigation hidden, or the classic header unpinned. They come back while
    the pointer is where they stand, or for as long as the navigation shows: the pointer on the modern

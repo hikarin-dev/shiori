@@ -48,7 +48,10 @@ test('every close button is the reader settings\' X', async (t) => {
   if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
   const page = await openPage(browser, origin);
   await page.goto(`${origin}/reader?g=${GID}`, { waitUntil: 'load' });
-  await until(page, () => !!document.getElementById('readerSettingsBtn'), null, { what: 'the reader' });
+  // (The engine running, its page drawn from the library: on a hard load the frame is painted from the page
+  // before any module runs (src/start.js), its buttons there before anything answers them, and the body's
+  // navigation class, which says which button opens reader settings, not set yet.)
+  await until(page, () => [...document.querySelectorAll('.reader-frame img')].some((img) => img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0), null, { what: 'the reader' });
   // (Reader settings are the app's Dialog since 8f: their X is the Dialog's corner X.)
   await page.evaluate(() => (document.body.classList.contains('reader-side-nav') ? document.getElementById('snSettings') : document.getElementById('readerSettingsBtn')).click());
   await until(page, () => !!document.getElementById('readerSettingsClose'), null, { what: 'reader settings' });

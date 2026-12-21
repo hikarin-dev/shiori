@@ -80,7 +80,13 @@ function instrument() {
   }).observe(document, { subtree: true, attributes: true, attributeFilter: ['src'] });
 }
 
+// Each open a first visit: the pages' stored thumbnails (page-thumb-store.js, since 1.4.5) cleared first, so every
+// tile's copy is made, as 1.3's page made them on every visit.
 async function open(path, { scale = 1 } = {}) {
+  const clearing = await openPage(browser, origin);
+  await clearing.goto(`${origin}/CHANGELOG.md`, { waitUntil: 'load' });
+  await clearing.evaluate(async () => (await import('/app/js/api.js')).maintenance.thumbnails.clear());
+  await clearing.close();
   const page = await openPage(browser, origin);
   await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: scale });
   await page.evaluateOnNewDocument(instrument);
@@ -110,7 +116,9 @@ test('each tile\'s copy: 1.5 times its pixels, stepped; at twice the pixel ratio
   }
   const was = record(FILE, 'copies');
   assert.deepEqual(now, was);
-  assert.deepEqual(was[1].widths, ['192']);
+  // (Since 1.4.5, not 1.3's: at a pixel ratio of 1 the tile shows the stored thumbnail, 256 px, wider than the
+  // 192 px copy 1.3 made; at 2 the copy it needs is wider than the stored one, and made as before.)
+  assert.deepEqual(was[1].widths, ['256']);
   assert.deepEqual(was[2].widths, ['384']);
   // Of the first pictures shown, nearly all were tiles in view.
   assert.deepEqual([was[1].viewFirst, was[2].viewFirst], [true, true]);

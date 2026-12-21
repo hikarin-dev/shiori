@@ -40,6 +40,7 @@ import { describePage } from '@lib/page-size.js';
 import { memberKind } from '@lib/gallery-model.js';
 import { safeExternalUrl } from '@lib/sanitize.js';
 import { imageToBlob, resizeToWidth } from '@lib/image-util.js';
+import { STORED_THUMB_W, storedThumb, thumbFits } from '@lib/page-thumb-store.js';
 import { tagKey } from '@lib/tag-editor.js';
 import { HeaderSlot } from '@/components/header-slot';
 import type { RerunAsk } from '@/components/rerun-menu';
@@ -53,7 +54,7 @@ import { galleryQuery, queryClient } from '@/lib/gallery';
 import { useT } from '@/lib/i18n';
 import { createBatchStore } from '@/lib/import-batches';
 import { readAgain } from '@/lib/library-query';
-import { goTo } from '@/lib/links';
+import { goTo, warmOnRest } from '@/lib/links';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
 import { useShiftHeld } from '@/lib/modifiers';
 import { useTitle } from '@/lib/title';
@@ -138,6 +139,7 @@ export default function Overview() {
   const [grids] = useState(() => createGridEngine({
     pages: api.pages as never, imageToBlob: imageToBlob as never, resizeToWidth: resizeToWidth as never,
     worker: () => new Worker(new URL(`${siteRoot}app/js/thumb-worker.js`, location.origin), { type: 'module' }),
+    stored: { width: STORED_THUMB_W, fits: thumbFits, get: storedThumb },
     readerHref: (gid, n) => `${readerHref(gid)}&page=${n}`,
     noPages: () => t('ov.no_pages'),
   }));
@@ -385,6 +387,10 @@ export default function Overview() {
   }, []);
   const wrap = useRef<HTMLDivElement>(null);
   useShiftHeld(wrap);
+  // Its links to the reader (Read, the cover and title, a chapter, a page tile) read the reader's opening ahead
+  // when the pointer rests on one or one takes the focus (src/routes/reader.tsx warm): the reader then draws
+  // with its first page.
+  useEffect(() => (wrap.current ? warmOnRest(wrap.current) : undefined), []);
 
   now.current.hero = hero;
   const ready = !!frame && (!frame.found || (ownerEntity !== undefined && !!drawnTags.current));

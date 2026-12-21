@@ -10,6 +10,7 @@ import { formatBytes } from './format.js';
 import { hasSteps, latestStart } from './page-data.js';
 import { hasTranslation } from './page-image.js';
 import { previewPagePlans } from './translate.js';
+import { imageSize } from './page-size.js';
 
 // ── The page, described (pure: the inputs are the stored record, its gallery's metadata and each
 // image's inspection, so this runs anywhere) ────────────────────────────────────────────────────
@@ -75,7 +76,8 @@ export function describePage({ record, meta, images = {} }) {
 }
 
 // ── Images ────────────────────────────────────────────────────────────────────────────────────
-// Format from the bytes (a stored type can be wrong), dimensions from a decode.
+// Format from the bytes (a stored type can be wrong), dimensions from the header (page-size.js: a
+// decode only for a format or layout it can't read).
 function _format(u8) {
   const at = (i, ...v) => v.every((b, k) => u8[i + k] === b);
   if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'WebP';
@@ -89,13 +91,8 @@ function _format(u8) {
 
 export async function inspectImage(blob) {
   if (!(blob instanceof Blob)) return null;
-  const info = { bytes: blob.size, format: _format(new Uint8Array(await blob.slice(0, 16).arrayBuffer())), w: null, h: null };
-  try {
-    const bitmap = await createImageBitmap(blob);
-    info.w = bitmap.width; info.h = bitmap.height;
-    bitmap.close();
-  } catch {}
-  return info;
+  const [format, size] = await Promise.all([blob.slice(0, 16).arrayBuffer().then(b => _format(new Uint8Array(b))), imageSize(blob)]);
+  return { bytes: blob.size, format, w: size?.w ?? null, h: size?.h ?? null };
 }
 
 // ── Words and figures (pure: what the dialog writes for each value) ─────────────────────────────

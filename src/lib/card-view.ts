@@ -29,6 +29,7 @@ export type CardGallery = {
   isSeries?: boolean;
   count?: number; numPages?: number; size?: number; origSize?: number;
   aggPages?: number; aggSize?: number; aggOrig?: number;
+  thumbSize?: number; aggThumb?: number;
   medianPage?: PageSize | null; aggMedianPage?: PageSize | null;
   missing?: boolean;
   chapters?: { id: string; title?: string; number?: number | string | null; kind?: string }[] | null;
@@ -136,10 +137,11 @@ export function cardTags(tags: unknown, languages: unknown,
   return chips;
 }
 
-// "Original pages X" over "Other data Y": a size not worked out again yet is all original.
-function sizeTip(total: number | undefined, original: number | undefined, env: CardEnv) {
+// "Original pages X" over "Other data Y" over "Thumbnails Z" (its pages' stored thumbnails, apart from its size): a
+// size not worked out again yet is all original.
+function sizeTip(total: number | undefined, original: number | undefined, thumbs: number | undefined, env: CardEnv) {
   const orig = original ?? total ?? 0;
-  return env.t('lib.size_split', { orig: env.bytes(orig), rest: env.bytes(Math.max(0, (total || 0) - orig)) });
+  return env.t('lib.size_split', { orig: env.bytes(orig), rest: env.bytes(Math.max(0, (total || 0) - orig)), thumbs: env.bytes(thumbs || 0) });
 }
 // The page count's tip: the typical page (its size and megapixels; its tier as the tip's badge) over
 // the average original page's bytes. None while there are no pages.
@@ -168,7 +170,10 @@ export function cardView(g: CardGallery, cover: string | null, env: CardEnv): Ca
   const pages = series
     ? pagesPart(`${count(g.aggPages)} ${t('card.pages')}`, g.aggMedianPage, g.aggOrig, g.aggPages, env)
     : pagesPart(`${count(g.count)}${totalCount} ${t('card.pages')}`, g.medianPage, g.origSize, g.count, env);
-  const size = series ? { text: env.bytes(g.aggSize as number), tip: sizeTip(g.aggSize, g.aggOrig, env) } : { text: env.bytes(g.size as number), tip: sizeTip(g.size, g.origSize, env) };
+  // What it takes, its thumbnails included.
+  const size = series
+    ? { text: env.bytes((g.aggSize || 0) + (g.aggThumb || 0)), tip: sizeTip(g.aggSize, g.aggOrig, g.aggThumb, env) }
+    : { text: env.bytes((g.size || 0) + (g.thumbSize || 0)), tip: sizeTip(g.size, g.origSize, g.thumbSize, env) };
   // A series counts what the overview lists: its chapters or its volumes (the view chosen there), or
   // the other kind when it has none of that one.
   const tally = series && g.chapters ? rules.chapterTally(g.chapters) : { chapters: g.chapterCount, extras: 0 };

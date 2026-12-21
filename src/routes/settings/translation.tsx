@@ -21,7 +21,8 @@ import * as platform from '@lib/platform.js';
 import * as rules from '@lib/translate-settings.js';
 import { DEFAULT_PRICES, capsNote, optionLabel, presetChoices, stepLabel, stepTip, targetLanguageParam, unavailableChoice } from '@lib/translate-settings.js';
 import { hasConfiguredServer, pingServer, serverUrlFromSettings } from '@lib/translate.js';
-import { CUSTOM_SERVER, TRANSLATE_SERVER } from '@lib/translate-server.js';
+import { TRANSLATE_SERVER } from '@lib/translate-server.js';
+import { useDevMode } from '@/lib/dev-mode';
 import { cachedCapabilities, getCapabilities } from '@lib/capabilities.js';
 import { GROUP_HEADING_KEYS, settingsModel } from '@lib/translate-config.js';
 import * as notice from '@lib/notice.js';
@@ -120,6 +121,7 @@ export function TranslationPanel() {
   const [config, showConfig] = useStatus();
   const [modal, showModal] = useStatus();
   const [open, setOpen] = useState(false);
+  const dev = useDevMode();
   const [advancedOpen, setAdvancedOpen] = useState(false);   // kept while the page shows, as 1.3's
   const model = useMemo(() => settingsModel(state.caps, state.settings) as unknown as Model, [state.caps, state.settings]);
   const { fields } = state;
@@ -133,14 +135,14 @@ export function TranslationPanel() {
   return (
     <>
       {/* The server's status, once there is a server to speak of: an account linked, or an address stored. */}
-      <Section title={t('set.tr_server')} aside={(CUSTOM_SERVER || hasConfiguredServer(state.settings)) && (
+      <Section title={t('set.tr_server')} aside={(dev || hasConfiguredServer(state.settings)) && (
         <Badge id="translateStatusBadge" variant="status" tone={state.badge === 'online' ? 'success' : 'warning'} role="status" data-state={state.badge}
           className={cn('key-status-badge ml-auto -my-[3px]', state.badge === 'online' ? 'set' : 'unset')}>
           {t(state.badge === 'checking' ? 'set.tr_checking' : state.badge === 'online' ? 'set.tr_online' : 'set.tr_offline')}
         </Badge>
       )}>
         <AccountRow store={store} token={String(state.settings.serverToken ?? '')} show={showServer} />
-        {CUSTOM_SERVER && <>
+        {dev && <>
         <SettingRow label={t('set.tr_server_url')} description={t('set.tr_server_desc')} control={(
           <InputGroup>
             <InputGroupInput id="translateServerInput" type="text" placeholder={TRANSLATE_SERVER} autoComplete="off" spellCheck={false} aria-label={t('set.tr_server_url')}
@@ -182,7 +184,7 @@ export function TranslationPanel() {
         <SectionStatus id="translateStatus" status={config} />
       </Section>
 
-      <BenchmarkSection offered={state.benchmark} />
+      {dev && <BenchmarkSection offered={state.benchmark} />}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent id="translateBox" size="2xl" layout="sectioned" initialFocus={() => document.getElementById('translateClose')}>

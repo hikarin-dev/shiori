@@ -133,6 +133,16 @@ const GALLERY = [
 
 const shows = (page, c) => (c.title ? page.evaluate(hasTitle, c.title) : page.evaluate(c.done));
 
+// The library's stored sizes still for two seconds, its pages' stored thumbnails among them: a page's thumbnail
+// is stored a second after its tile first shows and counts in the gallery's size (the hero's figure and its
+// tip's "Thumbnails"), so a read straight after a change caught it either side of that.
+const sizesStill = (page) => until(page, async () => {
+  const { totalSize, totalThumbs } = await (await import('/app/js/api.js')).galleries.stats();
+  const now = performance.now(), size = totalSize + totalThumbs;
+  if (size !== window.__size) { window.__size = size; window.__sizeSince = now; return false; }
+  return now - window.__sizeSince >= 2000;
+}, null, { what: 'the stored sizes still', timeout: 30000 });
+
 // The page shown on `part`, and each change made in turn: what it reads and what it changed.
 async function drive(part, changes) {
   const { base, maker, page } = run;
@@ -140,6 +150,7 @@ async function drive(part, changes) {
   await page.bringToFront();
   await visit(page, origin, NEW, gid(base, part));
   await until(page, () => document.querySelector('#seriesCover img')?.complete, null, { what: 'the cover' });
+  await sizesStill(page);
   await page.evaluate(watch);
   const out = [];
   for (const c of changes) {
@@ -147,6 +158,7 @@ async function drive(part, changes) {
     if (c.title) await until(page, hasTitle, c.title, { what: `${c.name} drawn` });
     else await until(page, c.done, null, { what: `${c.name} drawn` });
     await sleep(1200);
+    await sizesStill(page);
     out.push({ name: c.name, shown: await shows(page, c), read: named(await page.evaluate(read), base), seen: named(await page.evaluate(seen), base) });
     await page.evaluate(watch);
   }

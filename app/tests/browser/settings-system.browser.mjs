@@ -114,12 +114,14 @@ function questions() {
   };
 }
 
-async function open(t, path, { viewport, early } = {}) {
+async function open(t, path, { viewport, early, dev = true } = {}) {
   const context = await browser.createBrowserContext();
   t.after(() => context.close().catch(() => {}));
   const page = await openPage(context, origin);
   await page.evaluateOnNewDocument(bridge);
   await page.evaluateOnNewDocument(questions);
+  // (developer mode, where updates from local builds are offered: app/js/dev-mode.js)
+  await page.evaluateOnNewDocument((on) => { try { if (on) localStorage.setItem('shiori:devMode', '1'); else localStorage.removeItem('shiori:devMode'); } catch { /* a frame without storage */ } }, dev);
   if (early) await page.evaluateOnNewDocument(early);
   if (viewport) await page.setViewport(viewport);
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
@@ -388,4 +390,9 @@ test('leaving the page leaves nothing behind: /settings → /tasks → /settings
   assert.deepEqual(await held(), first, 'after five more visits, what is held is what it was after the first');
   assert.equal(first.follows, 0, 'no follow left waiting');
   assert.deepEqual(page.problems, []);
+});
+
+test('updates from local builds are offered in developer mode only', async (t) => {
+  const page = await open(t, NEW, { dev: false });
+  assert.equal(await page.$('#deskDev'), null, 'not in developer mode: no switch');
 });

@@ -31,10 +31,11 @@ import { cn } from '@/lib/utils';
 import type { Totals } from './data';
 import { ImportMenu } from './import-menu';
 
-// "Original pages X" over "Other data Y": a size not worked out again yet is all original.
-export function sizeSplit(t: Translate, total: number | undefined, original: number | undefined) {
+// "Original pages X" over "Other data Y" over "Thumbnails Z" (the pages' stored thumbnails, apart from the size): a
+// size not worked out again yet is all original.
+export function sizeSplit(t: Translate, total: number | undefined, original: number | undefined, thumbs?: number) {
   const orig = original ?? total ?? 0;
-  return t('lib.size_split', { orig: formatBytes(orig), rest: formatBytes(Math.max(0, (total || 0) - orig)) });
+  return t('lib.size_split', { orig: formatBytes(orig), rest: formatBytes(Math.max(0, (total || 0) - orig)), thumbs: formatBytes(thumbs || 0) });
 }
 
 // The Images total's tip: its images tallied by resolution tier, every tier listed. A gallery's pages
@@ -135,8 +136,8 @@ export function LibraryHeader({ t, query, onQueryChange, totals, showTotals, onI
             <Stat value={totals ? formatCount(totals.topLevel) : '—'} valueId="hTotalGalleries" label={t('stat.galleries')} className="hstat" />
             <Stat id="hImagesStat" value={totals ? formatCount(totals.stats.totalImages) : '—'} valueId="hTotalImages" label={t('stat.images')} className="hstat"
               data-tip={totals ? tierTally(t, totals.stats) : ''} />
-            <Stat id="hSizeStat" value={totals ? formatBytes(totals.stats.totalSize) : '—'} valueId="hTotalSize" label={t('stat.stored')} className="hstat"
-              data-tip={totals ? sizeSplit(t, totals.stats.totalSize, totals.stats.totalOrig) : ''}
+            <Stat id="hSizeStat" value={totals ? formatBytes(totals.stats.totalSize + (totals.stats.totalThumbs || 0)) : '—'} valueId="hTotalSize" label={t('stat.stored')} className="hstat"
+              data-tip={totals ? sizeSplit(t, totals.stats.totalSize, totals.stats.totalOrig, totals.stats.totalThumbs) : ''}
               data-tip-shift={avg > 0 ? t('lib.avg_per_image', { size: formatBytes(avg) }) : ''} />
           </div>
         )}

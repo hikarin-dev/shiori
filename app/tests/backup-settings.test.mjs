@@ -119,6 +119,7 @@ const DEVICE_SETTINGS = new Set([
   'sourceAccounts',                                                                        // who this device's sign-ins are, as the sites last said
   'translateAccount', 'translateAccountSite',                                              // this device's link to a translation account (its key is this device's too)
   'readerDebugLoaded',                                                                     // a debug view of this device's reader
+  'readerDisplaySize',                                                                     // a debug switch of this device's reader (pages at screen size)
 ]);
 const DEVICE_DASH = new Set(['shiori-ext-status', 'shiori-font', 'shiori-covers', 'shiori-sw-retry',
   'shiori-route']);   // an address on its way from 404.html to the one page, within one tab

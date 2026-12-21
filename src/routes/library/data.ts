@@ -82,7 +82,7 @@ export async function readStep(client: QueryClient, ask: PageAsk, ready: Promise
 
 // The header's totals: every gallery's stats, and how many cards the library makes (a series one
 // while merged, every chapter otherwise).
-export type Totals = { stats: { totalImages: number; totalSize: number; totalOrig?: number; galleries: Record<string, { count?: number; medianPage?: unknown }> }; topLevel: number };
+export type Totals = { stats: { totalImages: number; totalSize: number; totalOrig?: number; totalThumbs?: number; galleries: Record<string, { count?: number; medianPage?: unknown }> }; topLevel: number };
 export const TOTALS = ['library-totals'] as const;
 export const totalsKey = (merge: boolean) => ['library-totals', merge] as const;
 export async function readTotals(merge: boolean): Promise<Totals> {

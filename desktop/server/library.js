@@ -9,6 +9,9 @@
 //                        cover records, source icons, the change log, the person's own marks — as
 //                        JSON, with a column for each thing it is looked up or sorted by;
 //   cache/<gid>/         cover thumbnails (on this computer, beside the index);
+//   thumbs/              each page's stored thumbnail (app/js/page-thumb-store.js), beside the index:
+//                        one file a page, recorded in page_thumbs, which goes with its page row (its
+//                        triggers) — a page deleted or replaced by another picture lets its thumbnail go;
 //   the library folders  each gallery's folder in the Shiori gallery format (files.js,
 //                        gallery-files.js): its original pages — staged as they arrive
 //                        (.shiori/staging/<gid>/), then moved into images/ — and what was made
@@ -103,6 +106,29 @@ CREATE TABLE IF NOT EXISTS stamps (gid TEXT PRIMARY KEY, stamp TEXT NOT NULL);
 -- The person's own marks on each gallery — favorite, reading progress (storage/personal.js): this
 -- library's alone, never written to a gallery's folder.
 CREATE TABLE IF NOT EXISTS personal (gid TEXT PRIMARY KEY, record TEXT NOT NULL);
+-- Each page's stored thumbnail (thumbs/<file>): made from an original of \`made_from\` bytes (its row's
+-- orig.size). A page row deleted, moved to another key or gallery, or given a picture of another size takes its
+-- thumbnail with it, whatever deletes or changes it: the file is named in page_thumbs_gone, and deleted once the
+-- transaction has committed (_tx).
+CREATE TABLE IF NOT EXISTS page_thumbs (
+  gid TEXT NOT NULL,
+  key TEXT NOT NULL,
+  made_from INTEGER NOT NULL,
+  file TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  PRIMARY KEY (gid, key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS page_thumbs_gone (file TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS page_thumbs_page_deleted AFTER DELETE ON pages BEGIN
+  INSERT OR IGNORE INTO page_thumbs_gone (file) SELECT file FROM page_thumbs WHERE gid = old.gid AND key = old.key;
+  DELETE FROM page_thumbs WHERE gid = old.gid AND key = old.key;
+END;
+CREATE TRIGGER IF NOT EXISTS page_thumbs_page_changed AFTER UPDATE OF gid, key, orig ON pages
+WHEN old.gid IS NOT new.gid OR old.key IS NOT new.key OR json_extract(old.orig, '$.size') IS NOT json_extract(new.orig, '$.size') BEGIN
+  INSERT OR IGNORE INTO page_thumbs_gone (file) SELECT file FROM page_thumbs WHERE gid = old.gid AND key = old.key;
+  DELETE FROM page_thumbs WHERE gid = old.gid AND key = old.key;
+END;
 `;
 
 // A gallery in the library (not one placed in a folder that is hidden or being removed: folders.js
@@ -135,12 +161,30 @@ const RESTORABLE = ['pipeline', 'own', 'translatedLayers'];
 const SORT_COLUMN = { id: 'added_at', updated: 'latest_at', size: 'size', count: 'count', uploadDate: 'upload_date' };
 
 const isRef = (v) => v != null && typeof v === 'object' && !Array.isArray(v) && ('$file' in v || '$own' in v || '$orig' in v || '$page' in v);
+// A page record with only the pictures `pictures` names to be read (pageGet): 'blob' (its original),
+// 'translated', 'studyBg' and 'texts' (its balloons' text layers). Every other stored picture is left
+// as true, saying it has one, as the study list says it.
+function onlyPictures(rec, pictures) {
+  const want = new Set(pictures);
+  const marked = (v) => {
+    if (v == null || typeof v !== 'object') return v;
+    if (isRef(v)) return true;
+    if (Array.isArray(v)) return v.map(marked);
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, marked(x)]));
+  };
+  const bubble = (b) => (b && typeof b === 'object' && !Array.isArray(b)
+    ? Object.fromEntries(Object.entries(b).map(([k, x]) => [k, k === 'text' && want.has('texts') ? x : marked(x)])) : marked(b));
+  return Object.fromEntries(Object.entries(rec).map(([k, v]) => [k,
+    k === 'bubbles' && Array.isArray(v) ? v.map(bubble) : want.has(k) ? v : marked(v)]));
+}
 // A value as an IndexedDB index holds it: a number (not NaN) or a string; anything else isn't indexed.
 const num = (v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null);
 const indexKey = (v) => (typeof v === 'string' || (typeof v === 'number' && !Number.isNaN(v)) ? String(v) : null);
 const parse = (s) => (s == null ? null : JSON.parse(s));
 const sameOrig = (a, b) => a?.at === b?.at && a?.file === b?.file && a?.entry === b?.entry;
 const sizeOf = (row) => parse(row.record)?.size || 0;
+// The size a page row's original is stored with: what its stored thumbnail was made from (page_thumbs made_from).
+const origSizeOf = (row) => parse(row.orig)?.size ?? null;
 
 // Lower-cased `type:name` strings, the tag index's keys.
 function tagNamesOf(tags) {
@@ -212,6 +256,8 @@ function entityFrom(id, gal, meta) {
     aggPages: g.aggPages ?? (g.count || 0),
     aggSize: g.aggSize ?? (g.size || 0),
     aggOrig: g.aggOrig ?? g.aggSize ?? (g.origSize ?? (g.size || 0)),
+    thumbSize: g.thumbSize || 0,
+    aggThumb: g.aggThumb ?? (g.thumbSize || 0),
     medianPage: describePage(g.medianPage),
     aggMedianPage: describePage(g.aggMedianPage ?? g.medianPage),
   };
@@ -334,6 +380,7 @@ export class Library {
     this.folders = new Folders(this);
     this._folderWork = new AsyncLocalStorage();
     this.cacheDir = path.join(this.dataDir, 'cache');
+    this.thumbsDir = path.join(this.dataDir, 'thumbs');
     this.stagingDir = path.join(this.libraryDir, '.shiori', 'staging');
     this.dataStagingDir = path.join(this.dataDir, 'staging');
     this.remove = remove || ((p) => disk.rm(p, { recursive: true, force: true }));
@@ -451,6 +498,7 @@ export class Library {
       out = fn();
       this._placesIn(this._inTx.logged);
       for (const gid of this._inTx.changed) this._heldCheck(gid);
+      this._thumbsGoneIn();
       this._db.exec('COMMIT');
       ({ drop, after } = this._inTx);
     } catch (e) {
@@ -507,6 +555,14 @@ export class Library {
     if (this._dirs.has(dir)) return;
     await disk.mkdir(dir, { recursive: true });
     this._dirs.add(dir);
+  }
+
+  // Inside a transaction: the page thumbnails its page rows let go (page_thumbs' triggers), deleted once it commits.
+  _thumbsGoneIn() {
+    const gone = this._s('SELECT file FROM page_thumbs_gone').all();
+    if (!gone.length) return;
+    for (const { file } of gone) this._drop(path.join(this.thumbsDir, file));
+    this._s('DELETE FROM page_thumbs_gone').run();
   }
 
   // ── Images on disk ──
@@ -1038,7 +1094,10 @@ export class Library {
       covers: { gallery: cover?.cover, series: cover?.seriesCover } }));
     const cur = this._statGet(gid);
     if (!cur) return null;
-    let next = { ...cur, size: total, origSize: original };
+    // What its pages' stored thumbnails hold, apart from its size.
+    const thumbSize = Number(this._s('SELECT coalesce(sum(size), 0) AS s FROM page_thumbs WHERE gid = ?').get(gid).s) || 0;
+    const { thumbSize: _thumbs, ...was } = cur;
+    let next = { ...was, size: total, origSize: original, ...(thumbSize ? { thumbSize } : {}) };
     if (medianPageStale(cur, records)) {
       const sizes = rows.filter(r => r.w > 0 && r.h > 0).map(r => ({ w: r.w, h: r.h }));
       const median = medianPage(sizes);
@@ -1281,15 +1340,16 @@ export class Library {
 
   async getStats() {
     const galleries = {};
-    let totalImages = 0, totalSize = 0, totalOrig = 0;
+    let totalImages = 0, totalSize = 0, totalOrig = 0, totalThumbs = 0;
     for (const row of this._s(`SELECT record FROM stats WHERE ${LISTED} ORDER BY gid`).all()) {
       const e = parse(row.record);
       galleries[e.galleryId] = { count: e.count, size: e.size, latestAt: e.latestAt, medianPage: e.medianPage };
       totalImages += e.count;
       totalSize += e.size;
       totalOrig += e.origSize ?? e.size;
+      totalThumbs += e.thumbSize || 0;
     }
-    return { totalImages, totalSize, totalOrig, galleries };
+    return { totalImages, totalSize, totalOrig, totalThumbs, galleries };
   }
 
   // How many cards carry each tag: a gallery entry that isn't a series' chapter (nor a temporary gallery).
@@ -1534,7 +1594,7 @@ export class Library {
     const chapters = Array.isArray(this._metaGet(oid)?.chapters) ? this._metaGet(oid).chapters : null;
     if (!chapters || chapters.length < 2) {
       if (owner.chapterCount != null || owner.aggPages != null || owner.aggSize != null) {
-        const { chapterCount, aggPages, aggSize, aggOrig, aggMedianPage, ...rest } = owner;
+        const { chapterCount, aggPages, aggSize, aggOrig, aggThumb, aggMedianPage, ...rest } = owner;
         if (!this._statPut(rest)) return false;
         this._logIn(oid);
         return true;
@@ -1542,17 +1602,17 @@ export class Library {
       return false;
     }
     const chapterStats = chapters.map(c => this._statGet(String(c.id)));
-    let aggPages = 0, aggSize = 0, aggOrig = 0;
+    let aggPages = 0, aggSize = 0, aggOrig = 0, aggThumb = 0;
     for (const s of chapterStats) {
-      if (s) { aggPages += s.count || 0; aggSize += s.size || 0; aggOrig += s.origSize ?? s.size ?? 0; }
+      if (s) { aggPages += s.count || 0; aggSize += s.size || 0; aggOrig += s.origSize ?? s.size ?? 0; aggThumb += s.thumbSize || 0; }
     }
     const aggMedianPage = medianPage(chapterStats.filter(Boolean).flatMap(s => (Array.isArray(s.pageSizes)
       ? s.pageSizes.map(([w, h, n]) => ({ w, h, n }))
       : [{ ...s.medianPage, n: s.count }])));
     // The owner's record as it is now: it may be among its own chapters, read above.
     const current = this._statGet(oid);
-    const { aggMedianPage: _, ...base } = current;
-    if (!this._statPut({ ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggMedianPage ? { aggMedianPage } : {}) })) return false;
+    const { aggMedianPage: _, aggThumb: __, ...base } = current;
+    if (!this._statPut({ ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggThumb ? { aggThumb } : {}), ...(aggMedianPage ? { aggMedianPage } : {}) })) return false;
     this._logIn(oid);
     return true;
   }
@@ -1763,12 +1823,14 @@ export class Library {
   }
 
   // ── Pages ──
-  async pageGet(galleryId, pageNum) {
+  // `pictures`: only these of its pictures read and sent (onlyPictures); all of them when not given.
+  async pageGet(galleryId, pageNum, _key, pictures) {
     const row = this._pageRow(galleryId, pageNum);
-    return row ? this._readRecord(row) : null;
+    return row ? this._readRecord(row, pictures) : null;
   }
-  async _readRecord(row) {
-    const rec = await this._internalize(parse(row.record), row.gid, parse(row.orig), row.n);
+  async _readRecord(row, pictures) {
+    const record = parse(row.record);
+    const rec = await this._internalize(Array.isArray(pictures) ? onlyPictures(record, pictures) : record, row.gid, parse(row.orig), row.n);
     return { ...rec, pageNum: row.n };
   }
 
@@ -1778,6 +1840,109 @@ export class Library {
     return this._s('SELECT n, key FROM pages WHERE gid = ? ORDER BY n').all(String(galleryId))
       .map(r => ({ pageNum: r.n, url: r.key }));
   }
+
+  // Each page's pixel size, { [pageNum]: { w, h } }, as measured from its header when it was stored (db.js's).
+  async pageDimensions(galleryId) {
+    return Object.fromEntries(this._s('SELECT n, w, h FROM pages WHERE gid = ? AND w > 0 AND h > 0').all(String(galleryId))
+      .map(r => [r.n, { w: r.w, h: r.h }]));
+  }
+
+  // ── Page thumbnails (db.js's; app/js/page-thumb-store.js) ──
+  // Page `key`'s stored thumbnail, or null when it has none of the picture it shows now.
+  async pageThumbGet(galleryId, pageNum, key) {
+    const gid = String(galleryId);
+    const row = typeof key === 'string' ? this._pageRowByKey(key) : null;
+    if (!row || row.gid !== gid || row.n !== Number(pageNum)) return null;
+    const t = this._s('SELECT made_from, file, type FROM page_thumbs WHERE gid = ? AND key = ?').get(gid, key);
+    if (!t || t.made_from !== origSizeOf(row)) return null;
+    return this._readThumb(t.file, t.type);
+  }
+
+  // The keys of a gallery's pages that have a thumbnail stored (db.js pageThumbKeys).
+  async pageThumbKeys(galleryId) {
+    return this._s('SELECT key FROM page_thumbs WHERE gid = ?').all(String(galleryId)).map(r => r.key);
+  }
+
+  // Thumbnails stored, in one transaction: each item { gid, n, key, blob, from, since } page `key`'s thumbnail, made
+  // from an original of `from` bytes read from `since` on (a time; when given), only while the page is still that
+  // picture: the same size, stored no later than `since` (db.js pageThumbsPut). A page given another picture once it
+  // has one drops its row, and with it its thumbnail (page_thumbs' triggers). Each file is counted on the write meter
+  // (writes.js 'pageThumbnails') as it is written, kept or not; their size is worked into their galleries' a moment
+  // at once (announced as a change of that size alone). Resolves whether each was stored.
+  async pageThumbsPut(items) {
+    const list = (Array.isArray(items) ? items : []).map(it => ({ ...it, gid: String(it?.gid) }));
+    const still = (row, it) => origSizeOf(row) === it.from && !(Number.isFinite(it.since) && parse(row.record)?.cachedAt > it.since);
+    const its = (it) => { const row = this._pageRowByKey(it.key); return !!row && row.gid === it.gid && still(row, it); };
+    const written = [];
+    for (const [k, it] of list.entries()) {
+      if (typeof it.key !== 'string' || !(it.blob instanceof Blob) || !Number.isFinite(it.from)) continue;
+      const row = this._pageRowByKey(it.key);
+      if (!row || row.gid !== it.gid || row.n !== Number(it.n) || !still(row, it)) continue;
+      const file = `${it.gid}-${row.n}-${crypto.randomBytes(5).toString('hex')}.${extOf(it.blob.type)}`;
+      written.push({ k, it, file, size: (await this._writeThumb(file, it.blob)).length });
+    }
+    const stored = list.map(() => false);
+    if (!written.length) return stored;
+    this._tx(() => {
+      for (const { k, it, file, size } of written) {
+        if (!its(it)) continue;
+        const old = this._s('SELECT file FROM page_thumbs WHERE gid = ? AND key = ?').get(it.gid, it.key);
+        if (old) this._drop(path.join(this.thumbsDir, old.file));
+        this._s(`INSERT INTO page_thumbs (gid, key, made_from, file, type, size) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(gid, key) DO UPDATE SET made_from = excluded.made_from, file = excluded.file, type = excluded.type, size = excluded.size`)
+          .run(it.gid, it.key, it.from, file, it.blob.type || '', size);
+        stored[k] = true;
+      }
+    }, written.map(w => path.join(this.thumbsDir, w.file)));
+    for (const w of written) if (!stored[w.k]) await this._dropThumbFile(w.file);
+    for (const gid of new Set(written.filter(w => stored[w.k]).map(w => w.it.gid))) {
+      if (await this.refreshGallerySize(gid).catch(() => false)) this.publishFeed(gid);
+    }
+    return stored;
+  }
+
+  // Every stored page thumbnail: { count, bytes }.
+  async pageThumbsTotal() {
+    const r = this._s('SELECT count(*) AS c, coalesce(sum(size), 0) AS b FROM page_thumbs').get();
+    return { count: Number(r.c) || 0, bytes: Number(r.b) || 0 };
+  }
+
+  // Every stored page thumbnail deleted, with every gallery's (and series') thumbnail size: they are made again as
+  // galleries are opened. Resolves { count, bytes } let go.
+  async pageThumbsClear() {
+    const gone = await this.pageThumbsTotal();
+    this._tx(() => {
+      for (const { file } of this._s('SELECT file FROM page_thumbs').all()) this._drop(path.join(this.thumbsDir, file));
+      this._s('DELETE FROM page_thumbs').run();
+      for (const r of this._s(`SELECT record FROM stats WHERE json_extract(record, '$.thumbSize') IS NOT NULL OR json_extract(record, '$.aggThumb') IS NOT NULL`).all()) {
+        const { thumbSize, aggThumb, ...rest } = parse(r.record);
+        this._statPut(rest);
+      }
+      this._logIn('*');
+    });
+    await this._clearThumbs({ recorded: true });
+    this.publishFeed('*');
+    return gone;
+  }
+  // The thumbnail folder's files no row records (a write cut short), or with `recorded` false every one.
+  async _clearThumbs({ recorded = false } = {}) {
+    const kept = recorded ? new Set(this._s('SELECT file FROM page_thumbs').all().map(r => r.file)) : new Set();
+    for (const name of await this._thumbFiles()) if (!kept.has(name)) await this._dropThumbFile(name);
+  }
+  // The thumbnail folder's files (in the data folder, never a library folder's): written (its bytes on the write
+  // meter as they are written, resolving how many), read, listed and deleted.
+  async _writeThumb(file, blob) {
+    await this._mkdir(this.thumbsDir);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    await fsp.writeFile(path.join(this.thumbsDir, file), bytes);
+    this.writes.add('pageThumbnails', bytes.length);
+    return bytes;
+  }
+  async _readThumb(file, type) {
+    try { return new Blob([await fsp.readFile(path.join(this.thumbsDir, file))], { type }); } catch { return null; }
+  }
+  _thumbFiles() { return fsp.readdir(this.thumbsDir).catch(() => []); }
+  _dropThumbFile(file) { return fsp.rm(path.join(this.thumbsDir, file), { force: true }).catch(() => {}); }
 
   // Each page's source token, { [pageNum]: token } (db.js pageSources).
   async pageSources(galleryId) {
@@ -1827,11 +1992,12 @@ export class Library {
     // The gallery it is for (files.js life): a page put as its gallery is deleted goes to none made again since (S34).
     const life = opts.life ?? this.files.life(gid);
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    const size = bytes.length, type = blob.type || '', cachedAt = Date.now();
+    const size = bytes.length, type = blob.type || '';
     const dims = measure(bytes);
     const orig = await this._stage(gid, n, bytes, type);
     let coverChanged = false, aggParent = null, aggSelf = null, movedFrom = null, aggMovedParent = null;
     this._tx(() => {
+      const cachedAt = Date.now();   // as it is stored: no read comes between (pageThumbsPut's `since`)
       if (!this.files.still(life)) throw new BackendError(opts.existing ? 'not-found' : 'aborted', `gallery ${gid} was deleted while its page ${n} was stored`);
       if (opts.existing && !this._statGet(gid)) throw new BackendError('not-found', `gallery ${gid} is not in the library`);
       if (meta) this._metaPutRaw(meta);
@@ -2012,11 +2178,12 @@ export class Library {
     return cleared;
   }
 
+  // db.js's: no file is read, nor any picture sent (`bg` and a balloon's `text` say only that the page
+  // has one): a gallery's every picture, read and sent for this, held a reader's first page for seconds.
   async listGalleryStudyRecords(galleryId) {
-    const hits = this._pageRows(galleryId).filter(r => { const b = parse(r.record).bubbles; return Array.isArray(b) && b.length; });
-    const recs = await Promise.all(hits.map(r => this._readRecord(r)));
-    return recs.map(v => ({ url: v.url, bg: v.studyBg || null, bubbles: v.bubbles, page: v.studyPage || null,
-      job: v.pipeline?.job || null, translated: v.translated != null }));
+    return this._pageRows(galleryId).map(r => parse(r.record)).filter(v => Array.isArray(v.bubbles) && v.bubbles.length)
+      .map(v => ({ url: v.url, bg: v.studyBg != null || null, bubbles: v.bubbles.map(b => (b?.text != null ? { ...b, text: true } : b)),
+        page: v.studyPage || null, job: v.pipeline?.job || null, translated: v.translated != null }));
   }
 
   // ── Covers ──
@@ -2342,7 +2509,7 @@ export class Library {
   // `orig:<gid>/<n>` for an original page that can be read.
   async integritySnapshot() {
     const title = (m) => { const t = normalizeTitle(m); return String(t.english || t.pretty || t.japanese || '').slice(0, 80); };
-    const out = { metas: [], galleries: [], pages: [], covers: [], images: [], exportSizes: {}, pagesWithoutGallery: 0 };
+    const out = { metas: [], galleries: [], pages: [], covers: [], images: [], thumbs: [], exportSizes: {}, pagesWithoutGallery: 0 };
     const metaById = new Map(), coverById = new Map(), pagesBy = new Map();
     const origIds = [];
     // A gallery out of the library (its folder hidden or removed, maybe away), or one whose files are
@@ -2390,6 +2557,14 @@ export class Library {
     for (const g of out.galleries) if (!(g.gid in out.exportSizes)) sizeOfGallery(g.gid);
     for (const [gid, n, orig] of origIds) if (await this._origExists(gid, n, orig)) out.images.push(`orig:${gid}/${n}`);
     out.images.push(...await this._cacheFiles(), ...await this._ownFiles(away), ...new Set(trusted));
+    // Page thumbnails: each recorded one with whether its page is there as it was made from (and its file there),
+    // and a file in the folder none records.
+    const files = new Set(await this._thumbFiles());
+    for (const t of this._s('SELECT t.gid, t.key, t.made_from, t.file, p.orig FROM page_thumbs t LEFT JOIN pages p ON p.gid = t.gid AND p.key = t.key').all()) {
+      out.thumbs.push({ gid: t.gid, url: t.key, page: t.orig != null && parse(t.orig)?.size === t.made_from && files.has(t.file) });
+      files.delete(t.file);
+    }
+    for (const file of files) out.thumbs.push({ gid: String(file).split('-')[0], url: file, page: false });
     return out;
   }
 
@@ -2429,12 +2604,13 @@ export class Library {
       .filter(file => String(file).startsWith(DATA_STAGED) || this.folders.writable(this.files._split(file).root)).map(file => this._staged(file));
     this._tx(() => {
       this.files.clearIn();   // first: what each gallery recorded writing is read from its pages
-      for (const table of ['meta', 'meta_tags', 'stats', 'pages', 'covers', 'icons', 'places', 'personal']) this._s(`DELETE FROM ${table}`).run();
+      for (const table of ['meta', 'meta_tags', 'stats', 'pages', 'covers', 'icons', 'places', 'personal', 'page_thumbs']) this._s(`DELETE FROM ${table}`).run();
       this.folders.clearIn();
       this._logIn('*');
     });
     this._dirs.clear();
     await this._clearCache();
+    await this._clearThumbs();
     for (const file of named) await disk.rm(file, { force: true }).catch(() => {});
     for (const dir of this.stagingDirs()) {
       for (const name of await disk.readdir(dir).catch(() => [])) await disk.rm(path.join(dir, name), { recursive: true, force: true }).catch(() => {});

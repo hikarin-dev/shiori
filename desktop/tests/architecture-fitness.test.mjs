@@ -27,7 +27,8 @@ test('only the folder store adapter and the modules of the app\'s own files impo
 test('library.js calls node:fs only for its data folder', () => {
   // Each fs call sits in a method that works on the data folder alone; anything that may be in a
   // library folder (staging, a gallery's files, a file read for a backup) goes through `disk`.
-  const dataFolder = new Set(['open', '_meterDb', '_writeCache', '_readCache', '_cacheFiles', '_clearCache']);
+  const dataFolder = new Set(['open', '_meterDb', '_writeCache', '_readCache', '_cacheFiles', '_clearCache',
+    '_writeThumb', '_readThumb', '_thumbFiles', '_dropThumbFile']);
   const offenders = [];
   let method = null;
   for (const line of code(read('library.js')).split('\n')) {

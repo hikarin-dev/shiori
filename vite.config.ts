@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { ROOT, servedModules, contentSecurityPolicy, firstPaint, siteFiles, sourceFrame, installedSources, devPages, routeDependencies } from './build/plugins.ts';
@@ -35,17 +35,30 @@ function startChunk(id: string, info: (id: string) => Info) {
   return parts.early.has(id) ? 'entry' : parts.start.has(id) ? 'start' : null;
 }
 
+// While developing, VITE_TRANSLATE_SERVER (in a .env.development.local) replaces the default translation server
+// (app/js/translate-server.js). Only the dev server fills it in: a build never has it.
+let devServerUrl = '';
+const devTranslateServer: Plugin = {
+  name: 'shiori:dev-translate-server', apply: 'serve', enforce: 'pre',
+  configResolved: (c) => { devServerUrl = loadEnv(c.mode, ROOT, 'VITE_').VITE_TRANSLATE_SERVER || ''; },
+  transform: (code, id) => (devServerUrl && id.endsWith('/app/js/translate-server.js')
+    ? code.replace("DEV_TRANSLATE_SERVER = ''", `DEV_TRANSLATE_SERVER = ${JSON.stringify(devServerUrl)}`) : null),
+};
+
 export default defineConfig({
   // Relative, so the built site works at a domain's root and under a folder alike.
   base: './',
   publicDir: false,
-  plugins: [servedModules(), react(), tailwindcss(), contentSecurityPolicy(), firstPaint(), siteFiles(), sourceFrame(), installedSources(), devPages()],
+  plugins: [servedModules(), devTranslateServer, react(), tailwindcss(), contentSecurityPolicy(), firstPaint(), siteFiles(), sourceFrame(), installedSources(), devPages()],
   resolve: {
     alias: {
       '@': path.join(ROOT, 'src'),
       '@lib': path.join(ROOT, 'app/js'),
     },
   },
+  // Each checkout's own pre-bundled dependencies: a worktree shares the main checkout's node_modules (a junction),
+  // and two dev servers writing one node_modules/.vite gave a page two copies of React.
+  cacheDir: path.join(ROOT, '.vite-cache'),
   // The repo's root is the site's root, and it also holds folders that are no part of the site.
   optimizeDeps: { entries: ['index.html'] },
   server: {

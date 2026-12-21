@@ -1,8 +1,9 @@
 // reader-settings.browser.mjs — Reader settings (the top bar's gear, or the rail's): what each of the
 // reader's keys does while it is open, how it opens and closes and where the focus goes, the tab it
 // opens on, its box under a slow CPU (its top never moves; what shows never changes after its first
-// frame), and that leaving the reader with it open, or a picker open, leaves nothing. Whether it is
-// open is read from what draws it (S below).
+// frame), and that leaving the reader with it open, or a picker open, leaves nothing; a step of a
+// slider, or of the page zoom they show, draws again only what changed. Whether it is open is read from
+// what draws it (S below).
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -46,10 +47,11 @@ after(async () => { await browser?.close(); server?.close(); });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function reader(t, { mode = 'single', nav = 'top', at = 2, fit = 'height' } = {}) {
+async function reader(t, { mode = 'single', nav = 'top', at = 2, fit = 'height', commits = false } = {}) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.setViewport({ width: 1280, height: 900 });
+  if (commits) await page.evaluateOnNewDocument(countCommits);
   await page.evaluateOnNewDocument((o) => {
     if (sessionStorage.getItem('fixture-set')) return;
     sessionStorage.setItem('fixture-set', '1');
@@ -69,6 +71,38 @@ async function reader(t, { mode = 'single', nav = 'top', at = 2, fit = 'height' 
     && getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'a page drawn' });
   await sleep(300);
   return page;
+}
+// React's commits, as its devtools see them (a stand-in for their hook, installed before the app starts:
+// React reports every commit to it, production builds included): for each, how many components drew
+// again (function, class, forwardRef and memo fibers that did work, walked only where the commit went).
+function countCommits() {
+  const COMPONENT = new Set([0, 1, 11, 14, 15]), PERFORMED = 1;
+  globalThis.__commits = [];
+  const count = (root) => {
+    let rendered = 0;
+    const stack = [root.current];
+    while (stack.length) {
+      const f = stack.pop();
+      if (!f) continue;
+      if (COMPONENT.has(f.tag) && (f.flags & PERFORMED)) rendered++;
+      if (f.sibling) stack.push(f.sibling);
+      if (f.child && (!f.alternate || f.child !== f.alternate.child)) stack.push(f.child);
+    }
+    return rendered;
+  };
+  globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    renderers: new Map(), supportsFiber: true, isDisabled: false,
+    inject(r) { const id = this.renderers.size + 1; this.renderers.set(id, r); return id; },
+    onCommitFiberRoot(_id, root) { globalThis.__commits.push(count(root)); },
+    onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onScheduleFiberRoot() {}, checkDCE() {},
+  };
+}
+// The commits a step makes: what `act` sets off, up to a frame after it and a little more.
+async function commitsOf(page, act) {
+  const from = await page.evaluate(() => globalThis.__commits.length);
+  await act();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
+  return page.evaluate((from) => globalThis.__commits.slice(from), from);
 }
 const isOpen = (page) => page.evaluate((sel) => !!document.querySelector(sel), S.open);
 // Opened by a press of the pointer on its button, as a person opens it.
@@ -169,6 +203,35 @@ test('reader settings open on the tab last shown, focus on their close button; c
     await page.keyboard.press('Escape');
     await until(page, (sel) => !document.querySelector(sel), S.open, { what: 'closed by Escape' });
     assert.equal((await focus()).id, button, `${nav}: the focus back on the button that opened them`);
+  }
+});
+
+test('a step of a slider draws again only its row, in one commit; a step of the page zoom only the zoom\'s field', { skip: !chromePath() }, async (t) => {
+  // The whole box is about 310 components: a step that drew it again (as every step did before) is far
+  // past these bounds. A slider's row is 9; the zoom's field 16 over two commits, the second Base UI's
+  // number field setting its own text after the value it is given.
+  const page = await reader(t, { commits: true });
+  await openSettings(page, 'reading');
+  const slider = '#readerGap input[type="range"]';
+  await until(page, (sel) => !!document.querySelector(sel), slider, { what: 'a slider' });
+  await page.focus(slider);
+  for (let k = 0; k < 6; k++) {
+    const was = await page.$eval(slider, (i) => i.value);
+    const got = await commitsOf(page, () => page.keyboard.press(k < 3 ? 'ArrowRight' : 'ArrowLeft'));
+    assert.notEqual(await page.$eval(slider, (i) => i.value), was, `step ${k + 1} moved the slider`);
+    assert.equal(got.length, 1, `step ${k + 1}: one commit (${got.join(', ')})`);
+    assert.ok(got[0] <= 12, `step ${k + 1}: ${got[0]} components drawn again, not the box`);
+  }
+  await page.click(S.heading);
+  const fitShown = () => page.$eval('[data-reader-fit][data-pressed]', (b) => b.dataset.readerFit).catch(() => 'none');
+  for (const key of ['=', '=', '-']) {
+    const [zoom, fit] = [await page.evaluate(() => document.documentElement.style.getPropertyValue('--page-zoom')), await fitShown()];
+    const got = await commitsOf(page, () => page.keyboard.press(key));
+    assert.notEqual(await page.evaluate(() => document.documentElement.style.getPropertyValue('--page-zoom')), zoom, `${key} zoomed`);
+    assert.ok(got.length >= 1 && got.length <= 2, `${key}: ${got.length} commits`);
+    // The first step from a fit also sets the fit to none (its cards about 20 more).
+    const drawn = got.reduce((a, b) => a + b, 0), bound = (await fitShown()) === fit ? 24 : 44;
+    assert.ok(drawn <= bound, `${key}: ${drawn} components drawn again (fit ${fit}), not the box`);
   }
 });
 

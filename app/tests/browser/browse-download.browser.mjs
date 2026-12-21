@@ -63,7 +63,7 @@ test('Download on a Recently read card: it leaves the row, the Tasks page shows 
   await until(page, (row) => !!document.querySelector(row), row, { what: 'the job on the Tasks page' });
   assert.deepEqual(await page.$eval(row, (r) => [r.querySelector('.tk-kind').dataset.kind, r.querySelector('.run-tag').dataset.runner, r.querySelector('.run-tag').textContent]),
     ['download', 'tab', 'This tab'], 'the app\'s own job, run by this tab');
-  await until(page, (row) => /^Done — 12\/12 \(3 already cached\)$/.test(document.querySelector(`${row} .tk-label`)?.textContent || ''), row, { what: 'done, 3 already stored' });
+  await until(page, (row) => /^Done — 12\/12 \(3 already in the library\)$/.test(document.querySelector(`${row} .tk-label`)?.textContent || ''), row, { what: 'done, 3 already stored' });
   assert.deepEqual((await stored(page, gid)).sort((a, b) => a - b), Array.from({ length: 12 }, (_, i) => i + 1));
   assert.deepEqual(await asked(page, ref), Array.from({ length: 12 }, (_, i) => i + 1), 'three as read, then the nine it lacked, in order, each once');
   // In the library: its card names the source, links to its own page, and downloads.

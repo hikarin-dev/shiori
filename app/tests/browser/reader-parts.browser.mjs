@@ -1,8 +1,8 @@
 // reader-parts.browser.mjs — the reader's page menu (a right-click on a page), page properties (I, or
 // the menu's last item) and the feedback dialog (F over a bubble in study mode): how each opens and
 // closes, where focus goes, and what each of the reader's keys does while one is open (the engine asks
-// pageMenuOpen(), propertiesOpen() and feedbackOpen()). What is open is read from those three, the
-// engine's own view, whatever draws the parts.
+// pageMenuOpen(), propertiesOpen() and feedbackOpen()), and that their code has come while the reader
+// was idle. What is open is read from those three, the engine's own view, whatever draws the parts.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -111,6 +111,29 @@ async function openFeedback(page, index = 0) {
   await until(page, async () => (await import('/app/js/reader-feedback.js')).feedbackOpen(), null, { what: 'the feedback dialog' });
   await until(page, (sel) => !!document.querySelector(sel)?.contains(document.activeElement), FEEDBACK, { what: 'the feedback dialog drawn, focus in it' });
 }
+
+// The parts' own chunks (src/routes/reader/parts.tsx: page-menu, properties, feedback, settings, keys),
+// by the build's names: the part's name and an 8-character hash.
+const partsFetched = (page) => page.evaluate(() => performance.getEntriesByType('resource')
+  .map((e) => /\/assets\/(page-menu|properties|feedback|settings|keys)-[\w-]{8}\.js$/.exec(e.name)?.[1]).filter(Boolean).sort());
+
+test('the parts\' code comes while the reader is idle, before any is asked for: each opens without fetching any (the keys list\'s when first asked for)', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { study: true });
+  await until(page, () => performance.getEntriesByType('resource').filter((e) => /\/assets\/(page-menu|properties|feedback|settings)-[\w-]{8}\.js$/.test(e.name)).length === 4, null, { what: 'the parts\' code fetched' });
+  const idle = await partsFetched(page);
+  assert.deepEqual(idle, ['feedback', 'page-menu', 'properties', 'settings'], 'fetched idle, nothing asked for');
+  await openMenu(page);
+  await page.keyboard.press('Escape');
+  await openProperties(page);
+  await page.keyboard.press('Escape');
+  await until(page, async () => !(await import('/app/js/reader-properties.js')).propertiesOpen(), null, { what: 'page properties closed' });
+  await openFeedback(page);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await partsFetched(page), idle, 'nothing more fetched to open them');
+  await page.keyboard.press('?');
+  await until(page, () => !!document.querySelector('[data-reader-part="keys"]'), null, { what: 'the keys list' });
+  assert.deepEqual(await partsFetched(page), [...idle, 'keys'].sort(), 'the keys list\'s when first asked for');
+});
 
 test('the page menu opens at the pointer with the page\'s items; Shift+right-click keeps the browser\'s own', { skip: !chromePath() }, async (t) => {
   const page = await reader(t);
@@ -289,6 +312,21 @@ async function boxFrames(page, open, sel, filled) {
     return await page.evaluate(() => window.__frames);
   } finally { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); }
 }
+
+test('page properties reads each picture\'s size from its file\'s header, decoding none of them', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { study: true });
+  // Every decode of a picture on the page's thread from here on, counted (a worker's are its own).
+  await page.evaluate(() => {
+    const decode = globalThis.createImageBitmap;
+    window.__decodes = 0;
+    globalThis.createImageBitmap = function (source, ...rest) { if (source instanceof Blob) window.__decodes++; return decode.call(this, source, ...rest); };
+  });
+  await openProperties(page);
+  const seen = await page.evaluate((sel) => ({ text: document.querySelector(sel).textContent, decodes: window.__decodes }), PROPERTIES);
+  // The original, the translation, the text-free page and a balloon's text layer: each 600 × 900.
+  assert.ok((seen.text.match(/600 × 900/g) || []).length >= 4, `every picture's size shown: ${seen.text.slice(0, 300)}`);
+  assert.equal(seen.decodes, 0, 'no picture decoded to learn its size');
+});
 
 test('page properties\' box neither moves nor grows after its first frame, the CPU six times slower', { skip: !chromePath() }, async (t) => {
   for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844, hasTouch: true, isMobile: true }]) {
@@ -489,14 +527,14 @@ test('feedback: sending and exporting a report, each outcome said in its status 
   await says(await words('feedback.failed', { error: await words('feedback.bad_ack') }), 'a receipt not the report\'s');
   await press('feedback.save');
   await says(await words('feedback.saved'), 'a kept report');
-  // Exported with a receipt: the server's copy; after a change to the form, the cached evidence.
+  // Exported with a receipt: the server's copy; after a change to the form, the saved evidence.
   await press('feedback.export');
   await says(await words('feedback.exported'), 'the server\'s copy exported');
   await page.focus(`${FEEDBACK} textarea`);
   await page.keyboard.type('x');
   assert.equal(await status(), '', 'a change to the form clears the outcome');
   await press('feedback.export');
-  await says(await words('feedback.exported_cached'), 'the cached evidence exported');
+  await says(await words('feedback.exported_cached'), 'the saved evidence exported');
 });
 
 // Left open when the reader is left (Back to Tasks, a change of route): the reader's stop closes each, its

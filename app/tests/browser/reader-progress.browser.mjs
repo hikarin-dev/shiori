@@ -67,6 +67,7 @@ after(async () => { await browser?.close(); server?.close(); });
 // Reader settings → Display → Debug → "Show loaded pages", set as a person sets it: the settings
 // opened, the switch pressed if it is not as asked, the settings closed.
 async function setDebug(page, on) {
+  await page.evaluate(() => localStorage.setItem('shiori:devMode', '1'));   // (the switch is developer mode's)
   await page.evaluate(() => (document.body.classList.contains('reader-side-nav') ? document.getElementById('snSettings') : document.getElementById('readerSettingsBtn')).click());
   await page.waitForSelector('[data-reader-part="settings"]');
   await page.$eval('[role="tab"][data-rs-tab="display"]', (tab) => tab.click());
@@ -77,10 +78,10 @@ async function setDebug(page, on) {
   await until(page, () => !document.querySelector('[data-reader-part="settings"]'), null, { what: 'reader settings closed' });
 }
 
-async function reader(t, { at = 1, mode = 'strip', fit = 'height', gallery = GALLERY, count = PAGE_COUNT, position = 'bottom', flow = 'chapter', pinned = false } = {}) {
+async function reader(t, { at = 1, mode = 'strip', fit = 'height', gallery = GALLERY, count = PAGE_COUNT, position = 'bottom', flow = 'chapter', pinned = false, smooth } = {}) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
-  await page.evaluateOnNewDocument((mode, fit, position, flow, pinned) => {
+  await page.evaluateOnNewDocument((mode, fit, position, flow, pinned, smooth) => {
     localStorage.setItem('shiori:readerMode', JSON.stringify(mode));
     localStorage.setItem('shiori:readerFitMode', JSON.stringify(fit));
     localStorage.setItem('shiori:readerThumbsOpen', 'false');
@@ -88,7 +89,8 @@ async function reader(t, { at = 1, mode = 'strip', fit = 'height', gallery = GAL
     localStorage.setItem('shiori:readerStripMode', JSON.stringify(flow));
     localStorage.setItem('shiori-reader-pin', pinned ? '1' : '0');
     localStorage.setItem('shiori:readerDebugLoaded', 'false');
-  }, mode, fit, position, flow, pinned);
+    if (smooth !== undefined) localStorage.setItem('shiori:readerSmoothScroll', JSON.stringify(smooth));
+  }, mode, fit, position, flow, pinned, smooth);
   await page.goto(`${origin}/reader?g=${gallery}&page=${at}`, { waitUntil: 'load' });
   await page.waitForFunction(n => document.querySelectorAll('.scrub-segment').length === n, {}, count);
   await page.waitForFunction(() => [...document.querySelectorAll('#stripView img[src], #mainImg, .dImg')].some(img => img.naturalWidth > 0));
@@ -258,6 +260,37 @@ for (const mode of ['strip', 'single']) {
   });
 }
 
+// A far jump glides the strip there, slowing down over the pages before the one it lands on: those are
+// read first, the pages beyond it after (the window faces back the way the glide comes from).
+test('a far jump in the strip reads the pages it passes last before it lands first, then those beyond', { skip: !chromePath() }, async t => {
+  const page = await reader(t, { mode: 'strip', smooth: true });
+  await page.evaluate(() => {
+    globalThis.__mounted = [];
+    const had = new Set([...document.querySelectorAll('#stripView img[src]')].map(img => img.closest('.page-wrap').dataset.page));
+    new MutationObserver((records) => {
+      for (const r of records) {
+        const n = r.target.closest('.page-wrap')?.dataset.page;
+        if (n && r.target.getAttribute('src') && !had.has(n)) { had.add(n); globalThis.__mounted.push(Number(n)); }
+      }
+    }).observe(document.getElementById('stripView'), { subtree: true, attributes: true, attributeFilter: ['src'] });
+  });
+  // The first screen's window read in full first: what is read after the press is the jump's.
+  let seen = -1;
+  for (let still = 0; still < 4;) {
+    await new Promise(r => setTimeout(r, 100));
+    const now = await page.evaluate(() => globalThis.__mounted.length);
+    still = now === seen ? still + 1 : 0;
+    seen = now;
+  }
+  const at = await segmentPoint(page, 30);
+  await page.mouse.click(at.x, at.y);
+  await until(page, () => Number(document.getElementById('pageCounter').textContent.split('/')[0]) === 30
+    && !document.documentElement.classList.contains('reader-strip-gliding'), null, { what: 'landed on page 30' });
+  const first = (await page.evaluate(() => globalThis.__mounted)).slice(seen).filter(n => n !== 30).slice(0, 8);
+  assert.equal(first.length, 8, `pages read on the way: ${first}`);
+  assert.ok(first.filter(n => n < 30).length >= 5, `the pages before page 30 read first: ${first}`);
+});
+
 test('pulled all the way out of the bar, the thumbnails scrub and then stay open as if toggled', { skip: !chromePath() }, async t => {
   const page = await reader(t);
   const a = await segmentPoint(page, 10);
@@ -277,7 +310,7 @@ test('pulled all the way out of the bar, the thumbnails scrub and then stay open
   assert.equal(await counterPage(page), 30);
   const indicator = await page.evaluate(() => {
     const strip = document.getElementById('thumbStrip').getBoundingClientRect();
-    const item = document.querySelector('#thumbStrip .thumb-item:nth-of-type(31)').getBoundingClientRect();
+    const item = document.querySelector('#thumbStrip .thumb-item[data-idx="29"]').getBoundingClientRect();
     const view = document.getElementById('thumbViewport').getBoundingClientRect();
     return { onThumb: Math.abs(view.left - item.left) < 4, inStrip: view.left >= strip.left && view.right <= strip.right };
   });
@@ -685,7 +718,7 @@ function stripEnd(page, n) {
   return page.evaluate(n => {
     const strip = document.getElementById('thumbStrip');
     const box = strip.getBoundingClientRect();
-    const item = document.querySelector(`#thumbStrip .thumb-item:nth-of-type(${n + 1})`).getBoundingClientRect();
+    const item = document.querySelector(`#thumbStrip .thumb-item[data-idx="${n - 1}"]`).getBoundingClientRect();
     const view = document.getElementById('thumbViewport').getBoundingClientRect();
     const end = n === 1 ? 0 : strip.scrollWidth - strip.clientWidth;
     return {
@@ -735,16 +768,18 @@ test('thumbnails are made while reading, so opening them shows them at once', { 
   await settle(4000);
   const shown = await page.evaluate(() => {
     document.getElementById('thumbBtn').click();
+    // Only the thumbs near the view are in the page (the strip's own reach), every one of them shown.
     const imgs = [...document.querySelectorAll('#thumbStrip .thumb-item img')];
     return { total: imgs.length, withSrc: imgs.filter(img => img.getAttribute('src')?.startsWith('blob:')).length };
   });
-  assert.equal(shown.total, PAGE_COUNT);
-  assert.equal(shown.withSrc, PAGE_COUNT, 'every thumbnail should be ready the moment the strip opens');
+  assert.ok(shown.total >= 20, `the thumbs about the view are in the page (${shown.total})`);
+  assert.equal(shown.withSrc, shown.total, 'every thumbnail should be ready the moment the strip opens');
   const size = await until(page, () => {
     const img = document.querySelector('#thumbStrip .thumb-item img');
     return img.naturalWidth ? { w: img.naturalWidth } : null;
   }, null, { what: 'a thumbnail to load' });
-  assert.ok(size.w <= 160, `thumbnails should be made near their shown size, not ${size.w}px wide`);
+  // At most the stored width (page-thumb-store.js STORED_THUMB_W), which the strip uses at a pixel ratio of 1.
+  assert.ok(size.w <= 256, `thumbnails should be made near their shown size, not ${size.w}px wide`);
   // One not made yet (or let go) shows nothing, never the browser's broken-image glyph.
   const hidden = await page.evaluate(() => {
     const img = document.querySelector('#thumbStrip .thumb-item img');
@@ -811,7 +846,7 @@ test('resting the pointer on a thumbnail readies its page', { skip: !chromePath(
   await page.waitForFunction(n => document.querySelector(`.scrub-segment:nth-child(${n})`).classList.contains('debug-loaded'), { timeout: 3000 }, n);
 });
 
-test('the debug view colours the pages the reader holds, and nothing when off', { skip: !chromePath() }, async t => {
+test('the debug view colours the pages that would paint at once, and nothing when off', { skip: !chromePath() }, async t => {
   const page = await reader(t, { at: 20 });
   const marked = () => page.evaluate(() => {
     const segs = [...document.querySelectorAll('.scrub-segment')];
@@ -824,15 +859,17 @@ test('the debug view colours the pages the reader holds, and nothing when off', 
   assert.deepEqual((await marked()).blue, [], 'off, the bar shows nothing extra');
   await setDebug(page, true);
   await scrollSettled(page);
-  // Every page the strip holds, and only those, turns blue (a frame after it loads).
+  // The pages that would paint at once turn blue: every row on screen once it settles, and only rows the strip
+  // holds (a row read but not decoded, or not made at screen size, paints nothing for a while: not blue).
   await until(page, () => {
     const segs = [...document.querySelectorAll('.scrub-segment')];
-    const blue = segs.flatMap((s, i) => s.classList.contains('debug-loaded') ? [i + 1] : []).join();
-    const held = [...document.querySelectorAll('#stripView .page-wrap')]
-      .filter(row => { const img = row.querySelector('img'); return img.getAttribute('src') && img.complete && img.naturalWidth; })
-      .map(row => Number(row.dataset.page)).join();
-    return held && blue === held ? held : null;
-  }, null, { what: 'the blue segments to match the pages held' });
+    const blue = segs.flatMap((s, i) => s.classList.contains('debug-loaded') ? [i + 1] : []);
+    const rows = [...document.querySelectorAll('#stripView .page-wrap')];
+    const held = rows.filter(row => { const img = row.querySelector('img'); return img.getAttribute('src') && img.complete && img.naturalWidth; })
+      .map(row => Number(row.dataset.page));
+    const shown = rows.filter(row => { const r = row.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }).map(row => Number(row.dataset.page));
+    return shown.length && shown.every(n => blue.includes(n)) && blue.every(n => held.includes(n)) ? blue.join() : null;
+  }, null, { what: 'the pages on screen blue, and only pages held' });
   const color = await page.$eval('.scrub-segment.debug-loaded:not(.active)', s => getComputedStyle(s).backgroundColor);
   assert.equal(color, 'rgb(47, 124, 246)');
   await setDebug(page, false);

@@ -273,6 +273,25 @@ test('the server\'s refusals reach the caller as codes', async () => {
   await live.close(full.session);
 });
 
+test('a server whose answers can\'t be read (down, or refusing this app\'s address) is told unreachable at once, and asked once', async () => {
+  // A browser that refuses an answer for its origin (CORS) throws as for no answer at all.
+  useSettings({ ...SETTINGS, serverUrl: REMOTE });
+  useServer();
+  for (const path of Object.keys(server.routes)) server.routes[path] = () => { throw new TypeError('Failed to fetch'); };
+  const gid = '1700000000131';
+  await seed(gid, 2);
+  const started = Date.now();
+  assert.equal(await codeOf(live.openHeld()), 'unreachable');
+  assert.deepEqual(server.requests, ['/capabilities', '/translate/live/open'], 'one try');
+  server.requests.length = 0;
+  assert.equal(await codeOf(live.translatePages(gid, [url(gid, 1), url(gid, 2)])), 'unreachable');
+  assert.deepEqual(server.requests, ['/capabilities', '/translate/gallery/resolve'], 'one try, before any session');
+  assert.ok(Date.now() - started < 2000, 'at once');
+  assert.deepEqual((await api.meta.get(gid)).translations ?? {}, {}, 'no translation recorded');
+  // Asked again, it is tried again (the caller paces it).
+  assert.equal(await codeOf(live.translatePages(gid, [url(gid, 1)])), 'unreachable');
+});
+
 test('a remote server gets accepted types only, eight to a request', async () => {
   useSettings({ ...SETTINGS, serverUrl: REMOTE });
   useServer();

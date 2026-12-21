@@ -11,9 +11,14 @@
 
 import * as api from './api.js';
 import { textOutline } from './page-image.js';
+import { studyFace } from './study-fonts.js';
 
-// page url -> { bg:Blob|null, bubbles:[{box,region,tr,src,rbox?,style?,furi?,shape?,text?:Blob}], page:{w,h}|null }
+// page url -> { bg:true|null, bubbles:[{box,region,tr,src,rbox?,style?,furi?,shape?,text?:true}], page:{w,h}|null }
+// The library's study list carries no pictures: `bg` and a bubble's `text` only say the page has one.
 const _pageStudy     = new Map();
+// page url -> { bg:Blob|null, texts:[Blob|null] }: a page's study pictures, from its record as the
+// reader reads it to show it (notePictures), held while its page is (dropPictures).
+const _pagePictures  = new Map();
 // page url -> { bgUrl, textUrls:[] } object URLs, revoked on teardown
 const _pageLayerUrls = new Map();
 
@@ -34,23 +39,63 @@ export const studyPrefs = () => ({ display: studyDisplay, original: studyOrigina
 export const studyFor = (pageUrl) => _pageStudy.get(pageUrl) || null;
 export const hasAnyStudy = () => _pageStudy.size > 0;
 
-// Load every chapter's stored study layers. One cursor pass per chapter; bg/text layers stay
-// Blobs, turned into object URLs lazily when a bubble is first revealed.
-export async function loadStudyRecords(chapterIds) {
+// Load every chapter's stored study layers: their balloons and page sizes, one cursor pass per
+// chapter, no picture read (a gallery's every background, read and sent up front, held the desktop
+// library's first page for seconds). A page's pictures come with its record (notePictures), turned
+// into object URLs lazily when a layer first shows them.
+// `lists`: the study lists already read (chapter id → list; reader-opening.js), where they were: a chapter's is
+// read here where it has none.
+export async function loadStudyRecords(chapterIds, lists = null) {
   for (const id of chapterIds) {
-    for (const rec of await api.derived.studyList(id)) {
+    for (const rec of (lists?.get(id) ?? await api.derived.studyList(id))) {
       _pageStudy.set(rec.url, { bg: rec.bg, bubbles: rec.bubbles, page: rec.page, job: rec.job, translated: rec.translated });
+      // The faces of what the reader sets as text itself, made ready before a bubble is first shown.
+      for (const b of rec.bubbles || []) if (studyDisplay === 'text' || !b.text) studyFace(b.style && b.style.font);
     }
   }
   return _pageStudy.size > 0;
+}
+
+// The faces a page's translations are lettered in, asked for: null when every one is ready (or has
+// failed, or none is named), else the promise of their being so. The reader shows a page's picture
+// and its text together, the text in its face (_buildStudyText).
+export function facesReady(pageUrl) {
+  let waits = null;
+  for (const b of _pageStudy.get(pageUrl)?.bubbles || []) {
+    const face = b?.tr ? studyFace(b.style && b.style.font) : null;
+    if (face && !face.done) (waits ||= new Set()).add(face.ready);
+  }
+  return waits && Promise.all(waits);
 }
 
 // Drop what is held for these pages (translated again: loadStudyRecords reads them back).
 export function forgetStudy(pageUrls) {
   for (const url of pageUrls) {
     _pageStudy.delete(url);
+    _pagePictures.delete(url);
     _releaseLayerUrls(url);
   }
+}
+
+// A page's study pictures, from its record as the library gives it (pageGet): its background and
+// each balloon's text layer. A page with study data whose record has none (or can't be read: null)
+// holds none, so nothing waits on them again. A record read without them (api.pages.get `pictures`:
+// each one it has left as true) holds nothing either: a layer that shows them reads them then.
+export function notePictures(pageUrl, record) {
+  if (record && (record.studyBg === true || (record.bubbles || []).some(b => b?.text === true))) return;
+  const has = !!record && (record.studyBg != null || (record.bubbles || []).some(b => b?.text));
+  if (!pageUrl || (!has && !_pageStudy.has(pageUrl))) return;
+  _pagePictures.set(pageUrl, { bg: record?.studyBg || null, texts: (record?.bubbles || []).map(b => b?.text || null) });
+}
+// Whether a page has study pictures that aren't held yet.
+export function picturesMissing(pageUrl) {
+  const study = _pageStudy.get(pageUrl);
+  return !!study && !_pagePictures.has(pageUrl) && (!!study.bg || study.bubbles.some(b => b?.text));
+}
+// Let a page's pictures go with its page (its URLs revoked far from where the reader is), unless a
+// layer still shows them.
+export function dropPictures(pageUrl) {
+  if (!_pageLayerUrls.has(pageUrl)) _pagePictures.delete(pageUrl);
 }
 
 export function _ensureWrap(imgEl) {
@@ -93,18 +138,29 @@ export function _removeWrapBubbleLayer(wrap, pageUrl) {
   if (pageUrl) _releaseLayerUrls(pageUrl);
 }
 
-// Object URLs for a page's study layers: one shared bg + one per bubble text, created once.
+// Object URLs for a page's study layers: one shared bg + one per bubble text, created once; null
+// until its pictures are held (picturesMissing).
 export function _layerUrls(pageUrl) {
   let u = _pageLayerUrls.get(pageUrl);
   if (u) return u;
   const study = _pageStudy.get(pageUrl);
   if (!study) return null;
+  const pics = _pagePictures.get(pageUrl);
+  if (!pics && (study.bg || study.bubbles.some(b => b?.text))) return null;
   u = {
-    bgUrl:    study.bg ? URL.createObjectURL(study.bg) : '',
-    textUrls: study.bubbles.map(b => (b.text ? URL.createObjectURL(b.text) : '')),
+    bgUrl:    pics?.bg ? URL.createObjectURL(pics.bg) : '',
+    textUrls: study.bubbles.map((b, i) => (pics?.texts[i] ? URL.createObjectURL(pics.texts[i]) : '')),
   };
   _pageLayerUrls.set(pageUrl, u);
   return u;
+}
+
+// A box in page fractions cut to the page: a backend may give a line or a bubble that runs past an edge, and
+// nothing of a translation is ever drawn outside its page (in fit height it would make the page scroll).
+export function _onPage(r) {
+  const x0 = Math.max(0, Math.min(1, r.x)), y0 = Math.max(0, Math.min(1, r.y));
+  const x1 = Math.max(x0, Math.min(1, r.x + r.w)), y1 = Math.max(y0, Math.min(1, r.y + r.h));
+  return x0 === r.x && y0 === r.y && x1 - x0 === r.w && y1 - y0 === r.h ? r : { ...r, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
 // CSS clip-path inset that exposes only region r of a full-page (100%) layer image.
@@ -127,9 +183,19 @@ function _applyTextOutline(el, st) {
 // rather than a stroke on the DOM text: an HTML text stroke always mitres, so sharp corners grow
 // spikes, and each line paints its stroke over the line before it. In the SVG every stroke lies
 // under every glyph, with round joins. It spans the text's box, so it zooms with the page; it is
-// drawn again whenever the text's own box changes, and once fonts arrive.
+// drawn again whenever the text's box or its lines' box changes, or where it falls on the screen's
+// pixels (_buildOutline), and once its fonts arrive.
+// Drawing one costs a layout of its SVG text (each narrower stroke beneath a thick one, another), so
+// each is drawn once for what it is drawn for: a text in a layer not scaled yet waits for its scale
+// (_syncLayerScale; drawn before it, every text was drawn twice as its page came), and a text away
+// from the screen isn't drawn, nor drawn again with every step of a zoom: it waits, and is drawn as it
+// comes within NEAR screens of it (a zoom step had drawn every text of every page the strip holds,
+// 224 of them: 80–230 ms frames with thin to thickest outlines).
 const SVG_NS = 'http://www.w3.org/2000/svg';
-let _outlined = null, _outlineIds = 0;
+const NEAR = 1.5;   // screens above and below the screen
+let _outlined = null, _outlineIds = 0, _nearby = null;
+let _traced = new WeakSet();    // texts with an outline
+let _waiting = new WeakSet();   // texts away from the screen whose outline is to be drawn once near
 function _traceOutline(content) {
   if (!_outlined && typeof ResizeObserver === 'function') {
     _outlined = new ResizeObserver(entries => _drawOutlines(entries.flatMap(({ target }) => {
@@ -137,30 +203,87 @@ function _traceOutline(content) {
       _outlined.unobserve(target);
       return [];
     })));
-    document.fonts?.addEventListener('loadingdone', () =>
-      _drawOutlines([...document.querySelectorAll('.study-text > .study-outline')].map(outline => outline.parentNode)), { signal: _running?.signal });
+    // Its reports come in a task after the frame a text came within its margin, which is wider than any
+    // wheel moves in a frame (45 screens a second: under a screen a frame at 60 Hz). The margin is a
+    // little inside the one a text waits beyond, so one waiting is never already within it unreported.
+    if (typeof IntersectionObserver === 'function') {
+      _nearby = new IntersectionObserver((entries) => {
+        const due = [];
+        for (const { target, isIntersecting } of entries) {
+          if (!target.isConnected) { _nearby.unobserve(target); _waiting.delete(target); continue; }
+          if (isIntersecting && _waiting.has(target)) due.push(target);
+        }
+        if (due.length) _drawOutlines(due);
+      }, { rootMargin: `${NEAR * 100 - 10}% 0px` });
+    }
+    const all = () => [...document.querySelectorAll('.study-text > .study-outline')].map(outline => outline.parentNode);
+    // A face that came in draws again the texts set in it (not every text, whatever the face).
+    const unquoted = (family) => family.trim().replace(/^["']|["']$/g, '');
+    document.fonts?.addEventListener('loadingdone', (e) => {
+      const families = new Set([...(e.fontfaces || [])].map(face => unquoted(face.family)));
+      _drawOutlines(all().filter(el => !families.size || getComputedStyle(el).fontFamily.split(',').some(f => families.has(unquoted(f)))), true);
+    }, { signal: _running?.signal });
+    window.addEventListener('resize', () => requestAnimationFrame(() => _drawOutlines(all())), { signal: _running?.signal });
   }
-  _outlined?.observe(content);
+  if (!_outlined) return;
+  _traced.add(content.parentNode);
+  _outlined.observe(content);
+  _nearby?.observe(content.parentNode);
 }
 
-// Every text is measured before any outline goes in, so the page is laid out once for them all.
-function _drawOutlines(els) {
-  const outlines = els.map(_buildOutline);
-  els.forEach((el, i) => {
+// Every text is measured before any outline goes in, so the page is laid out once for them all. One
+// already drawn for what it is now isn't drawn again, unless `again` (a face came in).
+function _drawOutlines(els, again = false) {
+  const h = innerHeight, due = [];
+  for (const el of els) {
+    if (!el.isConnected) continue;
+    const layer = el.closest('.bubble-layer');
+    if (layer && !layer.style.getPropertyValue('--pgscale')) continue;
+    const box = el.getBoundingClientRect();
+    if (_nearby && (box.bottom < -NEAR * h || box.top > (1 + NEAR) * h)) { _waiting.add(el); continue; }
+    _waiting.delete(el);
+    const at = _drawnFor(el, box);
+    if (!again && el.querySelector(':scope > .study-outline')?.dataset.at === at) continue;
+    due.push([el, box, at]);
+  }
+  const outlines = due.map(([el, box, at]) => _buildOutline(el, box, at));
+  due.forEach(([el], i) => {
     if (!outlines[i]) return;
     el.querySelector(':scope > .study-outline')?.remove();
     el.prepend(outlines[i]);
   });
 }
+// A layer's texts, drawn once it has its scale.
+const _drawLayerOutlines = (layer) => _drawOutlines([...layer.querySelectorAll('.study-text')].filter(el => _traced.has(el)));
+
+// What a text's outline is drawn for: the pixel ratio, the text's box and where it falls on the
+// screen's pixels (its fraction of a device pixel), and its lines' box.
+function _drawnFor(el, box) {
+  const dpr = devicePixelRatio || 1;
+  const lines = el.querySelector(':scope > .study-text-content')?.getBoundingClientRect();
+  return [dpr, box.width, box.height, (box.left * dpr) % 1, (box.top * dpr) % 1, lines?.width, lines?.height]
+    .map(v => Math.round((v || 0) * 1000) / 1000).join(':');
+}
+
+// How far Chrome moves a box at `at` (CSS px) to draw it from a whole device pixel: it lays out in 64ths of a
+// device pixel and rounds halves up.
+const _snap = (at) => {
+  const dpr = devicePixelRatio || 1, units = Math.round(at * dpr * 64) / 64;
+  return (Math.floor(units + 0.5) - units) / dpr;
+};
 
 // A text's outline, or null while it is hidden (it is drawn when shown). The SVG sits in an inert
 // box, which keeps its copy of the text out of find-in-page; an SVG element can't be inert itself.
-function _buildOutline(el) {
-  const box = el.getBoundingClientRect();
+// Chrome draws an SVG's box from the nearest whole device pixel while the DOM text is drawn where it
+// falls, so at most zooms and pixel ratios every glyph of the outline sat up to 1.6 device pixels off
+// its text (3.4 under ruby): each run is moved back by what the box was moved.
+function _buildOutline(el, box, at) {
   if (!box.width) return null;
+  const snapX = _snap(box.left), snapY = _snap(box.top);
   const outline = document.createElement('div');
   outline.className = 'study-outline';
   outline.inert = true;
+  outline.dataset.at = at;
   const svg = outline.appendChild(document.createElementNS(SVG_NS, 'svg'));
   svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
   svg.setAttribute('preserveAspectRatio', 'none');
@@ -183,7 +306,7 @@ function _buildOutline(el) {
         letterSpacing: cs.letterSpacing, textTransform: cs.textTransform, textOrientation: cs.textOrientation,
         writingMode: vertical ? cs.writingMode : 'horizontal-tb',
       });
-      const x = r.left - box.left, y = r.top - box.top;
+      const x = r.left - box.left - snapX, y = r.top - box.top - snapY;
       // Ruby centres a reading over its base (or a base under a longer reading) with room at its
       // ends, which the run's box takes in: such text is placed by its middle.
       const middle = combined || !!node.parentElement.closest('ruby');
@@ -264,7 +387,7 @@ function _lineRuns(node, range, vertical) {
 // missing falls back to a deterministic reader style (never inferred from the image).
 export function _buildStudyText(b, hasBg, pageW) {
   if (!b.tr) return null;
-  const r = b.tbox || b.rbox || b.region || b.box;
+  const r = _onPage(b.tbox || b.rbox || b.region || b.box);
   const el = document.createElement('div');
   el.className = 'study-text' + (hasBg ? '' : ' boxed') + (_hasShape(b) ? ' on-shape' : '');
   el.style.left   = (r.x * 100) + '%';
@@ -274,6 +397,23 @@ export function _buildStudyText(b, hasBg, pageW) {
   const st = b.style || {};
   el.style.setProperty('--fs', (st.fontSize || Math.max(12, Math.round((pageW || 1000) * 0.022))) + 'px');
   if (Array.isArray(st.fg)) el.style.color = `rgb(${st.fg.join(',')})`;
+  // The face it was lettered in, with the weight and slant put on it. Held unseen while the face
+  // is first fetched, so the text never shows in another face first; a face that can't be had
+  // leaves the reader's own.
+  const face = studyFace(st.font);
+  if (face && !(face.done && !face.ok)) {
+    el.style.setProperty('--study-face', `"${face.family}",`);
+    if (!face.done) {
+      el.style.visibility = 'hidden';
+      face.ready.then((ok) => {
+        el.style.visibility = '';
+        if (!ok) el.style.removeProperty('--study-face');
+        if (outlined && el.isConnected) _drawOutlines([el], true);
+      });
+    }
+  }
+  if (st.bold) el.style.fontWeight = '700';
+  if (st.italic) el.style.fontStyle = 'italic';
   const outlined = _applyTextOutline(el, st);
   // manga2eng typesets in comic caps with a tight line advance — mirror both, then prefer the
   // exact pitch the renderer drew at when the pipeline recorded it.
@@ -405,7 +545,7 @@ export function _buildStudySrc(b, hasBg, pg, srcOpts) {
     if (plain) appendText(target, plain);
   };
 
-  const r = b.box || b.region;
+  const r = _onPage(b.box || b.region);
   const el = document.createElement('div');
   el.className = 'study-text src' + (hasBg ? '' : ' boxed') + (studySrcFont === 'kiwi' ? ' font-kiwi' : '') +
     (_hasShape(b) ? ' on-shape' : '');
@@ -449,6 +589,7 @@ export function _studyTranslationRect(b) {
 
 export function _positionBubbleIndicator(box, r) {
   if (!box || !r) return;
+  r = _onPage(r);
   box.style.left   = (r.x * 100) + '%';
   box.style.top    = (r.y * 100) + '%';
   box.style.width  = (r.w * 100) + '%';
@@ -563,16 +704,21 @@ export function startStudy() {
 }
 
 // The reader's stop: nothing of this module's is left. Its listeners go, every bubble layer and its
-// object URLs, the records, the outline observer and its fonts listener, the selection lock, and the
-// preferences go back to their first values (the next start sets its own).
+// object URLs, the records, the outline observers and their fonts and window listeners, the selection
+// lock, and the preferences go back to their first values (the next start sets its own).
 export function stopStudy() {
   _running?.abort();
   _running = null;
   _unlockSelectionHost();
   _removeBubbleLayers();
   _pageStudy.clear();
+  _pagePictures.clear();
   _outlined?.disconnect();
   _outlined = null;
+  _nearby?.disconnect();
+  _nearby = null;
+  _waiting = new WeakSet();
+  _traced = new WeakSet();
   _outlineIds = 0;
   studyDisplay = 'hardcoded_images'; studyOriginal = 'image'; studySrcFont = 'yasashisa'; furiganaOn = false;
 }
@@ -614,8 +760,12 @@ export function _sniffSourceLang(bubbles) {
 // layer is first painted, with the width layout already worked out: reading the wrap's width here
 // instead forced a layout for every page mounted, several a frame while the strip scrolls fast.
 export function _syncLayerScale(layer, wrap, pageW) {
-  if (!pageW) return;
-  layer._ro = new ResizeObserver(([entry]) => layer.style.setProperty('--pgscale', String((entry.contentRect.width / pageW) || 1)));
+  if (!pageW) { layer.style.setProperty('--pgscale', '1'); return; }
+  layer._ro = new ResizeObserver(([entry]) => {
+    const first = !layer.style.getPropertyValue('--pgscale');
+    layer.style.setProperty('--pgscale', String((entry.contentRect.width / pageW) || 1));
+    if (first) _drawLayerOutlines(layer);   // its texts' outlines waited for it (_drawOutlines)
+  });
   layer._ro.observe(wrap);
 }
 

@@ -105,7 +105,7 @@ function _cardView(g) {
   // standalone gallery shows its own page count. The size is what the gallery's export holds;
   // hovering it splits off the original pages.
   const totalCount = g.numPages ? ` / ${formatCount(g.numPages)}` : '';
-  const size = series ? _sizeHtml(g.aggSize, g.aggOrig) : _sizeHtml(g.size, g.origSize);
+  const size = series ? _sizeHtml(g.aggSize, g.aggOrig, g.aggThumb) : _sizeHtml(g.size, g.origSize, g.thumbSize);
   const metaLine = series
     ? `${_pagesHtml(`${formatCount(g.aggPages)} ${t('card.pages')}`, g.aggMedianPage, g.aggOrig, g.aggPages)} · ${size}`
     : `${_pagesHtml(`${formatCount(g.count)}${totalCount} ${t('card.pages')}`, g.medianPage, g.origSize, g.count)} · ${size}`;
@@ -152,11 +152,13 @@ function _cardView(g) {
 }
 
 // "Original pages X" over "Other data Y" — a size not yet recomputed is all original.
-function _sizeSplit(total, original) {
+// (Since 1.4.5 — not 1.3's: a third line, the gallery's stored page thumbnails, and the size shown
+// counts them.)
+function _sizeSplit(total, original, thumbs) {
   const orig = original ?? total ?? 0;
-  return t('lib.size_split', { orig: formatBytes(orig), rest: formatBytes(Math.max(0, (total || 0) - orig)) });
+  return t('lib.size_split', { orig: formatBytes(orig), rest: formatBytes(Math.max(0, (total || 0) - orig)), thumbs: formatBytes(thumbs || 0) });
 }
-const _sizeHtml = (total, original) => `<span class="card-size" data-tip="${escHtml(_sizeSplit(total, original))}">${formatBytes(total)}</span>`;
+const _sizeHtml = (total, original, thumbs) => `<span class="card-size" data-tip="${escHtml(_sizeSplit(total, original, thumbs))}">${formatBytes((total || 0) + (thumbs || 0))}</span>`;
 // Hovering the page count shows the typical page — its tier, size and megapixels — over the
 // average original page's bytes. The first line waits until the pages have been measured.
 function _pagesHtml(text, page, original, count) {
@@ -294,10 +296,12 @@ const GALLERIES = [
   ['a gallery of unknown size', base('1008', { size: 12000, origSize: undefined, medianPage: null })],
   ['pages whose typical page is not measured yet', base('1009', { medianPage: undefined })],
   ['a big typical page', base('1010', { medianPage: BIG, count: 24, numPages: 30 })],
+  ['a gallery with stored page thumbnails', base('1091', { thumbSize: 74802 })],
   ['a series: chapters only, with extras', seriesOf('1011', chapters([1], [2], [3], [3.5], [0], [''], [4]))],
   ['a series: volumes only', seriesOf('1012', chapters([1, 'volume'], [2, 'volume']))],
   ['a series: chapters and volumes', seriesOf('1013', chapters([1], [2], [3], [1, 'volume'], [2, 'volume']))],
   ['a series with no chapter list', seriesOf('1014', null, { chapterCount: 5 })],
+  ['a series with stored page thumbnails', seriesOf('1092', chapters([1], [2]), { thumbSize: 74802, aggThumb: 486130 })],
   ['a series whose owner has no pages, its others have', seriesOf('1015', chapters([1], [2]), { count: 0, aggPages: 12 })],
   ['a series with no pages at all', seriesOf('1016', chapters([1], [2]), { count: 0, aggPages: 0, aggMedianPage: null })],
   ['a series with no title of its own', seriesOf('1017', chapters([1], [2]), { seriesTitle: null })],

@@ -5,6 +5,6 @@
   "rescan": false,
   "upgrades": false,
   "stats": true,
-  "statsText": "StatsTotalDiskWritesEverythingthislibraryhaswrittentodiskacrosssessions:tothelibraryfolder(pages,translations,descriptions,archives)andtothiscomputer'sappdata(thelibrarydatabaseandcoverthumbnails),andwhatthiswindowstoreditself.Hoverthetotaltosplitit.Chromium'sowncachesaren'tcounted.Filesyousave(exports,backups)counttoo.—Reset",
+  "statsText": "StatsPageThumbnailsSmallcopiesofpagesfortheoverviewandthereader.Clearedonesaremadeagainwhenneeded.—ClearthumbnailsTotalDiskWritesEverythingthislibraryhaswrittentodiskacrosssessions:tothelibraryfolder(pages,translations,descriptions,archives)andtothiscomputer'sappdata(thelibrarydatabaseandthumbnails),andwhatthiswindowstoreditself.Hoverthetotaltosplitit.Chromium'sowncachesaren'tcounted.Filesyousave(exports,backups)counttoo.—Reset",
   "gate": "Shiori Desktop isn’t running"
 }
