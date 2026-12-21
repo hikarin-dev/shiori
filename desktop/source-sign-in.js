@@ -60,6 +60,16 @@ export function cookieOf(cookie, domains) {
   return !!domain && domains.some((d) => domain === d || domain.endsWith(`.${d}`));
 }
 
+// Whether a sign-in window whose page is at `url` has gone on from `signIn`'s page, and is still on its domains.
+export function pastSignIn(url, { page, cookies }) {
+  const path = (u) => u.pathname.replace(/\/+$/, '');
+  const host = (u) => u.hostname.replace(/^www\./, '');
+  try {
+    const at = new URL(url), from = new URL(page);
+    return cookieOf({ domain: at.hostname }, cookies) && (host(at) !== host(from) || path(at) !== path(from));
+  } catch { return false; }
+}
+
 // The address the session removes `cookie` by.
 export const cookieAddress = (cookie) => `${cookie.secure ? 'https' : 'http'}://${String(cookie.domain).replace(/^\./, '')}${cookie.path || '/'}`;
 
@@ -197,9 +207,12 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
       // (What is on the sign-in's domains before the window opens: asked before its page is.)
       const noting = signIn.installed && !signIn.asks && sessions ? named(signIn.cookies) : null;
       const win = signIn.asks ? pasteWindow(id, signIn) : pageWindow(signIn);
+      // (Where its page is as it closes: the window's contents are gone by then.)
+      let at = signIn.page;
+      for (const e of ['did-navigate', 'did-navigate-in-page']) win.webContents.on(e, () => { at = win.webContents.getURL(); });
       const closed = new Promise((resolve) => win.on('closed', async () => {
         open.delete(id);
-        if (noting) { try { sessions.keep(id, await noting, await named(signIn.cookies), { holds: signIn.holds }); } catch {} }
+        if (noting) { try { sessions.keep(id, await noting, await named(signIn.cookies), { holds: signIn.holds, past: pastSignIn(at, signIn) }); } catch {} }
         if (signIn.installed) changed(id);
         resolve();
       }));

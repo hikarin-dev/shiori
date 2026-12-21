@@ -343,6 +343,17 @@ test('where the manifest names the cookies that carry its sign-in (holds), the w
     await inWindow(() => Object.assign(session.jar.find((c) => c.name === 'sid'), { value: 'member-1', expirationDate: Date.now() / 1000 + 3600 }));
     assert.deepEqual(sessions.names('named'), [{ domain: 'www.example.org', name: 'sid' }]);
     assert.equal(await storedSignIn({ id: 'named', manifest: named.manifest, keys: join(dir, 'keys'), pasted: join(dir, 'pasted'), notes: sessions, session }), true);
+    // A site that ties the sign-in to the visitor's cookie on its own side, the cookie left as it was: told by the
+    // window ending past the sign-in page, on the sign-in's domains.
+    const endingAt = async (...urls) => {
+      sessions.forget('named');
+      await inWindow(() => { for (const url of urls) { made.at(-1).webContents.at = url; made.at(-1).webContents.emit('did-navigate'); } });
+      return sessions.names('named').map((c) => c.name);
+    };
+    assert.deepEqual(await endingAt('https://www.example.org/login', 'https://www.example.org/'), ['sid'], 'signed in: the site went on from its sign-in page');
+    assert.deepEqual(await endingAt('https://www.example.org/login?failed=1'), [], 'still on the sign-in page');
+    assert.deepEqual(await endingAt('https://www.example.org/', 'https://www.example.org/login/'), [], 'back on the sign-in page');
+    assert.deepEqual(await endingAt('https://ads.example.com/'), [], 'on another site');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

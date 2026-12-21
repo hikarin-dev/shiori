@@ -5,9 +5,10 @@
 //
 // Which cookies carry it: those on the sign-in's domains the window set or changed (a site may give every visitor its
 // session cookie and only change its value as they sign in). Where the manifest names them (`auth.holds`), those
-// alone; else those meant to outlast the visit, since a cookie gone within a day of the window closing (an advert's
-// counter, a visit's) can't be what keeps a sign-in. Values are compared by a digest held only while the window is
-// open, never written.
+// alone, changed or not where the window ended past its sign-in page (a site may tie the sign-in to the cookie on its
+// own side and leave it as it was); else those meant to outlast the visit, since a cookie gone within a day of the
+// window closing (an advert's counter, a visit's) can't be what keeps a sign-in. Values are compared by a digest held
+// only while the window is open, never written.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,10 +33,11 @@ export interface SessionNotes {
   /**
    * What source `id`'s sign-in window set, kept as its session: of the cookies on its domains when it closed (`after`),
    * those new or changed since it opened (`before`), and of those, the ones its manifest names (`holds`), or, where it
-   * names none, those that outlast `now` (seconds) by a day. Where none is, the note stands as it was (the window was
+   * names none, those that outlast `now` (seconds) by a day. Where the window ended `past` its sign-in page, the ones
+   * its manifest names are kept whether or not they changed. Where none is, the note stands as it was (the window was
    * opened and closed with no sign-in); where nothing at all is on its domains, it's forgotten.
    */
-  keep(id: string, before: Seen[], after: Seen[], o?: { holds?: string[]; now?: number }): void;
+  keep(id: string, before: Seen[], after: Seen[], o?: { holds?: string[]; past?: boolean; now?: number }): void;
   /** The cookies source `id`'s window set, as `keep` named them; none where none is noted. */
   names(id: string): Named[];
   forget(id: string): void;
@@ -46,11 +48,11 @@ export function sessionNotes(dir: string): SessionNotes {
   const file = (id: string) => join(dir, `${id}.json`);
   const key = (c: Named) => `${c.domain}\n${c.name}`;
   return {
-    keep(id, before, after, { holds, now = Date.now() / 1000 } = {}) {
+    keep(id, before, after, { holds, past = false, now = Date.now() / 1000 } = {}) {
       if (!after.length) { rmSync(file(id), { force: true }); return; }
       const was = new Map(before.map((c) => [key(c), c.digest]));
       const changed = after.filter((c) => was.get(key(c)) !== c.digest);
-      const kept = holds?.length ? changed.filter((c) => holds.includes(c.name))
+      const kept = holds?.length ? (past ? after : changed).filter((c) => holds.includes(c.name))
         : changed.filter((c) => c.expires === undefined || c.expires >= now + LASTING);
       if (!kept.length) return;
       mkdirSync(dir, { recursive: true });
