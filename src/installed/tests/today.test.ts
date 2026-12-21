@@ -20,15 +20,20 @@ test('a source as Browse lists it: its lists, search, filters, orders and the ki
     sorts: ['latest', { id: 'views', name: 'Views' }], tags: ['tag', 'tag:female', 'parody'], detailsApart: true,
   });
   assert.deepEqual(sourceOf({ ...listed(), unreleased: true }), { id: 'example', name: 'Example', unreleased: true, lists: ['popular', 'latest'], search: false, detailsApart: false });
+  assert.deepEqual(sourceOf(listed({ search: { tags: ['group'], people: ['translator', 'art'], languages: ['en'] } }))!.tags, ['group', 'artist', 'language'], 'an artist and a language where its search finds by them');
+  assert.equal(sourceOf(listed({ search: { people: ['translator'] } }))!.tags, undefined, 'a translator is no artist');
   assert.equal(sourceOf({ ...listed(), unavailable: [{ why: 'page', says: 'it opens pages of its site' }] }), null);
   assert.equal(sourceOf({ id: 'broken', version: 1, name: 'broken', unavailable: [{ why: 'manifest', says: 'no manifest' }], without: [] }), null);
 });
 
-test('a source signs in where its sign-in is in Shiori Desktop\'s window and the main process gives it; else it says none', () => {
+test('a source signs in where its sign-in is in a window of Shiori Desktop\'s (its site\'s page, or its cookies pasted) and the main process gives it; else it says none', () => {
   const auth: Auth = { kind: 'window', unlocks: ['adult'], page: 'https://www.example.org/login', cookies: ['example.org'] };
+  const pasted: Auth = { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['s'] };
   assert.equal(sourceOf(listed({ auth }))!.signIn, true);
   assert.equal(sourceOf({ ...listed({ auth }), without: [{ why: 'sign-in', says: 'it runs signed out' }] })!.signIn, undefined);
-  assert.equal(sourceOf(listed({ auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['s'] } }))!.signIn, undefined);
+  assert.equal(sourceOf(listed({ auth: pasted }))!.signIn, true);
+  assert.equal(sourceOf({ ...listed({ auth: pasted }), without: [{ why: 'sign-in', says: 'it runs signed out' }] })!.signIn, undefined);
+  assert.equal(sourceOf(listed({ auth: { kind: 'key', unlocks: ['archive'], key: { setting: 'k', header: 'x-key', on: ['example.org'] } } }))!.signIn, undefined);
   assert.equal(sourceOf(listed())!.signIn, undefined);
 });
 
@@ -93,12 +98,23 @@ test('thumbnails: a picture as a value, or the part of a sheet with the sheet as
     { page: 2, picture: { picture: '"https://img.cdn.example.net/sheet.png"', x: 10, y: 0, w: 10, h: 14 } });
 });
 
+test('an artist or a language pressed is searched as a person by the role the search finds one by, and as a language\'s code; a language it doesn\'t name, not at all', () => {
+  const m = manifest({ search: { tags: ['group'], people: ['art'], languages: ['en', 'ja'] } });
+  assert.deepEqual(howOf({ tags: [{ type: 'artist', name: 'someone' }, { type: 'group', name: 'circle' }, { type: 'language', name: 'Japanese' }] }, m),
+    { tags: [{ kind: 'group', name: 'circle' }], people: [{ name: 'someone', role: 'art' }], language: 'ja' });
+  assert.equal(howOf({ tags: [{ type: 'language', name: 'chinese' }] }, m), null);
+  assert.equal(howOf({ tags: [{ type: 'language', name: 'english' }, { type: 'language', name: 'japanese' }] }, m), null, 'a work is in one language');
+});
+
 test('what the page chose, in the model\'s terms; a failure in the page\'s codes', () => {
-  assert.equal(howOf(undefined), undefined);
-  assert.equal(howOf({}), undefined);
-  assert.deepEqual(howOf({ filters: { genre: 'drama' }, sort: 'views', tags: [{ type: 'tag:female', name: 'glasses' }] }),
+  const m = manifest();
+  assert.equal(howOf(undefined, m), undefined);
+  assert.equal(howOf({}, m), undefined);
+  assert.deepEqual(howOf({ filters: { genre: 'drama' }, sort: 'views', tags: [{ type: 'tag:female', name: 'glasses' }] }, m),
     { filters: { genre: 'drama' }, sort: 'views', tags: [{ kind: 'tag:female', name: 'glasses' }] });
   assert.deepEqual(failureOf(new SourceError('banned', 'banned for a day')), { code: 'unavailable', message: 'banned for a day' });
+  assert.deepEqual(failureOf(new SourceError('check', 'a warning', { page: 'https://example.org/one' })), { code: 'check', message: 'a warning', page: 'https://example.org/one' });
+  assert.deepEqual(failureOf(new SourceError('check', 'no page to pass it on')), { code: 'unavailable', message: 'no page to pass it on' });
   assert.deepEqual(failureOf(new SourceError('sign-in')), { code: 'sign-in', message: 'sign-in' });
   assert.deepEqual(failureOf(new Error('odd')), { code: 'changed', message: 'odd' });
 });

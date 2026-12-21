@@ -14,8 +14,14 @@
 //
 // The window is never shown or focused; it is sandboxed, with no preload and no Node, isolated from the app's pages
 // and on none of their sessions; it opens no window and loads only https (a data or blob address of its own aside),
-// never a private or loopback address by name; its top-level navigations go only to the hosts the manifest declares;
+// never a private or loopback address by name, and only from the hosts the manifest declares and those its page adds
+// (`hosts`): a counter, an analytics script or a font from anywhere else is never asked for; its top-level navigations
+// go only to the hosts the manifest declares;
 // it plays no sound. The session grants no permission and downloads nothing (source-sign-in.js prepareSession).
+//
+// A page that earns a pass (`earns: 'session'`) runs nothing of the source's: it is opened, hidden, until it has loaded
+// clear of the site's check, which the site's own page passes by itself or doesn't, and closed. What it leaves is the
+// site's cookies on the session, which the source's next requests carry.
 //
 // One page a source and name, opened on its first exchange, kept while it is used, closed after IDLE unused, on a
 // failure it may not recover from, and when the source's frame closes (surface.ts); opened again on the next exchange.
@@ -23,22 +29,27 @@ import type { BrowserWindow, Debugger, Session, WebContents } from 'electron';
 import { realClock, type Clock } from '../../src/sources/clock.ts';
 import { isCode } from '../../src/sources/errors.ts';
 import { declaredHosts, httpsAddress, isPrivateHost, type DeclaredHosts } from '../../src/sources/hosts.ts';
-import { meaning } from '../../src/sources/signs.ts';
+import { meaning, readsText, signed } from '../../src/sources/signs.ts';
 import type { Code, Json, Manifest, SitePage } from '../../src/sources/types.ts';
 
 /** How long a page has to load, and an exchange to be answered. */
 export const LOAD = 30_000;
 export const EXCHANGE = 20_000;
+/** The longest a page's function may wait for a value to appear (`wait`, requests.md), and how often it looks. */
+export const WAIT = 10_000;
+const LOOK = 100;
 /** A page no exchange has used for this long is closed. */
 export const IDLE = 5 * 60_000;
 
-export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number };
+export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number; page?: string };
 /** An installed source as this module needs it: its manifest and its page script. */
 export interface PagedSource { id: string; manifest: Manifest; page?: string | undefined }
 
 export interface SitePages {
   /** One exchange with page `name` of `source`: `value` handed to its function with `route`, its answer as plain values. */
   ask(source: PagedSource, name: string, route: unknown, value: unknown): Promise<PageAnswer>;
+  /** Page `name` of `source`, which earns a pass, opened until it has loaded clear of the site's check; `check` where it doesn't in time. */
+  pass(source: PagedSource, name: string): Promise<PageAnswer>;
   /** Closes every page of source `id`. */
   close(id: string): void;
 }
@@ -46,23 +57,41 @@ export interface SitePages {
 class Failed extends Error {
   readonly code: Code;
   readonly status?: number;
+  /** For `check`: the site's page a person passes it on, as the sign names it. */
+  readonly page?: string;
   /** Whether the page is closed with it: it may be in no state to answer the next. */
   readonly closes: boolean;
-  constructor(code: Code, message: string, more: { status?: number; closes?: boolean } = {}) {
+  constructor(code: Code, message: string, more: { status?: number; page?: string; closes?: boolean } = {}) {
     super(message);
     this.code = code;
     if (more.status !== undefined) this.status = more.status;
+    if (more.page !== undefined) this.page = more.page;
     this.closes = more.closes ?? false;
   }
 }
 
-// What an exchange runs in the page, on the function's handle: the function's answer, or what it threw.
+// What an exchange runs in the page, on the function's handle: the function's answer, or what it threw. The function is
+// handed `wait` with its route and value: `read` asked until it gives a value (not undefined or null), at most `within`
+// (WAIT at the longest), the value or undefined.
 const CALL = `async function (route, value) {
-  try { return { ok: await this(route, value) }; } catch (e) {
+  const wait = async (read, within) => {
+    const until = Date.now() + Math.min(typeof within === 'number' && within >= 0 ? within : ${WAIT}, ${WAIT});
+    for (;;) {
+      const got = await read();
+      if (got !== undefined && got !== null) return got;
+      if (Date.now() >= until) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, ${LOOK}));
+    }
+  };
+  try { return { ok: await this(route, value, { wait }) }; } catch (e) {
     return { failed: { code: e && typeof e.code === 'string' ? e.code : null, message: String(e && e.message || e) } };
   }
 }`;
+/** The isolated world a page that earns a pass is read in: any number the page's own scripts can't be in. */
+const READING = 998;
 // The page script, run in a scope of its own: it leaves its exports at \`__page\`, and nothing on the window.
+// What a sign reads of a page that loaded: its title and the text it shows, capped.
+const WORDS = `(document.title + '\\n' + (document.body ? document.body.innerText : '')).slice(0, ${64 * 1024})`;
 const made = (script: string, run: string) => `(() => {\n${script}\n;return __page;\n})()[${JSON.stringify(run)}]`;
 // At `start`: made in the top document before its own scripts, then paused for this side to take it.
 const atStart = (script: string, run: string, key: string) => `(() => {
@@ -72,6 +101,11 @@ const atStart = (script: string, run: string, key: string) => `(() => {
   const shioriKey = ${JSON.stringify(key)};
   debugger;
 })();`;
+
+const failure = (thrown: unknown): PageAnswer => {
+  const why = thrown instanceof Failed ? thrown : new Failed('unavailable', String(thrown));
+  return { ok: false, code: why.code, message: why.message, ...(why.status !== undefined ? { status: why.status } : {}), ...(why.page !== undefined ? { page: why.page } : {}) };
+};
 
 interface Open {
   win: BrowserWindow;
@@ -94,14 +128,16 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
   const clock = o.clock ?? realClock;
   const opened = new Map<string, Open>();
   const keyOf = (id: string, name: string) => `${id}\n${name}`;
-  const windows = new Set<number>();
-  // Everything a page's window loads: https (and its sockets), or what it made itself; never a private name.
+  // The hosts each page's window may load from, by its contents' id.
+  const windows = new Map<number, DeclaredHosts>();
+  // Everything a page's window loads: https (and its sockets) from those hosts, or what it made itself; never a private name.
   o.session.webRequest.onBeforeRequest((details, answer) => {
-    if (details.webContentsId === undefined || !windows.has(details.webContentsId)) { answer({}); return; }
+    const may = details.webContentsId === undefined ? undefined : windows.get(details.webContentsId);
+    if (!may) { answer({}); return; }
     let url: URL | null = null;
     try { url = new URL(details.url); } catch {}
     const own = url && (url.protocol === 'data:' || url.protocol === 'blob:');
-    const secure = url && (url.protocol === 'https:' || url.protocol === 'wss:') && !url.username && !url.password && !isPrivateHost(url.hostname);
+    const secure = url && (url.protocol === 'https:' || url.protocol === 'wss:') && !url.username && !url.password && !isPrivateHost(url.hostname) && may.fits(url);
     answer({ cancel: !(own || secure) });
   });
 
@@ -116,20 +152,26 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
     if (!open.win.isDestroyed()) open.win.destroy();
   };
 
-  function openPage(key: string, source: PagedSource, page: SitePage & { run: string }): Open {
-    const hosts = declaredHosts(source.manifest.hosts);
+  // A hidden window for `page`, held to its hosts; `refused` hears of a navigation led off the source's.
+  function hidden(source: PagedSource, page: SitePage, refused: (why: Failed) => void): BrowserWindow {
     const win = new o.BrowserWindow({ show: false, focusable: false, skipTaskbar: true, webPreferences: {
       session: o.session, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
       webviewTag: false, spellcheck: false, disableDialogs: true, backgroundThrottling: false, navigateOnDragDrop: false,
     } });
+    const contentsId = win.webContents.id;
+    windows.set(contentsId, declaredHosts([...source.manifest.hosts, ...(page.hosts ?? [])]));
+    win.on('closed', () => { windows.delete(contentsId); });
+    guard(win.webContents, declaredHosts(source.manifest.hosts), (address) => refused(new Failed('unavailable', `the site's page "${page.name}" was led off its source's hosts, to ${hostOf(address)}`)));
+    return win;
+  }
+
+  function openPage(key: string, source: PagedSource, page: SitePage & { run: string }): Open {
+    const win = hidden(source, page, (why) => fail(why));
     const contents = win.webContents;
-    const contentsId = contents.id;
-    windows.add(contentsId);
     const open: Open = { win, dbg: contents.debugger, handle: null, waiting: new Set(), busy: 0, idle: null, closed: false, failed: null };
     const fail = (why: Failed) => shut(key, open, why);
-    win.on('closed', () => { windows.delete(contentsId); fail(new Failed('unavailable', 'the site\'s page was closed')); });
+    win.on('closed', () => fail(new Failed('unavailable', 'the site\'s page was closed')));
     contents.on('render-process-gone', () => fail(new Failed('unavailable', 'the site\'s page stopped')));
-    guard(contents, hosts, (address) => fail(new Failed('unavailable', `the site's page "${page.name}" was led off its source's hosts, to ${hostOf(address)}`)));
     void load(open, contents, source, page, fail).catch(() => fail(new Failed('unavailable', `the site's page "${page.name}" didn't open`)));
     return open;
   }
@@ -174,24 +216,68 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
       if (!details.isMainFrame || details.isSameDocument) return;
       open.handle = null;
       taken = null;
+      documents++;
       if (start) void send('Debugger.enable').catch(() => {});
     });
-    let status: number | null = null;
+    let status: number | null = null, documents = 0;
     contents.on('did-navigate', (_event, _url, code) => { status = code; });
-    // A page that answered outside 2xx, or didn't load, is closed with what it says: its status, or the network's failure.
+    // A page a sign reads as a failure, one that answered outside 2xx, or one that didn't load, is closed with what
+    // it says: the sign's code, its status, or the network's failure. Where a sign reads text, it reads the page's words.
     contents.on('did-fail-load', (_event, code, _words, _url, isMainFrame) => {
       if (isMainFrame && code !== -3) fail(new Failed('unavailable', `the site's page "${page.name}" didn't load (${code})`));
     });
-    contents.on('did-finish-load', () => {
-      if (status !== null && (status < 200 || status >= 300)) { fail(statusFailure(source.manifest, contents.getURL(), status)); return; }
+    contents.on('did-finish-load', () => void (async () => {
+      const loaded = documents;
+      const words = readsText(source.manifest.signs)
+        ? await send('Runtime.evaluate', { expression: WORDS, returnByValue: true }).then((got) => (typeof got.result?.value === 'string' ? got.result.value as string : undefined), () => undefined)
+        : undefined;
+      // (Another document came meanwhile: its own load decides.)
+      if (loaded !== documents) return;
+      const why = loadFailure(source.manifest, contents.getURL(), status ?? 200, words);
+      if (why) { fail(why); return; }
       if (start) { if (taken) handed(taken); else unmade(); return; }
       void send('Runtime.evaluate', { expression: made(script, page.run), objectGroup: 'shiori' }).then((made) => {
         if (made.result?.type === 'function') handed(made.result.objectId);
         else unmade();
       }, () => fail(new Failed('unavailable', 'the site\'s page went away while its function was put in')));
-    });
+    })());
     // (An initial load the page itself leads on to another document is aborted, and isn't a failure.)
     await contents.loadURL(page.url).catch(() => {});
+  }
+
+  // `page` opened until a document of it is read as clear of the site's check: each document is read as it's ready (no
+  // need for its pictures), and one that still shows the check is left to lead on by itself, within a page's time to load.
+  async function clear(source: PagedSource, page: SitePage): Promise<void> {
+    const limit = clock.wait(LOAD);
+    let win: BrowserWindow | null = null;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        void limit.done.then(() => reject(new Failed('check', `the site's check didn't clear by itself on its page "${page.name}"`, { page: page.url })));
+        win = hidden(source, page, reject);
+        const contents = win.webContents;
+        let status = 200;
+        win.on('closed', () => reject(new Failed('unavailable', 'the site\'s page was closed')));
+        contents.on('render-process-gone', () => reject(new Failed('unavailable', 'the site\'s page stopped')));
+        contents.on('did-navigate', (_event, _url, code) => { status = code; });
+        contents.on('did-fail-load', (_event, code, _words, _url, isMainFrame) => {
+          if (isMainFrame && code !== -3) reject(new Failed('unavailable', `the site's page "${page.name}" didn't load (${code})`));
+        });
+        contents.on('dom-ready', () => void (async () => {
+          const address = contents.getURL(), answered = status;
+          // (Read in a world of this side's own, out of the page's sight. A document gone meanwhile leaves the next to say.)
+          const words = await contents.executeJavaScriptInIsolatedWorld(READING, [{ code: WORDS }]).catch(() => null) as string | null;
+          if (words === null) return;
+          const why = loadFailure(source.manifest, address, answered, words);
+          if (!why) resolve();
+          else if (why.code !== 'check') reject(why);
+        })());
+        void contents.loadURL(page.url).catch(() => {});
+      });
+    } finally {
+      limit.cancel();
+      const opened = win as BrowserWindow | null;
+      if (opened && !opened.isDestroyed()) opened.destroy();
+    }
   }
 
   // The function's handle: now, or once the page in its way has given it, within the time a page has to load.
@@ -243,7 +329,7 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
       } catch (thrown) {
         const why = thrown instanceof Failed ? thrown : new Failed('unavailable', String(thrown));
         if (why.closes) shut(key, open, why);
-        return { ok: false, code: why.code, message: why.message, ...(why.status !== undefined ? { status: why.status } : {}) };
+        return failure(why);
       } finally {
         open.busy--;
         if (!open.busy && !open.closed) {
@@ -252,6 +338,13 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
           const it = open;
           void wait.done.then(() => { if (opened.get(key) === it && !it.busy) shut(key, it, new Failed('unavailable', 'the site\'s page was closed unused')); });
         }
+      }
+    },
+    async pass(source, name) {
+      const page = source.manifest.pages?.find((p) => p.name === name);
+      if (page?.earns !== 'session') return { ok: false, code: 'changed', message: `the manifest declares no page "${name}" that earns a pass` };
+      try { await clear(source, page); return { ok: true, value: null }; } catch (thrown) {
+        return failure(thrown);
       }
     },
     close(id) {
@@ -279,10 +372,16 @@ function guard(contents: WebContents, hosts: DeclaredHosts, refused: (address: s
 
 const hostOf = (address: string) => { try { return new URL(address).host; } catch { return 'another address'; } };
 
-// A page that answered outside 2xx, read as an answer to a request is (traffic.md, Errors).
-function statusFailure(manifest: Manifest, address: string, status: number): Failed {
+// A page that loaded, read as an answer to a request is (traffic.md, Errors): by the declared signs, with its words
+// where they were read, and outside 2xx by the library's own reading. Null: the page is fine.
+function loadFailure(manifest: Manifest, address: string, status: number, words: string | undefined): Failed | null {
   let url: URL;
   try { url = new URL(address); } catch { url = new URL(manifest.home); }
-  const is = meaning(manifest.signs, { url, status, headers: {} }, { home: manifest.home, now: Date.now() }).is;
+  const seen = { url, status, headers: {}, ...(words !== undefined ? { text: words, length: words.length } : {}) };
+  const o = { home: manifest.home, now: Date.now() };
+  const sign = signed(manifest.signs, seen, o);
+  if (sign) return new Failed(sign.is, `the site's page answered ${status}`, { status, ...(sign.page ? { page: sign.page } : {}) });
+  if (status >= 200 && status < 300) return null;
+  const is = meaning(undefined, seen, o).is;
   return new Failed(is === 'ok' || is === 'redirect' ? 'unavailable' : is, `the site's page answered ${status}`, { status });
 }

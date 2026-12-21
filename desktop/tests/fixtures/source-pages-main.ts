@@ -82,6 +82,7 @@ app.whenReady().then(async () => {
     result.locked = await ask('early', 'locked');
     result.thrown = await ask('early', 'throw');
     result.unlisted = await pages.ask(source, 'early', 'other', null);
+    result.waited = await ask('waiting', 'wait');
 
     // A page that tries to go elsewhere, open a window and load what it may not.
     const before = made.length;
@@ -91,6 +92,16 @@ app.whenReady().then(async () => {
     result.madeByWander = made.length - before;
     result.away = await ask('away', 'a');
     result.missing = await ask('missing', 'm');
+    result.warned = await ask('warned', 'w');
+    // Pages that earn a pass: one whose check never clears, one that isn't there, and one that earns none.
+    const had = BrowserWindow.getAllWindows().length;
+    const stuck = pages.pass(source, 'stuck');
+    await pause(1000);
+    hand.move(LOAD);
+    result.stuck = await stuck;
+    result.gone = await pages.pass(source, 'gone');
+    result.notOne = await pages.pass(source, 'early');
+    result.leftByPasses = BrowserWindow.getAllWindows().length - had;
     // A page that doesn't load in time, and an exchange that isn't answered in time.
     const slow = ask('slow', 's');
     await pause(500);
@@ -145,6 +156,7 @@ app.whenReady().then(async () => {
     result.listed = (await installed()).map((p) => [p.id, p.unavailable.map((r) => r.why), p.unavailable.map((r) => r.says)]);
     result.sources = await call('shioriDesktop.installed.sources()');
     result.list = await call(`shioriDesktop.installed.call('reading', 'list', ['popular', null])`);
+    result.passing = await call(`shioriDesktop.installed.call('passing', 'list', ['popular', null])`);
     result.item = await call(`shioriDesktop.installed.call('earning', 'item', ['x'])`);
     result.checked = await call(`shioriDesktop.installed.call('checked', 'item', ['x'])`);
     result.runnerPages = onSite().length;

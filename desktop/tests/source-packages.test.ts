@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readInstalled, windowSignIn } from '../source-library/packages.ts';
+import { pastedSignIn, readInstalled, windowSignIn } from '../source-library/packages.ts';
 import { HANGS, PAGE, SCRIPT, manifest, writeIndex, writeWorking } from './fixtures/source-package.ts';
 
 const scratch = mkdtempSync(join(tmpdir(), 'shiori-source-packages-'));
@@ -33,27 +33,31 @@ test('a package the index lists runs as its files are, each checked against the 
   assert.deepEqual([other!.id, other!.version, other!.script, other!.without], ['other', 3, HANGS, []]);
 });
 
-test('a sign-in in Shiori Desktop\'s window is given where signing out clears only the source\'s own cookies; any other kind runs signed out, saying so', async () => {
+test('a sign-in in Shiori Desktop\'s window, or by pasting the site\'s cookies into one, is given where signing out clears only the source\'s own cookies; any other runs signed out, saying so', async () => {
   const dir = folder();
   const window = (cookies: string[]) => ({ kind: 'window' as const, unlocks: ['adult' as const], page: 'https://www.example.org/login', cookies });
+  const pasted = (cookies: string[]) => ({ kind: 'cookies' as const, unlocks: ['adult' as const], cookies, asks: ['member', 'pass'] });
   writeIndex(dir, [
     { manifest: manifest({ id: 'window', auth: window(['example.org']) }) },
     { manifest: manifest({ id: 'sub', auth: window(['www.example.org', 'cdn.example.net']) }) },
     { manifest: manifest({ id: 'wide', auth: window(['example.org', 'org']) }) },
     { manifest: manifest({ id: 'other', auth: window(['example.com']) }) },
-    { manifest: manifest({ id: 'cookies', auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['session'] } }) },
+    { manifest: manifest({ id: 'cookies', auth: pasted(['example.org', 'www.example.org']) }) },
+    { manifest: manifest({ id: 'cookies-other', auth: pasted(['example.org', 'example.com']) }) },
     { manifest: manifest({ id: 'key', settings: [{ id: 'key', name: 'Key', kind: 'secret' }],
-      auth: { kind: 'key', unlocks: ['limits'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
+      auth: { kind: 'key', unlocks: ['archive'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
   ]);
   const listed = await readInstalled({ index: dir });
   assert.deepEqual(listed.map((p) => [p.id, why(p), p.without.map((r) => r.why)]), [
-    ['window', [], []], ['sub', [], []], ['wide', [], ['sign-in']], ['other', [], ['sign-in']], ['cookies', [], ['sign-in']], ['key', [], ['sign-in']]]);
+    ['window', [], []], ['sub', [], []], ['wide', [], ['sign-in']], ['other', [], ['sign-in']], ['cookies', [], []], ['cookies-other', [], ['sign-in']], ['key', [], ['sign-in']]]);
   const says = Object.fromEntries(listed.map((p) => [p.id, p.without[0]?.says]));
   assert.match(says.wide!, /cookies of a site it doesn't ask.*runs signed out/);
-  assert.match(says.cookies!, /pasting its site's cookies isn't in Shiori Desktop: it runs signed out/);
+  assert.match(says['cookies-other']!, /cookies of a site it doesn't ask.*runs signed out/);
   assert.match(says.key!, /a key its site gave isn't in Shiori Desktop: it runs signed out/);
   assert.deepEqual(windowSignIn(listed[1]!.manifest!), { page: 'https://www.example.org/login', cookies: ['www.example.org', 'cdn.example.net'] });
   assert.equal(windowSignIn(listed[4]!.manifest!), null);
+  assert.deepEqual(pastedSignIn(listed[4]!.manifest!), { asks: ['member', 'pass'], cookies: ['example.org', 'www.example.org'] });
+  for (const at of [0, 5, 6]) assert.equal(pastedSignIn(listed[at]!.manifest!), null, listed[at]!.id);
 });
 
 test('a file that isn\'t the one the index names, or isn\'t there, is never used', async () => {
@@ -81,7 +85,7 @@ test('one whose needs this host can\'t give is listed as unavailable, with the r
   const dir = folder();
   const page = { name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] };
   writeIndex(dir, [
-    { manifest: manifest({ id: 'checked', pages: [{ ...page, earns: 'session' }] }), page: PAGE },
+    { manifest: manifest({ id: 'checked', pages: [{ ...page, earns: 'session', check: true }] }), page: PAGE },
     { manifest: manifest({ id: 'newer' }), entry: { needs: ['camera' as 'page'] } },
   ]);
   const listed = await readInstalled({ index: dir });
@@ -89,6 +93,15 @@ test('one whose needs this host can\'t give is listed as unavailable, with the r
   assert.match(listed[0]!.unavailable[0]!.says, /check in the site's own page is passed, and Shiori Desktop's windows don't pass such checks/);
   assert.match(listed[1]!.unavailable[0]!.says, /"camera"/);
   assert.ok(listed[0]!.manifest, 'its manifest is still read, to show it');
+  // A page that works only once the site's check is passed in it needs the same; the development start alone may say it
+  // gives it, for a working folder, to run the cases that don't need it.
+  const behind = manifest({ id: 'behind', pages: [{ ...page, check: true }] });
+  writeIndex(dir, [{ manifest: behind, page: PAGE }]);
+  assert.deepEqual((await readInstalled({ index: dir, gives: ['check'] })).map((p) => [p.id, why(p), p.script]), [['behind', ['check'], undefined]], 'never an installed one');
+  const working = folder();
+  writeWorking(working, behind, SCRIPT, PAGE);
+  assert.deepEqual((await readInstalled({ working })).map((p) => [why(p), p.script]), [[['check'], undefined]]);
+  assert.deepEqual((await readInstalled({ working, gives: ['check'] })).map((p) => [why(p), p.script === SCRIPT, p.page]), [[[], true, PAGE]]);
 });
 
 test('a package whose site pages run a function runs with its page.js, checked against the index as source.js is', async () => {
@@ -100,7 +113,7 @@ test('a package whose site pages run a function runs with its page.js, checked a
     { manifest: manifest({ id: 'pages', pages: [reader, token] }), page: PAGE },
     { manifest: manifest({ id: 'changed', pages: [reader] }), page: PAGE },
     { manifest: manifest({ id: 'none', pages: [reader] }) },
-    { manifest: manifest({ id: 'earns', pages: [{ name: 'plain', url: 'https://www.example.org/', earns: 'session' }, reader] }), page: PAGE },
+    { manifest: manifest({ id: 'earns', pages: [{ name: 'plain', url: 'https://www.example.org/', earns: 'session', check: true }, reader] }), page: PAGE },
   ]);
   writeFileSync(join(dir, 'packages/changed/1/page.js'), `${PAGE}// and one line more\n`);
   const listed = await readInstalled({ index: dir });

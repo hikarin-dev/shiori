@@ -7,7 +7,7 @@
 // (Settings → System) run in the windows as they would in a browser. One instance runs at a time; a
 // second launch (or a shiori:// link) brings its window forward. Closing the window can leave Shiori
 // in the tray; quitting while work runs asks first.
-import { app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, nativeImage, dialog, shell, ipcMain, protocol, net, session } from 'electron';
+import { app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, nativeImage, dialog, shell, ipcMain, protocol, net, session, safeStorage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -33,13 +33,15 @@ const { startServer, networkAddresses } = await import('./server/server.js');
 const { BackupJobs, backupName } = await import('./server/backup.js');
 const { sourceRegistry } = await import('./server/shared.js');
 const { sourceFetcher, netSend } = await import('./source-fetch.js');
-const { prepareSession, signInHandlers, signInWindows } = await import('./source-sign-in.js');
+const { pastedRestorer, prepareSession, signInHandlers, signInWindows } = await import('./source-sign-in.js');
 const { NO_HINTS, WALL, wall } = await import('./source-library/wall.ts');
 const { readInstalled } = await import('./source-library/packages.ts');
 const { onSession } = await import('./source-library/sender.ts');
 const { sourceLibrary } = await import('./source-library/surface.ts');
 const { sitePages } = await import('./source-library/site-pages.ts');
 const { askingInstalled } = await import('./source-library/asking.ts');
+const { KEYS, PASTED, pastedCookies, sourceKeys } = await import('./source-library/keys.ts');
+const { sessionNotes, storedSignIn } = await import('./source-library/sessions.ts');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
 function hide(dir) {
@@ -357,15 +359,23 @@ ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
 let signingIn = null;
 const signIns = signInHandlers({ fromApp, windows: () => (signingIn ??= signInWindows({ sources: sourceRegistry.SOURCES,
   installed: installedNow, changed: (id) => installedLibrary.signed(id),
-  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png') })) });
+  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png'), pasted: pastedStore(), sessions: sessionsStore() })) });
 ipcMain.handle('shiori:source-sign-in', signIns.signIn);
 ipcMain.handle('shiori:source-sign-out', signIns.signOut);
+ipcMain.handle('shiori:source-check', signIns.passCheck);
 
 // Installed sources (source-library/), for the runner page alone: the packages of the index in the folder
 // SHIORI_SOURCE_PACKAGES names, and one working folder SHIORI_SOURCE_WORKING names (with neither, there are none).
 // Each runs in a walled window of its own, on a session of its own; its requests go out on the sources' session,
 // and its site pages open in hidden windows on that same session, so the two share the site's cookies.
-const installedNow = () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING });
+// The cookies pasted for their sign-ins are kept encrypted in the app's data (source-library/keys.ts), and put back on
+// the sources' session the first time a list holding their source is read, before it runs (source-sign-in.js).
+const pastedStore = () => pastedCookies(path.join(app.getPath('userData'), PASTED), safeStorage);
+// What an installed source's sign-in window set, noted by name: its session (source-library/sessions.ts).
+const sessionsStore = () => sessionNotes(path.join(app.getPath('userData'), 'source-sessions'));
+let restorePasted = null;
+const installedNow = () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING })
+  .then((list) => (restorePasted ??= pastedRestorer({ session: sourcesSessionOf(), store: pastedStore() }))(list));
 const installedLibrary = sourceLibrary({
   ipc: ipcMain, isRunner: (contents) => contents === runnerContents(), client: `Shiori/${app.getVersion()}`,
   installed: installedNow,
@@ -374,6 +384,11 @@ const installedLibrary = sourceLibrary({
     dir: path.join(UI_ROOT, 'source-frame'), preload: path.join(here, 'source-relay-preload.cjs') }),
   network: () => onSession(net, sourcesSessionOf()),
   pages: () => sitePages({ session: sourcesSessionOf(), BrowserWindow }),
+  // The keys entered for installed sources' sign-ins, kept encrypted in the app's data (source-library/keys.ts).
+  secret: (id, setting) => sourceKeys(path.join(app.getPath('userData'), KEYS), safeStorage).get(id, setting),
+  // A sign-in kept here counts, whether or not the source's site names the account.
+  signedIn: (id, manifest) => storedSignIn({ id, manifest, keys: path.join(app.getPath('userData'), KEYS),
+    pasted: path.join(app.getPath('userData'), PASTED), notes: sessionsStore(), session: sourcesSessionOf() }),
 });
 // They run in the runner page, one instance for every page of the app: its windows ask here, any other page of the
 // library over its connection (server.js).

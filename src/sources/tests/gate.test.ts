@@ -13,6 +13,8 @@ test('L1.1 a request goes to a declared host over https, or not at all', async (
     assert.equal(await code(k.gate.fetch(address)), 'changed', address);
   }
   assert.equal(k.sent.length, 0, 'nothing was sent');
+  await assert.rejects(k.gate.fetch('https://elsewhere.example/a'), { message: 'elsewhere.example is a host the manifest doesn\'t declare' }, 'the error says what happened');
+  await assert.rejects(k.gate.fetch('http://example.org/a'), { message: '"http://example.org/a" is not an https address' });
   assert.equal((await k.gate.fetch('https://a.b.cdn.example.net/x')).text, 'fine');
 });
 
@@ -33,6 +35,7 @@ test('L1.2 never a private or loopback address, though a pattern were to name on
   const k = gateOver(() => ok(), { hosts: ['example.org', 'printer.localhost'] });
   assert.equal(await code(k.gate.fetch('https://printer.localhost/')), 'changed');
   assert.equal(await code(k.gate.fetch('https://127.0.0.1/')), 'changed');
+  await assert.rejects(k.gate.fetch('https://printer.localhost/'), { message: 'printer.localhost is a private address, which no source may ask' });
   assert.equal(k.sent.length, 0);
 });
 
@@ -63,6 +66,23 @@ test('L1.4 L1.5 the session, the key, referer, origin and the name are attached 
   }, { secret: 'k' });
   await byParam.gate.fetch('https://api.example.org/list?page=2');
   assert.equal(byParam.sent[0]!.url, 'https://api.example.org/list?page=2&api_key=k');
+});
+
+test('L2.3 a request takes its turn in the bucket its method and path fit', async () => {
+  const basis = { from: 'published', url: 'https://example.org/limits' } as const;
+  const k = gateOver(() => ok('{}'), {
+    pace: { interval: 0, concurrency: 2, basis },
+    buckets: [
+      { match: 'api.example.org/g/', method: 'POST', path: '/g/{id}/download', perMinute: 2, basis },
+      { match: 'api.example.org/g/', perMinute: 20, basis },
+    ],
+  });
+  await Promise.all([
+    k.gate.fetch('https://api.example.org/g/1/download', { method: 'POST' }), k.gate.fetch('https://api.example.org/g/1'),
+    k.gate.fetch('https://api.example.org/g/2/download', { method: 'POST' }), k.gate.fetch('https://api.example.org/g/2'),
+  ]);
+  const at = (method: string) => k.sent.filter((s) => s.method === method).map((s) => s.at - k.sent[0]!.at);
+  assert.deepEqual([at('POST'), at('GET')], [[0, 30_000], [0, 3000]]);
 });
 
 test('L1.6 text is never answered from an HTTP cache; a picture may be', async () => {
@@ -122,6 +142,16 @@ test('S4.7 a sign the manifest declares is read first: a ban, a check, a redirec
   assert.equal(await code(k.gate.fetch('https://example.org/ban')), 'banned');
   assert.equal(await code(k.gate.fetch('https://example.org/after')), 'banned', 'L2.7: nothing more is asked');
   assert.equal(k.sent.length, 3);
+});
+
+test('S4.7 a check fails with the page a person passes it on: the address of the answer that met it, where the sign says {url}', async () => {
+  const k = gateOver((r): Reply => (r.url.endsWith('/g/1/') ? { status: 302, headers: { location: 'https://example.org/g/1/ab/' } } : { status: 200, body: 'Continue to the gallery' }), {
+    signs: [{ is: 'check', text: 'Continue to the gallery', page: '{url}' }],
+  });
+  const error = await k.gate.fetch('https://example.org/g/1/').then(() => null, (e: SourceError) => e);
+  assert.ok(error);
+  assert.equal(error.code, 'check');
+  assert.equal(error.page, 'https://example.org/g/1/ab/');
 });
 
 test('L2.6 a throttled answer fails its call, holds the source and is written to the log', async () => {

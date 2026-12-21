@@ -130,7 +130,7 @@ test('the Browse page: Sign in beside an item\'s or a chapter\'s "Sign-in requir
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&item=alpha-popular-0', { fail: ['alpha:item', 'alpha:pages'], codes: { 'alpha:item': 'sign-in', 'alpha:pages': 'sign-in' } });
   await until(page, () => !!document.querySelector('.browse-info [data-action="sign-in"]'), null, { what: 'the item\'s Sign in' });
-  assert.equal(await page.$eval('.browse-info .browse-failure', (f) => f.textContent), 'Sign-in required.');
+  assert.equal(await page.$eval('.browse-info .browse-failure span', (f) => f.textContent), 'Sign-in required.');
   await page.click('.browse-info [data-action="sign-in"]');
   await until(page, () => globalThis.__signIn.calls.length === 1, null, { what: 'the window asked' });
   assert.deepEqual((await signs(page)).calls, [['in', 'alpha']]);

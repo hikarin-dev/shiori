@@ -43,12 +43,19 @@ export const HANGS = SCRIPT.replace(/async item\(ref\) \{/, 'async item(ref) { f
 
 /**
  * A page script as the tools pack one (its module's exports left at `__page`), its functions asking the site's own
- * client: `read` serves `pages` and says whether it was put in before the page's own scripts ran; `gate` serves
- * `token`.
+ * client: `read` serves `pages` and says whether it was put in before the page's own scripts ran, and for `wait` waits
+ * for what the site's page keeps a moment after it loads, and for what never comes; `gate` serves `token`.
  */
 export const PAGE = `var __page = (() => {
   const before = typeof window.siteClient === 'undefined';
-  async function read(route, value) {
+  async function read(route, value, page) {
+    if (route === 'pages' && value === 'wait') {
+      const start = Date.now();
+      const later = await page.wait(() => sessionStorage.getItem('later'));
+      const tookLater = Date.now() - start;
+      const never = await page.wait(() => sessionStorage.getItem('never'), 300);
+      return { later, tookLater, never: never === undefined, tookNever: Date.now() - start - tookLater };
+    }
     if (route === 'pages') return { pages: await window.siteClient.pages(value), before };
     throw new Error('no route ' + route);
   }

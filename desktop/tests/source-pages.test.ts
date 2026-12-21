@@ -2,11 +2,12 @@
 // with a profile of its own (fixtures/source-pages-main.ts), against a stand-in site over https on loopback whose own
 // scripts try to read and to forge what crosses between a page's function and this side. A page's function put in
 // before the page's scripts and once it has loaded, answering plain values; the page and the sender sharing the
-// session's cookies; a page kept to its source's hosts, opening no window and loading no private address; the codes of
-// a page that doesn't load or answers late, and of a function that throws; an unused page closed and opened again.
+// session's cookies; a page kept to its source's hosts (and those its page adds), opening no window and loading no private address; the codes of
+// a page that doesn't load or answers late, of one whose words a sign reads, and of a function that throws; an unused page closed and opened again.
 // Then through the runner page: a source whose list asks its page, one whose requests carry a token its page earned
 // (refused once, earned again), and one that needs a check passed in its site's page, listed as unavailable and never
-// run. The site's log is the truth of what was sent.
+// run; and one whose site shows a check its own page passes by itself: the page opened, the request then asked again.
+// The site's log is the truth of what was sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -57,6 +58,7 @@ const CLIENT = `
   };
   document.cookie = 'fromScript=1; path=/; secure';
   addEventListener('load', () => forge('loaded'));
+  addEventListener('load', () => setTimeout(() => sessionStorage.setItem('later', 'came'), 400));
 `;
 const html = (script: string, more = '') => `<!doctype html><meta charset="utf-8"><title>Site</title><body><script>${script}</script>${more}`;
 
@@ -96,9 +98,17 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
       else if (path === '/wander') {
         page(html(`${CLIENT}
           setTimeout(() => { window.open('https://www.example.org/other'); location.href = 'https://elsewhere.example.net/'; }, 50);`,
-        `<img src="https://localhost:${site!.port}/private">`));
+        `<img src="https://localhost:${site!.port}/private"><img src="https://counter.example.net/hit.png"><link rel="stylesheet" href="https://fonts.example.net/face.css">`));
       } else if (path === '/away') res.writeHead(302, { location: 'https://elsewhere.example.net/x' }).end();
       else if (path === '/missing') res.writeHead(404, { 'content-type': 'text/html' }).end('<p>gone');
+      else if (path === '/warned') page('<!doctype html><title>Before you go on</title><p>This gallery has a content warning.');
+      // A check the site's own script passes by itself in a moment, its pass a cookie kept for the site's own pages
+      // (Partitioned); '/stuck' shows one that never does.
+      else if (path === '/behind' && !/door=1/.test(req.headers.cookie ?? '')) page(`<!doctype html><title>One moment</title><p>Making sure you are not a bot!<script>
+        setTimeout(() => { fetch('/knock').then(() => location.reload()); }, 300);</script>`);
+      else if (path === '/behind') page('<!doctype html><title>The list</title><p>behind-it');
+      else if (path === '/knock') { res.setHeader('set-cookie', 'door=1; Path=/; Secure; HttpOnly; SameSite=None; Partitioned'); res.end('in'); }
+      else if (path === '/stuck') page('<!doctype html><p>Making sure you are not a bot!');
       else if (path === '/set') { res.setHeader('set-cookie', 'fromSender=1; Path=/; Secure'); res.end('set'); }
       else if (path === '/echo') res.end(req.headers.cookie ?? '');
       else if (path === '/never') { /* no answer at all */ } else res.writeHead(404).end();
@@ -107,8 +117,11 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
     const appPort = (appServer.address() as { port: number }).port;
 
     const at = (name: string, path: string, more: Partial<SitePage> = {}): SitePage => ({ name, url: `https://www.example.org${path}`, run: 'read', routes: ['pages'], ...more });
-    const direct = manifest({ id: 'pages', pages: [at('early', '/read', { at: 'start' }), at('late', '/read', { at: 'ready' }), at('wander', '/wander'),
-      at('away', '/away'), at('missing', '/missing'), at('slow', '/never')] });
+    const direct = manifest({ id: 'pages', pages: [at('early', '/read', { at: 'start' }), at('late', '/read', { at: 'ready' }), at('wander', '/wander', { hosts: ['fonts.example.net'] }),
+      at('away', '/away'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned'), at('waiting', '/read'),
+      { name: 'stuck', url: 'https://www.example.org/stuck', earns: 'session' }, { name: 'gone', url: 'https://www.example.org/missing', earns: 'session' }],
+      // A sign that reads a page's words: on a page that loaded, by its title and the text it shows.
+      signs: [{ is: 'check', text: 'content warning', page: '{url}' }, { is: 'check', text: 'not a bot' }] });
     const packages = join(temp, 'packages');
     const script = (calls: string) => `globalThis.source = (h) => ({
       ${calls}
@@ -123,7 +136,10 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
         earns: { from: 'token', header: 'x-token', on: ['api.example.org'], refused: [403] } }] }), page: PAGE, script: script(`
         async list() { return { items: [], next: null }; },
         async item(ref) { const a = await h.fetch('https://api.example.org/item/' + ref, { as: 'json' }); return { ref, title: a.json.title + ' from ' + a.url }; },`) },
-      { manifest: manifest({ id: 'checked', pages: [at('reader', '/read'), { name: 'pass', url: 'https://www.example.org/', earns: 'session' }] }), page: PAGE },
+      { manifest: manifest({ id: 'checked', pages: [at('reader', '/read'), { name: 'pass', url: 'https://www.example.org/', earns: 'session', check: true }] }), page: PAGE },
+      { manifest: manifest({ id: 'passing', pages: [{ name: 'door', url: 'https://www.example.org/behind', earns: 'session' }], signs: [{ is: 'check', text: 'not a bot' }] }), script: script(`
+        async list() { const a = await h.fetch('https://www.example.org/behind'); return { items: [{ ref: 'a', title: a.text.split('<p>')[1] }], next: null }; },
+        async item(ref) { return { ref, title: ref }; },`) },
     ]);
     const resultPath = join(temp, 'result.json');
     const env: Record<string, string | undefined> = { ...process.env, SHIORI_TEST_PROFILE: join(temp, 'profile'), SHIORI_TEST_RESULT: resultPath,
@@ -158,6 +174,11 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
 
     // A function that throws: its code where it gives one, else changed; a route the manifest doesn't list never asked.
     assert.deepEqual([r.locked.ok, r.locked.code, r.locked.message], [false, 'sign-in', 'locked']);
+    // A function waits for what the site's page keeps in its own time, and for no longer than it says.
+    assert.ok(r.waited.ok, JSON.stringify(r.waited));
+    assert.deepEqual([r.waited.value.later, r.waited.value.never], ['came', true]);
+    assert.ok(r.waited.value.tookLater >= 200 && r.waited.value.tookLater < 5000, `waited ${r.waited.value.tookLater} ms`);
+    assert.ok(r.waited.value.tookNever >= 300 && r.waited.value.tookNever < 2000, `gave up after ${r.waited.value.tookNever} ms`);
     assert.deepEqual([r.thrown.ok, r.thrown.code], [false, 'changed']);
     assert.deepEqual([r.unlisted.ok, r.unlisted.code], [false, 'changed']);
 
@@ -165,11 +186,13 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
     assert.ok(r.wander.ok);
     assert.deepEqual(r.wandered, ['https://www.example.org/wander']);
     assert.equal(r.madeByWander, 1, 'its own window, and no other');
-    assert.deepEqual(seen.filter((s) => s.host !== 'www.example.org' && s.host !== 'api.example.org'), [], 'nothing asked of another host');
+    assert.deepEqual(seen.filter((s) => s.host !== 'www.example.org' && s.host !== 'api.example.org').map((s) => s.host + s.path), ['fonts.example.net/face.css'],
+      'nothing asked of another host but the one its page adds: no counter');
     assert.deepEqual([asked('/private'), asked('/other')], [[], []]);
     // A page that doesn't load says why, and is never led off its hosts by a redirect.
     assert.deepEqual([r.away.ok, r.away.code], [false, 'unavailable']);
     assert.deepEqual([r.missing.ok, r.missing.code, r.missing.status], [false, 'not-found', 404]);
+    assert.deepEqual([r.warned.ok, r.warned.code, r.warned.page], [false, 'check', 'https://www.example.org/warned'], 'a sign read the words of a page that loaded');
     assert.deepEqual([r.slow.ok, r.slow.code], [false, 'unavailable']);
     assert.deepEqual([r.hung.ok, r.hung.code], [false, 'unavailable']);
     assert.equal(r.closedByHang, 1, 'a page that didn\'t answer in time is closed');
@@ -182,13 +205,21 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
     assert.equal(r.madeAfterIdle, 1);
     assert.equal(r.afterClose, 0);
 
+    // A page that earns a pass: one whose check never clears is the check, naming the page; one that fails says why; each is closed.
+    assert.deepEqual([r.stuck.ok, r.stuck.code, r.stuck.page], [false, 'check', 'https://www.example.org/stuck']);
+    assert.deepEqual([r.gone.ok, r.gone.code, r.notOne.code], [false, 'not-found', 'changed']);
+    assert.equal(r.leftByPasses, 0);
+
     // Through the runner page.
+    // The site's check met, its page opened till it passed by itself, and the list asked once more, the session the page's.
+    assert.deepEqual(r.passing.ok && r.passing.value.items.map((i: { title: string }) => i.title), ['behind-it'], JSON.stringify(r.passing));
+    assert.deepEqual(asked('/behind').map((s) => /door=1/.test(s.cookie ?? '')), [false, false, true, true], 'the list, the page, the page once passed, the list again');
     const listed = Object.fromEntries((r.listed as [string, string[], string[]][]).map(([id, why, says]) => [id, [why, says]]));
     assert.deepEqual(listed.reading[0], []);
     assert.deepEqual(listed.earning[0], []);
     assert.deepEqual(listed.checked[0], ['check']);
     assert.match(listed.checked[1][0], /Shiori Desktop's windows don't pass such checks/);
-    assert.deepEqual(r.sources.ok && r.sources.value.map((s: { id: string }) => s.id).sort(), ['earning', 'reading']);
+    assert.deepEqual(r.sources.ok && r.sources.value.map((s: { id: string }) => s.id).sort(), ['earning', 'passing', 'reading']);
     assert.deepEqual(r.list, { ok: true, value: { items: [{ ref: 'r-popular', title: 'Read popular', short: 'r-popular' }], next: null } });
     assert.ok(r.item.ok, JSON.stringify(r.item));
     assert.equal(r.item.value.title, 'Item x from https://api.example.org/item/x');

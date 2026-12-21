@@ -5,8 +5,8 @@ import { either, exactly, faults, flag, json, list, number, object, record, text
 import { declaredHosts, httpsAddress, patternFault } from './hosts.ts';
 import { holes, templateFault } from './templates.ts';
 import {
-  CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
-  type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Words,
+  CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, ROLES, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
+  type Auth, type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Scope, type Words,
 } from './types.ts';
 
 /** A fault of the manifest, with the spec point it breaks. */
@@ -14,8 +14,12 @@ export interface ManifestFault extends Fault { point: string }
 
 export const ID = /^[a-z0-9][a-z0-9.-]{1,62}$/;
 const LANG = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
-const NAME = /^[a-z][a-z0-9-]{0,39}$/;   // an id of the source's own: a list, a filter, a setting, a page, a route
+// An id of the source's own (a list, a filter, an option, a setting, a page, a route) is one word: a site's own
+// value written with an underscore ('on_hiatus') is one, as it is.
+const NAME = /^[a-z][a-z0-9_-]{0,39}$/;
 const HEADER = /^[a-z][a-z0-9-]*$/;
+// A cookie's name, as a Set-Cookie header writes one (RFC 6265, a token).
+const COOKIE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const WORD = /^[a-z][a-z0-9]*(?: [a-z0-9]+){0,3}$/;   // a word of one of the model's lists: 'manga', 'artist cg'
 
 const lang = text({ fits: LANG, says: 'is a language code, such as "en" or "ja-Latn"' });
@@ -37,6 +41,15 @@ const basis = either(
   object({ from: exactly('measured'), date: text({ fits: /^\d{4}-\d{2}-\d{2}$/, says: 'is a date, as 2026-12-10' }) }),
   object({ from: exactly('default') }),
 );
+const pace = object({ basis }, {
+  interval: number({ whole: true, min: 0 }), jitter: number({ whole: true, min: 0 }),
+  images: number({ whole: true, min: 1, max: 16 }), concurrency: number({ whole: true, min: 1, max: 16 }),
+});
+const buckets = list(object({ match: text(), basis }, {
+  method: word(['GET', 'POST']), path: template,
+  interval: number({ whole: true, min: 1 }), perMinute: number({ min: 0.1 }),
+  hold: object({ remaining: header, resume: header }),
+}));
 const hostRule = object({ host: hostPattern }, {
   referer: address,
   origin: text({ fits: /^https:\/\/[^/]+$/, says: 'is an origin, as https://example.org' }),
@@ -49,12 +62,16 @@ const sign = object({ is: word(SIGN_KINDS) }, {
   on: list(hostPattern, { min: 1 }),
   status: either(status, list(status, { min: 1 })),
   header, value: text(), text: text(), empty: exactly(true), redirect: template,
-  wait: either(number({ min: 0 }), object({ header })),
+  wait: either(number({ min: 0 }), object({ header })), page: either(address, exactly('{url}')),
 });
-const token = object({ from: id, on: list(hostPattern, { min: 1 }), refused: list(status, { min: 1 }) }, { param: text(), header });
+// The requests a token goes on: a host pattern, one with a path's start (as a bucket's `match`), or that with a method and
+// a path's pattern (a Scope).
+const scope = object({ match: text() }, { method: word(['GET', 'POST']), path: template });
+const token = object({ from: id, on: list(either(text(), scope), { min: 1 }), refused: list(status, { min: 1 }) }, { param: text(), header });
 const sitePage = object({ name: id, url: address }, {
   run: text({ fits: /^[A-Za-z_$][A-Za-z0-9_$]*$/, says: 'is a function name' }),
-  at: word(['start', 'ready']), routes: list(id, { min: 1 }), earns: either(exactly('session'), token),
+  at: word(['start', 'ready']), routes: list(id, { min: 1 }), earns: either(exactly('session'), token), hosts: list(hostPattern, { min: 1 }),
+  check: exactly(true),
 });
 const refRule = object({}, { shape: template, of: template, link: template, reads: list(template, { min: 1 }), short: template });
 const filter = object({ id, kind: word(FILTER_KINDS) }, { name, names, on: list(id, { min: 1 }), options: list(option, { min: 1 }), default: json });
@@ -69,30 +86,25 @@ const schema = object({
   adult: flag,
   languages: list(lang, { min: 1 }),
   hosts: list(either(hostPattern, hostRule), { min: 1 }),
-  pace: object({ basis }, {
-    interval: number({ whole: true, min: 0 }), jitter: number({ whole: true, min: 0 }),
-    images: number({ whole: true, min: 1, max: 16 }), concurrency: number({ whole: true, min: 1, max: 16 }),
-  }),
+  pace,
   lists: list(either(id, named()), { min: 1 }),
   refs: object({ item: refRule }, { chapter: refRule }),
   gives: list(text()),
 }, {
   names, icon: address, family: text({ fits: ID }), site: record(json),
-  signs: list(sign), shares: id,
-  buckets: list(object({ match: text(), basis }, {
-    interval: number({ whole: true, min: 1 }), perMinute: number({ min: 0.1 }),
-    hold: object({ remaining: header, resume: header }),
-  })),
+  signs: list(sign), shares: id, buckets,
   rates: object({}, { ahead: number({ whole: true, min: 0, max: 20 }), pages: number({ whole: true, min: 1, max: 16 }), jobs: number({ whole: true, min: 1, max: 8 }) }),
   pages: list(sitePage, { min: 1 }),
-  search: object({}, { tags: list(word(TAG_KINDS), { min: 1 }), sorts: list(either(id, named()), { min: 1 }) }),
+  search: object({}, { tags: list(word(TAG_KINDS), { min: 1 }), people: list(word(ROLES), { min: 1 }), languages: list(lang, { min: 1 }), sorts: list(either(id, named()), { min: 1 }) }),
   filters: list(filter, { min: 1 }),
   details: word(['inline', 'apart']),
   defaults: object({}, { category: modelWord, rating: modelWord, language: lang, original: lang, direction: word(DIRECTIONS), title: lang }),
   words: object({}, { category: declared, rating: declared }),
   auth: object({ kind: word(['window', 'cookies', 'key']), unlocks: list(word(UNLOCKS), { min: 1 }) }, {
-    page: address, cookies: list(text(), { min: 1 }), asks: list(text(), { min: 1 }),
+    page: address, cookies: list(text(), { min: 1 }), asks: list(text({ fits: COOKIE, says: 'is a cookie\'s name' }), { min: 1 }),
+    holds: list(text({ fits: COOKIE, says: 'is a cookie\'s name' }), { min: 1 }),
     key: object({ setting: id, on: list(hostPattern, { min: 1 }) }, { header, param: text(), format: text({ fits: /\{key\}/, says: 'holds {key}' }) }),
+    pace, buckets,
   }),
   settings: list(setting, { min: 1 }),
   continuity: object({}, { pageKey: template, moves: flag }),
@@ -110,7 +122,7 @@ export const GIVES = [
 
 const POINT: [RegExp, string][] = [
   [/^id$/, 'S1.6'], [/^defaults/, 'S1.7'], [/^words/, 'S1.16'], [/^na/, 'S1.9'], [/^(hosts|home|icon)/, 'S1.11'], [/^signs/, 'S4.7'],
-  [/^auth/, 'S7.1'], [/^settings/, 'S7.5'], [/^pace/, 'S8.1'], [/^buckets/, 'S8.3'],
+  [/^auth\.pace/, 'S8.1'], [/^auth\.buckets/, 'S8.3'], [/^auth/, 'S7.1'], [/^settings/, 'S7.5'], [/^pace/, 'S8.1'], [/^buckets/, 'S8.3'],
 ];
 const pointOf = (at: string) => POINT.find(([re]) => re.test(at))?.[1] ?? 'S1.1';
 
@@ -144,16 +156,30 @@ export function manifestFaults(value: unknown): ManifestFault[] {
   const onHost = (at: string, value?: string) => { if (value && !hosts.fits(new URL(value))) out(at, 'is on a host the manifest declares'); };
   onHost('home', m.home); onHost('icon', m.icon); onHost('auth.page', m.auth?.page);
   m.pages?.forEach((page, i) => onHost(`pages[${i}].url`, page.url));
-
-  const p = m.pace;
-  const numbers = p.interval !== undefined || p.jitter !== undefined || p.images !== undefined || p.concurrency !== undefined;
-  if (p.basis.from === 'default' && numbers) out('pace', 'gives no numbers with the basis "default": the library has its own');
-  if (p.basis.from !== 'default' && !numbers) out('pace', 'gives its numbers, since its basis says where they come from');
-  m.buckets?.forEach((bucket, i) => {
-    if ((bucket.interval === undefined) === (bucket.perMinute === undefined)) out(`buckets[${i}]`, 'has an interval or a number a minute, one of the two');
-    if (patternFault(bucket.match.split('/')[0])) out(`buckets[${i}].match`, 'starts with a host pattern');
-    if (bucket.basis.from === 'default') out(`buckets[${i}].basis`, 'says where the limit comes from');
+  const passes = m.pages?.some((page) => page.earns === 'session');
+  m.signs?.forEach((sign, i) => {
+    if (sign.page !== '{url}') onHost(`signs[${i}].page`, sign.page);
+    if (sign.page && sign.is !== 'check') out(`signs[${i}].page`, 'is for a sign of the kind "check"');
+    if (sign.is === 'check' && !sign.page && !passes) out(`signs[${i}].page`, 'is needed: the page a person passes the check on, where no site page earns the pass');
   });
+
+  const paceFaults = (p: Pace, at: string) => {
+    const numbers = p.interval !== undefined || p.jitter !== undefined || p.images !== undefined || p.concurrency !== undefined;
+    if (p.basis.from === 'default' && numbers) out(at, 'gives no numbers with the basis "default": the library has its own');
+    if (p.basis.from !== 'default' && !numbers) out(at, 'gives its numbers, since its basis says where they come from');
+  };
+  // Requests named as a bucket names them: a host pattern and a path's start, and a path's pattern of its own.
+  const scopeFaults = (scope: Scope, at: string) => {
+    if (patternFault(scope.match.split('/')[0])) out(`${at}.match`, 'starts with a host pattern');
+    if (scope.path && (!scope.path.startsWith('/') || holes(scope.path).some((h) => h.name === 'home' || h.name.startsWith('extra.')))) out(`${at}.path`, 'is a path\'s pattern, from its first /, with holes of its own');
+  };
+  const bucketFaults = (list: Bucket[] | undefined, at: string) => list?.forEach((bucket, i) => {
+    if ((bucket.interval === undefined) === (bucket.perMinute === undefined)) out(`${at}[${i}]`, 'has an interval or a number a minute, one of the two');
+    scopeFaults(bucket, `${at}[${i}]`);
+    if (bucket.basis.from === 'default') out(`${at}[${i}].basis`, 'says where the limit comes from');
+  });
+  paceFaults(m.pace, 'pace');
+  bucketFaults(m.buckets, 'buckets');
 
   const listIds = m.lists.map((l) => (typeof l === 'string' ? l : l.id));
   if (new Set(listIds).size !== listIds.length) out('lists', 'names no list twice');
@@ -179,10 +205,18 @@ export function manifestFaults(value: unknown): ManifestFault[] {
     for (const field of ['page', 'cookies', 'asks', 'key'] as const) {
       if (wants.includes(field) !== (a[field] !== undefined)) out(`auth.${field}`, wants.includes(field) ? `is needed with the kind "${a.kind}"` : `is not for the kind "${a.kind}"`);
     }
+    // (The cookies that carry a window's sign-in may be named; a window's alone.)
+    if (a.holds && a.kind !== 'window') out('auth.holds', `is not for the kind "${a.kind}"`);
     if (a.key) {
       if (settingIds.get(a.key.setting)?.kind !== 'secret') out('auth.key.setting', 'names a setting of the kind "secret"');
       if ((a.key.header === undefined) === (a.key.param === undefined)) out('auth.key', 'is sent as a header or as a parameter, one of the two');
     }
+    // Higher limits are what signing in gives the library: the pace and the buckets it keeps to then.
+    const limits = a.unlocks.includes('limits');
+    if (limits && !a.pace && !a.buckets) out('auth.unlocks', 'unlocks limits only with the pace or the buckets kept to while signed in (auth.pace, auth.buckets)');
+    if (!limits && (a.pace || a.buckets)) out('auth', 'has a pace or buckets of its own only where it unlocks limits');
+    if (a.pace) paceFaults(a.pace, 'auth.pace');
+    bucketFaults(a.buckets, 'auth.buckets');
   }
 
   m.pages?.forEach((page, i) => {
@@ -191,6 +225,10 @@ export function manifestFaults(value: unknown): ManifestFault[] {
     if (typeof page.earns === 'object') {
       if (!page.routes?.includes(page.earns.from)) out(`pages[${i}].earns.from`, 'is one of the page\'s routes');
       if ((page.earns.header === undefined) === (page.earns.param === undefined)) out(`pages[${i}].earns`, 'is sent as a header or as a parameter, one of the two');
+      page.earns.on.forEach((scope, j) => {
+        if (typeof scope !== 'string') scopeFaults(scope, `pages[${i}].earns.on[${j}]`);
+        else if (patternFault(scope.split('/')[0])) out(`pages[${i}].earns.on[${j}]`, 'is a host pattern, or one with a path\'s start');
+      });
     }
   });
   if (new Set(m.pages?.map((page) => page.name)).size !== (m.pages?.length ?? 0)) out('pages', 'names no page twice');
@@ -207,6 +245,13 @@ export function manifestFaults(value: unknown): ManifestFault[] {
   }
   if (m.refs.chapter?.reads && !m.refs.chapter.of) out('refs.chapter.of', 'is needed for a chapter\'s address to open its series');
   if (m.continuity?.pageKey && !/\/\{n\}\.\{ext\}$/.test(m.continuity.pageKey)) out('continuity.pageKey', 'ends /{n}.{ext}');
+  // A value the gallery keeps is a stored page's key's alone: every other template is filled before anything is kept.
+  const keptHole = (at: string, template?: string) => { if (template && holes(template).some((h) => h.name.startsWith('extra.'))) out(at, 'names {extra.…} only in continuity.pageKey'); };
+  for (const [which, rule] of Object.entries(m.refs)) {
+    for (const field of ['shape', 'of', 'link', 'short'] as const) keptHole(`refs.${which}.${field}`, rule[field]);
+    rule.reads?.forEach((t, i) => keptHole(`refs.${which}.reads[${i}]`, t));
+  }
+  m.signs?.forEach((sign, i) => keptHole(`signs[${i}].redirect`, sign.redirect));
 
   const known = wordsOf(m);
   for (const list of ['category', 'rating'] as const) {
@@ -257,7 +302,7 @@ export function wordsOf(manifest: Pick<Manifest, 'words'>): Record<keyof Words, 
 /** What a manifest asks of a host beyond requests. */
 export function needsOf(manifest: Pick<Manifest, 'pages'>): Need[] {
   const pages = manifest.pages ?? [];
-  return [...(pages.length ? ['page' as const] : []), ...(pages.some((page) => page.earns === 'session') ? ['check' as const] : [])];
+  return [...(pages.length ? ['page' as const] : []), ...(pages.some((page) => page.check) ? ['check' as const] : [])];
 }
 
 /** The library's own numbers, for a source that declares none (traffic.md). */
@@ -269,6 +314,10 @@ export const paceOf = (pace: Pace): FullPace => ({
   images: pace.images ?? DEFAULT_PACE.images, concurrency: pace.concurrency ?? DEFAULT_PACE.concurrency,
 });
 export const ratesOf = (rates?: Rates): Required<Rates> => ({ ...DEFAULT_RATES, ...rates });
+/** What signing in changes of the library's spending, where the source unlocks limits: its pace and its buckets, each in place of the source's own. */
+export interface SignedIn { pace?: FullPace; buckets?: Bucket[] }
+export const signedInOf = (auth?: Pick<Auth, 'pace' | 'buckets'>): SignedIn | undefined => (auth?.pace || auth?.buckets
+  ? { ...(auth.pace ? { pace: paceOf(auth.pace) } : {}), ...(auth.buckets ? { buckets: auth.buckets } : {}) } : undefined);
 /** A bucket's interval, whichever way it was declared. */
 export const bucketInterval = (bucket: Bucket): number => bucket.interval ?? Math.ceil(60000 / bucket.perMinute!);
 

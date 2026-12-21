@@ -36,6 +36,8 @@
       "preload.cjs",
       "source-fetch.js",
       "source-sign-in.js",
+      "source-paste.html",
+      "source-paste-preload.cjs",
       "source-library/**",
       "source-relay-preload.cjs",
       "i18n.js",

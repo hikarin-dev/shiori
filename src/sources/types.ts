@@ -100,8 +100,29 @@ export interface Chapter {
 export interface Part<T> { items: T[]; next: Json }
 export interface Page { picture: Picture; width?: number; height?: number }
 export interface Thumb { page: number; picture: Picture | { picture: Picture; x: number; y: number; w: number; h: number } }
-export interface How { filters?: Record<string, Json>; sort?: string; tags?: { kind: TagKind; name: string }[] }
+/** What a list or a search is asked with: a person by a role `search.people` names, a language one of `search.languages`. */
+export interface How {
+  filters?: Record<string, Json>; sort?: string;
+  tags?: { kind: TagKind; name: string }[];
+  people?: { name: string; role: Role }[];
+  language?: Lang;
+}
 export interface Read { ref: string; kept?: Json; chapter?: string }
+/**
+ * Where a gallery kept under an older ref lives now: today's ref, or, where no rule turns the old ref into
+ * today's, the series it is in and what finds it in that series' chapter list (`matchMoved`).
+ */
+export type Moved = string | { series: string; match: Match };
+export interface Match {
+  number: number;
+  /** A volume. Left out: a chapter. */
+  kind?: 'volume';
+  language?: Lang;
+  /** When it was posted, where the gallery kept it: of several of its number, the one posted then. */
+  posted?: Seconds;
+  /** Values its `extra` holds: of several of its number, the one that holds them all. */
+  extra?: Record<string, Json>;
+}
 
 /** What `open` answers. Every call that reaches the site is asynchronous; the last five make no request. */
 export interface Calls {
@@ -116,12 +137,17 @@ export interface Calls {
   thumbs?(ref: string, next: Json, kept?: Json): Promise<Part<Thumb>>;
   archive?(ref: string, kept?: Json): Promise<{ url: Address }>;
   account?(): Promise<{ name: string } | null>;
-  derive(kept: Json): Item;
+  derive(kept: Json): Derived | null;
   link?(ref: string, kept?: Json): Address | null;
   reads?(address: Address): Read | null;
   shortId?(ref: string): string;
-  moved?(ref: string, kept: Json): string | null;
+  moved?(ref: string, kept: Json): Moved | null;
 }
+/**
+ * What `derive` answers of a kept record: the item as far as the record holds it. A field it lacks is left out, `ref` and
+ * `title` among them, and the gallery keeps its own; null where it holds nothing the source can read (calls.md).
+ */
+export type Derived = Omit<Item, 'ref' | 'title'> & Partial<Pick<Item, 'ref' | 'title'>>;
 export const CALLS = ['list', 'search', 'detailsOf', 'item', 'chapters', 'pages', 'page', 'cover', 'thumbs', 'archive',
   'account', 'derive', 'link', 'reads', 'shortId', 'moved'] as const;
 export type CallName = typeof CALLS[number];
@@ -239,6 +265,11 @@ export interface Sign {
   empty?: true;
   redirect?: string;
   wait?: number | { header: string };
+  /**
+   * For `check`: the site's page a person opens to pass it, where no site page earns the pass. `{url}`: the address of
+   * the request that met the sign, where the site shows its check in place of the page asked for.
+   */
+  page?: Address | '{url}';
 }
 export interface SitePage {
   name: string;
@@ -247,8 +278,30 @@ export interface SitePage {
   at?: 'start' | 'ready';
   routes?: string[];
   earns?: 'session' | Token;
+  /** Hosts besides the declared ones the page itself may load from (its scripts, styles, a check's frame). */
+  hosts?: HostPattern[];
+  /**
+   * The page does its work only once a check the site shows in it is passed (a challenge before its own scripts give
+   * what it's asked for): it needs a host whose pages pass that check (`needs` holds `check`).
+   */
+  check?: true;
 }
-export interface Token { from: string; param?: string; header?: string; on: HostPattern[]; refused: number[] }
+/** What the host hands a site page's function with its route and value: `(route, value, page)`. */
+export interface PageHandles {
+  /**
+   * Asks `read` until it gives a value (not undefined or null), and gives it; undefined once `within` milliseconds have
+   * passed with none (10 seconds at the most, the default). For a value the site's page sets in its own time, such as a
+   * token its check leaves in its storage: `page.ts` has no timers of its own.
+   */
+  wait<T>(read: () => T | null | undefined | Promise<T | null | undefined>, within?: number): Promise<T | undefined>;
+}
+/**
+ * The requests a token goes on (`on`): each a host pattern alone (every request to it), a host with a path's start as
+ * a bucket's `match` is ("api.example.org/books/data/"), or a Scope, which names a method and a path's pattern too.
+ */
+export interface Token { from: string; param?: string; header?: string; on: (string | Scope)[]; refused: number[] }
+/** Requests named as a bucket names the ones it holds (traffic.md): a host and a path's start, a method, a path's pattern. */
+export interface Scope { match: string; method?: 'GET' | 'POST'; path?: string }
 
 export type Basis =
   | { from: 'published'; url: Address }
@@ -256,8 +309,7 @@ export type Basis =
   | { from: 'measured'; date: string }
   | { from: 'default' };
 export interface Pace { interval?: number; jitter?: number; images?: number; concurrency?: number; basis: Basis }
-export interface Bucket {
-  match: string;
+export interface Bucket extends Scope {
   interval?: number;
   perMinute?: number;
   hold?: { remaining: string; resume: string };
@@ -266,7 +318,8 @@ export interface Bucket {
 export interface Rates { ahead?: number; pages?: number; jobs?: number }
 
 export type List = string | (Named & { id: string });
-export interface Search { tags?: TagKind[]; sorts?: List[] }
+/** `people`: the roles a person is found by in its search; `languages`: the languages a work is found in. */
+export interface Search { tags?: TagKind[]; people?: Role[]; languages?: Lang[]; sorts?: List[] }
 export const FILTER_KINDS = ['one', 'many', 'toggle', 'text'] as const;
 export interface Filter extends Partial<Named> {
   id: string;
@@ -289,14 +342,19 @@ export type Word = Named & { id: string };
 export interface Words { category?: Word[]; rating?: Word[] }
 export interface RefRule { shape?: string; of?: string; link?: string; reads?: string[]; short?: string }
 
-export const UNLOCKS = ['all', 'adult', 'bought', 'original', 'limits'] as const;
+export const UNLOCKS = ['all', 'adult', 'bought', 'original', 'archive', 'limits'] as const;
 export interface Auth {
   kind: 'window' | 'cookies' | 'key';
   unlocks: typeof UNLOCKS[number][];
   page?: Address;
   cookies?: string[];
   asks?: string[];
+  /** For a window: the names of the cookies on its domains that carry the sign-in, where the site names them. */
+  holds?: string[];
   key?: { setting: string; header?: string; param?: string; format?: string; on: HostPattern[] };
+  /** Where it unlocks `limits`: the pace, and the buckets, the library keeps to while the person is signed in. */
+  pace?: Pace;
+  buckets?: Bucket[];
 }
 export const SETTING_KINDS = ['toggle', 'one', 'many', 'text', 'secret', 'number'] as const;
 export interface Setting extends Named {

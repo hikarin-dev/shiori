@@ -6,16 +6,17 @@
 // What this host gives a source: requests, through the main process's sender; its site pages, in the main process's
 // hidden windows (a page that asks for it, or earns it a token; not one that earns a pass by a check, which no source
 // that needs it is run for); pictures put back together, drawn in a worker and encoded without loss (./arrange.ts);
-// the real clock. No setting has been chosen (each is its manifest's default) and no secret kept.
+// the real clock; and the key a person entered for a source's sign-in, kept by the main process (where it keeps one).
+// No setting has been chosen (each is its manifest's default).
 import { Budgets, PictureCap, type Budget } from '../sources/budget.ts';
 import { realClock, type Clock } from '../sources/clock.ts';
 import { SourceError } from '../sources/errors.ts';
-import { paceOf } from '../sources/manifest.ts';
+import { paceOf, signedInOf } from '../sources/manifest.ts';
 import { KEEP, Source, type SourceHost } from '../sources/source.ts';
 import type { Manifest } from '../sources/types.ts';
 import type { Port } from '../sources/frame/wire.ts';
 import { arranger, type Draw } from './arrange.ts';
-import { pageFor, senderFor, type Listed, type Surface } from './desktop.ts';
+import { pageFor, passFor, senderFor, type Listed, type Surface } from './desktop.ts';
 
 /** A source no call has used for this long is closed: as long as its lists are kept. */
 export const IDLE = KEEP;
@@ -55,6 +56,8 @@ export class Installed {
 
   /** Source `id` was signed in to or out of: its open instance lets go of what it had through the session before. */
   signed(id: string): void { this.opened.get(id)?.source?.forget(); }
+  /** Whether a sign-in to source `id` is kept, whether or not its site names the account. */
+  signedIn(id: string): Promise<boolean> { return this.surface.signedIn(id).catch(() => false); }
 
   /** `run` with source `id`, open. */
   async use<T>(id: string, run: (source: Source) => Promise<T>): Promise<T> {
@@ -105,15 +108,18 @@ export class Installed {
   // One budget per source for as long as the page runs, kept across its frame's openings.
   private budgetOf(m: Manifest): Budget {
     let budget = this.budget.get(m.id);
-    if (!budget) this.budget.set(m.id, budget = this.budgets.for(m, paceOf(m.pace), m.buckets ?? []));
+    if (!budget) this.budget.set(m.id, budget = this.budgets.for(m, paceOf(m.pace), m.buckets ?? [], signedInOf(m.auth)));
     return budget;
   }
   private hostOf(id: string): SourceHost {
     return {
       sender: senderFor(this.surface, id), clock: this.clock,
-      secret: async () => undefined, setting: async () => undefined,
+      // The key the main process keeps for the source's sign-in, asked afresh for each request the gate attaches it to.
+      secret: async (source, setting) => (await this.surface.secret(source, setting).catch(() => null)) ?? undefined,
+      setting: async () => undefined,
       arrange: this.arrange,
       page: pageFor(this.surface),
+      pass: passFor(this.surface),
     };
   }
 }

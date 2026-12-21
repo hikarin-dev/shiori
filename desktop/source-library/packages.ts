@@ -5,8 +5,8 @@
 // unavailable, with the reason, and never run in part (H6). And one working folder, a package in no index, for
 // development: its `manifest.json` as its author wrote it and its `source.js` as the tools build it, listed as
 // unreleased. A package whose site pages run a function has its `page.js` too, read and checked the same way. Of a
-// sign-in (`auth`), the site's own page in Shiori Desktop's window is given (windowSignIn); a source with another
-// kind runs signed out, and says so in `without`.
+// sign-in (`auth`), the site's own page in Shiori Desktop's window is given (windowSignIn), and pasting the site's
+// cookies into one (pastedSignIn); a source with another kind runs signed out, and says so in `without`.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
@@ -35,20 +35,24 @@ export interface Installed {
   without: Reason[];
 }
 
-/** What this host gives beyond requests (`needs`): site pages that ask for a source or earn it a token. */
-const GIVES: readonly string[] = ['page'];
-// A pass a site gives only to a page that passes its check is not one Shiori Desktop's windows earn.
+/** What this host gives beyond requests (`needs`): site pages that ask for a source, or earn it a token or a pass. */
+export const GIVES: readonly string[] = ['page'];
+// A check that wants more than a page that runs (`check: true`) is not one Shiori Desktop's windows pass.
 const NEEDS: Record<string, string> = {
   check: 'its site lets it in only once a check in the site\'s own page is passed, and Shiori Desktop\'s windows don\'t pass such checks',
 };
 const FILE = /^[a-z0-9][a-z0-9_-]*\.[a-z]+$/i;
 const [MAJOR, MINOR] = SPEC.split('.').map(Number);
 
-/** The sources in the index at `index` and the working folder at `working`, either left out for none. */
-export async function readInstalled(at: { index?: string | undefined; working?: string | undefined }): Promise<Installed[]> {
+/**
+ * The sources in the index at `index` and the working folder at `working`, either left out for none. `gives`: what the
+ * working folder's package may need beyond what this host gives, for the development start alone, which runs the cases
+ * that don't need it and leaves out those that do.
+ */
+export async function readInstalled(at: { index?: string | undefined; working?: string | undefined; gives?: string[] }): Promise<Installed[]> {
   const listed = at.index ? await fromIndex(at.index) : [];
   if (!at.working) return listed;
-  const own = await fromWorking(at.working);
+  const own = await fromWorking(at.working, at.gives ?? []);
   return [...listed.filter((p) => p.id !== own.id), own];
 }
 
@@ -94,7 +98,7 @@ async function fromEntry(dir: string, entry: Record<string, unknown>): Promise<I
   return { ...ruled(found, entry.needs), version };
 }
 
-async function fromWorking(dir: string): Promise<Installed> {
+async function fromWorking(dir: string, gives: string[]): Promise<Installed> {
   // (One that can't be read is named by its folder.)
   const named = basename(resolve(dir));
   const listed = (fault: Reason): Installed => ({ id: named, version: null, name: named, unreleased: true, unavailable: [fault], without: [] });
@@ -105,7 +109,7 @@ async function fromWorking(dir: string): Promise<Installed> {
   const page = await readFile(join(dir, 'page.js')).catch(() => undefined);
   const found = fromFiles(manifest, script, page, manifestFaults);
   if ('fault' in found) return listed(found.fault);
-  return { ...ruled(found, undefined), unreleased: true };
+  return { ...ruled(found, undefined, gives), unreleased: true };
 }
 
 interface Found { manifest: Manifest; script: string; page?: string }
@@ -126,31 +130,54 @@ function fromFiles(manifest: Buffer, script: Buffer, page: Buffer | undefined, f
 }
 
 // What it can't do here (H6), and what it runs without.
-function ruled({ manifest, script, page }: Found, indexNeeds: unknown): Installed {
+function ruled({ manifest, script, page }: Found, indexNeeds: unknown, gives: string[] = []): Installed {
   const declared = [(manifest as Partial<Published>).needs, indexNeeds].flatMap((needs) => (Array.isArray(needs) ? needs.map(String) : []));
-  const needs = [...new Set([...needsOf(manifest), ...declared])].filter((need) => !GIVES.includes(need));
+  const needs = [...new Set([...needsOf(manifest), ...declared])].filter((need) => !GIVES.includes(need) && !gives.includes(need));
   const unavailable = needs.map((need) => ({ why: need in NEEDS ? need : 'needs', says: NEEDS[need] ?? `it needs "${need}", which this Shiori Desktop doesn't know: it needs an update` }));
-  const without = manifest.auth && !windowSignIn(manifest) ? [{ why: 'sign-in', says: SIGNED_OUT[manifest.auth.kind] }] : [];
+  const without = manifest.auth && !windowSignIn(manifest) && !pastedSignIn(manifest) ? [{ why: 'sign-in', says: SIGNED_OUT[manifest.auth.kind] }] : [];
   return { id: manifest.id, version: null, name: manifest.name, manifest, ...(unavailable.length ? {} : { script, ...(page !== undefined ? { page } : {}) }), unavailable, without };
 }
 
-// Why a source with a sign-in runs signed out here, by the kind of its sign-in.
+// Why a source with a sign-in runs signed out here, by the kind of its sign-in. (A key: the main process keeps one and
+// hands it to the gate (keys.ts, surface.ts), but nothing here lets a person enter it yet: the source's secret setting
+// drawn in its settings, kept by keys.ts, removed by signing out; and the budget told who is signed in, for the
+// limits a key raises.)
 const SIGNED_OUT: Record<NonNullable<Manifest['auth']>['kind'], string> = {
   window: 'its sign-in names cookies of a site it doesn\'t ask, which signing out would clear: it runs signed out',
-  cookies: 'signing in by pasting its site\'s cookies isn\'t in Shiori Desktop: it runs signed out',
+  cookies: 'its sign-in names cookies of a site it doesn\'t ask, which signing out would clear: it runs signed out',
   key: 'signing in with a key its site gave isn\'t in Shiori Desktop: it runs signed out',
 };
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
 
 /**
  * The sign-in a source offers here (requests.md, Accounts): its site's own sign-in page, opened in Shiori Desktop's
- * window (source-sign-in.js), and the domains whose cookies signing out clears. Only a sign-in of the kind `window`,
- * and only where each of those domains is a name one of its declared hosts lies in or under: signing out never
- * clears another site's cookies. Null where there is none.
+ * window (source-sign-in.js), the domains whose cookies signing out clears, and, where the manifest names them, the
+ * names of the cookies that carry the sign-in (`holds`, sessions.ts). Only a sign-in of the kind `window`, and only
+ * where each of those domains is a name one of its declared hosts lies in or under: signing out never clears another
+ * site's cookies. Null where there is none.
  */
-export function windowSignIn(m: Manifest): { page: string; cookies: string[] } | null {
+export function windowSignIn(m: Manifest): { page: string; cookies: string[]; holds?: string[] } | null {
   const auth = m.auth;
-  if (auth?.kind !== 'window' || typeof auth.page !== 'string' || !Array.isArray(auth.cookies) || !auth.cookies.length) return null;
+  if (auth?.kind !== 'window' || typeof auth.page !== 'string' || !ownDomains(m)) return null;
+  return { page: auth.page, cookies: [...auth.cookies!], ...(auth.holds?.length ? { holds: [...auth.holds] } : {}) };
+}
+
+/**
+ * A sign-in by pasting (requests.md, Accounts), for a site whose own sign-in page can't be passed in that window: the
+ * names of the cookies the person pastes (`asks`), copied from the site in their own browser, and the domains each is
+ * kept for and signing out clears, held to the same rule as a window's (each name is a cookie's, as the manifest's
+ * check has it). Null where there is none.
+ */
+export function pastedSignIn(m: Manifest): { asks: string[]; cookies: string[] } | null {
+  const auth = m.auth;
+  if (auth?.kind !== 'cookies' || !Array.isArray(auth.asks) || !auth.asks.length || !ownDomains(m)) return null;
+  return { asks: [...auth.asks], cookies: [...auth.cookies!] };
+}
+
+// Whether the sign-in names domains, each one a name one of the source's declared hosts lies in or under.
+function ownDomains(m: Manifest): boolean {
+  const domains = m.auth?.cookies;
+  if (!Array.isArray(domains) || !domains.length) return false;
   const hosts = m.hosts.map((h) => {
     const host = (typeof h === 'string' ? h : h.host).replace(/:.*$/, '');
     const labels = host.replace(/^\*\./, '').split('.');
@@ -158,8 +185,7 @@ export function windowSignIn(m: Manifest): { page: string; cookies: string[] } |
     return { fixed: labels.slice(starred + 1).join('.'), wild: host.startsWith('*.') || starred >= 0 };
   });
   const ofSource = (d: string) => hosts.some(({ fixed, wild }) => fixed === d || fixed.endsWith(`.${d}`) || (wild && d.endsWith(`.${fixed}`)));
-  if (!auth.cookies.every((d) => typeof d === 'string' && DOMAIN.test(d) && ofSource(d))) return null;
-  return { page: auth.page, cookies: [...auth.cookies] };
+  return domains.every((d) => typeof d === 'string' && DOMAIN.test(d) && ofSource(d));
 }
 
 function specReason(spec: unknown): Reason | null {

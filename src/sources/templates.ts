@@ -3,10 +3,10 @@
 //
 // A hole is `{name}` or `{name:8}` (the first 8 characters). A name is `ref`, a part named in the ref's
 // `shape`, `home`, or a name of the source's own: something the site needs beside the ref, which travels with
-// it as "kept".
+// it as "kept". A stored page's key may also name a value its gallery keeps: `{extra.name}`.
 import type { Json, Manifest, Read, RefRule } from './types.ts';
 
-const HOLE = /\{([a-z][A-Za-z0-9]*)(?::([1-9][0-9]?))?\}/g;
+const HOLE = /\{([a-z][A-Za-z0-9]*|extra\.[A-Za-z_][A-Za-z0-9_]*)(?::([1-9][0-9]?))?\}/g;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export interface Hole { name: string; take?: number }
@@ -74,11 +74,14 @@ function shapeOf(address: string): Shape | null {
     query: [...url.searchParams.entries()],
   };
 }
-// The pattern is read as an address too, with each hole swapped for a mark a URL keeps as it is.
+// The pattern is read as an address too, with each hole swapped for a mark a URL keeps as it is. Where one
+// segment holds several holes, each but the last stops at the first text that follows it, as a ref's parts do:
+// `{ref}-{slug}` reads `ab12-some-title` as `ab12` and `some-title`.
 const MARK = '\u0000';
 function piece(text: string, names: string[], value: string, into: Record<string, string>): boolean {
   let n = 0;
-  const re = new RegExp(`^${text.split(MARK).map(escape).join('(.+)')}$`);
+  const between = text.split(MARK).map(escape);
+  const re = new RegExp(`^${between.map((t, i) => t + (i === between.length - 1 ? '' : i === between.length - 2 ? '(.+)' : '(.+?)')).join('')}$`);
   const m = re.exec(value);
   if (!m) return false;
   for (const got of m.slice(1)) {
@@ -138,13 +141,17 @@ export function readAddress(manifest: Pick<Manifest, 'home' | 'refs'>, address: 
   return null;
 }
 
-/** The library's own key for a stored page, and a source's declared one (continuity.pageKey). */
+/**
+ * The library's own key for a stored page, and a source's declared one (continuity.pageKey). `kept` is the `extra`
+ * its gallery keeps (a chapter's own, for a chapter's pages), which a declared key may name a value of: `{extra.name}`.
+ */
 export const PAGE_KEY = '{id}://{ref}/{n}.{ext}';
-export function pageKey(manifest: Pick<Manifest, 'id' | 'refs' | 'continuity'>, rule: RefRule, ref: string, n: number, ext: string): string {
+export function pageKey(manifest: Pick<Manifest, 'id' | 'refs' | 'continuity'>, rule: RefRule, ref: string, n: number, ext: string, kept?: Json): string {
   const parts = refParts(rule, ref) ?? { ref };
   // A ref with a shape is written as its parts in order, with a slash between them.
   const written = rule.shape ? holes(rule.shape).map((h) => parts[h.name] ?? '').join('/') : ref;
-  const key = fill(manifest.continuity?.pageKey ?? PAGE_KEY, { ...parts, ref: written, id: manifest.id, n: String(n), ext });
-  if (key === null) throw new Error(`page key: "${manifest.continuity?.pageKey}" names a part the ref "${ref}" hasn't`);
+  const extra = Object.fromEntries(Object.entries(keptValues(kept)).map(([name, value]) => [`extra.${name}`, value]));
+  const key = fill(manifest.continuity?.pageKey ?? PAGE_KEY, { ...extra, ...parts, ref: written, id: manifest.id, n: String(n), ext });
+  if (key === null) throw new Error(`page key: "${manifest.continuity?.pageKey}" names a part the ref "${ref}" hasn't, or a value its gallery doesn't keep`);
   return key;
 }

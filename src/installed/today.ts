@@ -15,7 +15,9 @@
 //   cover(value)                           → { bytes, type }
 //   link(ref)                              → an address, or null
 //   account()                              → { name }: who is signed in to its site, or null for no one (and for a
-//                                            source with no such sign-in, which isn't asked)
+//                                            source with no such sign-in, which isn't asked). A sign-in kept here counts
+//                                            where its site names no one or the source can't say (`account` not offered):
+//                                            { name: '' }, signed in with no name
 //   length(ref)                            → how many pages a work or a chapter has: its page list's
 //   read(gallery, page)                    → null: the library's gallery of the source read at that page (./reading.ts)
 //   leave(gallery)                         → null: the reader left it
@@ -33,7 +35,7 @@ import { asSourceError, SourceError } from '../sources/errors.ts';
 import type { Source } from '../sources/source.ts';
 import { readAddress } from '../sources/templates.ts';
 import { SPEC, type Card, type Chapter, type Filter, type How, type Item, type Json, type List, type Manifest, type Part, type Picture, type Published,
-  type TagKind, type Text, type Thumb } from '../sources/types.ts';
+  type Role, type TagKind, type Text, type Thumb } from '../sources/types.ts';
 import type { Listed } from './desktop.ts';
 import type { Installed } from './host.ts';
 import type { Reading } from './reading.ts';
@@ -52,7 +54,8 @@ export interface TodayItem extends Entry {
   chapters?: { ref: string; title: string; locked: boolean; length?: number; extra?: Json }[];
 }
 export interface TodayThumb { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } }
-export type Reply = { ok: true; value: unknown } | { ok: false; code: string; message: string };
+/** `page`, with the code `check`: the site's page a person passes what it shows them first on. */
+export type Reply = { ok: true; value: unknown } | { ok: false; code: string; message: string; page?: string };
 
 const named = (list: List): Named => (typeof list === 'string' ? list : { id: list.id, name: list.name });
 
@@ -65,14 +68,14 @@ export function sourceOf(p: Listed): TodaySource | null {
     lists: m.lists.map(named), search: !!m.search,
     ...(m.filters ? { filters: m.filters.map(filterOf) } : {}),
     ...(m.search?.sorts ? { sorts: m.search.sorts.map(named) } : {}),
-    ...(m.search?.tags ? { tags: m.search.tags.filter((kind) => SEARCHED.includes(kind)) } : {}),
+    ...(searched(m).length ? { tags: searched(m) } : {}),
     detailsApart: m.details === 'apart',
     ...(signsIn(p) ? { signIn: true } : {}),
   };
 }
-/** Whether its site is signed in to in Shiori Desktop's window: its manifest's sign-in is of that kind, and the main
- * process, which read the package, doesn't say it runs signed out. */
-const signsIn = (p: Listed) => p.manifest?.auth?.kind === 'window' && !p.without.some((r) => r.why === 'sign-in');
+/** Whether its site is signed in to in a window of Shiori Desktop's: its manifest's sign-in is the site's page there or
+ * its cookies pasted into one, and the main process, which read the package, doesn't say it runs signed out. */
+const signsIn = (p: Listed) => (p.manifest?.auth?.kind === 'window' || p.manifest?.auth?.kind === 'cookies') && !p.without.some((r) => r.why === 'sign-in');
 const filterOf = (f: Filter): TodayFilter => ({
   id: f.id, ...(f.name ? { name: f.name } : {}), kind: f.kind, ...(f.on ? { on: f.on } : {}),
   ...(f.options ? { options: f.options.map(named) } : {}), ...(f.default !== undefined ? { default: f.default } : {}),
@@ -86,7 +89,13 @@ const TYPES: Partial<Record<TagKind, string>> = {
 };
 const SEARCHED: TagKind[] = ['tag', 'tag:female', 'tag:male', 'parody', 'character', 'group'];
 // The roles the library calls an artist.
-const ARTIST = ['story', 'art', 'author'];
+const ARTIST: Role[] = ['story', 'art', 'author'];
+// The role an artist pressed or typed is searched by: the first the search finds a person by that the library calls one.
+const artistRole = (m: Manifest) => m.search?.people?.find((role) => ARTIST.includes(role));
+/** The library's types of tag a source's search takes: its tags' of a kind both have, `artist` where it finds a person the
+ * library calls one, and `language` where it finds a work by a language. */
+const searched = (m: Manifest): string[] => [...(m.search?.tags ?? []).filter((kind) => SEARCHED.includes(kind)),
+  ...(artistRole(m) ? ['artist'] : []), ...(m.search?.languages?.length ? ['language'] : [])];
 // A language's name as the library's language tags have it, by its code (the first name for a code), else by its
 // primary part.
 const LANGUAGES = new Map<string, string>();
@@ -154,17 +163,30 @@ export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, shor
 export const thumbOf = (t: Thumb): TodayThumb => ({ page: t.page, picture: typeof t.picture === 'object' && t.picture !== null && !Array.isArray(t.picture) && 'x' in t.picture
   ? { ...(t.picture as { x: number; y: number; w: number; h: number }), picture: pictureValue((t.picture as { picture: Picture }).picture) } : pictureValue(t.picture) });
 
-/** Today's `how` ({ filters?, sort?, tags?: [{ type, name }] }) as the model's; undefined where it says nothing. */
-export function howOf(how: unknown): How | undefined {
+/**
+ * Today's `how` ({ filters?, sort?, tags?: [{ type, name }] }) as the model's: an artist as a person by the role `m`'s
+ * search finds one by, a language by its name as the language's code; undefined where it says nothing, and null where
+ * it asks what the search can't find by (a language it doesn't name).
+ */
+export function howOf(how: unknown, m: Manifest): How | undefined | null {
   const h = (how ?? {}) as { filters?: Record<string, Json>; sort?: string; tags?: { type: string; name: string }[] };
+  const tags = (h.tags ?? []).filter((t) => t.type !== 'artist' && t.type !== 'language').map((t) => ({ kind: t.type as TagKind, name: t.name }));
+  const role = artistRole(m);
+  const people = role ? (h.tags ?? []).filter((t) => t.type === 'artist').map((t) => ({ name: t.name, role })) : [];
+  const languages = (h.tags ?? []).filter((t) => t.type === 'language').map((t) => (LANG_NAME_TO_CODE as Record<string, string>)[t.name.toLowerCase()]);
+  if (languages.length > 1 || languages.some((code) => !code || !m.search?.languages?.includes(code))) return null;
   const out: How = { ...(h.filters ? { filters: h.filters } : {}), ...(h.sort ? { sort: h.sort } : {}),
-    ...(h.tags?.length ? { tags: h.tags.map((t) => ({ kind: t.type as TagKind, name: t.name })) } : {}) };
+    ...(tags.length ? { tags } : {}), ...(people.length ? { people } : {}), ...(languages[0] ? { language: languages[0] } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 
-/** A failure as Browse words it: the model's codes, those today's page has no line for as `unavailable`. */
-export function failureOf(thrown: unknown): { code: string; message: string } {
+/**
+ * A failure as Browse words it: the model's codes, those today's page has no line for as `unavailable`. A check is one
+ * a person can pass where it names the page they pass it on.
+ */
+export function failureOf(thrown: unknown): { code: string; message: string; page?: string } {
   const e = asSourceError(thrown);
+  if (e.code === 'check' && e.page) return { code: 'check', message: e.message, page: e.page };
   return { code: ['check', 'banned', 'quota'].includes(e.code) ? 'unavailable' : e.code, message: e.message };
 }
 
@@ -193,8 +215,12 @@ async function answer(reading: Reading, source: string | null, call: string, arg
   };
   const known = () => reading.known(source, text(0));
   switch (call) {
-    case 'list': return installed.use(source, (s) => part(s, s.list(text(0), next, howOf(args[3]))));
-    case 'search': return installed.use(source, (s) => part(s, s.search(text(0), next, howOf(args[3]))));
+    case 'list': return installed.use(source, (s) => part(s, s.list(text(0), next, howOf(args[3], m) ?? undefined)));
+    case 'search': {
+      const how = howOf(args[3], m);
+      // (A language the search can't find a work in finds nothing.)
+      return how === null ? { items: [], next: null } : installed.use(source, (s) => part(s, s.search(text(0), next, how)));
+    }
     case 'item': return installed.use(source, async (s) => {
       const item = await s.item(text(0), (await known()).kept);
       const roster = m.kind === 'works' ? [] : await s.roster(item);
@@ -214,7 +240,11 @@ async function answer(reading: Reading, source: string | null, call: string, arg
       return s.link(text(0), kept, chapter ? 'chapter' : 'item');
     });
     case 'length': return installed.use(source, async (s) => (await s.pages(text(0), (await known()).kept)).length);
-    case 'account': return signsIn(found) ? installed.use(source, async (s) => (s.has.has('account') ? s.account() : null)) : null;
+    case 'account': {
+      if (!signsIn(found)) return null;
+      const who = await installed.use(source, async (s) => (s.has.has('account') ? s.account() : null));
+      return who ?? ((await installed.signedIn(source)) ? { name: '' } : null);
+    }
     case 'read': return reading.read(source, text(0), Number(args[1]));
     case 'leave': return reading.leave(source, text(0));
     default: throw new SourceError('not-found', `no call ${call}`);

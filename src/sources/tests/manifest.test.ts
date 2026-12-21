@@ -16,14 +16,18 @@ test('S1.1 a manifest that fits has no faults', () => {
     buckets: [{ match: 'api.example.org/at-home/', perMinute: 40, hold: { remaining: 'x-ratelimit-remaining', resume: 'x-ratelimit-retry-after' }, basis: { from: 'published', url: 'https://example.org/limits' } }],
     shares: 'example-servers', rates: { ahead: 3, pages: 4, jobs: 2 },
     pages: [{ name: 'front', url: 'https://example.org/', run: 'serve', at: 'ready', routes: ['ask', 'token'], earns: { from: 'token', param: 'crt', on: ['api.example.org'], refused: [400, 401] } }],
-    search: { tags: ['tag', 'genre'], sorts: ['latest', { id: 'best', name: 'Best' }] },
+    search: { tags: ['tag', 'genre'], people: ['art', 'story'], languages: ['en', 'ja'], sorts: ['latest', { id: 'best', name: 'Best' }] },
     filters: [{ id: 'status', name: 'Status', kind: 'one', options: ['any', { id: 'done', name: 'Completed' }], default: 'any' }, { id: 'full', name: 'Full colour', kind: 'toggle', on: ['latest'] }],
     details: 'inline',
     refs: { item: { link: '{home}/t/{ref}', reads: ['{home}/t/{ref}'], short: '{ref:8}' }, chapter: { shape: '{title}~{chapter}', of: '{title}', reads: ['{home}/t/{title}/{chapter}'] } },
     defaults: { category: 'audio drama', rating: 'mature', language: 'en', direction: 'rtl', title: 'en' },
     words: { category: [{ id: 'audio drama', name: 'Audio drama', names: { ja: 'ドラマCD' } }], rating: [{ id: 'mature', name: 'Mature' }] },
     gives: ['cover', 'tags', 'chapters', 'chapter.number', 'counts.chapters'],
-    auth: { kind: 'key', unlocks: ['limits'], key: { setting: 'key', header: 'authorization', format: 'Key {key}', on: ['api.example.org'] } },
+    auth: {
+      kind: 'key', unlocks: ['archive', 'limits'], key: { setting: 'key', header: 'authorization', format: 'Key {key}', on: ['api.example.org'] },
+      pace: { interval: 250, basis: { from: 'reference', url: 'https://example.org/limits' } },
+      buckets: [{ match: 'api.example.org/at-home/', perMinute: 80, basis: { from: 'published', url: 'https://example.org/limits' } }],
+    },
     settings: [{ id: 'key', name: 'API key', kind: 'secret' }, { id: 'quality', name: 'Quality', kind: 'one', options: ['original', 'saver'] }, { id: 'pages', name: 'Pages', kind: 'number', default: 5, min: 1, max: 10 }],
     continuity: { pageKey: 'ex://{title}/{chapter}/{n}.{ext}', moves: true },
     na: { 'S3.10': { reason: 'The site serves no page thumbnails', evidence: 'https://example.org/t/1' } },
@@ -40,6 +44,19 @@ test('S1.1 a missing field, a wrong shape and a field the schema doesn\'t know a
   assert.deepEqual(faultsOf({ spec: '1.7' }).map((f) => f.at), ['spec'], 'a later minor than this library reads');
   assert.deepEqual(faultsOf({ gives: ['cover', 'colour'] }).map((f) => f.at), ['gives[1]']);
   assert.deepEqual(faultsOf({ lists: ['popular', 'popular'] }).map((f) => f.at), ['lists']);
+});
+
+test('S1.1 a search finds a person by a role of the model\'s, and a work by a language\'s code', () => {
+  assert.deepEqual(faultsOf({ search: { people: ['artist'], languages: ['english'] } }).map((f) => f.at), ['search.people[0]', 'search.languages[0]']);
+  assert.deepEqual(faultsOf({ search: { people: [], languages: [] } }).map((f) => f.at), ['search.people', 'search.languages']);
+});
+
+test('an id of the source\'s own is one word: lower case letters, digits, - and _, starting with a letter', () => {
+  const status = (options: unknown[]) => faultsOf({ filters: [{ id: 'status', name: 'Status', kind: 'many', options }], search: {} }).map((f) => f.at);
+  assert.deepEqual(status(['on_hiatus', 'not-yet', { id: 'done2', name: 'Done' }]), [], 'a site\'s own value with an underscore is one word');
+  assert.deepEqual(status(['On_hiatus']), ['filters[0].options[0]']);
+  assert.deepEqual(status(['on hiatus']), ['filters[0].options[0]']);
+  assert.deepEqual(status(['_hiatus']), ['filters[0].options[0]']);
 });
 
 test('each kind of fault names its point', () => {
@@ -63,15 +80,65 @@ test('each kind of fault names its point', () => {
   assert.deepEqual(points({ buckets: [{ match: 'api.example.org/x/', interval: 100, perMinute: 5, basis: { from: 'measured', date: '2026-12-10' } }] }), ['S8.3']);
 });
 
+test('S8.3 a bucket may name a method and the pattern its path fits', () => {
+  const bucket = (more: Record<string, unknown>) => faultsOf({ buckets: [{ match: 'api.example.org/galleries/', perMinute: 2, basis: { from: 'measured', date: '2026-12-10' }, ...more }] }).map((f) => [f.at, f.point]);
+  assert.deepEqual(bucket({ method: 'POST', path: '/galleries/{id}/download' }), []);
+  assert.deepEqual(bucket({ method: 'PUT' }), [['buckets[0].method', 'S8.3']]);
+  assert.deepEqual(bucket({ path: 'galleries/{id}' }), [['buckets[0].path', 'S8.3']], 'from its first /');
+  assert.deepEqual(bucket({ path: '/galleries/{id' }), [['buckets[0].path', 'S8.3']]);
+  assert.deepEqual(bucket({ path: '{home}/galleries/{id}' }), [['buckets[0].path', 'S8.3']]);
+});
+
+test('S7.1 S8.1 S8.3 a sign-in that unlocks limits says the pace and the buckets kept to while signed in, and only it', () => {
+  const key = { setting: 'key', header: 'authorization', on: ['example.org'] };
+  const settings = [{ id: 'key', name: 'Key', kind: 'secret' }];
+  const reference = { from: 'reference', url: 'https://example.org/limits' };
+  const auth = (more: Record<string, unknown>) => faultsOf({ settings, auth: { kind: 'key', key, ...more } }).map((f) => [f.at, f.point]);
+  assert.deepEqual(auth({ unlocks: ['limits'], pace: { interval: 250, basis: reference } }), []);
+  assert.deepEqual(auth({ unlocks: ['limits'], buckets: [{ match: 'example.org/search', perMinute: 20, basis: reference }] }), []);
+  assert.deepEqual(auth({ unlocks: ['limits'] }), [['auth.unlocks', 'S7.1']], 'higher limits are a pace or buckets');
+  assert.deepEqual(auth({ unlocks: ['archive'], pace: { interval: 250, basis: reference } }), [['auth', 'S7.1']], 'only where it unlocks limits');
+  assert.deepEqual(auth({ unlocks: ['limits'], pace: { interval: 250 } }), [['auth.pace.basis', 'S8.1']]);
+  assert.deepEqual(auth({ unlocks: ['limits'], pace: { basis: reference } }), [['auth.pace', 'S8.1']]);
+  assert.deepEqual(auth({ unlocks: ['limits'], buckets: [{ match: 'example.org/search', basis: reference }] }), [['auth.buckets[0]', 'S8.3']]);
+});
+
 test('what belongs together is checked together', () => {
   assert.ok(faultsOf({ auth: { kind: 'key', unlocks: ['limits'], key: { setting: 'key', header: 'x-key', on: ['example.org'] } } }).some((f) => f.at === 'auth.key.setting'));
   assert.ok(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'] } }).some((f) => f.at === 'auth.asks'));
+  assert.deepEqual(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'], asks: ['member_id', 'pass'] } }), []);
+  assert.deepEqual(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'], asks: ['a name', 'b=c', ''] } }).map((f) => f.at), ['auth.asks[0]', 'auth.asks[1]', 'auth.asks[2]'], 'each a cookie\'s name');
+  const window = { kind: 'window', unlocks: ['all'], page: 'https://example.org/login', cookies: ['example.org'] };
+  assert.deepEqual(faultsOf({ auth: { ...window, holds: ['session'] } }), [], 'a window may name the cookies that carry its sign-in');
+  assert.deepEqual(faultsOf({ auth: { ...window, holds: ['a name'] } }).map((f) => f.at), ['auth.holds[0]'], 'each a cookie\'s name');
+  assert.deepEqual(faultsOf({ auth: { kind: 'cookies', unlocks: ['all'], cookies: ['example.org'], asks: ['pass'], holds: ['pass'] } }).map((f) => [f.at, f.point]), [['auth.holds', 'S7.1']], 'a window\'s alone');
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/' }] }).some((f) => f.at === 'pages[0]'));
   assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://elsewhere.example/', earns: 'session' }] }).some((f) => f.at === 'pages[0].url'));
+  assert.deepEqual(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', hosts: ['fonts.example.net'] }] }), [], 'hosts its page itself loads from');
+  assert.ok(faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', hosts: ['*'] }] }).some((f) => f.at.startsWith('pages[0].hosts')));
+  const earning = (on: unknown[]) => faultsOf({ pages: [{ name: 'p', url: 'https://example.org/', run: 'f', routes: ['t'], earns: { from: 't', param: 'k', on, refused: [403] } }] }).map((f) => f.at);
+  assert.deepEqual(earning(['api.example.org', 'api.example.org/data/', { match: 'api.example.org/detail/', method: 'POST', path: '/detail/{id}/{key}' }]), [],
+    'a token goes on a host, a path\'s start, or requests named as a bucket names them');
+  assert.deepEqual(earning(['*/data/', { match: '*' }, { match: 'api.example.org/', path: 'detail/{id}' }]),
+    ['pages[0].earns.on[0]', 'pages[0].earns.on[1].match', 'pages[0].earns.on[2].path']);
+  assert.deepEqual(earning([{ match: 'api.example.org/', method: 'PUT' }]), ['pages[0].earns'], 'a GET or a POST');
   assert.ok(faultsOf({ filters: [{ id: 'a', name: 'A', kind: 'one' }], search: {} }).some((f) => f.at === 'filters[0].options'));
   assert.ok(faultsOf({ filters: [{ id: 'a', name: 'A', kind: 'toggle' }] }).some((f) => f.at === 'search'));
   assert.ok(faultsOf({ refs: { item: {}, chapter: { reads: ['{home}/c/{ref}'] } } }).some((f) => f.at === 'refs.chapter.of'));
   assert.ok(faultsOf({ continuity: { pageKey: 'ex://{ref}/{n}' } }).some((f) => f.at === 'continuity.pageKey'));
+  assert.deepEqual(faultsOf({ continuity: { pageKey: 'https://example.org/{extra.media_id}/{n}.{ext}' } }), [], 'a page key may name a value the gallery keeps');
+  assert.ok(faultsOf({ refs: { item: { link: '{home}/g/{extra.media_id}' } } }).some((f) => f.at === 'refs.item.link'), 'no other template may');
+});
+
+test('S4.7 a check a person passes names the page they pass it on, where no site page earns the pass', () => {
+  const check = { is: 'check', status: 403, text: 'captcha' };
+  assert.deepEqual(faultsOf({ signs: [check] }).map((f) => [f.at, f.point]), [['signs[0].page', 'S4.7']]);
+  assert.deepEqual(faultsOf({ signs: [{ ...check, page: 'https://example.org/' }] }), []);
+  assert.deepEqual(faultsOf({ signs: [check], pages: [{ name: 'pass', url: 'https://example.org/', earns: 'session' }] }), [], 'a page that earns the pass is the page');
+  assert.deepEqual(faultsOf({ signs: [{ ...check, page: 'https://elsewhere.example/' }] }).map((f) => f.at), ['signs[0].page'], 'on a declared host');
+  assert.deepEqual(faultsOf({ signs: [{ is: 'banned', status: 403, page: 'https://example.org/' }] }).map((f) => f.at), ['signs[0].page'], 'only a check has one');
+  assert.deepEqual(faultsOf({ signs: [{ ...check, page: '{url}' }] }), [], 'the address of the request that met it');
+  assert.deepEqual(faultsOf({ signs: [{ ...check, page: '{home}/g' }] }).map((f) => f.at), ['signs[0].page'], 'and no other template');
 });
 
 test('S10.1 a site of a family takes its family\'s fields, and joins `site` key by key', () => {
@@ -83,7 +150,9 @@ test('S10.1 a site of a family takes its family\'s fields, and joins `site` key 
 test('what a manifest asks of a host, and the library\'s numbers where it gives none', () => {
   assert.deepEqual(needsOf({}), []);
   assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', run: 'serve', routes: ['a'] }] }), ['page']);
-  assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session' }] }), ['page', 'check']);
+  assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session' }] }), ['page'], 'a check its page passes by itself');
+  assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', earns: 'session', check: true }] }), ['page', 'check'], 'one not every host\'s page passes');
+  assert.deepEqual(needsOf({ pages: [{ name: 'p', url: 'https://example.org/', run: 'serve', routes: ['a'], check: true }] }), ['page', 'check'], 'a page that works only once the site\'s check is passed in it');
   assert.deepEqual(paceOf({ basis: { from: 'default' } }), { interval: 1000, jitter: 0, images: 3, concurrency: 1 });
   assert.deepEqual(ratesOf({ pages: 5 }), { ahead: 2, pages: 5, jobs: 2 });
 });

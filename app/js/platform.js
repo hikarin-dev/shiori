@@ -61,6 +61,11 @@ export const installed = typeof globalThis.shioriDesktop?.installed?.call === 'f
 export const sourceSignIn = typeof globalThis.shioriDesktop?.sourceSignIn === 'function'
   ? { signIn: globalThis.shioriDesktop.sourceSignIn, signOut: globalThis.shioriDesktop.sourceSignOut } : null;
 
+// A page of an installed source's site that asks something of the person first (an age page, a warning), shown in a
+// window of the desktop app on the session its requests use: (sourceId, address) → resolves once that window is closed.
+// Null anywhere else.
+export const sourceCheck = typeof globalThis.shioriDesktop?.sourceCheck === 'function' ? globalThis.shioriDesktop.sourceCheck : null;
+
 // ── Change feed ──────────────────────────────────────────────────────────────────────────
 // One beacon `{ gid, context, n, at }` per gallery mutation, delivered to every same-origin context so
 // each surface re-reads just the gallery that changed (see store.js).

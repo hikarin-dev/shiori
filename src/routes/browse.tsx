@@ -195,19 +195,19 @@ function Whole({ t, source, list, q, how, page = 1 }: { t: Translate; source: st
     <>
       <Toolbar t={t} source={source} list={list} q={q} how={how} />
       {error && !data
-        ? <Failure t={t} error={error} onRetry={() => refetch()} />
+        ? <Failure t={t} source={source} error={error} onRetry={() => refetch()} />
         : whole && !entries.length ? <EmptyState id="browseNone">{t('browse.no_results')}</EmptyState>
         : (
           <Grid source={source} entries={cards} holding={holding} detailed={detailed}>
             {size ? (
               <div className="browse-pager">
-                {isFetchNextPageError && <Failure t={t} error={error} onRetry={() => fetchNextPage()} className="justify-center" />}
+                {isFetchNextPageError && <Failure t={t} source={source} error={error} onRetry={() => fetchNextPage()} className="justify-center" />}
                 <Pagination page={page} count={pages} onPage={(n) => toPage(n)} />
               </div>
             ) : (
               <div className="browse-more">
                 {isFetchingNextPage ? <div className="flex justify-center"><Spinner size="sm" /></div>
-                  : error ? <Failure t={t} error={error} onRetry={() => fetchNextPage()} className="justify-center" />
+                  : error ? <Failure t={t} source={source} error={error} onRetry={() => fetchNextPage()} className="justify-center" />
                   : (held || hasNextPage) && <Ahead key={`${parts}:${shown}`} onNear={() => (held ? setShown((n) => n + GRID_STEP) : fetchNextPage())} />}
               </div>
             )}

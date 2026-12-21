@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Budget, Budgets, PictureCap, PRIORITY, type TrafficEntry } from '../budget.ts';
+import { Budget, Budgets, PictureCap, PRIORITY, bucketFits, type TrafficEntry } from '../budget.ts';
 import { SourceError } from '../errors.ts';
 import { VirtualClock } from '../testing/clock.ts';
 import type { Bucket } from '../types.ts';
@@ -10,7 +10,7 @@ function make(pace: Partial<{ interval: number; jitter: number; images: number; 
   const clock = new VirtualClock(0);
   const log: TrafficEntry[] = [];
   const cap = new PictureCap(most);
-  const budget = new Budget('example', { interval: 1000, jitter: 0, images: 3, concurrency: 1, ...pace }, buckets, { clock, cap, log: (e) => log.push(e) });
+  const budget = new Budget('example', 'example', { interval: 1000, jitter: 0, images: 3, concurrency: 1, ...pace }, buckets, { clock, cap, log: (e) => log.push(e) });
   return { clock, log, cap, budget };
 }
 const page = new URL('https://example.org/list'), pic = new URL('https://img.example.org/1.jpg');
@@ -82,6 +82,36 @@ test('L2.3 a bucket holds its own pace, and holds on the headers that say none a
   assert.deepEqual(after.sort((a, b) => a - b), [3100, at + 60_000], 'the bucket waits for the time named; the rest goes on at the pace');
 });
 
+test('L2.3 a bucket may name a method and the pattern a path fits, beside its host and its path\'s start', () => {
+  const download = bucketFits({ match: 'api.example.org/galleries/', method: 'POST', path: '/galleries/{id}/download', perMinute: 2, basis });
+  const at = (path: string) => new URL(path, 'https://api.example.org');
+  assert.equal(download(at('/galleries/12/download?format=zip'), 'POST'), true, 'a parameter the pattern doesn\'t name is ignored');
+  assert.equal(download(at('/galleries/12/download/'), 'POST'), true);
+  assert.equal(download(at('/galleries/12/download'), 'GET'), false, 'another method');
+  assert.equal(download(at('/galleries/12'), 'POST'), false, 'another path');
+  assert.equal(download(at('/galleries/12/pages/download'), 'POST'), false, 'a hole fits one segment');
+  assert.equal(download(new URL('https://example.org/galleries/12/download'), 'POST'), false, 'another host');
+  const any = bucketFits({ match: 'api.example.org/galleries/', perMinute: 15, basis });
+  assert.equal(any(at('/galleries/12/download'), 'POST'), true, 'one that names neither fits every method and path under its start');
+});
+
+test('L2.3 a request is held by the first bucket it fits, in the order declared', async () => {
+  const gallery: Bucket = { match: 'api.example.org/galleries/', method: 'GET', perMinute: 20, basis };
+  const download: Bucket = { match: 'api.example.org/galleries/', method: 'POST', path: '/galleries/{id}/download', perMinute: 2, basis };
+  const k = make({ interval: 0, concurrency: 4 }, [gallery, download]);
+  const one = async (starts: number[], url: string, method: 'GET' | 'POST') => {
+    const release = await k.budget.turn(new URL(url), { priority: PRIORITY.asked, picture: false, method });
+    starts.push(k.clock.now());
+    release();
+  };
+  const read: number[] = [], downloads: number[] = [];
+  await Promise.all([
+    one(read, 'https://api.example.org/galleries/1', 'GET'), one(downloads, 'https://api.example.org/galleries/1/download', 'POST'),
+    one(read, 'https://api.example.org/galleries/2', 'GET'), one(downloads, 'https://api.example.org/galleries/2/download', 'POST'),
+  ]);
+  assert.deepEqual([read, downloads], [[0, 3000], [0, 30_000]], 'the gallery\'s limit and the download\'s, apart');
+});
+
 test('L2.6 a throttle holds everything, halves the pace, and the pace steps back after twenty clean answers', async () => {
   const k = make();
   const starts: number[] = [];
@@ -142,6 +172,39 @@ test('L2.1 S8.4 sources that share servers are one visitor: one pace, the slowes
   a.answered(page, 'banned');
   assert.equal(b.halted, 'banned', 'one ban');
   assert.equal(c.halted, null);
+});
+
+test('L2.2 L2.3 while the person is signed in, the pace and the buckets declared for it are kept to in place of the source\'s own', async () => {
+  const clock = new VirtualClock(0);
+  const budgets = new Budgets({ clock, cap: new PictureCap(6) });
+  const own = { interval: 1000, jitter: 0, images: 3, concurrency: 1 };
+  const search: Bucket = { match: 'example.org/search', perMinute: 10, basis };
+  const budget = budgets.for({ id: 'a' }, own, [search], { pace: { ...own, interval: 250 }, buckets: [{ ...search, perMinute: 20 }] });
+  const starts: number[] = [];
+  const one = async (url: URL) => { const release = await budget.turn(url, { priority: PRIORITY.asked, picture: false }); starts.push(clock.now()); release(); budget.answered(url, 'ok'); };
+  const searched = new URL('https://example.org/search?q=a');
+  await Promise.all([one(page), one(page)]);
+  assert.deepEqual(starts, [0, 1000], 'signed out: its own pace');
+  budget.signed('a', true);
+  assert.deepEqual(budget.running, { interval: 250, images: 3, slow: 1 });
+  starts.length = 0;
+  await Promise.all([one(page), one(page), one(searched), one(searched)]);
+  assert.deepEqual(starts.map((t) => t - starts[0]!), [0, 250, 500, 3500], 'signed in: its pace, and its bucket of 20 a minute');
+  budget.signed('a', false);
+  assert.deepEqual(budget.running, { interval: 1000, images: 3, slow: 1 }, 'signed out again: its own');
+  const other = budgets.for({ id: 'b' }, own, []);
+  other.signed('b', true);
+  assert.deepEqual(other.running, { interval: 1000, images: 3, slow: 1 }, 'a source that declares nothing for it keeps its own');
+});
+
+test('L2.1 a shared budget keeps to the slowest of its sources, each as it stands signed in or out', async () => {
+  const clock = new VirtualClock(0);
+  const budgets = new Budgets({ clock, cap: new PictureCap(6) });
+  const own = { interval: 1000, jitter: 0, images: 3, concurrency: 1 };
+  const a = budgets.for({ id: 'a', shares: 'servers' }, own, [], { pace: { ...own, interval: 250 } });
+  budgets.for({ id: 'b', shares: 'servers' }, { ...own, interval: 500 }, []);
+  a.signed('a', true);
+  assert.equal(a.running.interval, 500, 'b, signed out, is the slower');
 });
 
 test('L2.12 a `tell` is outside the pace, and capped at one for each picture fetched', async () => {

@@ -3,7 +3,7 @@
 import { afterEach } from 'node:test';
 import { Budgets, PictureCap, type TrafficEntry } from '../budget.ts';
 import { Gate, type GateHost, type Incoming, type Outgoing, type Sender } from '../gate.ts';
-import { paceOf } from '../manifest.ts';
+import { paceOf, signedInOf } from '../manifest.ts';
 import { VirtualClock } from '../testing/clock.ts';
 import { serve } from '../frame/serve.ts';
 import type { Port } from '../frame/wire.ts';
@@ -55,23 +55,26 @@ export interface Exchange { source: string; name: string; route: string; value: 
 
 /**
  * A gate over a scripted sender, with its clock, its traffic log and what was sent. `page` answers an exchange with a
- * site page (null where left out), and every one is kept in `exchanges`.
+ * site page (null where left out), and every one is kept in `exchanges`; `pass` opens the page that earns a pass (one
+ * that passes where left out), each opening kept in `passes`.
  */
 export function gateOver(script: (request: Outgoing, n: number) => Reply, more: Partial<Manifest> = {},
-  o: { secret?: string; pictures?: number; page?: (name: string, route: string, value: Json | undefined) => Promise<Json> } = {}) {
+  o: { secret?: string; pictures?: number; page?: (name: string, route: string, value: Json | undefined) => Promise<Json>; pass?: (name: string) => Promise<void> } = {}) {
   const clock = new VirtualClock(1_000_000);
   const log: TrafficEntry[] = [];
   const m = manifest(more);
   const budgets = new Budgets({ clock, cap: new PictureCap(o.pictures ?? 6), log: (entry) => log.push(entry) });
-  const budget = budgets.for(m, paceOf(m.pace), m.buckets ?? []);
+  const budget = budgets.for(m, paceOf(m.pace), m.buckets ?? [], signedInOf(m.auth));
   const sender = scripted(clock, script);
   const exchanges: Exchange[] = [];
+  const passes: { source: string; name: string; at: number }[] = [];
   const host: GateHost = {
     sender, clock, secret: async () => o.secret,
     page: async (source, name, route, value) => { exchanges.push({ source, name, route, value, at: clock.now() }); return o.page ? o.page(name, route, value) : null; },
+    pass: async (source, name) => { passes.push({ source, name, at: clock.now() }); if (o.pass) await o.pass(name); },
   };
   const gate = new Gate(m, budget, host);
-  return { gate, budget, budgets, clock, log, sent: sender.sent, manifest: m, sender, host, exchanges };
+  return { gate, budget, budgets, clock, log, sent: sender.sent, manifest: m, sender, host, exchanges, passes };
 }
 
 // An open port keeps a test's process alive, so each is closed when its test ends, pass or fail.

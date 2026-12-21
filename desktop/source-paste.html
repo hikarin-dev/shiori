@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>
+  :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+  body { margin: 18px; }
+  p { margin: 0 0 12px; }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; }
+  input { width: 100%; box-sizing: border-box; padding: 7px 8px; font: inherit; }
+  .note { margin: 12px 0 0; font-size: 12px; opacity: 0.75; }
+  .buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  button { font: inherit; padding: 5px 14px; }
+</style>
+<!-- A source's sign-in by pasting its site's cookies (source-sign-in.js). The fields are made, and what is typed handed
+     to the main process once, by the preload (source-paste-preload.cjs); the page itself has no script and keeps
+     nothing. -->
+<form id="paste">
+  <p>Sign in to <b id="site"></b> in your browser, then copy each of these cookies of the site from it and paste it here.</p>
+  <div id="fields"></div>
+  <p class="note">Kept encrypted on this computer. Signing out removes them.</p>
+  <p class="note" id="failed" hidden></p>
+  <div class="buttons"><button type="button" id="cancel">Cancel</button><button type="submit">Keep</button></div>
+</form>
+<div id="kept" hidden>
+  <p>Kept.</p>
+  <div class="buttons"><button type="button" id="close">Close</button></div>
+</div>
+</html>

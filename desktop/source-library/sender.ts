@@ -37,11 +37,26 @@ export interface SenderNet {
 /** A request this sender won't send, and why. */
 export class Refused extends Error {}
 
-/** Electron's `net` on `session`: its requests made there, and names resolved there. */
-export const onSession = (net: { request(options: NetOptions & { session: Session }): NetRequest }, session: Session): SenderNet => ({
-  request: (options) => net.request({ ...options, session }),
-  resolve: async (host) => (await session.resolveHost(host)).endpoints.map((e) => (e.family === 'ipv6' ? `[${e.address}]` : e.address)),
-});
+// Marks a request that carries the session, for `withOwn` to know it by; it is taken off before anything is sent.
+const CARRIES = 'x-shiori-session';
+
+/**
+ * Electron's `net` on `session`: its requests made there, and names resolved there. A request that carries the session
+ * is sent every cookie the site's own page would send. Chromium keeps a cookie its site marks `Partitioned` for that
+ * site's pages alone, and leaves it off a request no page made; a site may give its check's pass as one.
+ * Everything that leaves on the session, a page's requests among it, leaves only where `may` says so.
+ */
+export function onSession(net: { request(options: NetOptions & { session: Session }): NetRequest }, session: Session, may: (url: string) => boolean = () => true): SenderNet {
+  withOwn(session, may);
+  return {
+    request: (options) => {
+      const request = net.request({ ...options, session });
+      if (options.credentials === 'include') request.setHeader(CARRIES, '1');
+      return request;
+    },
+    resolve: async (host) => (await session.resolveHost(host)).endpoints.map((e) => (e.family === 'ipv6' ? `[${e.address}]` : e.address)),
+  };
+}
 
 export interface SourceSender {
   /** Sends `asked` for source `source`. Resolves once the answer's head has come; its body is read by `read`. */
@@ -133,6 +148,21 @@ function incoming(url: URL, response: NetResponse, request: NetRequest, signal: 
       response.on('aborted', () => fail(new Error('the answer was cut short')));
     }),
   };
+}
+
+// Puts on each request that carries the session the cookies `session` holds for its address and Chromium left off. Where
+// one of the same name is there with another value, the one left off is the site's own page's, and goes in its place.
+function withOwn(session: Session, may: (url: string) => boolean): void {
+  session.webRequest.onBeforeSendHeaders((details, answer) => {
+    if (!may(details.url)) { answer({ cancel: true }); return; }
+    if (!(CARRIES in details.requestHeaders)) { answer({}); return; }
+    const { [CARRIES]: _mark, ...requestHeaders } = details.requestHeaders;
+    void session.cookies.get({ url: details.url }).then((held) => {
+      const sent = new Map((requestHeaders.Cookie ?? '').split('; ').filter(Boolean).map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)] as const));
+      for (const { name, value } of held) if (sent.get(name) !== value) sent.set(name, value);
+      if (sent.size) requestHeaders.Cookie = [...sent].map(([name, value]) => `${name}=${value}`).join('; ');
+    }, () => {}).then(() => answer({ requestHeaders }));
+  });
 }
 
 const lowered = (headers: Record<string, string | string[]>): Record<string, string> =>

@@ -68,7 +68,7 @@ function install(spec) {
   if (window !== window.top) return;   // (the page alone: the sources' frames are in it)
   const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
   // (`slow`: ms each page's picture takes; `holdFrom`: the pictures of pages from that number on wait for release().)
-  const state = { sent: [], opened: [], answer: null, slow: 0, holdFrom: Infinity, held: [], signIns: [], signOuts: [] };
+  const state = { sent: [], opened: [], answer: null, slow: 0, holdFrom: Infinity, held: [], signIns: [], signOuts: [], checks: [] };
   state.release = () => { state.holdFrom = Infinity; state.held.splice(0).forEach((go) => go()); };
   const bodies = new Map();
   let frames = 0;
@@ -90,6 +90,8 @@ function install(spec) {
       return frame;
     },
     close: async () => {},
+    // (No key is entered for any source here.)
+    secret: async () => null,
     async send(id, request, ask) {
       state.sent.push([id, request.url]);
       const n = /\/(\d+)\.png$/.exec(request.url)?.[1];
@@ -116,16 +118,18 @@ function install(spec) {
   globalThis.shioriDesktop = { installed: { sources: () => ask(null, 'sources', []), call: ask } };
   // (`signIn`: the desktop app's window signs in here, each press heard with what it was handed.)
   if (spec.signIn) Object.assign(globalThis.shioriDesktop, { sourceSignIn: async (...args) => { state.signIns.push(args); }, sourceSignOut: async (...args) => { state.signOuts.push(args); } });
+  // (`passes`: addresses of the site the person's pass, in the window of a page of it, answers anew.)
+  if (spec.passes) globalThis.shioriDesktop.sourceCheck = async (...args) => { state.checks.push(args); Object.assign(spec.site, spec.passes); };
   globalThis.__installed = state;
 }
 
-async function open(t, path, { sources = SOURCES, site = SITE, helped = [{ id: 'side', name: 'Helper Side', lists: ['latest'], search: true }], signIn = false, script = SCRIPT } = {}) {
+async function open(t, path, { sources = SOURCES, site = SITE, helped = [{ id: 'side', name: 'Helper Side', lists: ['latest'], search: true }], signIn = false, passes = null, script = SCRIPT } = {}) {
   const ctx = await browser.createBrowserContext();
   t.after(() => ctx.close().catch(() => {}));
   const page = await openPage(ctx, origin);
   t.after(async () => { await page.close().catch(() => {}); assert.deepEqual(page.problems, []); });
   await helperSays(page, { sources: [...helped, { id: 'other', name: 'Helper Other', lists: ['latest'], search: false }] });
-  await page.evaluateOnNewDocument(install, { sources, site, signIn, script, boot: readFileSync(join(builtSite(), 'source-frame', 'boot.js'), 'utf8') });
+  await page.evaluateOnNewDocument(install, { sources, site, signIn, passes, script, boot: readFileSync(join(builtSite(), 'source-frame', 'boot.js'), 'utf8') });
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
   return page;
 }
@@ -181,11 +185,12 @@ test('installed sources on Browse: listed before a helper\'s, one of the same id
     [['inst', 'Installed'], ['side', 'Installed Side'], ['work', 'Working (unreleased)'], ['other', 'Helper Other']]);
 });
 
-// Signing in: one source whose site is signed in to in the desktop app's window, and one whose sign-in is of another
-// kind; an item of each the site answers only to someone signed in.
+// Signing in: one source whose site is signed in to in the desktop app's window, and one whose sign-in is by a key,
+// which no window takes; an item of each the site answers only to someone signed in.
 const SIGN_SOURCES = [
   { manifest: manifest('inst', 'Installed', { auth: { kind: 'window', unlocks: ['adult'], page: 'https://api.example.org/login', cookies: ['example.org'] } }) },
-  { manifest: manifest('pasted', 'Pasted', { auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['session'] } }) }];
+  { manifest: manifest('keyed', 'Keyed', { settings: [{ id: 'key', name: 'API key', kind: 'secret' }],
+    auth: { kind: 'key', unlocks: ['adult'], key: { setting: 'key', header: 'authorization', on: ['api.example.org'] } } }) }];
 const SIGN_SITE = { 'https://api.example.org/item/locked': 'sign-in', 'https://api.example.org/me': { name: 'reader' } };
 const panelBrowse = async (page) => {
   await page.goto(`${origin}/settings`, { waitUntil: 'load' });
@@ -198,30 +203,74 @@ const rowOf = (page, id) => page.$eval(`#browseSources [data-source="${id}"]`, (
 test('installed sources signed in to: Browse\'s sign-in line and button for one the desktop app\'s window signs in to, pressing it handing over its id alone; Settings\' signed-in line and sign-out; none for another kind', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=inst&item=locked', { sources: SIGN_SOURCES, site: SIGN_SITE, signIn: true, helped: [] });
-  await until(page, () => !!document.querySelector('.browse-item .browse-sign-in'), null, { what: 'the sign-in line' });
+  await until(page, () => !!document.querySelector('.browse-item .browse-asked'), null, { what: 'the sign-in line' });
   assert.match(await page.$eval('.browse-item .browse-info', (e) => e.textContent), /Sign-in required\.\s*Sign in/);
-  await page.click('.browse-item .browse-sign-in');
+  await page.click('.browse-item .browse-asked');
   await until(page, () => globalThis.__installed.signIns.length === 1, null, { what: 'the desktop app asked' });
-  await until(page, () => !document.querySelector('.browse-item .browse-sign-in')?.disabled, null, { what: 'its sign-in done' });
+  await until(page, () => !document.querySelector('.browse-item .browse-asked')?.disabled, null, { what: 'its sign-in done' });
   assert.deepEqual(await page.evaluate(() => globalThis.__installed.signIns), [['inst']], 'its id, and nothing else');
   assert.ok((await page.evaluate(() => globalThis.__installed.sent.map(([id, url]) => `${id} ${url}`))).includes('inst https://api.example.org/me'),
     'who is signed in asked of the source once the window closed');
 
   // Another kind of sign-in: the line, and no button.
-  await page.goto(`${origin}/browse?source=pasted&item=locked`, { waitUntil: 'load' });
+  await page.goto(`${origin}/browse?source=keyed&item=locked`, { waitUntil: 'load' });
   await until(page, () => /Sign-in required/.test(document.querySelector('.browse-item .browse-info')?.textContent ?? ''), null, { what: 'the other\'s line' });
-  await until(page, () => globalThis.__installed.opened.includes('pasted'), null, { what: 'asked of the other' });
-  assert.equal(await page.$('.browse-item .browse-sign-in'), null);
+  await until(page, () => globalThis.__installed.opened.includes('keyed'), null, { what: 'asked of the other' });
+  assert.equal(await page.$('.browse-item .browse-asked'), null);
 
   // Settings: who the site said is signed in, and Sign out; none for the other kind.
   await panelBrowse(page);
   await until(page, () => !!document.querySelector('#browseSources [data-source="inst"] [data-slot="account"]'), null, { what: 'its signed-in line' });
   assert.deepEqual(await rowOf(page, 'inst'), { account: 'Signed in as reader', action: 'sign-out' });
-  assert.deepEqual(await rowOf(page, 'pasted'), { account: null, action: null });
+  assert.deepEqual(await rowOf(page, 'keyed'), { account: null, action: null });
   await page.click('#browseSources [data-source="inst"] [data-action="sign-out"]');
   await until(page, () => !document.querySelector('#browseSources [data-source="inst"] [data-slot="account"]'), null, { what: 'signed out' });
   assert.deepEqual(await rowOf(page, 'inst'), { account: null, action: 'sign-in' });
   assert.deepEqual(await page.evaluate(() => globalThis.__installed.signOuts), [['inst']], 'its id, and nothing else');
+});
+
+// A site that asks something of the person first (an age page, a warning): the source's `check` sign, with its page.
+const ASKS = { asks: 'Are you over 18?' };
+const CHECK_SOURCES = [{ manifest: manifest('inst', 'Installed', { kind: 'works',
+  signs: [{ is: 'check', on: ['api.example.org'], text: 'Are you over 18?', page: 'https://api.example.org/age' }] }) }];
+const WORK = { ref: 'one', title: { en: 'One' }, category: 'manga', length: 2 };
+const lineOf = (page, within) => page.$eval(within, (e) => e.textContent);
+
+test('a site that asks something of the person first: its line and Open site, on a list, an item and a Read; pressing it hands over the page, and what failed is read again', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const asked = (page) => until(page, () => !!document.querySelector('.browse-asked[data-action="open-site"]'), null, { what: 'Open site' });
+  const site = { 'https://api.example.org/list/popular': ASKS, 'https://api.example.org/item/one': ASKS };
+  const passes = { 'https://api.example.org/list/popular': [card('one', 'One')], 'https://api.example.org/item/one': WORK };
+  const handed = (page) => page.evaluate(() => globalThis.__installed.checks);
+
+  // A row of the front page, then an item, each in a page of its own.
+  const front = await open(t, '/browse', { sources: CHECK_SOURCES, site, passes, helped: [] });
+  await asked(front);
+  assert.match(await lineOf(front, '.browse-failure'), /^This site wants you to confirm something first\.\s*Open site$/);
+  await front.click('.browse-asked');
+  await until(front, () => !document.querySelector('.browse-failure') && !!document.querySelector('.browse-run .browse-card'), null, { what: 'the row read again' });
+  assert.deepEqual(await handed(front), [['inst', 'https://api.example.org/age']]);
+
+  const item = await open(t, '/browse?source=inst&item=one', { sources: CHECK_SOURCES, site, passes, helped: [] });
+  await asked(item);
+  await item.click('.browse-asked');
+  await until(item, () => !!document.getElementById('browseRead'), null, { what: 'the item read again' });
+  assert.deepEqual(await handed(item), [['inst', 'https://api.example.org/age']]);
+
+  // Its pages alone behind it: said once Read is pressed, and reading goes on once passed.
+  const read = await open(t, '/browse?source=inst&item=one', { sources: CHECK_SOURCES, helped: [],
+    site: { ...site, 'https://api.example.org/item/one': WORK, 'https://api.example.org/pages/one': ASKS },
+    passes: { 'https://api.example.org/pages/one': pictures('one', 2) } });
+  await until(read, () => !!document.getElementById('browseRead') && !document.getElementById('browseRead').disabled, null, { what: 'Read' });
+  await read.click('#browseRead');
+  await asked(read);
+  await read.click('.browse-asked');
+  await until(read, () => location.pathname.startsWith('/reader'), null, { what: 'the reader, once passed' });
+
+  // Where no window can show the site: the line alone.
+  const none = await open(t, '/browse?source=inst&item=one', { sources: CHECK_SOURCES, site, helped: [] });
+  await until(none, () => /confirm something first/.test(document.querySelector('.browse-item .browse-failure')?.textContent ?? ''), null, { what: 'the line' });
+  assert.equal(await none.$('.browse-asked'), null);
 });
 
 // Read: a series whose chapter lists no page count, a work with its pages' thumbnails, and a work a gallery was made of

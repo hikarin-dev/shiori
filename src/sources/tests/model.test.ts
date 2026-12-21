@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SourceError } from '../errors.ts';
 import { declaredHosts } from '../hosts.ts';
-import { fit, givenBy, readAccount, readArchive, readCards, readChapters, readItem, readPages, readRead, readThumbs, refFault, shortIdFault, type ReadContext } from '../model.ts';
+import { fit, givenBy, matchMoved, readAccount, readArchive, readCards, readChapters, readDerived, readItem, readMoved, readPages, readRead, readThumbs, refFault, shortIdFault, type ReadContext } from '../model.ts';
 import type { Item } from '../types.ts';
 
 import { wordsOf } from '../manifest.ts';
@@ -41,6 +41,15 @@ test('L3.1 an answer that doesn\'t fit fails the call as changed', () => {
     { ref: 'a', title: 'T', rating: 'x' }, { ref: 'a', title: 'T', direction: 'up' }, { ref: 'a', title: 'T', tags: 'none' }, { ref: 'a', title: 'T', counts: { pages: 1.5 } },
     { ref: 'a', title: 'T', language: 'English' }, { ref: 'a', title: 'T', chapters: [{ ref: 'c', lock: {} }] }, { ref: 'a', title: 'T', people: [{ roles: ['art'] }] }]) {
     assert.throws(() => fit(readItem(bad, ctx)), (e) => e instanceof SourceError && e.code === 'changed', JSON.stringify(bad));
+  }
+});
+
+test('L6.4 derive answers an item as far as the kept record holds it, or null: a field it lacks is left out, a title among them', () => {
+  assert.deepEqual(fit(readDerived({ ref: 'a', tags: [{ kind: 'genre', name: 'action' }] }, ctx)), { ref: 'a', tags: [{ kind: 'genre', name: 'action' }] }, 'no title kept');
+  assert.deepEqual(fit(readDerived({ category: 'manga' }, ctx)), { category: 'manga' }, 'no ref either: the gallery keeps its own');
+  assert.deepEqual(fit(readDerived(null, ctx)), { none: true }, 'nothing it can read');
+  for (const bad of ['text', { ref: '' }, { title: 5 }, { posted: '2020' }]) {
+    assert.throws(() => fit(readDerived(bad, ctx)), (e) => e instanceof SourceError && e.code === 'changed', JSON.stringify(bad));
   }
 });
 
@@ -105,6 +114,8 @@ test('L3.4 sizes are capped', () => {
 test('L3.5 an address is https, and a picture\'s is on a declared host', () => {
   const fatal = (item: object, c = ctx) => readItem({ ref: 'a', title: 'T', ...item }, c).findings.filter((f) => f.fatal).map((f) => [f.at, f.point]);
   assert.deepEqual(fatal({ cover: 'https://elsewhere.example/c.jpg' }), [['item.cover', 'L3.5']]);
+  assert.throws(() => fit(readItem({ ref: 'a', title: 'T', cover: 'https://elsewhere.example/c.jpg' }, ctx)),
+    { message: 'item.cover is on elsewhere.example, a host the manifest doesn\'t declare' }, 'the error says what happened');
   assert.deepEqual(fatal({ cover: 'http://example.org/c.jpg' }), [['item.cover', 'L3.5']]);
   assert.deepEqual(fatal({ cover: { id: 5 } }), [['item.cover', 'L3.5']], 'a value is for a source that has the call');
   assert.deepEqual(fatal({ cover: { id: 5 } }, { ...ctx, calls: { cover: true, page: false } }), []);
@@ -118,7 +129,7 @@ test('a list\'s part, a chapter list\'s, pages and thumbnails', () => {
   assert.deepEqual(fit(readChapters({ items: [{ ref: 'c1', number: 1 }], next: null }, ctx)), { items: [{ ref: 'c1', number: 1 }], next: null });
   assert.deepEqual(fit(readPages([{ picture: 'https://a.cdn.example.net/1.jpg', width: 800, height: 1200 }], ctx)), [{ picture: 'https://a.cdn.example.net/1.jpg', width: 800, height: 1200 }]);
   assert.throws(() => fit(readPages([], ctx)), /at least one page/);
-  assert.throws(() => fit(readPages([{ picture: 'https://elsewhere.example/1.jpg' }], ctx)), /declares/);
+  assert.throws(() => fit(readPages([{ picture: 'https://elsewhere.example/1.jpg' }], ctx)), /doesn't declare/);
   assert.deepEqual(fit(readPages([{ picture: ['hash', 3] }], { ...ctx, calls: { cover: false, page: true } })), [{ picture: ['hash', 3] }]);
   const sheet = { picture: 'https://example.org/sheet.jpg', x: 0, y: 0, w: 100, h: 140 };
   assert.deepEqual(fit(readThumbs({ items: [{ page: 1, picture: sheet }, { page: 2, picture: 'https://example.org/t2.jpg' }], next: null }, ctx)).items.length, 2);
@@ -127,6 +138,32 @@ test('a list\'s part, a chapter list\'s, pages and thumbnails', () => {
   assert.deepEqual(fit(readAccount({ name: 'me' })), { name: 'me' });
   assert.deepEqual(fit(readAccount(null)), { none: true });
   assert.deepEqual(fit(readRead({ ref: 'a', kept: { token: 't' }, chapter: 'a~1' })), { ref: 'a', kept: { token: 't' }, chapter: 'a~1' });
+});
+
+test('S9.3 moved answers today\'s ref, or the series and what finds it in its chapter list', () => {
+  assert.equal(fit(readMoved('a~1')), 'a~1');
+  assert.deepEqual(fit(readMoved(null)), { none: true });
+  const match = { number: 3, kind: 'volume', language: 'en', posted: 1_700_000_000, extra: { type: 'official' } };
+  assert.deepEqual(fit(readMoved({ series: 'a', match })), { series: 'a', match });
+  for (const bad of ['', { series: 'a' }, { series: 'a', match: {} }, { series: 'a', match: { number: 'three' } }, { series: 'a', match: { number: 3, kind: 'chapter' } }, { series: 'a', match: { number: 3, extra: 'x' } }, { match: { number: 3 } }]) {
+    assert.throws(() => fit(readMoved(bad)), SourceError, JSON.stringify(bad));
+  }
+
+  const chapters = [
+    { ref: 'a~1', number: 3, language: 'en', posted: 1_600_000_000, extra: { type: 'unofficial' } },
+    { ref: 'a~2', number: 3, language: 'en', posted: 1_700_000_000, extra: { type: 'official' } },
+    { ref: 'a~3', number: 3, language: 'es', posted: 1_700_000_000 },
+    { ref: 'a~v-1', kind: 'volume' as const, number: 3, language: 'en' },
+  ];
+  const found = (m: object) => matchMoved({ number: 3, ...m }, chapters)?.ref ?? null;
+  assert.equal(found({ language: 'en', posted: 1_700_000_000 }), 'a~2', 'the one posted when it says');
+  assert.equal(found({ language: 'en', extra: { type: 'official' } }), 'a~2', 'else the one whose extra holds what it names');
+  assert.equal(found({ language: 'en', posted: 1, extra: { type: 'unofficial' } }), 'a~1');
+  assert.equal(found({ language: 'en' }), 'a~1', 'else the first of its number');
+  assert.equal(found({ language: 'es' }), 'a~3');
+  assert.equal(found({ kind: 'volume' }), 'a~v-1', 'a volume is found among the volumes');
+  assert.equal(found({ language: 'fr' }), null, 'none of its number and language: it stays as it is');
+  assert.equal(matchMoved({ number: 4 }, chapters), null);
 });
 
 test('S1.13 S1.14 what a ref and a short id may be', () => {

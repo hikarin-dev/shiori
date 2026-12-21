@@ -8,7 +8,7 @@ import { SourceError } from './errors.ts';
 import { httpsAddress, type DeclaredHosts } from './hosts.ts';
 import {
   DIRECTIONS, LOCK_KINDS, RELATIONS, ROLES, STATUSES, TAG_KINDS, WEEKDAYS,
-  type Card, type Chapter, type Item, type Json, type Page, type Part, type Picture, type Read, type Thumb,
+  type Card, type Chapter, type Derived, type Item, type Json, type Match, type Moved, type Page, type Part, type Picture, type Read, type Thumb,
 } from './types.ts';
 
 export interface Finding {
@@ -124,7 +124,7 @@ class Reader {
     if (this.ctx.calls[call]) return value === null ? this.bad(at, 'is a value for the source\'s own call') : this.json(value, at, CAPS.text * 4);
     const url = httpsAddress(value);
     if (!url) return this.bad(at, 'is an https address', 'L3.5');
-    return this.ctx.hosts.fits(url) ? value as string : this.bad(at, `is on a host the manifest declares (${url.host})`, 'L3.5');
+    return this.ctx.hosts.fits(url) ? value as string : this.bad(at, `is on ${url.host}, a host the manifest doesn't declare`, 'L3.5');
   }
   ref(value: unknown, at: string): string | undefined {
     if (typeof value !== 'string' || !value) return this.bad(at, 'is a ref');
@@ -175,11 +175,12 @@ function chapter(r: Reader, value: unknown, at: string): Chapter | undefined {
   });
 }
 
-function item(r: Reader, value: unknown, at: string): Item | undefined {
+// `partial`: derive's answer, where a field the kept record lacks is left out, `ref` and `title` among them.
+function item(r: Reader, value: unknown, at: string, partial = false): Item | undefined {
   const v = r.fields(value, at, ITEM);
   if (!v) return undefined;
-  const ref = r.ref(v.ref, `${at}.ref`);
-  const title = v.title === undefined ? r.bad(`${at}.title`, 'is needed') : r.byLanguage(v.title, `${at}.title`);
+  const ref = partial && v.ref === undefined ? undefined : r.ref(v.ref, `${at}.ref`);
+  const title = v.title === undefined ? (partial ? undefined : r.bad(`${at}.title`, 'is needed')) : r.byLanguage(v.title, `${at}.title`);
   if (v.title !== undefined && title === undefined && !r.findings.some((f) => f.fatal && f.at.startsWith(`${at}.title`))) r.bad(`${at}.title`, 'is needed');
   const sub = <T extends object>(name: string, known: readonly string[], read: (o: Record<string, unknown>, a: string) => { [K in keyof T]: T[K] | undefined }): T | undefined => {
     if (v[name] === undefined) return undefined;
@@ -195,7 +196,7 @@ function item(r: Reader, value: unknown, at: string): Item | undefined {
       for (const name of needs) if (out[name] === undefined) return r.findings.some((f) => f.at === `${a}.${String(name)}`) ? undefined : r.bad(`${a}.${String(name)}`, 'is needed');
       return out;
     };
-  if (ref === undefined || title === undefined) return undefined;
+  if (!partial && (ref === undefined || title === undefined)) return undefined;
   return kept<Item>({
     ref, title,
     altTitles: r.list(v.altTitles, `${at}.altTitles`, each<{ lang?: string; text: string }>(['lang', 'text'], (o, a) => ({ lang: r.lang(o.lang, `${a}.lang`), text: r.text(o.text, `${a}.text`) }), ['text'])),
@@ -248,6 +249,12 @@ const done = <T>(r: Reader, value: T | undefined): Reading<T> => ({ value: value
 export function readItem(value: unknown, ctx: ReadContext, at = 'item'): Reading<Item> {
   const r = new Reader(ctx);
   return done(r, item(r, value, at));
+}
+/** `derive`'s answer: an item as far as the kept record holds it (Derived), or null for nothing to read. */
+export function readDerived(value: unknown, ctx: ReadContext): Reading<Derived | { none: true }> {
+  const r = new Reader(ctx);
+  if (value === null) return done(r, { none: true as const });
+  return done(r, item(r, value, 'derive', true) as Derived | undefined);
 }
 function part<T>(r: Reader, value: unknown, at: string, each: (entry: unknown, at: string) => T | undefined): Part<T> | undefined {
   const v = r.fields(value, at, ['items', 'next']);
@@ -314,6 +321,36 @@ export function readRead(value: unknown): Reading<Read | { none: true }> {
   const v = r.fields(value, 'reads', ['ref', 'kept', 'chapter']);
   const ref = v && r.ref(v.ref, 'reads.ref');
   return done(r, !v || ref === undefined ? undefined : kept<Read>({ ref, kept: r.json(v.kept, 'reads.kept'), chapter: v.chapter === undefined ? undefined : r.ref(v.chapter, 'reads.chapter') }));
+}
+
+export function readMoved(value: unknown): Reading<Moved | { none: true }> {
+  const r = new Reader(PLAIN);
+  if (value === null) return done(r, { none: true as const });
+  if (typeof value === 'string') return done(r, r.ref(value, 'moved'));
+  const v = r.fields(value, 'moved', ['series', 'match']);
+  const series = v && r.ref(v.series, 'moved.series');
+  const m = v && r.fields(v.match, 'moved.match', ['number', 'kind', 'language', 'posted', 'extra']);
+  if (!m) return done<Moved>(r, undefined);
+  const number = m.number === undefined ? r.bad('moved.match.number', 'is needed') : r.number(m.number, 'moved.match.number');
+  const extra = m.extra === undefined ? undefined : isObject(m.extra) ? r.json(m.extra, 'moved.match.extra') as Record<string, Json> | undefined : r.bad('moved.match.extra', 'is an object');
+  const match = kept<Match>({
+    number: number!, kind: r.word(m.kind, 'moved.match.kind', ['volume']), language: r.lang(m.language, 'moved.match.language'),
+    posted: r.seconds(m.posted, 'moved.match.posted'), extra,
+  });
+  return done(r, series === undefined || number === undefined ? undefined : { series, match });
+}
+
+/**
+ * The chapter a moved gallery is, in its series' chapter list: of those of its number and kind (and language, where
+ * the match says one), the one posted when it says, else the one whose `extra` holds every value it names, else the
+ * first. Null where none is of its number: the gallery stays as it is.
+ */
+export function matchMoved(match: Match, chapters: readonly Chapter[]): Chapter | null {
+  const same = chapters.filter((ch) => ch.number === match.number && (ch.kind === 'volume') === (match.kind === 'volume')
+    && (match.language === undefined || ch.language === match.language));
+  const holds = (ch: Chapter) => isObject(ch.extra) && Object.entries(match.extra!).every(([key, value]) => sameJson((ch.extra as Record<string, unknown>)[key], value));
+  return (match.posted !== undefined ? same.find((ch) => ch.posted === match.posted) : undefined)
+    ?? (match.extra ? same.find(holds) : undefined) ?? same[0] ?? null;
 }
 
 /** A reading's value where it fits. Where it doesn't, the call fails as 'changed' (L3.1), saying what didn't. */

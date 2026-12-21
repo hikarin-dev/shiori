@@ -3,7 +3,9 @@
 // the source's manifest names, and nothing else is opened for an address, a source not installed or a sign-in of
 // another kind; what the site sets there is carried by the source's requests and seen by its site page; the runner
 // page then answers who is signed in; signing out clears the source's domains' cookies and no other's, closes its site
-// page, and the next request goes signed out. The site's log is the truth of what was sent.
+// page, and the next request goes signed out. A source whose sign-in is by pasting its site's cookies gets the app's
+// own window, a made-up value typed into it: kept as the site's own cookie, carried the same way, cleared the same way.
+// The site's log is the truth of what was sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -32,7 +34,7 @@ const SCRIPT = `globalThis.source = (h) => ({
 
 interface Seen { host: string; path: string; cookie: string | null }
 
-test('an installed source signed in to in Shiori Desktop\'s window, asked who is, and signed out', {
+test('an installed source signed in to in Shiori Desktop\'s window, or by pasting its cookies into one, asked who is, and signed out', {
   skip: process.platform !== 'win32' || !existsSync(electron), timeout: 200_000,
 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), 'shiori-source-accounts-test-'));
@@ -69,8 +71,10 @@ test('an installed source signed in to in Shiori Desktop\'s window, asked who is
     writeIndex(packages, [
       { manifest: manifest({ id: 'acct', name: 'Accounts', auth: { kind: 'window', unlocks: ['adult'], page: 'https://www.example.org/login', cookies: ['example.org'] },
         pages: [{ name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] }] }), page: PAGE, script: SCRIPT },
+      { manifest: manifest({ id: 'pasted', name: 'Pasted', auth: { kind: 'cookies', unlocks: ['all'], cookies: ['www.example.org'], asks: ['sid'] },
+        pages: [{ name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] }] }), page: PAGE, script: SCRIPT },
       { manifest: manifest({ id: 'keyed', settings: [{ id: 'key', name: 'Key', kind: 'secret' }],
-        auth: { kind: 'key', unlocks: ['limits'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
+        auth: { kind: 'key', unlocks: ['archive'], key: { setting: 'key', header: 'x-key', on: ['api.example.org'] } } }) },
     ]);
     const resultPath = join(temp, 'result.json');
     const env: Record<string, string | undefined> = { ...process.env, SHIORI_TEST_PROFILE: join(temp, 'profile'), SHIORI_TEST_RESULT: resultPath,
@@ -116,7 +120,27 @@ test('an installed source signed in to in Shiori Desktop\'s window, asked who is
     assert.equal(r.pagesAfterSignOut, 0);
     assert.deepEqual(r.whoSignedOut, { ok: true, value: null });
     assert.equal(r.itemSignedOut.ok && r.itemSignedOut.value.title, 'cookie:none');
-    assert.deepEqual([me(), reads()], [[null, 'sid=s3cret', null], [null, 'sid=s3cret', null]]);
+    assert.deepEqual([me().slice(0, 3), reads().slice(0, 3)], [[null, 'sid=s3cret', null], [null, 'sid=s3cret', null]]);
+
+    // By pasting: the app's own page with a password field named for the cookie, not shown; once kept it says so and
+    // nothing more, its field emptied. The cookie is the site's own for its domain: https only, unseen by the site's
+    // scripts, kept for a year. The sender and the site page's load carry it; the page's scripts can't read it.
+    assert.deepEqual(r.paste, { title: 'www.example.org', shown: false, url: 'source-paste.html?names=sid&site=www.example.org', labels: ['sid'], types: ['password'] });
+    assert.equal(r.pasteSays.trim().split(/\s+/).join(' '), 'Kept. Close');
+    assert.equal(r.pasteField, '');
+    assert.deepEqual(r.pastedCookies, [{ domain: '.www.example.org', secure: true, httpOnly: true, session: true }], 'ending with the session');
+    assert.deepEqual(r.pastedKept, { sid: 's3cret' }, 'kept where keys are');
+    assert.deepEqual(r.keptIn, ['pasted.cookies']);
+    assert.deepEqual(r.holdingIt, [], 'nothing in the profile holds it as itself');
+    assert.equal(r.pasted, 'answered');
+    assert.deepEqual(r.whoPasted, { ok: true, value: { name: 'reader' } });
+    assert.equal(r.itemPasted.ok && r.itemPasted.value.title, 'cookie:none');
+    assert.equal(reads()[3], 'sid=s3cret', 'its site page loaded with it');
+    assert.equal(r.pastedOut, 'answered');
+    assert.deepEqual(r.cookiesPastedOut, ['keep@img.cdn.example.net']);
+    assert.deepEqual(r.keptAfter, [], 'and forgotten');
+    assert.deepEqual(r.whoPastedOut, { ok: true, value: null });
+    assert.deepEqual(me().slice(3), ['sid=s3cret', null]);
     assert.equal(r.shown, 0, 'nothing shown');
   } finally {
     child?.kill();

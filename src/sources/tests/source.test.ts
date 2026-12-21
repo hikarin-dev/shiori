@@ -82,13 +82,16 @@ test('S3.12 a call that makes no request can ask for nothing', async () => {
   const k = await sourceOver(source((h) => ({
     derive: (kept) => { void h.fetch('https://example.org/x').catch(() => {}); return item(kept as Partial<Item>); },
     shortId: (ref) => ref.slice(0, 8),
-    moved: (ref) => (ref === 'old' ? 'new' : null),
+    moved: (ref) => (ref === 'old' ? 'new' : ref === '123' ? { series: 'a1', match: { number: 12, language: 'en', posted: 1_700_000_000 } }
+      : ref === 'bad' ? { series: 'a1', match: { kind: 'volume' } } as never : null),
   })), () => ({}));
   assert.deepEqual(await k.source.derive({ ref: 'z9' }), { ref: 'z9', title: 'A title' });
   assert.equal(k.sent.length, 0, 'what it asked for was refused');
   assert.equal(await k.source.shortId('0123456789abcdef'), '01234567');
   assert.equal(await k.source.moved('old', null), 'new');
   assert.equal(await k.source.moved('same', null), null);
+  assert.deepEqual(await k.source.moved('123', null), { series: 'a1', match: { number: 12, language: 'en', posted: 1_700_000_000 } }, 'what finds it in its series\' list');
+  assert.equal(await code(k.source.moved('bad', null)), 'changed', 'a match says the number it finds');
   k.close();
 });
 
