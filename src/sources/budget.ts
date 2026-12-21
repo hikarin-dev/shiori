@@ -42,7 +42,7 @@ export function bucketFits(bucket: Scope | Bucket): (url: URL, method: Method) =
   const match = pattern(host);
   const start = `/${path.join('/')}`;
   // The pattern is read against the path alone: one made-up host for both.
-  const fitsPath = (url: URL) => !bucket.path || readPattern(`bucket.invalid${bucket.path}`, `https://bucket.invalid${url.pathname}${url.search}`, '') !== null;
+  const fitsPath = (url: URL) => !bucket.path || readPattern(`bucket.invalid${bucket.path}`, `https://bucket.invalid/${url.pathname.slice(1)}${url.search}`, '') !== null;
   return (url, method) => match.fits(url.hostname, url.port) && url.pathname.startsWith(start) && (!bucket.method || bucket.method === method) && fitsPath(url);
 }
 /** Whether a request fits any of `scopes`, each a host pattern, a host with a path's start, or a Scope (a token's `on`). */

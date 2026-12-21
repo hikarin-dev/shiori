@@ -84,7 +84,7 @@ test('L2.3 a bucket holds its own pace, and holds on the headers that say none a
 
 test('L2.3 a bucket may name a method and the pattern a path fits, beside its host and its path\'s start', () => {
   const download = bucketFits({ match: 'api.example.org/galleries/', method: 'POST', path: '/galleries/{id}/download', perMinute: 2, basis });
-  const at = (path: string) => new URL(`https://api.example.org${path}`);
+  const at = (path: string) => new URL(path, 'https://api.example.org');
   assert.equal(download(at('/galleries/12/download?format=zip'), 'POST'), true, 'a parameter the pattern doesn\'t name is ignored');
   assert.equal(download(at('/galleries/12/download/'), 'POST'), true);
   assert.equal(download(at('/galleries/12/download'), 'GET'), false, 'another method');
