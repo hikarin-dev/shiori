@@ -31,6 +31,8 @@ export interface Surface {
   stop(ask: number): Promise<void>;
   /** One exchange with site page `name` of source `id`, whose frame this page has open. */
   page(id: string, name: string, route: string, value: Json | undefined): Promise<PageAnswer>;
+  /** Site page `name` of source `id`, which earns a pass, opened until it has loaded clear of the site's check. */
+  pass(id: string, name: string): Promise<PageAnswer>;
   /** The key the person entered for source `id`'s sign-in (its secret setting `setting`), or null where none is kept. */
   secret(id: string, setting: string): Promise<string | null>;
   /** Whether a sign-in to source `id` is kept (a key, pasted cookies, or the session its window set), whether or not its site names the account. */
@@ -39,15 +41,18 @@ export interface Surface {
 export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number; page?: string };
 
 /** The gate's way to a source's site page, over the main process's: the page's answer, or its failure with its code. */
-export const pageFor = (surface: Surface) => async (id: string, name: string, route: string, value: Json | undefined): Promise<Json> => {
+export const pageFor = (surface: Surface) => (id: string, name: string, route: string, value: Json | undefined): Promise<Json> => answered(surface.page(id, name, route, value));
+/** The same for a page that earns a pass: resolves once it has. */
+export const passFor = (surface: Surface) => async (id: string, name: string): Promise<void> => { await answered(surface.pass(id, name)); };
+async function answered(asked: Promise<PageAnswer>): Promise<Json> {
   let answer: PageAnswer;
-  try { answer = await surface.page(id, name, route, value); } catch (e) {
+  try { answer = await asked; } catch (e) {
     // (Refused: the source's frame was closed meanwhile.)
     throw new SourceError('unavailable', (e as Error).message);
   }
   if (answer.ok) return answer.value;
   throw new SourceError(answer.code, answer.message, { ...(answer.status !== undefined ? { status: answer.status } : {}), ...(answer.page !== undefined ? { page: answer.page } : {}) });
-};
+}
 
 /** A frame's port, as the preload posts it on `target`: { shioriSourcePort: frame } with the port, before or after `open` answers. */
 export function portsOn(target: Window): (frame: number) => Promise<Port> {

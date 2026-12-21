@@ -91,6 +91,7 @@ export function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>;
       return frame;
     },
     async close(frame) { closed.push(frame); },
+    async pass() { return { ok: true, value: null }; },
     async send(_id, request, ask) {
       sent.push({ ...request, ask, at: clock.now() });
       const waiting = o.hold?.(request.url);

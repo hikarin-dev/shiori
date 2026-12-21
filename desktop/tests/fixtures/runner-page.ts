@@ -23,7 +23,7 @@ async function sourceOf(id: string, manifest: Manifest) {
   const { frame, port } = await openFrame(id);
   const host: SourceHost = {
     sender: senderFor(desktop, id), clock: realClock, secret: async () => undefined,
-    arrange: async (picture) => picture, page: async () => null, setting: async () => undefined,
+    arrange: async (picture) => picture, page: async () => null, pass: async () => {}, setting: async () => undefined,
   };
   const source = await Source.open(manifest, port, budgets.for(manifest, paceOf(manifest.pace), manifest.buckets ?? []), host);
   return { frame, source };

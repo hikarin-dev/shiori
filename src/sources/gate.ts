@@ -50,6 +50,11 @@ export interface GateHost {
   secret(source: string, setting: string): Promise<string | undefined>;
   /** One exchange with a site page the manifest declares (H3): plain values in and out. Its turn is taken here. */
   page(source: string, name: string, route: string, value: Json | undefined): Promise<Json>;
+  /**
+   * Opens the site page `name` that earns a pass, on the sources' session, and resolves once it has loaded clear of the
+   * site's check, its cookies then the session's. Rejects with `check` where it doesn't clear by itself. Its turn is taken here.
+   */
+  pass(source: string, name: string): Promise<void>;
 }
 
 export const CAP = { text: 16 * 2 ** 20, picture: 64 * 2 ** 20 } as const;
@@ -78,6 +83,11 @@ export class Gate {
   private readonly flying = new Map<string, Promise<Answer | PictureAnswer>>();
   /** The token each page that earns one has earned, by the page's name, while it holds (L1.8). */
   private readonly tokens = new Map<string, { earning: Promise<string>; token?: string }>();
+  /** The page that earns a pass of the site's check, if the manifest declares one (L1.9). */
+  private readonly passer: SitePage | undefined;
+  /** A pass being earned, and when the last one was. */
+  private passing: Promise<void> | null = null;
+  private passed = -Infinity;
   /** Each page that earns a token, with the requests it goes on (`earns.on`). */
   private readonly earners: { page: Earner; fits: (url: URL, method: 'GET' | 'POST') => boolean }[];
 
@@ -86,6 +96,7 @@ export class Gate {
     this.hosts = declaredHosts(manifest.hosts);
     this.budget = budget;
     this.host = host;
+    this.passer = manifest.pages?.find((page) => page.earns === 'session');
     this.earners = (manifest.pages ?? []).filter((p): p is Earner => typeof p.earns === 'object').map((page) => ({ page, fits: scopesFit(page.earns.on) }));
   }
 
@@ -151,6 +162,19 @@ export class Gate {
     }
     this.budget.answered(url, means.is, { status: site.status, until: means.until ?? null, took: clock.now() - started });
     throw new SourceError(means.is, `the site answered ${site.status}`, { status: site.status, ...(means.is === 'throttled' ? { until: this.budget.held } : {}), ...(means.page ? { page: means.page } : {}) });
+  }
+
+  // ── A pass a site page earns (L1.9) ──
+
+  // The site's check passed on the page that earns it, once for every request that met it: one asked before the last
+  // pass came (`asked`) is only tried again. Opening the page takes a turn, as an exchange does.
+  private clear(page: SitePage, asked: number, priority: Priority): Promise<void> {
+    if (this.passed >= asked) return Promise.resolve();
+    this.passing ??= (async () => {
+      const release = await this.budget.turn(new URL(page.url), { priority, picture: false });
+      try { await this.host.pass(this.manifest.id, page.name); this.passed = this.host.clock.now(); } finally { release(); }
+    })().finally(() => { this.passing = null; });
+    return this.passing;
   }
 
   // ── Tokens a site page earns (L1.8) ──
@@ -245,12 +269,13 @@ export class Gate {
     if (o.form !== undefined) headers['content-type'] = 'application/x-www-form-urlencoded';
 
     const { clock } = this.host;
-    let failures = 0, again = 0, refusals = 0;
+    let failures = 0, again = 0, refusals = 0, cleared = false;
     for (;;) {
       // A token the request needs is earned before its own turn: earning takes a turn of its own.
       const earner = this.earner(first.url, method);
       if (earner) await this.earned(earner, priority);
       const release = await this.budget.turn(first.url, { priority, picture: kind === 'picture', method });
+      const asked = clock.now();
       let raw: Raw | typeof FAILED;
       try { raw = await this.once(kind, first, method, headers, body, o.see, progress); } finally { release(); }
 
@@ -270,10 +295,15 @@ export class Gate {
             // A picture cut short is a failed transfer, tried again like any other (L4.2).
             if (!(kind === 'picture' && error.code === 'unavailable' && error.status === undefined)) throw error;
           }
+        } else if (means.is === 'check' && this.passer && !cleared) {
+          // The site's check, which its own page passes: once, for one more try.
+          cleared = true;
+          await this.clear(this.passer, asked, priority);
+          continue;
         } else if (means.is === 'throttled') {
           throw new SourceError('throttled', 'the site said to slow down', { until: this.budget.held, status: incoming.status });
         } else if (means.is !== 'unavailable' && means.is !== 'redirect') {
-          throw new SourceError(means.is, `the site answered ${incoming.status}`, { status: incoming.status, ...(means.page ? { page: means.page } : {}) });
+          throw new SourceError(means.is, `the site answered ${incoming.status}`, { status: incoming.status, ...(means.page ? { page: means.page } : means.is === 'check' && this.passer ? { page: this.passer.url } : {}) });
         } else if (raw.rule.retry?.on.includes(incoming.status) && again < raw.rule.retry.times) {
           again++;
           await clock.wait(raw.rule.retry.wait).done;

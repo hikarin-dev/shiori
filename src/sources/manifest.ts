@@ -302,7 +302,7 @@ export function wordsOf(manifest: Pick<Manifest, 'words'>): Record<keyof Words, 
 /** What a manifest asks of a host beyond requests. */
 export function needsOf(manifest: Pick<Manifest, 'pages'>): Need[] {
   const pages = manifest.pages ?? [];
-  return [...(pages.length ? ['page' as const] : []), ...(pages.some((page) => page.earns === 'session' || page.check) ? ['check' as const] : [])];
+  return [...(pages.length ? ['page' as const] : []), ...(pages.some((page) => page.check) ? ['check' as const] : [])];
 }
 
 /** The library's own numbers, for a source that declares none (traffic.md). */

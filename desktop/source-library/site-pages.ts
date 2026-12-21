@@ -19,6 +19,10 @@
 // go only to the hosts the manifest declares;
 // it plays no sound. The session grants no permission and downloads nothing (source-sign-in.js prepareSession).
 //
+// A page that earns a pass (`earns: 'session'`) runs nothing of the source's: it is opened, hidden, until it has loaded
+// clear of the site's check, which the site's own page passes by itself or doesn't, and closed. What it leaves is the
+// site's cookies on the session, which the source's next requests carry.
+//
 // One page a source and name, opened on its first exchange, kept while it is used, closed after IDLE unused, on a
 // failure it may not recover from, and when the source's frame closes (surface.ts); opened again on the next exchange.
 import type { BrowserWindow, Debugger, Session, WebContents } from 'electron';
@@ -44,6 +48,8 @@ export interface PagedSource { id: string; manifest: Manifest; page?: string | u
 export interface SitePages {
   /** One exchange with page `name` of `source`: `value` handed to its function with `route`, its answer as plain values. */
   ask(source: PagedSource, name: string, route: unknown, value: unknown): Promise<PageAnswer>;
+  /** Page `name` of `source`, which earns a pass, opened until it has loaded clear of the site's check; `check` where it doesn't in time. */
+  pass(source: PagedSource, name: string): Promise<PageAnswer>;
   /** Closes every page of source `id`. */
   close(id: string): void;
 }
@@ -81,6 +87,8 @@ const CALL = `async function (route, value) {
     return { failed: { code: e && typeof e.code === 'string' ? e.code : null, message: String(e && e.message || e) } };
   }
 }`;
+/** The isolated world a page that earns a pass is read in: any number the page's own scripts can't be in. */
+const READING = 998;
 // The page script, run in a scope of its own: it leaves its exports at \`__page\`, and nothing on the window.
 // What a sign reads of a page that loaded: its title and the text it shows, capped.
 const WORDS = `(document.title + '\\n' + (document.body ? document.body.innerText : '')).slice(0, ${64 * 1024})`;
@@ -93,6 +101,11 @@ const atStart = (script: string, run: string, key: string) => `(() => {
   const shioriKey = ${JSON.stringify(key)};
   debugger;
 })();`;
+
+const failure = (thrown: unknown): PageAnswer => {
+  const why = thrown instanceof Failed ? thrown : new Failed('unavailable', String(thrown));
+  return { ok: false, code: why.code, message: why.message, ...(why.status !== undefined ? { status: why.status } : {}), ...(why.page !== undefined ? { page: why.page } : {}) };
+};
 
 interface Open {
   win: BrowserWindow;
@@ -139,20 +152,26 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
     if (!open.win.isDestroyed()) open.win.destroy();
   };
 
-  function openPage(key: string, source: PagedSource, page: SitePage & { run: string }): Open {
-    const hosts = declaredHosts(source.manifest.hosts);
+  // A hidden window for `page`, held to its hosts; `refused` hears of a navigation led off the source's.
+  function hidden(source: PagedSource, page: SitePage, refused: (why: Failed) => void): BrowserWindow {
     const win = new o.BrowserWindow({ show: false, focusable: false, skipTaskbar: true, webPreferences: {
       session: o.session, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
       webviewTag: false, spellcheck: false, disableDialogs: true, backgroundThrottling: false, navigateOnDragDrop: false,
     } });
-    const contents = win.webContents;
-    const contentsId = contents.id;
+    const contentsId = win.webContents.id;
     windows.set(contentsId, declaredHosts([...source.manifest.hosts, ...(page.hosts ?? [])]));
+    win.on('closed', () => { windows.delete(contentsId); });
+    guard(win.webContents, declaredHosts(source.manifest.hosts), (address) => refused(new Failed('unavailable', `the site's page "${page.name}" was led off its source's hosts, to ${hostOf(address)}`)));
+    return win;
+  }
+
+  function openPage(key: string, source: PagedSource, page: SitePage & { run: string }): Open {
+    const win = hidden(source, page, (why) => fail(why));
+    const contents = win.webContents;
     const open: Open = { win, dbg: contents.debugger, handle: null, waiting: new Set(), busy: 0, idle: null, closed: false, failed: null };
     const fail = (why: Failed) => shut(key, open, why);
-    win.on('closed', () => { windows.delete(contentsId); fail(new Failed('unavailable', 'the site\'s page was closed')); });
+    win.on('closed', () => fail(new Failed('unavailable', 'the site\'s page was closed')));
     contents.on('render-process-gone', () => fail(new Failed('unavailable', 'the site\'s page stopped')));
-    guard(contents, hosts, (address) => fail(new Failed('unavailable', `the site's page "${page.name}" was led off its source's hosts, to ${hostOf(address)}`)));
     void load(open, contents, source, page, fail).catch(() => fail(new Failed('unavailable', `the site's page "${page.name}" didn't open`)));
     return open;
   }
@@ -226,6 +245,41 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
     await contents.loadURL(page.url).catch(() => {});
   }
 
+  // `page` opened until a document of it is read as clear of the site's check: each document is read as it's ready (no
+  // need for its pictures), and one that still shows the check is left to lead on by itself, within a page's time to load.
+  async function clear(source: PagedSource, page: SitePage): Promise<void> {
+    const limit = clock.wait(LOAD);
+    let win: BrowserWindow | null = null;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        void limit.done.then(() => reject(new Failed('check', `the site's check didn't clear by itself on its page "${page.name}"`, { page: page.url })));
+        win = hidden(source, page, reject);
+        const contents = win.webContents;
+        let status = 200;
+        win.on('closed', () => reject(new Failed('unavailable', 'the site\'s page was closed')));
+        contents.on('render-process-gone', () => reject(new Failed('unavailable', 'the site\'s page stopped')));
+        contents.on('did-navigate', (_event, _url, code) => { status = code; });
+        contents.on('did-fail-load', (_event, code, _words, _url, isMainFrame) => {
+          if (isMainFrame && code !== -3) reject(new Failed('unavailable', `the site's page "${page.name}" didn't load (${code})`));
+        });
+        contents.on('dom-ready', () => void (async () => {
+          const address = contents.getURL(), answered = status;
+          // (Read in a world of this side's own, out of the page's sight. A document gone meanwhile leaves the next to say.)
+          const words = await contents.executeJavaScriptInIsolatedWorld(READING, [{ code: WORDS }]).catch(() => null) as string | null;
+          if (words === null) return;
+          const why = loadFailure(source.manifest, address, answered, words);
+          if (!why) resolve();
+          else if (why.code !== 'check') reject(why);
+        })());
+        void contents.loadURL(page.url).catch(() => {});
+      });
+    } finally {
+      limit.cancel();
+      const opened = win as BrowserWindow | null;
+      if (opened && !opened.isDestroyed()) opened.destroy();
+    }
+  }
+
   // The function's handle: now, or once the page in its way has given it, within the time a page has to load.
   function handleOf(open: Open): Promise<string> {
     if (open.failed) return Promise.reject(open.failed);
@@ -275,7 +329,7 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
       } catch (thrown) {
         const why = thrown instanceof Failed ? thrown : new Failed('unavailable', String(thrown));
         if (why.closes) shut(key, open, why);
-        return { ok: false, code: why.code, message: why.message, ...(why.status !== undefined ? { status: why.status } : {}), ...(why.page !== undefined ? { page: why.page } : {}) };
+        return failure(why);
       } finally {
         open.busy--;
         if (!open.busy && !open.closed) {
@@ -284,6 +338,13 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
           const it = open;
           void wait.done.then(() => { if (opened.get(key) === it && !it.busy) shut(key, it, new Failed('unavailable', 'the site\'s page was closed unused')); });
         }
+      }
+    },
+    async pass(source, name) {
+      const page = source.manifest.pages?.find((p) => p.name === name);
+      if (page?.earns !== 'session') return { ok: false, code: 'changed', message: `the manifest declares no page "${name}" that earns a pass` };
+      try { await clear(source, page); return { ok: true, value: null }; } catch (thrown) {
+        return failure(thrown);
       }
     },
     close(id) {

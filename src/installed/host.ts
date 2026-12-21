@@ -16,7 +16,7 @@ import { KEEP, Source, type SourceHost } from '../sources/source.ts';
 import type { Manifest } from '../sources/types.ts';
 import type { Port } from '../sources/frame/wire.ts';
 import { arranger, type Draw } from './arrange.ts';
-import { pageFor, senderFor, type Listed, type Surface } from './desktop.ts';
+import { pageFor, passFor, senderFor, type Listed, type Surface } from './desktop.ts';
 
 /** A source no call has used for this long is closed: as long as its lists are kept. */
 export const IDLE = KEEP;
@@ -119,6 +119,7 @@ export class Installed {
       setting: async () => undefined,
       arrange: this.arrange,
       page: pageFor(this.surface),
+      pass: passFor(this.surface),
     };
   }
 }

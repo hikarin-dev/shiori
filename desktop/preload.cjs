@@ -36,6 +36,7 @@ if (config) {
       },
       stop: (ask) => ipcRenderer.invoke('sources:stop', ask),
       page: (id, name, route, value) => ipcRenderer.invoke('sources:page', id, name, route, value),
+      pass: (id, name) => ipcRenderer.invoke('sources:pass', id, name),
       secret: (id, setting) => ipcRenderer.invoke('sources:secret', id, setting),
       signedIn: (id) => ipcRenderer.invoke('sources:signed-in', id),
       serve: (answer) => {

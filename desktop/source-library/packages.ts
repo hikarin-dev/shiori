@@ -35,9 +35,9 @@ export interface Installed {
   without: Reason[];
 }
 
-/** What this host gives beyond requests (`needs`): site pages that ask for a source or earn it a token. */
+/** What this host gives beyond requests (`needs`): site pages that ask for a source, or earn it a token or a pass. */
 export const GIVES: readonly string[] = ['page'];
-// A pass a site gives only to a page that passes its check is not one Shiori Desktop's windows earn.
+// A check that wants more than a page that runs (`check: true`) is not one Shiori Desktop's windows pass.
 const NEEDS: Record<string, string> = {
   check: 'its site lets it in only once a check in the site\'s own page is passed, and Shiori Desktop\'s windows don\'t pass such checks',
 };

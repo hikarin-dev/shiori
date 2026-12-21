@@ -16,6 +16,7 @@
 //   'sources:stop' (ask)
 //   'sources:page' (id, name, route, value) → { ok: true, value } | { ok: false, code, message, status? } (site-pages.ts
 //                                       PageAnswer). Its turn at the source's pace is the runner page's to take first.
+//   'sources:pass' (id, name)         → the same, once the page that earns a pass has loaded clear of the site's check
 //   'sources:secret' (id, setting)    → the key the person entered for the source's sign-in (`auth.key`, its `setting`),
 //                                       or null: for the gate to attach where the manifest says (L1.4), and for nothing
 //                                       else. Kept where the host keeps keys (`secret`: keys.ts); none where it keeps none.
@@ -125,6 +126,12 @@ export function sourceLibrary(o: {
     const p = await runnable(id);
     if (!p || !opens(asker, id)) throw new Error(`"${String(id)}" is no source open here`);
     return (paging ??= o.pages()).ask({ id: p.id, manifest: p.manifest!, page: p.page }, String(name), route, value);
+  });
+
+  handle('sources:pass', async (asker, _contents, id, name) => {
+    const p = await runnable(id);
+    if (!p || !opens(asker, id)) throw new Error(`"${String(id)}" is no source open here`);
+    return (paging ??= o.pages()).pass({ id: p.id, manifest: p.manifest! }, String(name));
   });
 
   // Only a sign-in's key, of a source that runs here.

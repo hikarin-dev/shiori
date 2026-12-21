@@ -85,7 +85,7 @@ test('one whose needs this host can\'t give is listed as unavailable, with the r
   const dir = folder();
   const page = { name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] };
   writeIndex(dir, [
-    { manifest: manifest({ id: 'checked', pages: [{ ...page, earns: 'session' }] }), page: PAGE },
+    { manifest: manifest({ id: 'checked', pages: [{ ...page, earns: 'session', check: true }] }), page: PAGE },
     { manifest: manifest({ id: 'newer' }), entry: { needs: ['camera' as 'page'] } },
   ]);
   const listed = await readInstalled({ index: dir });
@@ -113,7 +113,7 @@ test('a package whose site pages run a function runs with its page.js, checked a
     { manifest: manifest({ id: 'pages', pages: [reader, token] }), page: PAGE },
     { manifest: manifest({ id: 'changed', pages: [reader] }), page: PAGE },
     { manifest: manifest({ id: 'none', pages: [reader] }) },
-    { manifest: manifest({ id: 'earns', pages: [{ name: 'plain', url: 'https://www.example.org/', earns: 'session' }, reader] }), page: PAGE },
+    { manifest: manifest({ id: 'earns', pages: [{ name: 'plain', url: 'https://www.example.org/', earns: 'session', check: true }, reader] }), page: PAGE },
   ]);
   writeFileSync(join(dir, 'packages/changed/1/page.js'), `${PAGE}// and one line more\n`);
   const listed = await readInstalled({ index: dir });

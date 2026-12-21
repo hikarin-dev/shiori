@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SourceError } from '../errors.ts';
 import { CAP } from '../gate.ts';
-import type { Calls, Handles, Item, Json, Open, SitePage } from '../types.ts';
+import type { Calls, Handles, Item, Json, Manifest, Open, SitePage } from '../types.ts';
 import { gateOver, sourceOver, type Reply } from './kit.ts';
 
 const code = async (work: Promise<unknown>) => { try { await work; return 'none'; } catch (e) { return (e as SourceError).code; } };
@@ -151,6 +151,44 @@ const source = (more: (h: Handles) => Partial<Calls>): Open => (h) => ({
   pages: async () => [{ picture: 'https://example.org/1.png' }],
   derive: (kept) => item(kept as Partial<Item>),
   ...more(h),
+});
+
+const PASS: SitePage = { name: 'door', url: 'https://example.org/door', earns: 'session' };
+const CHECKED: Partial<Manifest> = { pages: [PASS], signs: [{ is: 'check', text: 'not a bot' }] };
+// A site that shows its check until its page has passed it.
+const behind = () => {
+  const site = { open: false };
+  return { site, answer: () => ok(site.open ? 'the list' : 'Making sure you are not a bot!') };
+};
+
+test('L1.9 a request that meets the site\'s check opens the page that earns a pass, in a turn of its own, and is tried once more', async () => {
+  const { site, answer } = behind();
+  const k = gateOver(answer, CHECKED, { pass: async () => { site.open = true; } });
+  assert.equal((await k.gate.fetch('https://example.org/a')).text, 'the list');
+  assert.deepEqual([k.sent.length, k.passes.map((p) => [p.source, p.name])], [2, [[k.manifest.id, 'door']]]);
+  assert.ok(k.passes[0]!.at > 1_000_000, 'the opening waited for its turn');
+  await k.gate.fetch('https://example.org/b');
+  assert.deepEqual([k.sent.length, k.passes.length], [3, 1], 'the pass holds: nothing more is opened');
+});
+
+test('L1.9 requests that meet the check together open its page once', async () => {
+  const { site, answer } = behind();
+  const k = gateOver(answer, { ...CHECKED, pace: { interval: 100, concurrency: 3, basis: { from: 'measured', date: '2026-01-01' } } }, { pass: async () => { site.open = true; } });
+  const got = await Promise.all(['a', 'b', 'c'].map((p) => k.gate.fetch(`https://example.org/${p}`)));
+  assert.deepEqual([got.map((a) => a.text), k.passes.length], [['the list', 'the list', 'the list'], 1]);
+});
+
+test('L1.9 a check that stays is the check error, naming the page that earns the pass; one whose page doesn\'t pass it isn\'t tried again', async () => {
+  const still = gateOver(() => ok('Making sure you are not a bot!'), CHECKED);
+  const error = await still.gate.fetch('https://example.org/a').catch((e) => e as SourceError);
+  assert.deepEqual([(error as SourceError).code, (error as SourceError).page, still.sent.length, still.passes.length], ['check', 'https://example.org/door', 2, 1]);
+  const shut = gateOver(() => ok('Making sure you are not a bot!'), CHECKED, { pass: async () => { throw new SourceError('check', 'it waits for a person', { page: PASS.url }); } });
+  assert.equal(await code(shut.gate.fetch('https://example.org/a')), 'check');
+  assert.deepEqual([shut.sent.length, shut.passes.length], [1, 1]);
+  // Without such a page, the check is the person's at once.
+  const none = gateOver(() => ok('Making sure you are not a bot!'), { signs: [{ is: 'check', text: 'not a bot', page: '{url}' }] });
+  assert.equal(await code(none.gate.fetch('https://example.org/a')), 'check');
+  assert.deepEqual([none.sent.length, none.passes.length], [1, 0]);
 });
 
 test('h.page from a source\'s frame: plain values in and out, its turn taken; the token never reaches the source', async () => {

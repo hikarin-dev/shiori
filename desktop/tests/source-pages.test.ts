@@ -6,7 +6,8 @@
 // a page that doesn't load or answers late, of one whose words a sign reads, and of a function that throws; an unused page closed and opened again.
 // Then through the runner page: a source whose list asks its page, one whose requests carry a token its page earned
 // (refused once, earned again), and one that needs a check passed in its site's page, listed as unavailable and never
-// run. The site's log is the truth of what was sent.
+// run; and one whose site shows a check its own page passes by itself: the page opened, the request then asked again.
+// The site's log is the truth of what was sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -101,6 +102,11 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
       } else if (path === '/away') res.writeHead(302, { location: 'https://elsewhere.example.net/x' }).end();
       else if (path === '/missing') res.writeHead(404, { 'content-type': 'text/html' }).end('<p>gone');
       else if (path === '/warned') page('<!doctype html><title>Before you go on</title><p>This gallery has a content warning.');
+      // A check the site's own script passes by itself in a moment; '/stuck' shows one that never does.
+      else if (path === '/behind' && !/door=1/.test(req.headers.cookie ?? '')) page(`<!doctype html><title>One moment</title><p>Making sure you are not a bot!<script>
+        setTimeout(() => { document.cookie = 'door=1; path=/; secure'; location.reload(); }, 300);</script>`);
+      else if (path === '/behind') page('<!doctype html><title>The list</title><p>behind-it');
+      else if (path === '/stuck') page('<!doctype html><p>Making sure you are not a bot!');
       else if (path === '/set') { res.setHeader('set-cookie', 'fromSender=1; Path=/; Secure'); res.end('set'); }
       else if (path === '/echo') res.end(req.headers.cookie ?? '');
       else if (path === '/never') { /* no answer at all */ } else res.writeHead(404).end();
@@ -110,9 +116,10 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
 
     const at = (name: string, path: string, more: Partial<SitePage> = {}): SitePage => ({ name, url: `https://www.example.org${path}`, run: 'read', routes: ['pages'], ...more });
     const direct = manifest({ id: 'pages', pages: [at('early', '/read', { at: 'start' }), at('late', '/read', { at: 'ready' }), at('wander', '/wander', { hosts: ['fonts.example.net'] }),
-      at('away', '/away'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned'), at('waiting', '/read')],
+      at('away', '/away'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned'), at('waiting', '/read'),
+      { name: 'stuck', url: 'https://www.example.org/stuck', earns: 'session' }, { name: 'gone', url: 'https://www.example.org/missing', earns: 'session' }],
       // A sign that reads a page's words: on a page that loaded, by its title and the text it shows.
-      signs: [{ is: 'check', text: 'content warning', page: '{url}' }] });
+      signs: [{ is: 'check', text: 'content warning', page: '{url}' }, { is: 'check', text: 'not a bot' }] });
     const packages = join(temp, 'packages');
     const script = (calls: string) => `globalThis.source = (h) => ({
       ${calls}
@@ -127,7 +134,10 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
         earns: { from: 'token', header: 'x-token', on: ['api.example.org'], refused: [403] } }] }), page: PAGE, script: script(`
         async list() { return { items: [], next: null }; },
         async item(ref) { const a = await h.fetch('https://api.example.org/item/' + ref, { as: 'json' }); return { ref, title: a.json.title + ' from ' + a.url }; },`) },
-      { manifest: manifest({ id: 'checked', pages: [at('reader', '/read'), { name: 'pass', url: 'https://www.example.org/', earns: 'session' }] }), page: PAGE },
+      { manifest: manifest({ id: 'checked', pages: [at('reader', '/read'), { name: 'pass', url: 'https://www.example.org/', earns: 'session', check: true }] }), page: PAGE },
+      { manifest: manifest({ id: 'passing', pages: [{ name: 'door', url: 'https://www.example.org/behind', earns: 'session' }], signs: [{ is: 'check', text: 'not a bot' }] }), script: script(`
+        async list() { const a = await h.fetch('https://www.example.org/behind'); return { items: [{ ref: 'a', title: a.text.split('<p>')[1] }], next: null }; },
+        async item(ref) { return { ref, title: ref }; },`) },
     ]);
     const resultPath = join(temp, 'result.json');
     const env: Record<string, string | undefined> = { ...process.env, SHIORI_TEST_PROFILE: join(temp, 'profile'), SHIORI_TEST_RESULT: resultPath,
@@ -193,13 +203,21 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
     assert.equal(r.madeAfterIdle, 1);
     assert.equal(r.afterClose, 0);
 
+    // A page that earns a pass: one whose check never clears is the check, naming the page; one that fails says why; each is closed.
+    assert.deepEqual([r.stuck.ok, r.stuck.code, r.stuck.page], [false, 'check', 'https://www.example.org/stuck']);
+    assert.deepEqual([r.gone.ok, r.gone.code, r.notOne.code], [false, 'not-found', 'changed']);
+    assert.equal(r.leftByPasses, 0);
+
     // Through the runner page.
+    // The site's check met, its page opened till it passed by itself, and the list asked once more, the session the page's.
+    assert.deepEqual(r.passing.ok && r.passing.value.items.map((i: { title: string }) => i.title), ['behind-it'], JSON.stringify(r.passing));
+    assert.deepEqual(asked('/behind').map((s) => /door=1/.test(s.cookie ?? '')), [false, false, true, true], 'the list, the page, the page once passed, the list again');
     const listed = Object.fromEntries((r.listed as [string, string[], string[]][]).map(([id, why, says]) => [id, [why, says]]));
     assert.deepEqual(listed.reading[0], []);
     assert.deepEqual(listed.earning[0], []);
     assert.deepEqual(listed.checked[0], ['check']);
     assert.match(listed.checked[1][0], /Shiori Desktop's windows don't pass such checks/);
-    assert.deepEqual(r.sources.ok && r.sources.value.map((s: { id: string }) => s.id).sort(), ['earning', 'reading']);
+    assert.deepEqual(r.sources.ok && r.sources.value.map((s: { id: string }) => s.id).sort(), ['earning', 'passing', 'reading']);
     assert.deepEqual(r.list, { ok: true, value: { items: [{ ref: 'r-popular', title: 'Read popular', short: 'r-popular' }], next: null } });
     assert.ok(r.item.ok, JSON.stringify(r.item));
     assert.equal(r.item.value.title, 'Item x from https://api.example.org/item/x');
