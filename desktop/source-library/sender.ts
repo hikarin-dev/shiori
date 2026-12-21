@@ -44,9 +44,10 @@ const CARRIES = 'x-shiori-session';
  * Electron's `net` on `session`: its requests made there, and names resolved there. A request that carries the session
  * is sent every cookie the site's own page would send. Chromium keeps a cookie its site marks `Partitioned` for that
  * site's pages alone, and leaves it off a request no page made; a site may give its check's pass as one.
+ * Everything that leaves on the session, a page's requests among it, leaves only where `may` says so.
  */
-export function onSession(net: { request(options: NetOptions & { session: Session }): NetRequest }, session: Session): SenderNet {
-  withOwn(session);
+export function onSession(net: { request(options: NetOptions & { session: Session }): NetRequest }, session: Session, may: (url: string) => boolean = () => true): SenderNet {
+  withOwn(session, may);
   return {
     request: (options) => {
       const request = net.request({ ...options, session });
@@ -151,8 +152,9 @@ function incoming(url: URL, response: NetResponse, request: NetRequest, signal: 
 
 // Puts on each request that carries the session the cookies `session` holds for its address and Chromium left off. Where
 // one of the same name is there with another value, the one left off is the site's own page's, and goes in its place.
-function withOwn(session: Session): void {
+function withOwn(session: Session, may: (url: string) => boolean): void {
   session.webRequest.onBeforeSendHeaders((details, answer) => {
+    if (!may(details.url)) { answer({ cancel: true }); return; }
     if (!(CARRIES in details.requestHeaders)) { answer({}); return; }
     const { [CARRIES]: _mark, ...requestHeaders } = details.requestHeaders;
     void session.cookies.get({ url: details.url }).then((held) => {

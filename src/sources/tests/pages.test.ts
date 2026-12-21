@@ -185,7 +185,10 @@ test('L1.9 a check that stays is the check error, naming the page that earns the
   const shut = gateOver(() => ok('Making sure you are not a bot!'), CHECKED, { pass: async () => { throw new SourceError('check', 'it waits for a person', { page: PASS.url }); } });
   assert.equal(await code(shut.gate.fetch('https://example.org/a')), 'check');
   assert.deepEqual([shut.sent.length, shut.passes.length], [1, 1]);
-  // Without such a page, the check is the person's at once.
+  // Without such a page, or where the sign names one for a person, the check is the person's at once.
+  const theirs = gateOver(() => ok('Making sure you are not a bot!'), { ...CHECKED, signs: [{ is: 'check', text: 'not a bot', page: '{url}' }] });
+  const asked = await theirs.gate.fetch('https://example.org/a').catch((e) => e as SourceError);
+  assert.deepEqual([(asked as SourceError).code, (asked as SourceError).page, theirs.passes.length], ['check', 'https://example.org/a', 0]);
   const none = gateOver(() => ok('Making sure you are not a bot!'), { signs: [{ is: 'check', text: 'not a bot', page: '{url}' }] });
   assert.equal(await code(none.gate.fetch('https://example.org/a')), 'check');
   assert.deepEqual([none.sent.length, none.passes.length], [1, 0]);

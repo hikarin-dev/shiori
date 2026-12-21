@@ -233,6 +233,25 @@ test('an installed source\'s sign-in is its manifest\'s, as this process read th
   for (const id of ['keyed', 'stopped', 'none', 'three', 'https://www.example.org/login', null]) assert.throws(() => signInOf(SOURCES, id, INSTALLED), /refused: no sign-in/, String(id));
 });
 
+test('a page a site shows a person first is shown on the installed source\'s own hosts alone, one window a source; closing it tells its sources', async () => {
+  const session = standSession([]);
+  const { made, Win } = standWindows();
+  const told = [];
+  const windows = signInWindows({ sources: SOURCES, session, BrowserWindow: Win, installed: async () => INSTALLED, changed: (id) => told.push(id) });
+  for (const [id, page] of [['inst', 'https://elsewhere.test/'], ['inst', 'http://example.org/'], ['inst', 'nothing'], ['stopped', 'https://example.org/'], ['three', 'https://example.org/']]) {
+    await assert.rejects(windows.passCheck(id, page), /refused: no page of/, `${id} ${page}`);
+  }
+  const call = windows.passCheck('inst', 'https://example.org/age?next=1');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual([made.length, made[0].webContents.loaded, made[0].options.webPreferences.session === session], [1, ['https://example.org/age?next=1'], true]);
+  windows.passCheck('inst', 'https://example.org/');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(made.length, 1, 'its window comes forward');
+  made[0].close();
+  await call;
+  assert.deepEqual(told, ['inst']);
+});
+
 test('an installed source\'s window opens its manifest\'s page once the packages are read; closing it, or signing out after its cookies are gone, tells its sources', async () => {
   const session = standSession([{ name: 'SES', domain: '.example.org' }, { name: 'id', domain: 'www.example.org' }, { name: 'SES', domain: '.one.test' }, { name: 'x', domain: 'example.com' }]);
   const { made, Win } = standWindows();

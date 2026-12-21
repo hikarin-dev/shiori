@@ -23,7 +23,12 @@
 // pastedCookies), set on the session as the site's own cookies for each of the sign-in's domains for as long as the
 // session runs (keepPasted; pastedRestorer puts them back as the host starts), and never shown, logged or written
 // anywhere else; the window then says it is kept, and nothing more. Nothing here reads any browser's cookies.
+//
+// A page a site shows a person before it answers (an age page, a warning, a check: the `check` error's page, host.md H3)
+// is shown in the same kind of window (`passCheck`), at an address on the installed source's own hosts, and what the
+// person passed there is the session's.
 import { join } from 'node:path';
+import { declaredHosts } from '../src/sources/hosts.ts';
 import { pastedSignIn, windowSignIn } from './source-library/packages.ts';
 import { seen } from './source-library/sessions.ts';
 
@@ -142,6 +147,7 @@ export function pastedRestorer({ session, store }) {
 /** @param {{ sources: any[], installed?: (() => Promise<any[]>) | null, changed?: (id: string) => void, session: any, BrowserWindow: any, icon?: string, pasted?: any, sessions?: any }} o */
 export function signInWindows({ sources, installed = null, changed = () => {}, session, BrowserWindow, icon, pasted, sessions }) {
   const open = new Map();   // source id → { win, closed }
+  const checks = new Map();   // the same, for the pages checks are passed on
   // Source `id`'s sign-in: a built-in source's at once, an installed one's once the packages are read.
   const lookUp = (id, then) => (!installed || sources.some((s) => s.id === id) ? then(signInOf(sources, id))
     : installed().then((list) => then(signInOf(sources, id, list))));
@@ -219,6 +225,18 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
       open.set(id, { win, closed });
       return closed;
     }),
+    // Opens `address`, a page of installed source `id`'s site that a person passes a check on (or brings its window
+    // forward); resolves once its window is closed.
+    passCheck: async (id, address) => {
+      const source = (await installed?.() ?? []).find((p) => p.id === id && p.manifest && !p.unavailable.length);
+      if (!source || !navigable(address) || !declaredHosts(source.manifest.hosts).fits(new URL(address))) throw new Error(`refused: no page of ${id}'s site`);
+      const now = checks.get(id);
+      if (now) { if (now.win.isMinimized()) now.win.restore(); now.win.focus(); return now.closed; }
+      const win = pageWindow({ page: address });
+      const closed = new Promise((resolve) => win.on('closed', () => { checks.delete(id); changed(id); resolve(); }));
+      checks.set(id, { win, closed });
+      return closed;
+    },
     // Removes source `id`'s cookies from the session (closing its sign-in window, if one is open), and those pasted
     // for it from where they're kept. Resolves the number removed from the session.
     signOut: async (id) => lookUp(id, async ({ cookies: domains, asks, installed: isInstalled }) => {

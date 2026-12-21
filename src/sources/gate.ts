@@ -295,8 +295,9 @@ export class Gate {
             // A picture cut short is a failed transfer, tried again like any other (L4.2).
             if (!(kind === 'picture' && error.code === 'unavailable' && error.status === undefined)) throw error;
           }
-        } else if (means.is === 'check' && this.passer && !cleared) {
-          // The site's check, which its own page passes: once, for one more try.
+        } else if (means.is === 'check' && !means.page && this.passer && !cleared) {
+          // The site's check, which its own page passes (one whose sign names a page is a person's to pass): once, for
+          // one more try.
           cleared = true;
           await this.clear(this.passer, asked, priority);
           continue;
