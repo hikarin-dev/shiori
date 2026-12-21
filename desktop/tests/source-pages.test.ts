@@ -102,10 +102,12 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
       } else if (path === '/away') res.writeHead(302, { location: 'https://elsewhere.example.net/x' }).end();
       else if (path === '/missing') res.writeHead(404, { 'content-type': 'text/html' }).end('<p>gone');
       else if (path === '/warned') page('<!doctype html><title>Before you go on</title><p>This gallery has a content warning.');
-      // A check the site's own script passes by itself in a moment; '/stuck' shows one that never does.
+      // A check the site's own script passes by itself in a moment, its pass a cookie kept for the site's own pages
+      // (Partitioned); '/stuck' shows one that never does.
       else if (path === '/behind' && !/door=1/.test(req.headers.cookie ?? '')) page(`<!doctype html><title>One moment</title><p>Making sure you are not a bot!<script>
-        setTimeout(() => { document.cookie = 'door=1; path=/; secure'; location.reload(); }, 300);</script>`);
+        setTimeout(() => { fetch('/knock').then(() => location.reload()); }, 300);</script>`);
       else if (path === '/behind') page('<!doctype html><title>The list</title><p>behind-it');
+      else if (path === '/knock') { res.setHeader('set-cookie', 'door=1; Path=/; Secure; HttpOnly; SameSite=None; Partitioned'); res.end('in'); }
       else if (path === '/stuck') page('<!doctype html><p>Making sure you are not a bot!');
       else if (path === '/set') { res.setHeader('set-cookie', 'fromSender=1; Path=/; Secure'); res.end('set'); }
       else if (path === '/echo') res.end(req.headers.cookie ?? '');
