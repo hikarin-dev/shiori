@@ -54,7 +54,8 @@ export interface TodayItem extends Entry {
   chapters?: { ref: string; title: string; locked: boolean; length?: number; extra?: Json }[];
 }
 export interface TodayThumb { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } }
-export type Reply = { ok: true; value: unknown } | { ok: false; code: string; message: string };
+/** `page`, with the code `check`: the site's page a person passes what it shows them first on. */
+export type Reply = { ok: true; value: unknown } | { ok: false; code: string; message: string; page?: string };
 
 const named = (list: List): Named => (typeof list === 'string' ? list : { id: list.id, name: list.name });
 
@@ -179,9 +180,13 @@ export function howOf(how: unknown, m: Manifest): How | undefined | null {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** A failure as Browse words it: the model's codes, those today's page has no line for as `unavailable`. */
-export function failureOf(thrown: unknown): { code: string; message: string } {
+/**
+ * A failure as Browse words it: the model's codes, those today's page has no line for as `unavailable`. A check is one
+ * a person can pass where it names the page they pass it on.
+ */
+export function failureOf(thrown: unknown): { code: string; message: string; page?: string } {
   const e = asSourceError(thrown);
+  if (e.code === 'check' && e.page) return { code: 'check', message: e.message, page: e.page };
   return { code: ['check', 'banned', 'quota'].includes(e.code) ? 'unavailable' : e.code, message: e.message };
 }
 

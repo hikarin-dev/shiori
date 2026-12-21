@@ -3,7 +3,7 @@
 import { SourceError, asSourceError } from '../errors.ts';
 import type { CallName, Json } from '../types.ts';
 
-export interface WireError { code: string; message: string; status?: number; until?: number }
+export interface WireError { code: string; message: string; status?: number; until?: number; page?: string }
 export const HANDLES = ['fetch', 'picture', 'arrange', 'page', 'cache.get', 'cache.set', 'cache.drop', 'setting'] as const;
 export type HandleName = typeof HANDLES[number];
 
@@ -42,6 +42,7 @@ export interface Port {
 
 export function toWire(thrown: unknown): WireError {
   const error = asSourceError(thrown);
-  return { code: error.code, message: error.message, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.until !== undefined ? { until: error.until } : {}) };
+  return { code: error.code, message: error.message, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.until !== undefined ? { until: error.until } : {}),
+    ...(error.page !== undefined ? { page: error.page } : {}) };
 }
 export const fromWire = (error: WireError): SourceError => asSourceError(error);

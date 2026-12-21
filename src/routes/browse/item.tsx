@@ -28,9 +28,8 @@
 // up). A single work's download shows the same bar right after its buttons (after Source), its Download its Stop
 // meanwhile (as wide either way, so nothing beside it moves).
 //
-// Where the source answers that it wants the person signed in (the item, a chapter, a download) and this window can
-// sign in to it (the desktop app's), Sign in stands beside the line: the source's sign-in window; once it is closed,
-// the item is read again and what failed tried again.
+// Where the source answers that its site wants something of the person themselves (the item, a chapter, a download),
+// the button for it stands beside the line (./asked.tsx: Sign in, or Open site).
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Download, Lock } from 'lucide-react';
@@ -55,8 +54,8 @@ import { MetaLine, TagTable } from '../overview/details';
 import { DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
 import { isEnded, type ChapterJobs } from '../overview/jobs';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
-import { accounts, useSignedChange } from '@/lib/source-accounts';
-import { addressOf, codeOf, failureLine, lacks, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
+import { addressOf, failureLine, lacks, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
+import { Asked } from './asked';
 import { askSeries, downloader, opener, seriesLines } from './download';
 import { useChapterJobs, useJob } from './jobs';
 import { heldCover, useCover } from './covers';
@@ -93,28 +92,9 @@ function useOpen(source: string, item: Item | undefined, held: Map<string, Held>
     setState((was) => ({ ...was, ref: null, what: undefined, failed: null }));
   };
   const read = act('read'), download = act('download');
-  // What failed, tried again (once a sign-in window has closed).
+  // What failed, tried again (once the window its site asked for has closed: ./asked.tsx).
   const retry = () => { const f = state.failed; if (f) (f.what === 'read' ? read : download)(f.ref, f.chapter); };
   return { ...state, read, download, retry };
-}
-
-// Sign in, beside a line saying the source wants it, where this window can sign in and the source's site has accounts:
-// the source's sign-in window (@/lib/source-accounts); once it is closed, what the page read of the source is read again
-// and `onClosed` (what failed, tried again).
-const signsIn = (source: string, error: unknown) => accounts.offered && codeOf(error) === 'sign-in' && !!sources().find((s) => s.id === source)?.signIn;
-function SignIn({ t, source, onClosed }: { t: Translate; source: string; onClosed?: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const changed = useSignedChange();
-  return (
-    <Button variant="quiet" size="compact" coarse="40" className="browse-sign-in shrink-0" data-action="sign-in" disabled={busy} aria-busy={busy || undefined}
-      onClick={async () => {
-        setBusy(true);
-        try { await accounts.signIn(source); } catch { /* the line stays */ }
-        setBusy(false);
-        changed(source);
-        onClosed?.();
-      }}>{t('browse.sign_in')}</Button>
-  );
 }
 
 // (The jobs of the item's galleries, a chapter's download: ./jobs.ts, as the overview keeps its rows'.)
@@ -216,11 +196,11 @@ function ChapterRow({ t, source, chapter, held, jobs, busy, downloading, idle, f
           disabled={busy || downloading} aria-busy={busy || undefined} onClick={onRead}>
           {words}
           {view && <JobBar view={view} />}
-          {failed != null && <span className="browse-failure shrink-0 text-12 text-muted-foreground" role="status">{failureLine(t, failed)}</span>}
+          {failed != null && <span className="browse-failure max-w-[65%] shrink-0 text-12 text-muted-foreground" role="status">{failureLine(t, failed)}</span>}
           {owned && <InLibrary t={t} />}
           {busy && <Spinner size="sm" className="shrink-0" />}
         </button>
-        {failed != null && signsIn(source, failed) && <SignIn t={t} source={source} onClosed={onRetry} />}
+        <Asked t={t} source={source} error={failed} onClosed={onRetry} />
         {/* Its Download (its Stop while its download runs); a chapter held whole keeps the button's place. */}
         <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="44"
           className={cn('browse-chapter-download mr-[5px] shrink-0 pointer-coarse:mr-0', running && 'cancelling', !running && owned && held!.whole && 'invisible')}
@@ -271,10 +251,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
         <Cover source={source} value={item?.cover} />
         <div className="series-info browse-info">
           {error ? (
-            <div className="flex flex-wrap items-center gap-[10px]">
-              <Failure t={t} error={error} onRetry={() => refetch()} />
-              {signsIn(source, error) && <SignIn t={t} source={source} />}
-            </div>
+            <Failure t={t} source={source} error={error} onRetry={() => refetch()} />
           ) : item && (
               <>
                 {/* (The overview's title: its box, not edited here; the page's heading for a reader of the page.) */}
@@ -311,8 +288,12 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                   )}
                   <SourceLink t={t} source={source} itemRef={item.ref} />
                   {singleJob && <JobBar view={singleJob} className="browse-item-job" />}
-                  {failedOf(item.ref) != null && <span className="browse-failure self-center text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>}
-                  {signsIn(source, failedOf(item.ref)) && <SignIn t={t} source={source} onClosed={opening.retry} />}
+                  {failedOf(item.ref) != null && (
+                    <div className="flex flex-wrap items-center gap-[10px]">
+                      <span className="browse-failure text-12 text-muted-foreground" role="status">{failureLine(t, failedOf(item.ref))}</span>
+                      <Asked t={t} source={source} error={failedOf(item.ref)} onClosed={opening.retry} />
+                    </div>
+                  )}
                 </div>
                 {meta.length > 0 && <div className="ov-meta">{meta.map((line, i) => <MetaLine key={i} items={line} />)}</div>}
                 {tags && <TagTable t={t} rows={tags} />}

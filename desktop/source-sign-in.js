@@ -253,12 +253,13 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
   };
 }
 
-// The two calls a window of the app makes (main.js registers them with ipcMain.handle): only for an app window
-// (`fromApp(event)`), by a source's id.
+// The calls a window of the app makes (main.js registers them with ipcMain.handle): only for an app window
+// (`fromApp(event)`), by a source's id (and, of a page to pass, its address).
 export function signInHandlers({ fromApp, windows }) {
   const check = (event) => { if (!fromApp(event)) throw new Error('not available'); };
   return {
     signIn: async (event, id) => { check(event); await windows().signIn(id); },
     signOut: async (event, id) => { check(event); await windows().signOut(id); },
+    passCheck: async (event, id, address) => { check(event); await windows().passCheck(id, address); },
   };
 }

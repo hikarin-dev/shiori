@@ -157,7 +157,7 @@ export const chooseList = (source: string, list: string) => {
 };
 
 // The line a failure shows, by the engine's code; and whether trying again may help.
-const CODES = ['unavailable', 'throttled', 'not-found', 'sign-in', 'changed'];
+const CODES = ['unavailable', 'throttled', 'not-found', 'sign-in', 'check', 'changed'];
 export const codeOf = (error: unknown) => {
   const code = (error as { code?: string } | null)?.code ?? '';
   return CODES.includes(code) ? code : 'changed';

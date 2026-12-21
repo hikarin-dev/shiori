@@ -7,7 +7,7 @@
 import { installed as windowInstalled } from './platform.js';
 import { installed as servedInstalled, onReconnect } from './api.js';
 
-// `ask`: { sources(), call(source, call, args) }, each → { ok, value } or { ok: false, code, message }; `onReady(cb)`:
+// `ask`: { sources(), call(source, call, args) }, each → { ok, value } or { ok: false, code, message, page? }; `onReady(cb)`:
 // told whenever the connection asked over comes back (null: it never goes).
 export function createInstalled({ ask, onReady = null }) {
   let known = [], waiting = false, started = false, heard = Promise.resolve();
@@ -45,11 +45,12 @@ export function createInstalled({ ask, onReady = null }) {
     heard: async () => { start(); let was; do { was = heard; await was; } while (was !== heard); },
     // `cb()` on every change of sources() or pending(). Returns the way to stop.
     watch(cb) { watchers.add(cb); return () => watchers.delete(cb); },
-    // Call `call` of its source `source` (null: of all of them) with `args`: its answer, or an Error with a code.
+    // Call `call` of its source `source` (null: of all of them) with `args`: its answer, or an Error with a code (and, with `check`, the `page`
+    // of the site a person passes what it asks of them on).
     async call(source, call, args) {
       const reply = await Promise.resolve().then(() => ask.call(source, call, args)).catch(() => null);
       if (!reply) throw Object.assign(new Error('no answer'), { code: 'unavailable' });
-      if (!reply.ok) throw Object.assign(new Error(String(reply.message || 'refused')), { code: reply.code });
+      if (!reply.ok) throw Object.assign(new Error(String(reply.message || 'refused')), { code: reply.code, ...(reply.page ? { page: reply.page } : {}) });
       remember(source, reply.value);
       return reply.value ?? null;
     },

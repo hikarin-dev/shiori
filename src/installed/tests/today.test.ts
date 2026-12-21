@@ -113,6 +113,8 @@ test('what the page chose, in the model\'s terms; a failure in the page\'s codes
   assert.deepEqual(howOf({ filters: { genre: 'drama' }, sort: 'views', tags: [{ type: 'tag:female', name: 'glasses' }] }, m),
     { filters: { genre: 'drama' }, sort: 'views', tags: [{ kind: 'tag:female', name: 'glasses' }] });
   assert.deepEqual(failureOf(new SourceError('banned', 'banned for a day')), { code: 'unavailable', message: 'banned for a day' });
+  assert.deepEqual(failureOf(new SourceError('check', 'a warning', { page: 'https://example.org/one' })), { code: 'check', message: 'a warning', page: 'https://example.org/one' });
+  assert.deepEqual(failureOf(new SourceError('check', 'no page to pass it on')), { code: 'unavailable', message: 'no page to pass it on' });
   assert.deepEqual(failureOf(new SourceError('sign-in')), { code: 'sign-in', message: 'sign-in' });
   assert.deepEqual(failureOf(new Error('odd')), { code: 'changed', message: 'odd' });
 });

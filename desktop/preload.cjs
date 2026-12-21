@@ -4,7 +4,8 @@
 // disk a file dropped or picked in the page is (`pathOf`: '' for one that isn't a file there), and
 // tells the main process which language the app is in, so its dialogs, tray and title bar speak it too. And it
 // carries the requests of the app's built-in sources (`sourceFetch(sourceId, request)`: source-fetch.js), and their
-// sign-ins (`sourceSignIn(sourceId)`, answered once its window is closed; `sourceSignOut(sourceId)`: source-sign-in.js).
+// sign-ins (`sourceSignIn(sourceId)`, answered once its window is closed; `sourceSignOut(sourceId)`: source-sign-in.js), and a page
+// of an installed source's site that asks something of the person first (`sourceCheck(sourceId, address)`: the same).
 // And, for the runner page alone (the main process refuses any other), the installed sources (`sources`:
 // source-library/surface.ts): a frame's port arrives as a message on the window, { shioriSourcePort: frame }
 // with the port, since a port can't cross into the page any other way; an exchange with a source's site page
@@ -24,6 +25,7 @@ if (config) {
     sourceFetch: (sourceId, request) => ipcRenderer.invoke('shiori:source-fetch', sourceId, request),
     sourceSignIn: (sourceId) => ipcRenderer.invoke('shiori:source-sign-in', sourceId),
     sourceSignOut: (sourceId) => ipcRenderer.invoke('shiori:source-sign-out', sourceId),
+    sourceCheck: (sourceId, address) => ipcRenderer.invoke('shiori:source-check', sourceId, address),
     sources: {
       list: () => ipcRenderer.invoke('sources:list'),
       open: (id) => ipcRenderer.invoke('sources:open', id),

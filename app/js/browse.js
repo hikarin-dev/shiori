@@ -40,6 +40,7 @@
 //   throttled    the source kept asking for slower requests
 //   not-found    no such source, list, item or page
 //   sign-in      the source wants the person signed in
+//   check        its site asks something of the person first, on the page of the site it carries (`page`)
 //   changed      the source's answer no longer looks as expected
 import { BackendError } from './backend-error.js';
 import { rearrange } from './picture.js';
@@ -51,7 +52,7 @@ import { installed as sideInstalled } from './browse-installed.js';
 import { sourcesOff, sourcesOrder } from './source-settings.js';
 import { getLang, t } from './i18n.js';
 
-const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'changed']);
+const CODES = new Set(['unavailable', 'throttled', 'not-found', 'sign-in', 'check', 'changed']);
 const KEPT = 5 * 60_000;          // a list's or a search's answer
 const PAGE_TIMEOUT = 20_000;
 const IMAGE_TIMEOUT = 60_000;
@@ -258,7 +259,7 @@ export function createBrowse({
     }
   }
   const failure = (id, name, e) => (e instanceof BackendError ? e
-    : new BackendError(CODES.has(e?.code) ? e.code : 'changed', `${id} ${name}: ${e?.message || e}`));
+    : Object.assign(new BackendError(CODES.has(e?.code) ? e.code : 'changed', `${id} ${name}: ${e?.message || e}`), e?.page ? { page: e.page } : {}));
   // A call for source `id`: of its module, or of the desktop app or the helper for one of their sources.
   async function ask(id, name, ...args) {
     const provider = providerOf((await described(id)).id);

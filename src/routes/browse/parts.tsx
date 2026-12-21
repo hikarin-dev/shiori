@@ -23,6 +23,7 @@ import { useT, type Translate } from '@/lib/i18n';
 import type { Scrambler } from '@/lib/safe-mode';
 import { cn } from '@/lib/utils';
 import { useCover, type Shown } from './covers';
+import { Asked } from './asked';
 import { addressOf, failureLine, idOf, retries, useLink, type Entry } from './data';
 import { downloadFromCard } from './download';
 import { running, startedKey, startedNow, startedOf, useChapterJobs, useJobOf } from './jobs';
@@ -316,12 +317,14 @@ export function Placeholder({ hidden = false, tile = false, detailed = false, cl
   );
 }
 
-// What a failure says, and Try again where trying again may help.
-export function Failure({ t, error, onRetry, className }: { t: Translate; error: unknown; onRetry: () => void; className?: string }) {
+// What a failure of `source` says, with Try again where trying again may help, or the button for what its site asks
+// of the person (./asked.tsx).
+export function Failure({ t, source, error, onRetry, className }: { t: Translate; source: string; error: unknown; onRetry: () => void; className?: string }) {
   return (
     <div className={cn('browse-failure flex flex-wrap items-center gap-[10px] text-12 text-muted-foreground', className)} role="status">
       <span>{failureLine(t, error)}</span>
       {retries(error) && <Button variant="quiet" size="compact" coarse="40" onClick={onRetry}>{t('browse.retry')}</Button>}
+      <Asked t={t} source={source} error={error} />
     </div>
   );
 }
@@ -349,7 +352,7 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, link,
     body = (
       <div className="browse-run browse-run-failed">
         <div className="browse-run-cell"><Placeholder hidden tile /></div>
-        <Failure t={t} error={error} onRetry={() => onRetry?.()} className="absolute inset-0 justify-center px-[12px]" />
+        <Failure t={t} source={source} error={error} onRetry={() => onRetry?.()} className="absolute inset-0 justify-center px-[12px]" />
       </div>
     );
   } else if (!entries) {

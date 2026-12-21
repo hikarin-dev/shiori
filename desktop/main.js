@@ -362,6 +362,7 @@ const signIns = signInHandlers({ fromApp, windows: () => (signingIn ??= signInWi
   session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png'), pasted: pastedStore(), sessions: sessionsStore() })) });
 ipcMain.handle('shiori:source-sign-in', signIns.signIn);
 ipcMain.handle('shiori:source-sign-out', signIns.signOut);
+ipcMain.handle('shiori:source-check', signIns.passCheck);
 
 // Installed sources (source-library/), for the runner page alone: the packages of the index in the folder
 // SHIORI_SOURCE_PACKAGES names, and one working folder SHIORI_SOURCE_WORKING names (with neither, there are none).

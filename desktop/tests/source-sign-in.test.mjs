@@ -208,15 +208,18 @@ test('signing out removes that source\'s cookies only, and closes its sign-in wi
 
 test('only an app window may ask, and only for a source with a sign-in', async () => {
   const asked = [];
-  const windows = { signIn: async (id) => { signInOf(SOURCES, id); asked.push(['in', id]); }, signOut: async (id) => { signInOf(SOURCES, id); asked.push(['out', id]); } };
+  const windows = { signIn: async (id) => { signInOf(SOURCES, id); asked.push(['in', id]); }, signOut: async (id) => { signInOf(SOURCES, id); asked.push(['out', id]); },
+    passCheck: async (id, address) => { asked.push(['pass', id, address]); } };
   const handlers = signInHandlers({ fromApp: (event) => event.app, windows: () => windows });
   await handlers.signIn({ app: true }, 'one');
   await handlers.signOut({ app: true }, 'two');
+  await handlers.passCheck({ app: true }, 'one', 'https://one.test/age');
+  await assert.rejects(handlers.passCheck({ app: false }, 'one', 'https://one.test/age'), /not available/);
   await assert.rejects(handlers.signIn({ app: false }, 'one'), /not available/);
   await assert.rejects(handlers.signOut({ app: false }, 'one'), /not available/);
   await assert.rejects(handlers.signIn({ app: true }, 'none'), /refused/);
   await assert.rejects(handlers.signIn({ app: true }, 'https://login.one.test/'), /refused/);
-  assert.deepEqual(asked, [['in', 'one'], ['out', 'two']]);
+  assert.deepEqual(asked, [['in', 'one'], ['out', 'two'], ['pass', 'one', 'https://one.test/age']]);
 });
 
 // Installed sources as the main process reads them (source-library/packages.ts Installed): one that signs in in the
