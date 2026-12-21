@@ -90,6 +90,8 @@ function install(spec) {
       return frame;
     },
     close: async () => {},
+    // (No key is entered for any source here.)
+    secret: async () => null,
     async send(id, request, ask) {
       state.sent.push([id, request.url]);
       const n = /\/(\d+)\.png$/.exec(request.url)?.[1];
@@ -181,11 +183,12 @@ test('installed sources on Browse: listed before a helper\'s, one of the same id
     [['inst', 'Installed'], ['side', 'Installed Side'], ['work', 'Working (unreleased)'], ['other', 'Helper Other']]);
 });
 
-// Signing in: one source whose site is signed in to in the desktop app's window, and one whose sign-in is of another
-// kind; an item of each the site answers only to someone signed in.
+// Signing in: one source whose site is signed in to in the desktop app's window, and one whose sign-in is by a key,
+// which no window takes; an item of each the site answers only to someone signed in.
 const SIGN_SOURCES = [
   { manifest: manifest('inst', 'Installed', { auth: { kind: 'window', unlocks: ['adult'], page: 'https://api.example.org/login', cookies: ['example.org'] } }) },
-  { manifest: manifest('pasted', 'Pasted', { auth: { kind: 'cookies', unlocks: ['adult'], cookies: ['example.org'], asks: ['session'] } }) }];
+  { manifest: manifest('keyed', 'Keyed', { settings: [{ id: 'key', name: 'API key', kind: 'secret' }],
+    auth: { kind: 'key', unlocks: ['adult'], key: { setting: 'key', header: 'authorization', on: ['api.example.org'] } } }) }];
 const SIGN_SITE = { 'https://api.example.org/item/locked': 'sign-in', 'https://api.example.org/me': { name: 'reader' } };
 const panelBrowse = async (page) => {
   await page.goto(`${origin}/settings`, { waitUntil: 'load' });
@@ -208,16 +211,16 @@ test('installed sources signed in to: Browse\'s sign-in line and button for one 
     'who is signed in asked of the source once the window closed');
 
   // Another kind of sign-in: the line, and no button.
-  await page.goto(`${origin}/browse?source=pasted&item=locked`, { waitUntil: 'load' });
+  await page.goto(`${origin}/browse?source=keyed&item=locked`, { waitUntil: 'load' });
   await until(page, () => /Sign-in required/.test(document.querySelector('.browse-item .browse-info')?.textContent ?? ''), null, { what: 'the other\'s line' });
-  await until(page, () => globalThis.__installed.opened.includes('pasted'), null, { what: 'asked of the other' });
+  await until(page, () => globalThis.__installed.opened.includes('keyed'), null, { what: 'asked of the other' });
   assert.equal(await page.$('.browse-item .browse-sign-in'), null);
 
   // Settings: who the site said is signed in, and Sign out; none for the other kind.
   await panelBrowse(page);
   await until(page, () => !!document.querySelector('#browseSources [data-source="inst"] [data-slot="account"]'), null, { what: 'its signed-in line' });
   assert.deepEqual(await rowOf(page, 'inst'), { account: 'Signed in as reader', action: 'sign-out' });
-  assert.deepEqual(await rowOf(page, 'pasted'), { account: null, action: null });
+  assert.deepEqual(await rowOf(page, 'keyed'), { account: null, action: null });
   await page.click('#browseSources [data-source="inst"] [data-action="sign-out"]');
   await until(page, () => !document.querySelector('#browseSources [data-source="inst"] [data-slot="account"]'), null, { what: 'signed out' });
   assert.deepEqual(await rowOf(page, 'inst'), { account: null, action: 'sign-in' });
