@@ -1,6 +1,6 @@
 // Settings → Extension, in the desktop app's window only (@lib/platform.js sourceRepositories): two cards.
 //   - Sources: every source the added repositories have, in one list whichever has it, by name: those installed on top
-//     (Update where its repository has a later version, and Remove), the rest under them (Install). A box above narrows
+//     (Update where its repository has a later version, and Uninstall), the rest under them (Install), one uninstalled among them again. A box above narrows
 //     the list as it is typed in, by name or site. A source's version tag says, under the pointer, which repository
 //     added it; one whose repository was removed stays among the installed.
 //   - Repositories: a box to paste a repository's address into, and each one added, to be removed.
@@ -74,8 +74,8 @@ export function RepositoryCards() {
     const hosts = answer.hosts ?? [];
     if (await confirmNotice({ title: t('repo.hosts_title', { source: nameIn(source) }), body: t('repo.hosts_body'), detail: hosts.join(', '), ok: t('repo.update') })) await install(source, hosts);
   };
-  const removeSource = async (source: Offer) => {
-    if (await confirmNotice({ title: t('repo.uninstall_title', { source: nameIn(source) }), body: t('repo.uninstall_body'), ok: t('browse.remove'), danger: true })) await run(source.id, t('repo.err.failed'), 'uninstall', source.id);
+  const uninstall = async (source: Offer) => {
+    if (await confirmNotice({ title: t('repo.uninstall_title', { source: nameIn(source) }), body: t('repo.uninstall_body'), ok: t('repo.uninstall'), danger: true })) await run(source.id, t('repo.err.failed'), 'uninstall', source.id);
   };
 
   // By name, each with the words the box above finds it by.
@@ -109,8 +109,8 @@ export function RepositoryCards() {
               aria-label={`${t(here ? 'repo.update' : 'repo.install')}: ${name}`} disabled={!!busy} aria-busy={busy === s.id || undefined}
               onClick={() => install(s)}>{t(here ? 'repo.update' : 'repo.install')}</Button>
           )}
-          {here && <Button variant="subtle" size="sm" coarse="40" data-action="uninstall" aria-label={`${t('browse.remove')}: ${name}`} disabled={!!busy}
-            onClick={() => removeSource(s)}>{t('browse.remove')}</Button>}
+          {here && <Button variant="subtle" size="sm" coarse="40" data-action="uninstall" aria-label={`${t('repo.uninstall')}: ${name}`} disabled={!!busy}
+            onClick={() => uninstall(s)}>{t('repo.uninstall')}</Button>}
         </div>
       </div>
     );

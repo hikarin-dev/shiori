@@ -321,7 +321,18 @@ test('Settings → Extension: a repository added by its address; its sources sea
   await until(page, () => !document.querySelector('[data-offer="inst"] [data-action="update"]'), null, { what: 'updated' });
   assert.deepEqual((await offers(page))[0], ['installed', ['inst', 'v.1.1', ['uninstall']]]);
 
-  // Its repository removed: it stays, among the installed, until it is removed itself.
+  // Uninstalled: offered again, and installed again from there.
+  const gone = () => until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
+  await gone();
+  await page.click('[data-offer="inst"] [data-action="uninstall"]');
+  await answered(page, 'Uninstall');
+  await until(page, () => !document.querySelector('[data-group="installed"]'), null, { what: 'none installed' });
+  assert.deepEqual(await offers(page), [['available', ['grown', 'v.1', ['install']], ['inst', 'v.1.1', ['install']]]]);
+  await gone();
+  await page.click('[data-offer="inst"] [data-action="install"]');
+  await until(page, () => !!document.querySelector('[data-group="installed"] [data-offer="inst"]'), null, { what: 'it installed again' });
+
+  // Its repository removed: it stays, among the installed, until it is uninstalled itself.
   await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
   await page.click('[data-action="remove-repository"]');
   await answered(page, 'Remove');
@@ -329,7 +340,7 @@ test('Settings → Extension: a repository added by its address; its sources sea
   assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1.1', ['uninstall']]]]);
   await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
   await page.click('[data-offer="inst"] [data-action="uninstall"]');
-  await answered(page, 'Remove');
+  await answered(page, 'Uninstall');
   await until(page, () => !document.querySelector('[data-offer]'), null, { what: 'it gone' });
   assert.deepEqual(await listedIds(page), ['other']);
 });
