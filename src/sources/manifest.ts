@@ -4,6 +4,7 @@
 import { either, exactly, faults, flag, json, list, number, object, record, text, word, type Check, type Fault } from './shape.ts';
 import { declaredHosts, httpsAddress, patternFault } from './hosts.ts';
 import { holes, templateFault } from './templates.ts';
+import { versionIn } from './version.ts';
 import {
   CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, ROLES, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
   type Auth, type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Scope, type Words,
@@ -58,6 +59,8 @@ const hostRule = object({ host: hostPattern }, {
   retry: object({ on: list(status, { min: 1 }), wait: number({ whole: true, min: 0, max: 60000 }), times: number({ whole: true, min: 1, max: 5 }) }),
   sees: list(header, { min: 1 }),
 });
+// A mark a package carries for a site with no icon of its own.
+const MARK = /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/;
 const sign = object({ is: word(SIGN_KINDS) }, {
   on: list(hostPattern, { min: 1 }),
   status: either(status, list(status, { min: 1 })),
@@ -91,7 +94,7 @@ const schema = object({
   refs: object({ item: refRule }, { chapter: refRule }),
   gives: list(text()),
 }, {
-  names, icon: address, family: text({ fits: ID }), site: record(json),
+  names, icon: either(address, text({ fits: MARK, max: 8000, says: 'is an https address, or an SVG mark of the package\'s own' })), family: text({ fits: ID }), site: record(json),
   signs: list(sign), shares: id, buckets,
   rates: object({}, { ahead: number({ whole: true, min: 0, max: 20 }), pages: number({ whole: true, min: 1, max: 16 }), jobs: number({ whole: true, min: 1, max: 8 }) }),
   pages: list(sitePage, { min: 1 }),
@@ -128,7 +131,7 @@ const pointOf = (at: string) => POINT.find(([re]) => re.test(at))?.[1] ?? 'S1.1'
 
 /** What the release job adds to a manifest it publishes (package.md). */
 const added = object({
-  version: number({ whole: true, min: 1 }), calls: list(word(CALLS)), needs: list(text({ max: 40 })),
+  version: (value, at, out) => { if (!versionIn(value)) out.push({ at, says: 'is a version: 1, 1.1, 1.2, …' }); }, calls: list(word(CALLS)), needs: list(text({ max: 40 })),
   sourceHash: text({ fits: /^[0-9a-f]{64}$/, says: 'is a SHA-256, in hex' }),
 });
 
@@ -154,7 +157,7 @@ export function manifestFaults(value: unknown): ManifestFault[] {
 
   const hosts = declaredHosts(m.hosts);
   const onHost = (at: string, value?: string) => { if (value && !hosts.fits(new URL(value))) out(at, 'is on a host the manifest declares'); };
-  onHost('home', m.home); onHost('icon', m.icon); onHost('auth.page', m.auth?.page);
+  onHost('home', m.home); if (!m.icon?.startsWith('data:')) onHost('icon', m.icon); onHost('auth.page', m.auth?.page);
   m.pages?.forEach((page, i) => onHost(`pages[${i}].url`, page.url));
   const passes = m.pages?.some((page) => page.earns === 'session');
   m.signs?.forEach((sign, i) => {
@@ -203,6 +206,8 @@ export function manifestFaults(value: unknown): ManifestFault[] {
   if (a) {
     const wants = { window: ['page', 'cookies'], cookies: ['cookies', 'asks'], key: ['key'] }[a.kind];
     for (const field of ['page', 'cookies', 'asks', 'key'] as const) {
+      // (Where a sign-in by its cookies may name the page the person signs in on.)
+      if (field === 'page' && a.kind === 'cookies') continue;
       if (wants.includes(field) !== (a[field] !== undefined)) out(`auth.${field}`, wants.includes(field) ? `is needed with the kind "${a.kind}"` : `is not for the kind "${a.kind}"`);
     }
     // (The cookies that carry a window's sign-in may be named; a window's alone.)

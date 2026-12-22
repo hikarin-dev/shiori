@@ -16,13 +16,13 @@ const scratch = mkdtempSync(join(tmpdir(), 'shiori-source-repositories-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let n = 0;
 
-const HOME = 'https://sources.example.org/all/';
+const HOME = 'https://sources.example.org/all/', ELSE = 'https://sources.example.org/else/';
 const INDEX = `${HOME}index.json`;
 // A web with one repository at HOME, of the packages `publish` last wrote, and the app's store of repositories.
 function made(packages: Made[]) {
   const web = join(scratch, `web-${++n}`), dir = join(scratch, `app-${n}`);
   const asked: string[] = [], changed: string[][] = [], removing: string[] = [];
-  const o = { down: false };
+  const o = { down: false, icon: null as string | Buffer | null };
   const publish = (next: Made[]) => writeIndex(web, next);
   publish(packages);
   const repositories = sourceRepositories({
@@ -31,7 +31,8 @@ function made(packages: Made[]) {
       asked.push(url);
       assert.equal(init.credentials, 'omit');
       if (o.down) throw new Error('no network');
-      const file = url.startsWith(HOME) ? join(web, url.slice(HOME.length)) : '';
+      if (o.icon !== null && url.endsWith('.png')) { assert.equal(init.redirect, 'error'); return new Response(new Uint8Array(Buffer.from(o.icon))); }
+      const file = url.startsWith(HOME) ? join(web, url.slice(HOME.length)) : url.startsWith(ELSE) ? join(`${web}-else`, url.slice(ELSE.length)) : '';
       return file && existsSync(file) ? new Response(readFileSync(file)) : new Response('', { status: 404 });
     },
   });
@@ -55,23 +56,24 @@ test('where the address a person writes leads', () => {
 
 test('a repository added lists its sources; one installed runs as any package does; removed, it is gone, its sign-in first', async () => {
   const m = made([{ manifest: manifest() }, { manifest: manifest({ id: 'other', name: 'Other', adult: true }) }]);
-  assert.deepEqual(stateOf(await m.ask('state')), { repositories: [], others: [] });
+  assert.deepEqual(stateOf(await m.ask('state')), { repositories: [], sources: [] });
   assert.equal(await m.repositories.folder(), undefined);
-  const [added] = stateOf(await m.ask('add', HOME)).repositories;
-  assert.deepEqual({ ...added, sources: added!.sources.map((s) => [s.id, s.name, s.adult, s.version, s.installed, s.site]) },
-    { url: INDEX, name: 'sources.example.org/all', sources: [['example', 'Example', false, 1, null, 'example.org'], ['other', 'Other', true, 1, null, 'example.org']] });
+  const added = stateOf(await m.ask('add', HOME));
+  assert.deepEqual(added.repositories, [{ url: INDEX, name: 'sources.example.org/all' }]);
+  assert.deepEqual(added.sources.map((s) => [s.id, s.name, s.adult, s.version, s.installed, s.site, s.from, s.by]),
+    [['example', 'Example', false, '1', null, 'example.org', INDEX, 'sources.example.org/all'], ['other', 'Other', true, '1', null, 'example.org', INDEX, 'sources.example.org/all']]);
   assert.deepEqual(m.asked, [INDEX], 'nothing but the index asked');
   assert.equal(codeOf(await m.ask('add', INDEX)), 'already');
 
   const now = stateOf(await m.ask('install', INDEX, 'example'));
-  assert.deepEqual(now.repositories[0]!.sources.map((s) => s.installed), [1, null]);
+  assert.deepEqual(now.sources.map((s) => s.installed), ['1', null]);
   const [one, ...rest] = await m.installed();
   assert.equal(rest.length, 0);
-  assert.deepEqual([one!.id, one!.version, one!.script, one!.unavailable], ['example', 1, SCRIPT, []]);
+  assert.deepEqual([one!.id, one!.version, one!.script, one!.unavailable], ['example', '1', SCRIPT, []]);
   assert.deepEqual(m.changed, [['example']]);
   assert.equal(existsSync(join(m.dir, 'incoming')), false);
 
-  assert.deepEqual(stateOf(await m.ask('uninstall', 'example')).repositories[0]!.sources.map((s) => s.installed), [null, null]);
+  assert.deepEqual(stateOf(await m.ask('uninstall', 'example')).sources.map((s) => s.installed), [null, null]);
   assert.deepEqual([m.removing, m.changed.length, existsSync(join(m.dir, 'packages', 'example'))], [['example'], 2, false]);
   assert.deepEqual(await m.installed(), []);
 });
@@ -91,8 +93,8 @@ test('an address with no repository, one that can\'t be reached, and one that is
 test('a file that isn\'t the one the index names, and a package that can\'t run here, aren\'t installed', async () => {
   const m = made([{ manifest: manifest() }, { manifest: manifest({ id: 'checked' }), entry: { needs: ['check'] } }, { manifest: manifest({ id: 'later' }), entry: { spec: '9.0' } },
     { manifest: manifest({ id: 'sly' }), entry: { hosts: ['example.org'] } }]);
-  const [added] = stateOf(await m.ask('add', HOME)).repositories;
-  assert.deepEqual(added!.sources.map((s) => [s.id, !!s.unavailable]), [['example', false], ['checked', true], ['later', true], ['sly', false]]);
+  const added = stateOf(await m.ask('add', HOME));
+  assert.deepEqual(added.sources.map((s) => [s.id, !!s.unavailable]), [['example', false], ['checked', true], ['later', true], ['sly', false]]);
   writeFileSync(join(m.web, 'packages/example/1/source.js'), `${SCRIPT}// more`);
   // ('sly': its manifest reaches more than its entry in the index says.)
   for (const id of ['example', 'checked', 'later', 'sly', 'none']) assert.equal(codeOf(await m.ask('install', INDEX, id)), 'failed', id);
@@ -104,18 +106,19 @@ test('an update: listed once the repository is asked again, installed over the o
   await m.ask('add', HOME);
   await m.ask('install', INDEX, 'example');
   const wider = manifest({ hosts: [...manifest().hosts, 'new.example.net'] });
-  m.publish([{ manifest: wider, version: 2, script: `${SCRIPT}// 2` }]);
-  const [listed] = stateOf(await m.ask('refresh')).repositories[0]!.sources;
-  assert.deepEqual([listed!.version, listed!.installed], [2, 1]);
+  m.publish([{ manifest: wider, version: '1.1', script: `${SCRIPT}// 2` }]);
+  const [listed] = stateOf(await m.ask('refresh')).sources;
+  assert.deepEqual([listed!.version, listed!.installed, listed!.update], ['1.1', '1', true]);
   assert.deepEqual(await m.ask('install', INDEX, 'example'), { ok: false, code: 'hosts', hosts: ['new.example.net'] });
-  assert.equal((await m.installed())[0]!.version, 1);
+  assert.equal((await m.installed())[0]!.version, '1');
   // Its file isn't there: the one installed stays.
-  rmSync(join(m.web, 'packages/example/2/source.js'));
+  rmSync(join(m.web, 'packages/example/1.1/source.js'));
   assert.equal(codeOf(await m.ask('install', INDEX, 'example', ['new.example.net'])), 'unreachable');
   assert.equal((await m.installed())[0]!.script, SCRIPT);
-  m.publish([{ manifest: wider, version: 2, script: `${SCRIPT}// 2` }]);
-  assert.equal(stateOf(await m.ask('install', INDEX, 'example', ['new.example.net'])).repositories[0]!.sources[0]!.installed, 2);
-  assert.deepEqual((await m.installed()).map((p) => [p.version, p.script]), [[2, `${SCRIPT}// 2`]]);
+  m.publish([{ manifest: wider, version: '1.1', script: `${SCRIPT}// 2` }]);
+  const [updated] = stateOf(await m.ask('install', INDEX, 'example', ['new.example.net'])).sources;
+  assert.deepEqual([updated!.installed, updated!.update], ['1.1', undefined]);
+  assert.deepEqual((await m.installed()).map((p) => [p.version, p.script]), [['1.1', `${SCRIPT}// 2`]]);
   assert.equal(existsSync(join(m.dir, 'packages/example/1')), false, 'the version before is gone');
 });
 
@@ -124,14 +127,37 @@ test('a repository that can\'t be read keeps what it listed; removed, what was i
   await m.ask('add', HOME);
   await m.ask('install', INDEX, 'example');
   m.o.down = true;
-  const [kept] = stateOf(await m.ask('refresh')).repositories;
-  assert.deepEqual([kept!.failed, kept!.sources.length], [true, 2]);
+  const kept = stateOf(await m.ask('refresh'));
+  assert.deepEqual([kept.repositories[0]!.failed, kept.sources.length], [true, 2]);
   const after = stateOf(await m.ask('remove', INDEX));
-  assert.deepEqual([after.repositories, after.others.map((s) => [s.id, s.installed])], [[], [['example', 1]]]);
+  assert.deepEqual([after.repositories, after.sources.map((s) => [s.id, s.installed, s.by])], [[], [['example', '1', 'sources.example.org/all']]]);
   assert.equal((await m.installed()).length, 1);
   m.o.down = false;
   // One that lists it no more still shows it, to be removed.
   m.publish([{ manifest: manifest({ id: 'other', name: 'Other' }) }]);
   const back = stateOf(await m.ask('add', HOME));
-  assert.deepEqual([back.others, back.repositories[0]!.sources.map((s) => [s.id, s.installed])], [[], [['other', null], ['example', 1]]]);
+  assert.deepEqual(back.sources.map((s) => [s.id, s.installed]), [['example', '1'], ['other', null]]);
+});
+
+test('a source two repositories have is listed once: the later version\'s, or, once installed, the repository\'s it came from', async () => {
+  const m = made([{ manifest: manifest() }]);
+  writeIndex(`${m.web}-else`, [{ manifest: manifest(), version: '1.2' }]);
+  await m.ask('add', HOME);
+  assert.deepEqual(stateOf(await m.ask('add', ELSE)).sources.map((s) => [s.version, s.by]), [['1.2', 'sources.example.org/else']]);
+  const [here] = stateOf(await m.ask('install', INDEX, 'example')).sources;
+  assert.deepEqual([here!.installed, here!.version, here!.from, here!.update], ['1', '1', INDEX, undefined]);
+});
+
+test('an icon: the one a source\'s entry names, on a host of its own, as a picture; else none', async () => {
+  const PNG = Buffer.from('89504e470d0a1a0a00', 'hex'), mark = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`;
+  const m = made([{ manifest: manifest(), entry: { icon: 'https://example.org/icon.png' } }, { manifest: manifest({ id: 'marked' }), entry: { icon: mark } },
+    { manifest: manifest({ id: 'sly' }), entry: { icon: 'https://elsewhere.example.net/icon.png' } }, { manifest: manifest({ id: 'none' }) }]);
+  await m.ask('add', HOME);
+  m.o.icon = PNG;
+  const asked = m.asked.length;
+  assert.deepEqual(await Promise.all(['example', 'marked', 'sly', 'none', 'unknown'].map((id) => m.repositories.icon(id))),
+    [`data:image/png;base64,${PNG.toString('base64')}`, mark, null, null, null]);
+  assert.deepEqual(m.asked.slice(asked), ['https://example.org/icon.png']);
+  m.o.icon = '<!doctype html><svg></svg>';
+  assert.equal(await m.repositories.icon('example'), null, 'a page is no icon');
 });

@@ -14,7 +14,11 @@
 </style>
 <!-- A source's sign-in by pasting its site's cookies (source-sign-in.js). The fields are made, and what is typed handed
      to the main process once, by the preload (source-paste-preload.cjs); the page itself has no script and keeps
-     nothing. -->
+     nothing. Where a browser's window was opened to sign in in, that is said first, in place of the form. -->
+<div id="browser" hidden>
+  <p><b id="browser-name"></b> has opened. Sign in to <b id="browser-site"></b> there: this window closes by itself once you have.</p>
+  <div class="buttons"><button type="button" id="by-hand">Paste cookies instead</button><button type="button" id="stop">Cancel</button></div>
+</div>
 <form id="paste">
   <p>Sign in to <b id="site"></b> in your browser, then copy each of these cookies of the site from it and paste it here.</p>
   <div id="fields"></div>

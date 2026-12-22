@@ -11,7 +11,7 @@ export interface Reason { why: string; says: string }
 /** An installed source as the main process lists it (packages.ts Installed, without its script). */
 export interface Listed {
   id: string;
-  version: number | null;
+  version: string | null;
   name: string;
   manifest?: Manifest;
   unreleased?: true;

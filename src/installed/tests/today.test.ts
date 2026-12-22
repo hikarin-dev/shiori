@@ -6,7 +6,7 @@ import type { Auth, Item } from '../../sources/types.ts';
 import { cardOf, chapterOf, failureOf, howOf, itemOf, pictureValue, sourceOf, tagsOf, thumbOf, titleOf } from '../today.ts';
 import { SourceError } from '../../sources/errors.ts';
 
-const listed = (more = {}) => ({ id: 'example', version: 1, name: 'Example', manifest: manifest(more), unavailable: [], without: [] });
+const listed = (more = {}) => ({ id: 'example', version: '1', name: 'Example', manifest: manifest(more), unavailable: [], without: [] });
 
 test('a source as Browse lists it: its lists, search, filters, orders and the kinds of tag its search takes; one that can\'t run here, not at all', () => {
   assert.deepEqual(sourceOf(listed({
@@ -23,7 +23,7 @@ test('a source as Browse lists it: its lists, search, filters, orders and the ki
   assert.deepEqual(sourceOf(listed({ search: { tags: ['group'], people: ['translator', 'art'], languages: ['en'] } }))!.tags, ['group', 'artist', 'language'], 'an artist and a language where its search finds by them');
   assert.equal(sourceOf(listed({ search: { people: ['translator'] } }))!.tags, undefined, 'a translator is no artist');
   assert.equal(sourceOf({ ...listed(), unavailable: [{ why: 'page', says: 'it opens pages of its site' }] }), null);
-  assert.equal(sourceOf({ id: 'broken', version: 1, name: 'broken', unavailable: [{ why: 'manifest', says: 'no manifest' }], without: [] }), null);
+  assert.equal(sourceOf({ id: 'broken', version: '1', name: 'broken', unavailable: [{ why: 'manifest', says: 'no manifest' }], without: [] }), null);
 });
 
 test('a source signs in where its sign-in is in a window of Shiori Desktop\'s (its site\'s page, or its cookies pasted) and the main process gives it; else it says none', () => {

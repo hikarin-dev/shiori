@@ -23,14 +23,14 @@ test('a package the index lists runs as its files are, each checked against the 
     { manifest: manifest({ id: 'other', name: 'Other' }), script: HANGS, version: 3 }]);
   const [one, other] = await readInstalled({ index: dir });
   assert.equal(one!.id, 'example');
-  assert.equal(one!.version, 1);
+  assert.equal(one!.version, '1');
   assert.equal(one!.name, 'Example');
   assert.equal(one!.script, SCRIPT);
   assert.equal(one!.manifest!.home, 'https://example.org');
   assert.deepEqual(one!.unavailable, []);
   assert.deepEqual(one!.without, [], 'its sign-in, in Shiori Desktop\'s window, is given');
   assert.equal(one!.unreleased, undefined);
-  assert.deepEqual([other!.id, other!.version, other!.script, other!.without], ['other', 3, HANGS, []]);
+  assert.deepEqual([other!.id, other!.version, other!.script, other!.without], ['other', '3', HANGS, []]);
 });
 
 test('a sign-in in Shiori Desktop\'s window, or by pasting the site\'s cookies into one, is given where signing out clears only the source\'s own cookies; any other runs signed out, saying so', async () => {
@@ -146,7 +146,7 @@ test('the working folder is listed as unreleased, before a package of the same i
   writeWorking(working, manifest({ name: 'Example, as it is being written' }), HANGS);
   const listed = await readInstalled({ index, working });
   assert.deepEqual(listed.map((p) => [p.id, p.name, p.version, p.unreleased ?? false, p.script === HANGS]),
-    [['other', 'Example', 1, false, false], ['example', 'Example, as it is being written', null, true, true]]);
+    [['other', 'Example', '1', false, false], ['example', 'Example, as it is being written', null, true, true]]);
   assert.deepEqual((await readInstalled({ working: folder() })).map((p) => [p.unreleased, why(p)]), [[true, ['files']]], 'an empty working folder runs nothing');
   // Its page script beside them, where its pages run one.
   const pages = manifest({ pages: [{ name: 'reader', url: 'https://www.example.org/read', run: 'read', routes: ['pages'] }] });

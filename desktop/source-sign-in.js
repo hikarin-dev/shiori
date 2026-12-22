@@ -22,7 +22,13 @@
 // process once (source-paste-preload.cjs), kept encrypted by the system's own store as a key is (keys.ts
 // pastedCookies), set on the session as the site's own cookies for each of the sign-in's domains for as long as the
 // session runs (keepPasted; pastedRestorer puts them back as the host starts), and never shown, logged or written
-// anywhere else; the window then says it is kept, and nothing more. Nothing here reads any browser's cookies.
+// anywhere else; the window then says it is kept, and nothing more.
+//
+// Where such a source names its site's sign-in page and Chrome or Edge is installed, that window first opens the page in
+// the browser instead (`browser`: source-library/browser-sign-in.ts), on an empty profile of its own, and says to sign
+// in there: once the person has, the cookies the source names are taken from that profile, kept just as pasted ones
+// are, and both windows close. Closing either window ends it with nothing kept. The person may turn to pasting at any
+// time. No other browser profile, and so nothing the person's own browser holds, is ever read.
 //
 // A page a site shows a person before it answers (an age page, a warning, a check: the `check` error's page, host.md H3)
 // is shown in the same kind of window (`passCheck`), at an address on the installed source's own hosts, and what the
@@ -98,6 +104,9 @@ export function prepareSession(session) {
 const COOKIE_VALUE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/;
 // The one message of the window cookies are pasted in: what was pasted, by each cookie's name.
 export const PASTED = 'shiori:source-paste';
+// Between that window and this process, where a browser's window was opened for it: the person turned to pasting, or
+// is to, the browser's window having failed.
+export const BY_HAND = 'shiori:source-by-hand';
 
 // Sets source cookies `values` (by name) on `session` for each of `signIn`'s domains and their subdomains, as the site
 // sets its own (https only, unseen by the site's scripts), and ending with the session: a cookie with no expiry is
@@ -143,9 +152,10 @@ export function pastedRestorer({ session, store }) {
 // given, the installed ones: `installed()` reads them afresh (packages.ts readInstalled), and `changed(id)` is told
 // once an installed source's window has closed or it has been signed out. `pasted` (keys.ts pastedCookies) keeps the
 // cookies pasted for a sign-in by pasting; `sessions` (sessions.ts sessionNotes) notes what an installed source's
-// window set.
-/** @param {{ sources: any[], installed?: (() => Promise<any[]>) | null, changed?: (id: string) => void, session: any, BrowserWindow: any, icon?: string, pasted?: any, sessions?: any }} o */
-export function signInWindows({ sources, installed = null, changed = () => {}, session, BrowserWindow, icon, pasted, sessions }) {
+// window set. `browser` opens a source's sign-in page in a browser's own window ({ name, open({ page, home, domains,
+// names }) }, open's answer browser-sign-in.ts BrowserSignIn), or is null where none is installed.
+/** @param {{ sources: any[], installed?: (() => Promise<any[]>) | null, changed?: (id: string) => void, session: any, BrowserWindow: any, icon?: string, pasted?: any, sessions?: any, browser?: any }} o */
+export function signInWindows({ sources, installed = null, changed = () => {}, session, BrowserWindow, icon, pasted, sessions, browser = null }) {
   const open = new Map();   // source id → { win, closed }
   const checks = new Map();   // the same, for the pages checks are passed on
   // Source `id`'s sign-in: a built-in source's at once, an installed one's once the packages are read.
@@ -178,10 +188,12 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
   };
 
   // The app's own page the cookies are pasted in: no network, its own page alone, titled by the site's domain. What
-  // its preload hands over once is kept (keepPasted); after that, nothing more is taken.
+  // its preload hands over once is kept (keepPasted); after that, nothing more is taken. Where the browser's window is
+  // opened for it (`through`), it says so first, and shows the fields once the person asks to paste.
   const pasteWindow = (id, signIn) => {
-    const site = signIn.cookies[0];
-    const win = new BrowserWindow({ width: 460, height: 210 + 58 * signIn.asks.length, useContentSize: true, title: site, icon,
+    const site = signIn.cookies[0], through = signIn.page && navigable(signIn.page) ? browser : null;
+    const fields = 210 + 58 * signIn.asks.length;
+    const win = new BrowserWindow({ width: 460, height: through ? 150 : fields, useContentSize: true, title: site, icon,
       resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, devTools: false,
         preload: join(import.meta.dirname, 'source-paste-preload.cjs') } });
@@ -197,7 +209,21 @@ export function signInWindows({ sources, installed = null, changed = () => {}, s
       kept = out.kept;
       return out;
     });
-    contents.loadFile(join(import.meta.dirname, 'source-paste.html'), { query: { names: signIn.asks.join(' '), site } }).catch(() => {});
+    contents.loadFile(join(import.meta.dirname, 'source-paste.html'), { query: { names: signIn.asks.join(' '), site, ...(through ? { browser: through.name } : {}) } }).catch(() => {});
+    if (through) {
+      let pasting = false;
+      contents.ipc.on(BY_HAND, () => { pasting = true; if (!win.isDestroyed()) win.setContentSize(460, fields); });
+      const window = through.open({ page: signIn.page, home: signIn.home, domains: signIn.cookies, names: signIn.asks });
+      win.on('closed', () => window.close());
+      // (Not opened, or refused its cookies: pasting is what is left.)
+      const byHand = () => { if (!win.isDestroyed()) contents.send(BY_HAND); };
+      window.done.then(async (values) => {
+        if (values && !kept && !win.isDestroyed()) {
+          kept = (await keepPasted({ session, store: pasted, id, signIn, values })).kept;
+          if (!kept) byHand(); else if (!win.isDestroyed()) win.close();
+        } else if (!values && !pasting && !win.isDestroyed()) win.close();
+      }, byHand);
+    }
     return win;
   };
 

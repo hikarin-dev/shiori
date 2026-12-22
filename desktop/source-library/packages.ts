@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { ID, manifestFaults, needsOf, publishedFaults } from '../../src/sources/manifest.ts';
 import { SPEC, type Manifest, type Published } from '../../src/sources/types.ts';
+import { versionIn } from '../../src/sources/version.ts';
 
 /** Why a source can't run here, or what of it this host can't give: a word to tell it by, and a sentence. */
 export interface Reason { why: string; says: string }
@@ -19,7 +20,7 @@ export interface Reason { why: string; says: string }
 export interface Installed {
   id: string;
   /** Its published version. Null for a working folder's package, which has none. */
-  version: number | null;
+  version: string | null;
   name: string;
   /** Its manifest, where it was read and fits. */
   manifest?: Manifest;
@@ -73,7 +74,7 @@ async function fromIndex(dir: string): Promise<Installed[]> {
 
 async function fromEntry(dir: string, entry: Record<string, unknown>): Promise<Installed> {
   const id = entry.id as string;
-  const version = Number.isInteger(entry.version) && (entry.version as number) > 0 ? entry.version as number : null;
+  const version = versionIn(entry.version);
   const listed = (unavailable: Reason[]): Installed => ({ id, version, name: typeof entry.name === 'string' ? entry.name : id, unavailable, without: [] });
   const files = entry.files as Record<string, unknown> | undefined;
   if (!version || entry.path !== `packages/${id}/${version}/` || typeof files !== 'object' || files === null
@@ -92,7 +93,7 @@ async function fromEntry(dir: string, entry: Record<string, unknown>): Promise<I
   if ('fault' in found) return listed([found.fault]);
   const m = found.manifest as Published;
   const hosts = m.hosts.map((h) => (typeof h === 'string' ? h : h.host));
-  if (m.id !== id || m.version !== version || m.spec !== entry.spec || JSON.stringify(hosts) !== JSON.stringify(entry.hosts)) {
+  if (m.id !== id || versionIn(m.version) !== version || m.spec !== entry.spec || JSON.stringify(hosts) !== JSON.stringify(entry.hosts)) {
     return listed([{ why: 'index', says: 'its manifest says another id, version, spec or hosts than its entry in the index' }]);
   }
   return { ...ruled(found, entry.needs), version };
@@ -167,15 +168,16 @@ export function windowSignIn(m: Manifest): { page: string; cookies: string[]; ho
 }
 
 /**
- * A sign-in by pasting (requests.md, Accounts), for a site whose own sign-in page can't be passed in that window: the
- * names of the cookies the person pastes (`asks`), copied from the site in their own browser, and the domains each is
- * kept for and signing out clears, held to the same rule as a window's (each name is a cookie's, as the manifest's
- * check has it). Null where there is none.
+ * A sign-in by the site's cookies (requests.md, Accounts), for a site whose own sign-in page can't be passed in that
+ * window: the names of the cookies (`asks`), and the domains each is kept for and signing out clears, held to the same
+ * rule as a window's (each name is a cookie's, as the manifest's check has it). They come from a browser's window
+ * opened for it at `page`, where the manifest names one (browser-sign-in.ts), or the person pastes them, copied from
+ * the site in their own browser. Null where there is none.
  */
-export function pastedSignIn(m: Manifest): { asks: string[]; cookies: string[] } | null {
+export function pastedSignIn(m: Manifest): { asks: string[]; cookies: string[]; page?: string; home?: string } | null {
   const auth = m.auth;
   if (auth?.kind !== 'cookies' || !Array.isArray(auth.asks) || !auth.asks.length || !ownDomains(m)) return null;
-  return { asks: [...auth.asks], cookies: [...auth.cookies!] };
+  return { asks: [...auth.asks], cookies: [...auth.cookies!], ...(auth.page ? { page: auth.page, home: m.home } : {}) };
 }
 
 // Whether the sign-in names domains, each one a name one of the source's declared hosts lies in or under.

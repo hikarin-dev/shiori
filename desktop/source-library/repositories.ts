@@ -14,6 +14,8 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ID } from '../../src/sources/manifest.ts';
 import type { Index, IndexEntry } from '../../src/sources/types.ts';
+import { declaredHosts, httpsAddress } from '../../src/sources/hosts.ts';
+import { isLater, versionIn } from '../../src/sources/version.ts';
 import { cantRun, readInstalled } from './packages.ts';
 
 /** What an ask is told where it can't be done. `hosts`: the update also reaches `hosts`, for the person to accept. */
@@ -21,28 +23,30 @@ export type Refusal = { ok: false; code: 'address' | 'unreachable' | 'no-index' 
   | { ok: false; code: 'hosts'; hosts: string[] };
 export type Answer = { ok: true; state: State } | Refusal;
 
-/** A source as Settings lists it. */
+/** A source as Settings lists it: once, whichever repositories have it. */
 export interface Offer {
   id: string; name: string; names?: Record<string, string>; adult: boolean;
-  /** The version the repository has, and the one installed from it (null: none). */
-  version: number; installed: number | null;
   /** The first host it names: the site. */
   site: string;
-  /** Installed from another repository. */
-  elsewhere?: true;
-  /** It can't run in this Shiori Desktop. */
+  /** The version installed (null: none), and the one its repository has. */
+  installed: string | null; version: string;
+  /** Its repository, by address and by name: the one it was installed from (added still or not), else the first
+   *  added of those with its latest version. */
+  from: string; by: string;
+  /** The version there comes after the one installed, and can run here. */
+  update?: true;
+  /** It isn't installed, and can't run in this Shiori Desktop. */
   unavailable?: true;
 }
 export interface State {
-  repositories: { url: string; name: string; /** Its index couldn't be read the last time it was asked. */ failed?: true; sources: Offer[] }[];
-  /** The sources installed from a repository since removed. */
-  others: Offer[];
+  repositories: { url: string; name: string; /** Its index couldn't be read the last time it was asked. */ failed?: true }[];
+  sources: Offer[];
 }
 
 type Kept = IndexEntry & { from: string };
 interface Added { url: string; index: IndexEntry[]; failed?: true }
 
-const INDEX_MOST = 4 * 1024 * 1024, FILE_MOST = 8 * 1024 * 1024, LONGEST = 30_000;
+const ICON_MOST = 128 * 1024, INDEX_MOST = 4 * 1024 * 1024, FILE_MOST = 8 * 1024 * 1024, LONGEST = 30_000;
 const FOLDER = 'packages', LIST = 'repositories.json', INDEX = 'index.json';
 
 /**
@@ -74,6 +78,17 @@ function nameOf(url: string): string {
   return hostname === 'raw.githubusercontent.com' ? parts.slice(0, 2).join('/') : [hostname, ...parts.slice(0, -1)].join('/');
 }
 
+// The type of an icon, by its first bytes; null where it is no picture.
+function pictureType(b: Buffer): string | null {
+  const start = b.toString('latin1', 0, 12);
+  if (start.startsWith('\x89PNG')) return 'image/png';
+  if (start.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+  if (start.startsWith('GIF8')) return 'image/gif';
+  if (start.startsWith('RIFF') && start.endsWith('WEBP')) return 'image/webp';
+  if (start.startsWith('\0\0\x01\0')) return 'image/x-icon';
+  return /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)?(?:<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(b.toString('utf8', 0, 2000)) ? 'image/svg+xml' : null;
+}
+
 // An index's entries, those of a form Settings can list (what the files say is checked as one is installed).
 function entriesOf(text: string): IndexEntry[] | null {
   let index: Partial<Index> | null;
@@ -81,12 +96,14 @@ function entriesOf(text: string): IndexEntry[] | null {
   if (index?.format !== 1 || !Array.isArray(index.packages)) return null;
   const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === 'string');
   const seen = new Set<string>();
-  return index.packages.filter((e) => {
-    const fits = !!e && typeof e.id === 'string' && ID.test(e.id) && !seen.has(e.id) && Number.isInteger(e.version) && e.version > 0
-      && typeof e.name === 'string' && !!e.name.trim() && strings(e.hosts) && e.path === `packages/${e.id}/${e.version}/`
+  return index.packages.flatMap((e) => {
+    const version = versionIn(e?.version);
+    const fits = !!e && typeof e.id === 'string' && ID.test(e.id) && !seen.has(e.id) && version !== null
+      && typeof e.name === 'string' && !!e.name.trim() && strings(e.hosts) && e.path === `packages/${e.id}/${version}/`
       && !!e.files && typeof e.files === 'object';
-    if (fits) seen.add(e.id);
-    return fits;
+    if (!fits) return [];
+    seen.add(e.id);
+    return [{ ...e, version: version! }];
   });
 }
 
@@ -111,13 +128,13 @@ export function sourceRepositories(o: {
   };
   const added = async () => (await read<{ repositories: Added[] }>(LIST, { repositories: [] })).repositories;
   const keep = (repositories: Added[]) => write(LIST, { format: 1, repositories });
-  const installed = async () => (await read<{ packages: Kept[] }>(INDEX, { packages: [] })).packages;
+  const installed = async () => (await read<{ packages: Kept[] }>(INDEX, { packages: [] })).packages.map((p) => ({ ...p, version: versionIn(p.version)! }));
   const install = (packages: Kept[]) => write(INDEX, { format: 1, spec: '1', made: new Date().toISOString(), packages });
 
   // What `url` answers: its bytes, or why there are none (`missing`: there is no such file).
-  async function get(url: string, most: number): Promise<Buffer | { missing: boolean; message: string }> {
+  async function get(url: string, most: number, redirect: RequestRedirect = 'follow'): Promise<Buffer | { missing: boolean; message: string }> {
     try {
-      const res = await o.fetch(url, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(LONGEST) });
+      const res = await o.fetch(url, { credentials: 'omit', cache: 'no-cache', redirect, signal: AbortSignal.timeout(LONGEST) });
       if (res.url && !res.url.startsWith('https:')) return { missing: false, message: `${url} led to an address that isn't https` };
       if (!res.ok) return { missing: res.status === 404 || res.status === 410, message: `${url} answered ${res.status}` };
       const parts: Uint8Array[] = [];
@@ -134,22 +151,20 @@ export function sourceRepositories(o: {
 
   async function state(): Promise<State> {
     const repositories = await added(), here = await installed();
-    const offer = (e: IndexEntry, url: string | null): Offer => {
-      const own = here.find((p) => p.id === e.id);
-      return {
-        id: e.id, name: e.name, ...(e.names ? { names: e.names } : {}), adult: !!e.adult, version: e.version,
-        installed: own && (url === null || own.from === url) ? own.version : null, site: (e.hosts[0] ?? e.id).replace(/^\*\./, ''),
-        ...(own && url !== null && own.from !== url ? { elsewhere: true as const } : {}), ...(cantRun(e) ? { unavailable: true as const } : {}),
-      };
-    };
-    // (A source its repository no longer has is still listed under it, as it is installed.)
-    return {
-      repositories: repositories.map(({ url, index, failed: bad }) => ({
-        url, name: nameOf(url), ...(bad ? { failed: true as const } : {}),
-        sources: [...index, ...here.filter((p) => p.from === url && !index.some((e) => e.id === p.id))].map((e) => offer(e, url)),
-      })),
-      others: here.filter((p) => !repositories.some((r) => r.url === p.from)).map((e) => offer(e, null)),
-    };
+    const offered = repositories.flatMap(({ url, index }) => index.map((entry) => ({ entry, url })));
+    const sources = new Map<string, Offer>();
+    const offer = (e: IndexEntry, url: string, own?: Kept): Offer => ({
+      id: e.id, name: e.name, ...(e.names ? { names: e.names } : {}), adult: !!e.adult, site: (e.hosts[0] ?? e.id).replace(/^\*\./, ''),
+      installed: own?.version ?? null, version: e.version, from: url, by: nameOf(url),
+      ...(own ? (isLater(e.version, own.version) && !cantRun(e) ? { update: true as const } : {}) : cantRun(e) ? { unavailable: true as const } : {}),
+    });
+    // (One installed is its own repository's, as that has it now, or as it was installed where that has it no more.)
+    for (const own of here) sources.set(own.id, offer(offered.find(({ entry, url }) => entry.id === own.id && url === own.from)?.entry ?? own, own.from, own));
+    for (const { entry, url } of offered) {
+      const had = sources.get(entry.id);
+      if (!had || (had.installed === null && isLater(entry.version, had.version))) sources.set(entry.id, offer(entry, url));
+    }
+    return { repositories: repositories.map(({ url, failed: bad }) => ({ url, name: nameOf(url), ...(bad ? { failed: true as const } : {}) })), sources: [...sources.values()] };
   }
   const now = async (): Promise<Answer> => ({ ok: true, state: await state() });
 
@@ -195,7 +210,7 @@ export function sourceRepositories(o: {
       const packages = await installed(), was = packages.find((p) => p.id === id);
       if (!entry) return failed('no such source there');
       if (was && was.from !== url) return failed('it is installed from another repository');
-      if (was && was.version >= entry.version) return now();
+      if (was && !isLater(entry.version, was.version)) return now();
       const more = was ? entry.hosts.filter((host) => !was.hosts.includes(host)) : [];
       if (more.some((host) => !Array.isArray(accepted) || !accepted.includes(host))) return { ok: false, code: 'hosts', hosts: more };
 
@@ -235,8 +250,21 @@ export function sourceRepositories(o: {
     },
   };
 
+  // The icon of source `id`, installed or offered, as a `data:` address: the one its entry names, on one of its own
+  // hosts (or drawn in the entry itself). Null where it names none, or none comes.
+  async function icon(id: unknown): Promise<string | null> {
+    const named = [...(await added()).flatMap((r) => r.index), ...await installed()].find((e) => e.id === id && typeof e.icon === 'string');
+    if (!named?.icon) return null;
+    if (/^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/.test(named.icon)) return named.icon;
+    if (!httpsAddress(named.icon) || !declaredHosts(named.hosts).fits(new URL(named.icon))) return null;
+    const got = await get(named.icon, ICON_MOST, 'error');
+    const type = Buffer.isBuffer(got) ? pictureType(got) : null;
+    return type ? `data:${type};base64,${(got as Buffer).toString('base64')}` : null;
+  }
+
   let last: Promise<unknown> = Promise.resolve();
   return {
+    icon,
     /** The folder installed sources are read from, or undefined before the first is installed. */
     folder: async () => ((await installed()).length ? o.dir : undefined),
     /** One call of the above, after those before it. */

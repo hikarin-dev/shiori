@@ -1,7 +1,6 @@
-// Settings → Browse: in the desktop app's window, the repositories sources are installed from (./repositories.tsx); the
-// sources the Browse page could list, one card (SourcesSection); how many galleries a list
+// Settings → Browse: the sources the Browse page could list, one card (SourcesSection); how many galleries a list
 // shows a page (browsePerPage, which the Browse page reads); and how long pages read from Browse are kept, with the
-// space they take and Clear. The panel is offered in the desktop app's window, where there is a source to list (turned off or not), or such pages
+// space they take and Clear. The panel is offered where there is a source to list (turned off or not), or such pages
 // are kept (useBrowseOffered); elsewhere its nav entry is not there, as System's is outside the desktop app's window.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
@@ -17,15 +16,13 @@ import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/ui/setting-row';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { appIconStore } from '@/lib/app-icons';
 import { useT } from '@/lib/i18n';
 import { beginRowDrag, type RowDrag } from '@/lib/row-drag';
 import { rowTops, setDown, slideRows } from '@/lib/row-slide';
 import { accounts, useSignedChange, type AccountLine } from '@/lib/source-accounts';
-import type { IconStore } from '@/lib/source-icons';
 import { PrefSelect, perPageOptions } from './library';
 import { Section, SectionStatus, useStatus } from './parts';
-import { RepositoriesSection, repositoriesOffered } from './repositories';
+import { SourceIcon } from './source-icon';
 
 // Every source the page could list ({ id, name, legacy? }: the engine's all()), drawn again whenever they change.
 type Listed = { id: string; name: string; legacy?: boolean };
@@ -61,13 +58,12 @@ function useKept() {
 export function useBrowseOffered() {
   const sources = useAllSources();
   const kept = useKept();
-  return repositoriesOffered || sources.length > 0 || kept;
+  return sources.length > 0 || kept;
 }
 
 export function BrowsePanel() {
   return (
     <>
-      {repositoriesOffered && <RepositoriesSection />}
       <SourcesSection />
       <CardsSection />
       <BrowseSection />
@@ -76,25 +72,6 @@ export function BrowsePanel() {
 }
 
 // ── Sources ────────────────────────────────────────────────────────────────────────────────────
-
-// The sources' icons, as the Browse page shows them (one store while the app runs, its kept icons read once).
-let icons: IconStore | null = null;
-const iconStore = () => {
-  if (!icons) { icons = appIconStore(); icons.hydrate(); }
-  return icons;
-};
-
-// A source's icon at the Browse page's 16px, in a box held from the first frame (a quiet ground until one is kept).
-function SourceIcon({ source }: { source: string }) {
-  const store = iconStore();
-  const src = useSyncExternalStore(store.subscribe, () => store.get(source));
-  useEffect(() => { if (!src) store.want(source); }, [source, src, store]);
-  return (
-    <span data-slot="source-icon" className="size-[16px] flex-none rounded-4 empty:bg-muted" aria-hidden="true">
-      {src && <img alt="" draggable={false} src={src} className="block size-full object-contain" />}
-    </span>
-  );
-}
 
 // The sources' sign-ins, where this window can sign in to them (the desktop app's window: @lib/browse-accounts.js):
 // a line per source whose site has accounts. As the card shows, only the sources kept as signed in are asked again;

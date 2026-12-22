@@ -69,7 +69,7 @@ export const PAGE = `var __page = (() => {
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-export interface Made { manifest: Manifest; script?: string; page?: string; version?: number; entry?: Partial<IndexEntry> }
+export interface Made { manifest: Manifest; script?: string; page?: string; version?: number | string; entry?: Partial<IndexEntry> }
 
 /** Writes an index of these packages into `dir`, as the release job would. */
 export function writeIndex(dir: string, made: Made[]): void {
@@ -84,7 +84,7 @@ export function writeIndex(dir: string, made: Made[]): void {
     mkdirSync(join(dir, path), { recursive: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, path, name), text);
     return {
-      id: m.id, version, spec: m.spec, name: m.name, kind: m.kind, adult: m.adult, languages: m.languages,
+      id: m.id, version: String(version), spec: m.spec, name: m.name, ...(m.icon ? { icon: m.icon } : {}), kind: m.kind, adult: m.adult, languages: m.languages,
       hosts: m.hosts.map((h) => (typeof h === 'string' ? h : h.host)), needs: [], path,
       files: Object.fromEntries(Object.entries(files).map(([name, text]) => [name, sha(text)])), ...entry,
     };

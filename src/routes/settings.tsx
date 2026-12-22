@@ -16,7 +16,8 @@
 // .active, .settings-panels, .panel and .active, #panelLibrary…, each control's id). In the desktop
 // app's window a System panel comes before Storage (./settings/system.tsx). After Translation, Browse's
 // panel, where there is something for it (./settings/browse.tsx); then the optional panel (#panelOptional, its nav entry #navOptional): a mount whatever runs beside the app may
-// fill, and the app's own download offer while nothing does (./settings/optional.tsx has its contract).
+// fill, and the app's own download offer while nothing does (./settings/optional.tsx has its contract); in the desktop
+// app's window, over them, the sources to install and their repositories (./settings/repositories.tsx).
 import { useLayoutEffect, useState } from 'react';
 import { HeaderSlot } from '@/components/header-slot';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ import { LibraryPanel } from './settings/library';
 import { Mount, OfferSection, useOptionalPanel } from './settings/optional';
 import { prefs } from './settings/parts';
 import { ReaderPanel } from './settings/reader';
+import { RepositoryCards, repositoriesOffered } from './settings/repositories';
 import { StoragePanel } from './settings/storage';
 import { SystemPanel } from './settings/system';
 import { TranslationPanel } from './settings/translation';
@@ -59,8 +61,8 @@ export default function Settings() {
   const t = useT();
   const [shown, setShown] = useState<string>('panelLibrary');
   const [about, setAbout] = useState(false);
-  // The optional panel: if it loses its content while it shows, Library shows (as 1.3).
-  const optional = useOptionalPanel(() => setShown((now) => (now === OPTIONAL ? 'panelLibrary' : now)));
+  // The optional panel: if it loses its content while it shows, Library shows (as 1.3), but where it has the app's own cards.
+  const optional = useOptionalPanel(() => setShown((now) => (now === OPTIONAL && !repositoriesOffered ? 'panelLibrary' : now)));
   // Browse's panel: if it is no longer offered while it shows, Library shows (as the optional one).
   const browse = useBrowseOffered();
   if (!browse && shown === BROWSE) setShown('panelLibrary');
@@ -95,7 +97,7 @@ export default function Settings() {
             {/* Every panel mounted; the hidden ones not displayed. */}
             {PANELS.map(({ id, nav, Panel }) => (
               <div key={id} id={id} role="tabpanel" aria-labelledby={nav} hidden={shown !== id} className={cn('panel w-full min-w-0', shown === id && 'active')}>
-                {Panel ? <Panel /> : <><OfferSection hidden={optional.filled} /><Mount mount={optional.mount} /></>}
+                {Panel ? <Panel /> : <>{repositoriesOffered && <RepositoryCards />}<OfferSection hidden={optional.filled} /><Mount mount={optional.mount} /></>}
               </div>
             ))}
           </div>
