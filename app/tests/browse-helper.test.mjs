@@ -70,8 +70,8 @@ test('listed: the app\'s own sources, then the helper\'s; one named as a built-i
   assert.deepEqual(browse.listed().map((x) => x.id), ['own'], 'nothing of the helper\'s before its word');
   await s.helper.heard();
   assert.deepEqual(browse.listed(), [
-    { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [], tags: [] },
-    { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [], tags: [] },
+    { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [], tags: [], legacy: true },
+    { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [], tags: [], legacy: true },
   ]);
   assert.deepEqual(browse.sources().map((x) => x.id), ['own']);
   // Where the app reaches no source of its own (a browser's page): the helper's alone.

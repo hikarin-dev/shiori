@@ -10,10 +10,11 @@
 // list's place, and Filters (the box emptied, or the filters reset, goes back to the list). The source's menu keeps
 // the words, at a source that searches (else that source's list), its filters and order dropped.
 import { useLocation, useNavigate } from 'react-router';
+import { LegacyTag } from '@/components/legacy-tag';
 import { Select } from '@/components/ui/select';
 import type { Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
-import { addressOf, chooseList, chosenList, isSearch, kept, listName, sourceName, sources, type How } from './data';
+import { addressOf, chooseList, chosenList, isLegacy, isSearch, kept, listName, sourceName, sources, type How } from './data';
 import { FiltersButton, SortPick } from './filters';
 import { SourceIcon } from './parts';
 
@@ -28,7 +29,7 @@ export function Trail({ t, source, list, q, onReset }: { t: Translate; source: s
   const navigate = useNavigate();
   const { search } = useLocation();
   const listing = sources().filter((s) => s.lists.length);
-  const options = listing.map((s) => ({ value: s.id, label: s.name, icon: <SourceIcon source={s.id} /> }));
+  const options = listing.map((s) => ({ value: s.id, label: s.name, icon: <SourceIcon source={s.id} />, tag: isLegacy(s.id) && <LegacyTag /> }));
   const toSource = (id: string) => {
     const to = listing.find((s) => s.id === id);
     if (to && (id !== source || !list)) goTo(navigate, addressOf({ kind: 'list', source: id, list: chosenList(to), ...(q && to.search ? { q } : {}) }));

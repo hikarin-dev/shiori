@@ -21,6 +21,8 @@ export interface RunnerSurface extends Surface {
   serve(answer: (source: string | null, call: string, args: unknown[]) => Promise<Reply>): void;
   /** Hears each source signed in to or out of in the main process's sign-in window (absent where there is none). */
   signed?(heard: (id: string) => void): void;
+  /** Hears the sources installed, updated or removed (absent where none can be). */
+  changed?(heard: (ids: string[]) => void): void;
 }
 
 export function serve(surface = (globalThis as unknown as { shioriDesktop: { sources: RunnerSurface } }).shioriDesktop.sources): Downloads {
@@ -28,6 +30,7 @@ export function serve(surface = (globalThis as unknown as { shioriDesktop: { sou
   const reading = new Reading({ installed, library: api, signal: (event) => platform.jobs.signal(event), publish: (news) => platform.jobs.publish(news) });
   surface.serve((source, call, args) => reply(reading, source, call, Array.isArray(args) ? args : []));
   surface.signed?.((id) => installed.signed(String(id)));
+  surface.changed?.((ids) => installed.changed(ids.map(String)));
   platform.jobs.subscribe((event: { type?: string; galleryId?: unknown } | null) => {
     if (event?.type === 'STOP_DOWNLOAD') reading.downloads.stop(String(event.galleryId));
   });

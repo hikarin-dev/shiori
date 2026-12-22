@@ -8,7 +8,8 @@ import { installed as windowInstalled } from './platform.js';
 import { installed as servedInstalled, onReconnect } from './api.js';
 
 // `ask`: { sources(), call(source, call, args) }, each → { ok, value } or { ok: false, code, message, page? }; `onReady(cb)`:
-// told whenever the connection asked over comes back (null: it never goes).
+// told whenever they are to be asked for again: what is installed changed, or the connection asked over came back (null:
+// neither is told of).
 export function createInstalled({ ask, onReady = null }) {
   let known = [], waiting = false, started = false, heard = Promise.resolve();
   const shorts = new Map();   // `${source} ${ref}` → its short id
@@ -59,5 +60,5 @@ export function createInstalled({ ask, onReady = null }) {
   };
 }
 
-export const installed = windowInstalled ? createInstalled({ ask: windowInstalled })
+export const installed = windowInstalled ? createInstalled({ ask: windowInstalled, onReady: windowInstalled.watch })
   : servedInstalled ? createInstalled({ ask: servedInstalled, onReady: onReconnect }) : null;

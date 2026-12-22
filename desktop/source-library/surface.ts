@@ -24,7 +24,8 @@
 //                                       session its window set: sessions.ts storedSignIn), whether or not its site
 //                                       names the account. False where the host keeps none.
 // And one message to it, 'sources:signed' (id): source `id` was signed in to or out of (source-sign-in.js), so the
-// runner page lets go of what it had through the session before; its site pages are closed here first.
+// runner page lets go of what it had through the session before; its site pages are closed here first. And 'sources:changed'
+// (ids): those sources were installed, updated or removed (repositories.ts), so it closes the ones it has open.
 import type { IpcMain, IpcMainInvokeEvent, MessagePortMain, WebContents } from 'electron';
 import type { Incoming } from '../../src/sources/gate.ts';
 import { declaredHosts } from '../../src/sources/hosts.ts';
@@ -62,7 +63,7 @@ export function sourceLibrary(o: {
   secret?(id: string, setting: string): Promise<string | undefined>;
   /** Whether a sign-in to source `id` (of manifest `m`) is kept, where the host keeps sign-ins. */
   signedIn?(id: string, m: Manifest): Promise<boolean>;
-}): { signed(id: string): void } {
+}): { signed(id: string): void; changed(ids: string[]): void } {
   let known: Promise<Installed[]> | null = null;
   const runnable = async (id: unknown) => (await (known ??= o.installed())).find((p) => p.id === id && p.script !== undefined && p.manifest);
   let sending: SourceSender | null = null;
@@ -183,6 +184,13 @@ export function sourceLibrary(o: {
     signed(id) {
       paging?.close(id);
       for (const [contents, asker] of askers) if (opens(asker, id) && !contents.isDestroyed()) contents.send('sources:signed', id);
+    },
+    // Sources `ids` were installed, updated or removed: the list is read afresh, their site pages are closed, and every
+    // runner page is told, to let go of the ones it has open.
+    changed(ids) {
+      known = null;
+      for (const id of ids) paging?.close(id);
+      for (const contents of askers.keys()) if (!contents.isDestroyed()) contents.send('sources:changed', ids);
     },
   };
 }

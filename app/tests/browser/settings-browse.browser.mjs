@@ -64,7 +64,7 @@ test('every source the page could list, each with a switch; one turned off leave
   assert.deepEqual(await frontRows(browse), ['alpha', 'beta', 'side']);
   const settings = await open(t, context, '/settings');
   await browsePanel(settings, 3);
-  assert.deepEqual(await switches(settings), [['alpha', 'Alpha', true, true], ['beta', 'Beta Comics', true, true], ['side', 'Side Shelf', true, true]]);
+  assert.deepEqual(await switches(settings), [['alpha', 'Alpha Legacy', true, true], ['beta', 'Beta Comics Legacy', true, true], ['side', 'Side Shelf Legacy', true, true]]);
   assert.equal(await settings.$eval('#browseSources [data-slot="card-title"]', (h) => h.textContent), 'Sources');
   assert.deepEqual(await settings.$$eval('#panelBrowse > [data-slot="card"]', (cs) => cs.map((c) => c.id)), ['browseSources', 'browseCards', 'browseSection'], 'the sources first, the cards, then the pages kept');
 
@@ -208,7 +208,7 @@ async function dragRow(page, id, by) {
 const menuOf = async (page, trigger) => {
   await page.click(trigger);
   await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
-  const listed = await page.$$eval('[data-slot="select-list"][data-open] [data-slot="select-option"]', (os) => os.map((o) => o.textContent).join(', '));
+  const listed = await page.$$eval('[data-slot="select-list"][data-open] [data-slot="select-option"]', (os) => os.map((o) => o.textContent.replace(/Legacy$/, '')).join(', '));
   await page.keyboard.press('Escape');
   await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the menu closed' });
   return listed;
