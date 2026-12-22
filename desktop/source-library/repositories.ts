@@ -126,9 +126,11 @@ export function sourceRepositories(o: {
     await writeFile(at(`${file}.new`), JSON.stringify(value, null, 2));
     await rename(at(`${file}.new`), at(file));
   };
-  const added = async () => (await read<{ repositories: Added[] }>(LIST, { repositories: [] })).repositories;
+  // (Builds from before a version could be 1.1 kept it as a number, in both lists.)
+  const said = <T extends IndexEntry>(entries: T[]): T[] => entries.map((e) => ({ ...e, version: versionIn(e.version)! }));
+  const added = async () => (await read<{ repositories: Added[] }>(LIST, { repositories: [] })).repositories.map((r) => ({ ...r, index: said(r.index) }));
   const keep = (repositories: Added[]) => write(LIST, { format: 1, repositories });
-  const installed = async () => (await read<{ packages: Kept[] }>(INDEX, { packages: [] })).packages.map((p) => ({ ...p, version: versionIn(p.version)! }));
+  const installed = async () => said((await read<{ packages: Kept[] }>(INDEX, { packages: [] })).packages);
   const install = (packages: Kept[]) => write(INDEX, { format: 1, spec: '1', made: new Date().toISOString(), packages });
 
   // What `url` answers: its bytes, or why there are none (`missing`: there is no such file).

@@ -148,6 +148,23 @@ test('a source two repositories have is listed once: the later version\'s, or, o
   assert.deepEqual([here!.installed, here!.version, here!.from, here!.update], ['1', '1', INDEX, undefined]);
 });
 
+test('what an earlier Shiori Desktop kept, versions as whole numbers, is read as any other', async () => {
+  const m = made([{ manifest: manifest() }, { manifest: manifest({ id: 'other', name: 'Other' }) }]);
+  await m.ask('add', HOME);
+  await m.ask('install', INDEX, 'example');
+  for (const file of ['repositories.json', 'index.json']) {
+    const at = join(m.dir, file), kept = readFileSync(at, 'utf8');
+    writeFileSync(at, kept.replaceAll('"version": "1"', '"version": 1'));
+    assert.notEqual(readFileSync(at, 'utf8'), kept, file);
+  }
+  const state = stateOf(await m.ask('state'));
+  assert.deepEqual(state.repositories.map((r) => r.url), [INDEX]);
+  assert.deepEqual(state.sources.map((s) => [s.id, s.installed, s.version, s.update]), [['example', '1', '1', undefined], ['other', null, '1', undefined]]);
+  m.publish([{ manifest: manifest(), version: '1.1' }, { manifest: manifest({ id: 'other', name: 'Other' }) }]);
+  assert.equal(stateOf(await m.ask('refresh')).sources[0]!.update, true);
+  assert.equal(stateOf(await m.ask('install', INDEX, 'example')).sources[0]!.installed, '1.1');
+});
+
 test('an icon: the one a source\'s entry names, on a host of its own, as a picture; else none', async () => {
   const PNG = Buffer.from('89504e470d0a1a0a00', 'hex'), mark = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`;
   const m = made([{ manifest: manifest(), entry: { icon: 'https://example.org/icon.png' } }, { manifest: manifest({ id: 'marked' }), entry: { icon: mark } },
