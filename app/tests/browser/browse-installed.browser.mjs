@@ -122,11 +122,12 @@ function install(spec) {
     const added = [], url = 'https://repo.example.org/index.json';
     const has = (id) => spec.sources.find((s) => s.manifest.id === id);
     const changed = (id) => { state.runner?.([id]); state.heard?.(); };
-    const offer = ({ manifest, version }) => ({ id: manifest.id, name: manifest.name, adult: manifest.adult, version, installed: has(manifest.id)?.version ?? null, site: 'example.org' });
-    const answer = () => ({ ok: true, state: { repositories: added.map((url) => ({ url, name: 'repo.example.org', sources: spec.repository.map(offer) })), others: [] } });
+    const offer = ({ manifest, version }) => ({ id: manifest.id, name: manifest.name, adult: manifest.adult, version, installed: has(manifest.id)?.version ?? null, site: 'example.org', from: url, by: 'repo.example.org', ...(has(manifest.id) && has(manifest.id).version !== version ? { update: true } : {}) });
+    const answer = () => ({ ok: true, state: { repositories: added.map((url) => ({ url, name: 'repo.example.org' })), sources: spec.repository.filter((s) => added.length || has(s.manifest.id)).map(offer) } });
     surface.changed = (heard) => { state.runner = heard; };
     globalThis.shioriDesktop.repositories = async (action, ...args) => {
       state.repositories.push([action, ...args]);
+      if (action === 'icon') return args[0] === 'grown' ? 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=' : null;
       const made = spec.repository.find((s) => s.manifest.id === args[1]);
       if (action === 'add' && !String(args[0]).includes('repo.example.org')) return { ok: false, code: 'no-index' };
       if (action === 'add') added.push(url);
@@ -226,11 +227,12 @@ const SIGN_SOURCES = [
   { manifest: manifest('keyed', 'Keyed', { settings: [{ id: 'key', name: 'API key', kind: 'secret' }],
     auth: { kind: 'key', unlocks: ['adult'], key: { setting: 'key', header: 'authorization', on: ['api.example.org'] } } }) }];
 const SIGN_SITE = { 'https://api.example.org/item/locked': 'sign-in', 'https://api.example.org/me': { name: 'reader' } };
-const panelBrowse = async (page) => {
+const panel = (nav, id) => async (page) => {
   await page.goto(`${origin}/settings`, { waitUntil: 'load' });
-  await until(page, () => !!document.getElementById('navBrowse'), null, { what: 'the Browse panel\'s entry' });
-  await until(page, () => { const p = document.getElementById('panelBrowse'); if (!p.classList.contains('active')) document.getElementById('navBrowse').click(); return p.classList.contains('active'); }, null, { what: 'Browse shown' });
+  await until(page, (nav) => !!document.getElementById(nav), nav, { what: 'the panel\'s entry' });
+  await until(page, ([nav, id]) => { const p = document.getElementById(id); if (!p.classList.contains('active')) document.getElementById(nav).click(); return p.classList.contains('active'); }, [nav, id], { what: 'the panel shown' });
 };
+const panelBrowse = panel('navBrowse', 'panelBrowse'), panelExtension = panel('navOptional', 'panelOptional');
 const rowOf = (page, id) => page.$eval(`#browseSources [data-source="${id}"]`, (r) => ({
   account: r.querySelector('[data-slot="account"]')?.textContent ?? null, action: r.querySelector('[data-slot="sign-in"] button')?.dataset.action ?? null }));
 
@@ -265,64 +267,90 @@ test('installed sources signed in to: Browse\'s sign-in line and button for one 
 
 // The repositories a person installs sources from, in the desktop app's window.
 const answered = (page, text) => until(page, (text) => { const b = [...document.querySelectorAll('[data-notice="dialog"] button')].find((x) => x.textContent === text); if (!b) return false; b.click(); return true; }, text, { what: `"${text}" pressed` });
-const offers = (page) => page.$$eval('[data-offer]', (rows) => rows.map((r) => [r.dataset.offer, r.textContent.replace(/(Install|Update|Remove)+$/, ''), [...r.querySelectorAll('button')].map((b) => b.dataset.action)]));
+const offers = (page) => page.$$eval('[data-group]', (groups) => groups.map((g) => [g.dataset.group, ...[...g.querySelectorAll('[data-offer]')].map((r) =>
+  [r.dataset.offer, r.querySelector('[data-slot="version"]').textContent, [...r.querySelectorAll('button')].map((b) => b.dataset.action)])]));
 const listedIds = (page) => page.$$eval('#browseSources [data-source]', (rows) => rows.map((r) => r.dataset.source));
 
-test('Settings: a repository added by its address, its sources installed, updated and removed, each listed at once; an address that is none says so', async (t) => {
+test('Settings → Extension: a repository added by its address; its sources searched, installed, updated and removed, each listed for Browse at once; an address that is none says so', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
-  const page = await open(t, '/library', { sources: [], helped: [], site: SIGN_SITE, signIn: true, repository: [{ manifest: SIGN_SOURCES[0].manifest, version: 1, next: { version: 2, hosts: ['new.example.net'] } }, { manifest: manifest('grown', 'Grown Up', { adult: true }), version: 1 }] });
-  await panelBrowse(page);
-  await until(page, () => !!document.getElementById('repositoryAddress'), null, { what: 'the address box' });
-  assert.equal(await page.$eval('#panelBrowse > [data-slot="card"]', (c) => c.id), 'browseRepositories', 'first in the panel');
-  assert.equal(await page.$('[data-repository]'), null);
+  const page = await open(t, '/library', { sources: [], helped: [], site: SIGN_SITE, signIn: true, repository: [{ manifest: SIGN_SOURCES[0].manifest, version: '1', next: { version: '1.1', hosts: ['new.example.net'] } }, { manifest: manifest('grown', 'Grówn Up', { adult: true }), version: '1' }] });
+  await panelExtension(page);
+  await until(page, () => !!document.getElementById('repositoryAddress') && !!document.querySelector('#repositorySources p[role="status"]'), null, { what: 'the cards' });
+  assert.deepEqual(await page.$$eval('#panelOptional > [data-slot="card"]:not([hidden])', (l) => l.slice(0, 2).map((c) => c.id)), ['repositorySources', 'repositories'], 'first in the panel, the sources over the repositories');
+  assert.equal(await lineOf(page, '#repositorySources p[role="status"]'), 'Add a repository below to get sources.');
+  assert.deepEqual([await page.$('[data-repository]'), await page.$('#sourceSearch')], [null, null]);
   assert.equal(await page.$eval('#repositoryAdd', (b) => b.disabled), true, 'nothing to add yet');
 
   await page.type('#repositoryAddress', 'https://nothing.example.org');
   await page.keyboard.press('Enter');
   await answered(page, 'Add');
-  await until(page, () => document.querySelector('#browseRepositories [role="alert"]')?.textContent === 'No source repository found at this address.', null, { what: 'the line' });
+  await until(page, () => document.querySelector('#repositories [role="alert"]')?.textContent === 'No source repository found at this address.', null, { what: 'the line' });
   await page.$eval('#repositoryAddress', (i) => i.select());
   await page.type('#repositoryAddress', 'https://repo.example.org');
-  assert.equal(await page.$('#browseRepositories [role="alert"]'), null, 'gone as the address changes');
+  assert.equal(await page.$('#repositories [role="alert"]'), null, 'gone as the address changes');
   await page.click('#repositoryAdd');
   await answered(page, 'Add');
   await until(page, () => document.querySelectorAll('[data-offer]').length === 2, null, { what: 'its sources' });
   assert.equal(await page.$eval('#repositoryAddress', (i) => i.value), '');
-  assert.deepEqual(await offers(page), [['inst', 'Installedexample.org · Version 1', ['install']], ['grown', 'Grown Up18+example.org · Version 1', ['install']]]);
+  assert.deepEqual(await offers(page), [['available', ['grown', 'v.1', ['install']], ['inst', 'v.1', ['install']]]], 'by name');
+  await until(page, () => !!document.querySelector('[data-offer="grown"] [data-slot="source-icon"] img'), null, { what: 'the icon its package names' });
+  assert.equal(await page.$eval('[data-offer="grown"] [data-slot="source-icon"]', (i) => i.nextElementSibling.textContent), 'Grówn Up18+v.1', 'right before the name');
+  await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
+  assert.equal(await page.$eval('[data-offer="inst"] [data-slot="version"]', (v) => v.dataset.tip), 'Added by repo.example.org');
 
-  // Installed: listed among the sources with no reload, its Sign in with it, with no tag.
+  // Searched as it is typed, accents and case aside.
+  await page.type('#sourceSearch', 'GROWN');
+  assert.deepEqual((await offers(page)).flatMap(([, ...l]) => l.map(([id]) => id)), ['grown']);
+  await page.type('#sourceSearch', 'x');
+  assert.equal(await lineOf(page, '#repositorySources p[role="status"]'), 'No results.');
+  await page.$eval('#sourceSearch', (i) => i.select());
+  await page.keyboard.press('Backspace');
+  assert.equal((await page.$$('[data-offer]')).length, 2);
+
+  // Installed: on top, in a group of its own, and listed for Browse with no reload, its Sign in with it, with no tag.
   await page.click('[data-offer="inst"] [data-action="install"]');
-  await until(page, () => [...document.querySelectorAll('#browseSources [data-source]')].some((r) => r.dataset.source === 'inst'), null, { what: 'it listed' });
-  await until(page, () => !!document.querySelector('#browseSources [data-source="inst"] [data-action="sign-in"]'), null, { what: 'its Sign in' });
+  await until(page, () => !!document.querySelector('#browseSources [data-source="inst"] [data-action="sign-in"]'), null, { what: 'it listed, with its Sign in' });
   assert.equal(await page.$('#browseSources [data-source="inst"] [data-slot="legacy"]'), null);
   assert.equal(await page.$$eval('#browseSources [data-source="other"] [data-slot="legacy"]', (l) => l.length), 1);
-  assert.deepEqual((await offers(page)).map(([id, , does]) => [id, does]), [['inst', ['update', 'uninstall']], ['grown', ['install']]]);
+  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1', ['update', 'uninstall']]], ['available', ['grown', 'v.1', ['install']]]]);
 
   // An update that also reaches another site: asked, naming it.
-  await until(page, () => !!document.querySelector('[data-offer="inst"] [data-action="update"]'), null, { what: 'Update' });
   await page.click('[data-offer="inst"] [data-action="update"]');
   await until(page, () => document.querySelector('[data-notice="dialog"]')?.textContent.includes('new.example.net'), null, { what: 'the new site named' });
   await answered(page, 'Update');
   await until(page, () => !document.querySelector('[data-offer="inst"] [data-action="update"]'), null, { what: 'updated' });
+  assert.deepEqual((await offers(page))[0], ['installed', ['inst', 'v.1.1', ['uninstall']]]);
 
-  await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
+  // Uninstalled: offered again, and installed again from there.
+  const gone = () => until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
+  await gone();
   await page.click('[data-offer="inst"] [data-action="uninstall"]');
-  await answered(page, 'Remove');
-  await until(page, () => ![...document.querySelectorAll('#browseSources [data-source]')].some((r) => r.dataset.source === 'inst'), null, { what: 'it gone' });
-  assert.deepEqual(await listedIds(page), ['other']);
+  await answered(page, 'Uninstall');
+  await until(page, () => !document.querySelector('[data-group="installed"]'), null, { what: 'none installed' });
+  assert.deepEqual(await offers(page), [['available', ['grown', 'v.1', ['install']], ['inst', 'v.1.1', ['install']]]]);
+  await gone();
+  await page.click('[data-offer="inst"] [data-action="install"]');
+  await until(page, () => !!document.querySelector('[data-group="installed"] [data-offer="inst"]'), null, { what: 'it installed again' });
 
+  // Its repository removed: it stays, among the installed, until it is uninstalled itself.
   await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
   await page.click('[data-action="remove-repository"]');
   await answered(page, 'Remove');
   await until(page, () => !document.querySelector('[data-repository]'), null, { what: 'the repository gone' });
+  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1.1', ['uninstall']]]]);
+  await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
+  await page.click('[data-offer="inst"] [data-action="uninstall"]');
+  await answered(page, 'Uninstall');
+  await until(page, () => !document.querySelector('[data-offer]'), null, { what: 'it gone' });
+  assert.deepEqual(await listedIds(page), ['other']);
 });
 
 test('Settings: no repositories where no window of the desktop app is', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/library');
-  await panelBrowse(page);
-  await until(page, () => document.querySelectorAll('#browseSources [data-source]').length === 4, null, { what: 'its sources' });
-  assert.equal(await page.$('#browseRepositories'), null);
+  await panelExtension(page);
+  await until(page, () => !!document.getElementById('offerSection'), null, { what: 'its panel' });
+  assert.deepEqual([await page.$('#repositorySources'), await page.$('#repositories')], [null, null]);
 });
 
 // A site that asks something of the person first (an age page, a warning): the source's `check` sign, with its page.

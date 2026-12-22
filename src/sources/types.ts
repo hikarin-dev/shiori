@@ -210,6 +210,7 @@ export interface Manifest {
   name: string;
   names?: Record<Lang, string>;
   home: Address;
+  /** The site's own icon, at a lasting address; for a site with none, a mark of the package's own (an SVG `data:`). */
   icon?: Address;
   kind: 'works' | 'series' | 'both';
   adult: boolean;
@@ -241,7 +242,7 @@ export interface Manifest {
   na?: Record<string, { reason: string; evidence: string }>;
 }
 /** What the release job adds. An author never writes these. */
-export interface Published extends Manifest { version: number; calls: CallName[]; needs: Need[]; sourceHash: string }
+export interface Published extends Manifest { /** version.ts. */ version: string; calls: CallName[]; needs: Need[]; sourceHash: string }
 export const NEEDS = ['page', 'check'] as const;
 export type Need = typeof NEEDS[number];
 
@@ -371,9 +372,10 @@ export interface Continuity { pageKey?: string; moves?: boolean }
 export interface Index { format: 1; spec: string; made: string; packages: IndexEntry[] }
 export interface IndexEntry {
   id: string;
-  version: number;
+  version: string;
   spec: string;
   name: string; names?: Record<Lang, string>;
+  icon?: Address;
   kind: Manifest['kind'];
   adult: boolean;
   languages: Lang[];

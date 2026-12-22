@@ -78,7 +78,7 @@ export function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>;
   const bytesOf = (url: string) => { const b = body(url); return (b !== null ? new TextEncoder().encode(JSON.stringify(b)) : png()).slice().buffer as ArrayBuffer; };
   let seq = 0;
   const surface: Surface = {
-    list: async () => o.manifests.map((m, i) => ({ id: m.id, version: 1, name: m.name, manifest: m, unavailable: [], without: [], ...o.listed?.[i] })),
+    list: async () => o.manifests.map((m, i) => ({ id: m.id, version: '1', name: m.name, manifest: m, unavailable: [], without: [], ...o.listed?.[i] })),
     async open(id) {
       const m = o.manifests.find((x) => x.id === id)!;
       const frame = ++seq, { port1, port2 } = new MessageChannel(), turns = new MessageChannel();

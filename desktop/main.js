@@ -37,6 +37,7 @@ const { pastedRestorer, prepareSession, signInHandlers, signInWindows } = await 
 const { NO_HINTS, WALL, wall } = await import('./source-library/wall.ts');
 const { readInstalled } = await import('./source-library/packages.ts');
 const { sourceRepositories } = await import('./source-library/repositories.ts');
+const { browserSignIn, installedBrowser } = await import('./source-library/browser-sign-in.ts');
 const { onSession } = await import('./source-library/sender.ts');
 const { sourceLibrary } = await import('./source-library/surface.ts');
 const { sitePages } = await import('./source-library/site-pages.ts');
@@ -357,10 +358,17 @@ ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
 // A source's sign-in: its site's own page in a window on that session; signing out removes the site's cookies
 // from it (source-sign-in.js). A built-in source's, and an installed one's (below), whose sources are told of it.
 // For the app's windows only: a page at its address in a browser, or a site's tab, has neither.
+// Where a source's site can't be signed in to in such a window, it is in Chrome's or Edge's own, on an empty profile kept
+// in the app's data until that window closes (source-library/browser-sign-in.ts).
+const PROFILES = path.join(app.getPath('userData'), 'sign-in-browser');
+const signInBrowser = () => {
+  const browser = installedBrowser();
+  return browser && { name: browser.name, open: (o) => browserSignIn({ browser, dir: PROFILES, ...o }) };
+};
 let signingIn = null;
 const signWindows = () => (signingIn ??= signInWindows({ sources: sourceRegistry.SOURCES,
   installed: installedNow, changed: (id) => installedLibrary.signed(id),
-  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png'), pasted: pastedStore(), sessions: sessionsStore() }));
+  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png'), pasted: pastedStore(), sessions: sessionsStore(), browser: signInBrowser() }));
 const signIns = signInHandlers({ fromApp, windows: signWindows });
 ipcMain.handle('shiori:source-sign-in', signIns.signIn);
 ipcMain.handle('shiori:source-sign-out', signIns.signOut);
@@ -390,7 +398,7 @@ const repositories = sourceRepositories({
 });
 ipcMain.handle('shiori:repositories', (event, action, ...args) => {
   if (!fromApp(event)) throw new Error('not available');
-  return repositories.ask(action, ...args);
+  return action === 'icon' ? repositories.icon(args[0]) : repositories.ask(action, ...args);
 });
 const installedNow = async () => {
   const [own, given] = await Promise.all([readInstalled({ index: await repositories.folder() }),

@@ -154,6 +154,26 @@ test('icons: read from the library first, asked for once at a time, kept when gi
   assert.deepEqual(asked.map((m) => [m.source, m.have]), [['a', 'https://a.example/i'], ['b', 'u']]);
 });
 
+test("icons of the sources the desktop app's repositories have: the library's first, else the desktop app asked once, kept; the helper or the engine where it has none", async () => {
+  const offered = [], asked = [], engine = [], puts = [], D = 'data:image/png;base64,D';
+  const icons = createIconStore({
+    all: async () => [], get: async (s) => (s === 'kept' ? { source: s, dataUrl: D } : null), put: async (s, rec) => { puts.push([s, rec.dataUrl]); },
+    request: async (msg) => { asked.push(msg.source); return null; }, sources: () => [],
+    builtIn: (s) => (s.startsWith('own') ? { reachable: true } : null),
+    icon: async (s) => { engine.push(s); return { bytes: new Uint8Array([1]), type: 'image/png' }; },
+    offered: async (s) => { offered.push(s); if (s === 'fails') throw new Error('gone'); return s.endsWith('offered') ? D : null; },
+  });
+  for (const s of ['kept', 'offered', 'own offered', 'theirs', 'fails', 'own']) icons.want(s);
+  await new Promise((r) => setTimeout(r, 0));
+  for (const s of ['kept', 'offered', 'own offered', 'theirs', 'fails', 'own']) icons.want(s);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(offered.sort(), ['fails', 'offered', 'own', 'own offered', 'theirs'], 'each once, none the library keeps');
+  assert.deepEqual([icons.get('kept'), icons.get('offered'), icons.get('own offered')], [D, D, D]);
+  assert.deepEqual(engine, ['own'], 'the engine for the one it had none of');
+  assert.deepEqual(puts.map(([s]) => s).sort(), ['offered', 'own', 'own offered']);
+  assert.deepEqual([...new Set(asked)].sort(), ['fails', 'theirs'], 'the helper for the others alone');
+});
+
 test("icons of the app's own sources: the library's first, else the engine asked once where this window reaches it, kept; never the helper", async () => {
   const world = (reachable, kept = {}, fails = false) => {
     const asked = [], engine = [], puts = [], gets = [];

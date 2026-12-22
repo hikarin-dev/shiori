@@ -11,6 +11,8 @@
 //     that source is drawn without one.
 //   - warm(): every source the site map names asked for (the helper answering, again or for the first
 //     time).
+//   - offered: in the desktop app's window, a source a repository has, installed or not, is asked of the desktop app
+//     first (deps.offered: the icon its package names), once, where the library keeps none.
 //   - An icon given is kept in the library (api.icons.put) and shown.
 // The app states the fact ("I have no icon for this source") and takes what comes back; it never
 // makes an icon's address, picks where one comes from, or retries.
@@ -31,6 +33,7 @@ export type IconDeps = {
   sources: () => string[];
   builtIn: (source: string) => { reachable: boolean } | null;
   icon: (source: string) => Promise<{ bytes: ArrayBuffer | Uint8Array; type: string }>;
+  offered?: ((source: string) => Promise<string | null>) | null;
   now?: () => number;
 };
 
@@ -47,15 +50,26 @@ export function createIconStore(deps: IconDeps) {
   const loading = new Set<string>();
   const pending = new Set<string>();
   const owned = new Map<string, Promise<boolean>>();   // a built-in source's library record read (once): whether one was kept
-  const fetched = new Set<string>();   // the built-in sources the engine was asked for (each once)
+  const fetched = new Set<string>();   // the sources the engine, or the desktop app, was asked for (each once)
   const listeners = new Set<() => void>();
   let version = 0;
   const publish = () => { version++; for (const listener of [...listeners]) listener(); };
 
-  function load(key: string) {
+  const keep = (key: string, url: string | null, dataUrl: string | undefined) => {
+    const rec = { source: key, url, dataUrl, cachedAt: (deps.now ?? Date.now)() };
+    if (!isImage(rec)) return false;
+    cache.set(key, rec);
+    deps.put(key, rec).catch(() => {});
+    publish();
+    return true;
+  };
+  // Whether the desktop app gave the icon of a source its repositories have.
+  const offered = async (key: string) => keep(key, null, (await deps.offered?.(key).catch(() => null)) ?? undefined);
+
+  async function load(key: string) {
     if (cache.has(key) || loading.has(key)) return;
     loading.add(key);
-    deps.get(key)
+    await deps.get(key)
       .then((rec) => {
         if (!rec || !isImage(rec)) return;
         cache.set(key, rec);
@@ -80,13 +94,9 @@ export function createIconStore(deps: IconDeps) {
     fetched.add(key);
     owned.get(key)!
       .then(async (had) => {
-        if (had) return;
+        if (had || await offered(key)) return;
         const { bytes, type } = await deps.icon(key);
-        const rec = { source: key, url: null, dataUrl: dataUrlOf(bytes, type), cachedAt: (deps.now ?? Date.now)() };
-        if (!isImage(rec)) return;
-        cache.set(key, rec);
-        deps.put(key, rec).catch(() => {});
-        publish();
+        keep(key, null, dataUrlOf(bytes, type));
       })
       .catch(() => {});
   }
@@ -97,11 +107,7 @@ export function createIconStore(deps: IconDeps) {
     const known = cache.get(key);
     deps.request({ type: 'EXT_FETCH_ICON', source: key, have: known?.url || null }, 15000)
       .then((r) => {
-        if (!r || !r.ok || !isImage(r)) return;
-        const rec = { source: key, url: r.url || null, dataUrl: r.dataUrl, cachedAt: (deps.now ?? Date.now)() };
-        cache.set(key, rec);
-        deps.put(key, rec).catch(() => {});
-        publish();
+        if (r?.ok) keep(key, r.url || null, r.dataUrl);
       })
       .catch(() => {})
       .finally(() => { pending.delete(key); });
@@ -130,8 +136,10 @@ export function createIconStore(deps: IconDeps) {
       if (!key || this.get(key)) return;
       const builtIn = deps.builtIn(key);
       if (builtIn) return own(key, builtIn.reachable);
-      load(key);
-      request(key);
+      const loaded = load(key);
+      if (!deps.offered || fetched.has(key)) return request(key);
+      fetched.add(key);
+      loaded.then(async () => { if (!cache.has(key) && !await offered(key)) request(key); });
     },
     warm() {
       for (const source of deps.sources()) if (!deps.builtIn(source)) request(source);

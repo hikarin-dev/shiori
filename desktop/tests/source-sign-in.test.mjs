@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { PASTED, browserAgent, cookieAddress, cookieOf, hostOf, keepPasted, navigable, pastedRestorer, prepareSession, signInHandlers, signInOf, signInWindows } from '../source-sign-in.js';
+import { BY_HAND, PASTED, browserAgent, cookieAddress, cookieOf, hostOf, keepPasted, navigable, pastedRestorer, prepareSession, signInHandlers, signInOf, signInWindows } from '../source-sign-in.js';
 import { sourceRegistry } from '../server/shared.js';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -96,13 +96,16 @@ function standWindows() {
       contents.loadFile = async (file, o) => { contents.loaded.push([file, o]); };
       contents.mainFrame = { main: true };
       contents.handlers = new Map();
-      contents.ipc = { handle: (channel, handler) => { contents.handlers.set(channel, handler); } };
+      contents.ipc = { handle: (channel, handler) => { contents.handlers.set(channel, handler); }, on: (channel, handler) => { contents.handlers.set(channel, handler); } };
+      contents.sent = [];
+      contents.send = (channel) => { contents.sent.push(channel); };
       contents.getURL = () => contents.at;
       contents.setWindowOpenHandler = (h) => { contents.opener = h; };
       this.webContents = contents;
       made.push(this);
     }
     removeMenu() { this.menuRemoved = true; }
+    setContentSize(width, height) { this.size = [width, height]; }
     setTitle(t) { this.title = t; }
     isMinimized() { return false; }
     restore() {}
@@ -492,4 +495,60 @@ test('the window its cookies are pasted in: the app\'s own page, no session of t
   assert.deepEqual(session.jar, []);
   assert.equal(store.kept.has('pasted'), false);
   assert.deepEqual(told, ['pasted', 'pasted']);
+});
+
+test('a cookie sign-in whose source names its page: opened in the browser\'s own window, its cookies kept as pasted ones are; closing either window ends it; pasting instead, or where the browser fails', async () => {
+  const THROUGH = installedOf('through', { auth: { ...PASTING.manifest.auth, page: 'https://login.example.org/in' } });
+  const signIn = async ({ encrypts = true, browser = true } = {}) => {
+    const session = standSession(), store = standStore(encrypts), { made, Win } = standWindows(), opened = [];
+    const open = (o) => { const at = { o, closed: false }; opened.push(at); return { done: new Promise((resolve, reject) => { Object.assign(at, { resolve, reject }); }), close: () => { at.closed = true; at.resolve(null); } }; };
+    const windows = signInWindows({ sources: SOURCES, session, BrowserWindow: Win, installed: async () => [PASTING, THROUGH], pasted: store, browser: browser ? { name: 'Google Chrome', open } : null });
+    let ended = false;
+    const call = windows.signIn('through').then(() => { ended = true; });
+    await settle();
+    return { session, store, win: made[0], opened, call, ended: () => ended, windows, made };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  // Signed in there: kept, set, and both windows closed.
+  const a = await signIn();
+  assert.deepEqual(a.opened.map((x) => x.o), [{ page: 'https://login.example.org/in', home: 'https://example.org', domains: ['example.org', 'cdn.example.net'], names: ['member', 'pass'] }]);
+  assert.deepEqual(a.win.webContents.loaded[0][1].query, { names: 'member pass', site: 'example.org', browser: 'Google Chrome' });
+  a.opened[0].resolve(VALUES);
+  await a.call;
+  assert.deepEqual([a.win.destroyed, a.store.kept.get('through'), a.session.jar.length], [true, VALUES, 4]);
+
+  // Either window closed: over, with nothing kept.
+  const b = await signIn();
+  b.opened[0].resolve(null);
+  await b.call;
+  assert.deepEqual([b.win.destroyed, b.store.kept.size], [true, 0]);
+  const c = await signIn();
+  c.win.close();
+  await c.call;
+  assert.deepEqual([c.opened[0].closed, c.store.kept.size], [true, 0]);
+
+  // Pasting instead: the window grows for its fields, and stays when the browser's closes.
+  const d = await signIn();
+  d.win.webContents.handlers.get(BY_HAND)();
+  assert.deepEqual(d.win.size, [460, 326]);
+  d.opened[0].resolve(null);
+  await settle();
+  assert.equal(d.win.destroyed, false);
+  assert.deepEqual(await d.win.webContents.handlers.get(PASTED)({ senderFrame: d.win.webContents.mainFrame }, VALUES), { kept: true });
+
+  // The browser failing, or the cookies not kept: the fields are asked for.
+  const e = await signIn();
+  e.opened[0].reject(new Error('gone'));
+  const f = await signIn({ encrypts: false });
+  f.opened[0].resolve(VALUES);
+  await settle();
+  assert.deepEqual([e, f].map((x) => [x.win.destroyed, x.win.webContents.sent]), [[false, [BY_HAND]], [false, [BY_HAND]]]);
+
+  // With no browser installed, or no page named: the fields at once.
+  const g = await signIn({ browser: false });
+  assert.deepEqual(g.win.webContents.loaded[0][1].query, { names: 'member pass', site: 'example.org' });
+  a.windows.signIn('pasted');
+  await settle();
+  assert.deepEqual([a.opened.length, a.made[1].webContents.loaded[0][1].query.browser], [1, undefined]);
 });

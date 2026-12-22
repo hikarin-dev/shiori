@@ -53,7 +53,7 @@ async function choose(page, trigger, pick) {
   if (pick == null) await page.keyboard.press('Escape');
   else {
     for (const o of await page.$$('[data-slot="select-list"][data-open] [data-slot="select-option"]')) {
-      if ((await o.evaluate((e) => e.textContent)) === pick) { await o.click(); break; }
+      if ((await o.evaluate((e) => { const c = e.cloneNode(true); c.querySelector('[data-slot="legacy"]')?.remove(); return c.textContent; })) === pick) { await o.click(); break; }
     }
   }
   await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the menu closed' });

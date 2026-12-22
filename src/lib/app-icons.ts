@@ -5,6 +5,7 @@
 import * as api from '@lib/api.js';
 import { builtIn, icon } from '@lib/browse.js';
 import { request as helperRequest } from '@lib/ext-bridge.js';
+import { sourceRepositories } from '@lib/platform.js';
 import { siteMap } from '@lib/sites.js';
 import { createIconStore, type IconStore } from './source-icons';
 
@@ -13,4 +14,5 @@ export const appIconStore = () => (store ??= createIconStore({
   all: api.icons.all, get: api.icons.get, put: api.icons.put,
   request: helperRequest as never, sources: () => Object.keys(siteMap() || {}),
   builtIn, icon: icon as never,
+  offered: sourceRepositories ? (source) => sourceRepositories('icon', source) as Promise<string | null> : null,
 }));
