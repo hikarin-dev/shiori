@@ -270,7 +270,7 @@ const listedIds = (page) => page.$$eval('#browseSources [data-source]', (rows) =
 
 test('Settings: a repository added by its address, its sources installed, updated and removed, each listed at once; an address that is none says so', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
-  const page = await open(t, '/library', { sources: [], helped: [], repository: [{ manifest: manifest('inst', 'Installed'), version: 1, next: { version: 2, hosts: ['new.example.net'] } }, { manifest: manifest('grown', 'Grown Up', { adult: true }), version: 1 }] });
+  const page = await open(t, '/library', { sources: [], helped: [], site: SIGN_SITE, signIn: true, repository: [{ manifest: SIGN_SOURCES[0].manifest, version: 1, next: { version: 2, hosts: ['new.example.net'] } }, { manifest: manifest('grown', 'Grown Up', { adult: true }), version: 1 }] });
   await panelBrowse(page);
   await until(page, () => !!document.getElementById('repositoryAddress'), null, { what: 'the address box' });
   assert.equal(await page.$eval('#panelBrowse > [data-slot="card"]', (c) => c.id), 'browseRepositories', 'first in the panel');
@@ -290,9 +290,10 @@ test('Settings: a repository added by its address, its sources installed, update
   assert.equal(await page.$eval('#repositoryAddress', (i) => i.value), '');
   assert.deepEqual(await offers(page), [['inst', 'Installedexample.org · Version 1', ['install']], ['grown', 'Grown Up18+example.org · Version 1', ['install']]]);
 
-  // Installed: listed among the sources with no reload, with no tag.
+  // Installed: listed among the sources with no reload, its Sign in with it, with no tag.
   await page.click('[data-offer="inst"] [data-action="install"]');
   await until(page, () => [...document.querySelectorAll('#browseSources [data-source]')].some((r) => r.dataset.source === 'inst'), null, { what: 'it listed' });
+  await until(page, () => !!document.querySelector('#browseSources [data-source="inst"] [data-action="sign-in"]'), null, { what: 'its Sign in' });
   assert.equal(await page.$('#browseSources [data-source="inst"] [data-slot="legacy"]'), null);
   assert.equal(await page.$$eval('#browseSources [data-source="other"] [data-slot="legacy"]', (l) => l.length), 1);
   assert.deepEqual((await offers(page)).map(([id, , does]) => [id, does]), [['inst', ['update', 'uninstall']], ['grown', ['install']]]);

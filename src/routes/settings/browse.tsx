@@ -110,8 +110,9 @@ function useAccounts() {
     const read = () => accounts.list().then((l) => { if (live) setLines(l); }, () => {});
     read();
     accounts.refresh().catch(() => {}).finally(read);
-    const off = accounts.watch(read);
-    return () => { live = false; off(); };
+    // (Read again as the sources change too: one installed on this very page.)
+    const offs = [accounts.watch(read), watch(read)];
+    return () => { live = false; offs.forEach((off) => off()); };
   }, []);
   const act = (id: string, run: () => Promise<unknown>) => async () => {
     setBusy((b) => new Set(b).add(id));
