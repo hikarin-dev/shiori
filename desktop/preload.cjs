@@ -13,7 +13,9 @@
 // attach; whether a sign-in to a source is kept (`signedIn(id)`); `serve(answer)`, by which the runner page
 // answers every page's calls of them; and `signed(heard)`, which hears each of them signed in to or out of. Those
 // calls, for the app's own pages (`installed`: source-library/asking.ts):
-// the installed sources as Browse lists them, and one call of one.
+// the installed sources as Browse lists them, one call of one, and `watch(heard)`, told once what is installed changes;
+// and the repositories they are installed from (`repositories(action, ...args)`: source-library/repositories.ts), for
+// the app's windows alone.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const config = ipcRenderer.sendSync('shiori:config');
@@ -45,11 +47,14 @@ if (config) {
         ipcRenderer.on('installed:ask', async (_event, n, source, call, args) => ipcRenderer.send('installed:answered', n, await answer(source, call, args)));
       },
       signed: (heard) => { ipcRenderer.on('sources:signed', (_event, id) => heard(id)); },
+      changed: (heard) => { ipcRenderer.on('sources:changed', (_event, ids) => heard(ids)); },
     },
     installed: {
       sources: () => ipcRenderer.invoke('installed:sources'),
       call: (source, call, args) => ipcRenderer.invoke('installed:call', source, call, args),
+      watch: (heard) => { ipcRenderer.on('installed:changed', () => heard()); },
     },
+    repositories: (action, ...args) => ipcRenderer.invoke('shiori:repositories', action, ...args),
   });
   ipcRenderer.on('sources:port', (event, frame) => window.postMessage({ shioriSourcePort: frame }, '*', event.ports));
   // The language chosen in Settings (i18n.js keeps it in localStorage), else the one the app picked

@@ -56,6 +56,18 @@ export class Installed {
 
   /** Source `id` was signed in to or out of: its open instance lets go of what it had through the session before. */
   signed(id: string): void { this.opened.get(id)?.source?.forget(); }
+  /**
+   * Sources `ids` were installed, updated or removed: the list is read afresh, and the open ones are closed (what they
+   * were asked fails), the next call opening the version installed now, at its own pace.
+   */
+  changed(ids: string[]): void {
+    this.known = [];
+    for (const id of ids) {
+      const open = this.opened.get(id);
+      if (open) this.drop(id, open);
+      this.budget.delete(id);
+    }
+  }
   /** Whether a sign-in to source `id` is kept, whether or not its site names the account. */
   signedIn(id: string): Promise<boolean> { return this.surface.signedIn(id).catch(() => false); }
 

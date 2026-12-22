@@ -36,6 +36,7 @@ const { sourceFetcher, netSend } = await import('./source-fetch.js');
 const { pastedRestorer, prepareSession, signInHandlers, signInWindows } = await import('./source-sign-in.js');
 const { NO_HINTS, WALL, wall } = await import('./source-library/wall.ts');
 const { readInstalled } = await import('./source-library/packages.ts');
+const { sourceRepositories } = await import('./source-library/repositories.ts');
 const { onSession } = await import('./source-library/sender.ts');
 const { sourceLibrary } = await import('./source-library/surface.ts');
 const { sitePages } = await import('./source-library/site-pages.ts');
@@ -357,15 +358,17 @@ ipcMain.handle('shiori:source-fetch', (event, sourceId, request) => {
 // from it (source-sign-in.js). A built-in source's, and an installed one's (below), whose sources are told of it.
 // For the app's windows only: a page at its address in a browser, or a site's tab, has neither.
 let signingIn = null;
-const signIns = signInHandlers({ fromApp, windows: () => (signingIn ??= signInWindows({ sources: sourceRegistry.SOURCES,
+const signWindows = () => (signingIn ??= signInWindows({ sources: sourceRegistry.SOURCES,
   installed: installedNow, changed: (id) => installedLibrary.signed(id),
-  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png'), pasted: pastedStore(), sessions: sessionsStore() })) });
+  session: sourcesSessionOf(), BrowserWindow, icon: path.join(UI_ROOT, 'icons', 'icon512.png'), pasted: pastedStore(), sessions: sessionsStore() }));
+const signIns = signInHandlers({ fromApp, windows: signWindows });
 ipcMain.handle('shiori:source-sign-in', signIns.signIn);
 ipcMain.handle('shiori:source-sign-out', signIns.signOut);
 ipcMain.handle('shiori:source-check', signIns.passCheck);
 
-// Installed sources (source-library/), for the runner page alone: the packages of the index in the folder
-// SHIORI_SOURCE_PACKAGES names, and one working folder SHIORI_SOURCE_WORKING names (with neither, there are none).
+// Installed sources (source-library/), for the runner page alone: those installed from the repositories a person added
+// (repositories.ts), kept in the app's data; and, for development, the packages of the index in the folder
+// SHIORI_SOURCE_PACKAGES names, and one working folder SHIORI_SOURCE_WORKING names, each before an installed one of its id.
 // Each runs in a walled window of its own, on a session of its own; its requests go out on the sources' session,
 // and its site pages open in hidden windows on that same session, so the two share the site's cookies.
 // The cookies pasted for their sign-ins are kept encrypted in the app's data (source-library/keys.ts), and put back on
@@ -374,8 +377,27 @@ const pastedStore = () => pastedCookies(path.join(app.getPath('userData'), PASTE
 // What an installed source's sign-in window set, noted by name: its session (source-library/sessions.ts).
 const sessionsStore = () => sessionNotes(path.join(app.getPath('userData'), 'source-sessions'));
 let restorePasted = null;
-const installedNow = () => readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING })
-  .then((list) => (restorePasted ??= pastedRestorer({ session: sourcesSessionOf(), store: pastedStore() }))(list));
+const repositories = sourceRepositories({
+  dir: path.join(app.getPath('userData'), 'sources'),
+  // (On a session of its own, kept nowhere: a repository is sent no cookies.)
+  fetch: (url, init) => session.fromPartition('source-repositories').fetch(url, init),
+  changed: (ids) => {
+    installedLibrary.changed(ids);
+    for (const { view } of windows.values()) if (!view.webContents.isDestroyed()) view.webContents.send('installed:changed');
+  },
+  // (Refused for a source with no sign-in.)
+  removing: (id) => signWindows().signOut(id).then(() => {}, () => {}),
+});
+ipcMain.handle('shiori:repositories', (event, action, ...args) => {
+  if (!fromApp(event)) throw new Error('not available');
+  return repositories.ask(action, ...args);
+});
+const installedNow = async () => {
+  const [own, given] = await Promise.all([readInstalled({ index: await repositories.folder() }),
+    readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING })]);
+  restorePasted ??= pastedRestorer({ session: sourcesSessionOf(), store: pastedStore() });
+  return restorePasted([...own.filter((p) => !given.some((g) => g.id === p.id)), ...given]);
+};
 const installedLibrary = sourceLibrary({
   ipc: ipcMain, isRunner: (contents) => contents === runnerContents(), client: `Shiori/${app.getVersion()}`,
   installed: installedNow,

@@ -57,11 +57,11 @@ test('listed after the app\'s own and before a helper\'s; a helper\'s of the sam
   await Promise.all([d.installed.heard(), h.helper.heard()]);
   assert.equal(browse.pending(), false);
   assert.deepEqual(browse.listed(), [
-    { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [], tags: [] },
+    { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [], tags: [], legacy: true },
     { id: 'inst', name: 'Installed', lists: [{ id: 'popular', name: null }, { id: 'weekly', name: 'Weekly' }], search: true, signIn: false, detailsApart: true,
       filters: [], sorts: [], tags: ['tag'] },
     { id: 'work', name: 'Working (unreleased)', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: false, filters: [], sorts: [], tags: [] },
-    { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [], tags: [] },
+    { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [], tags: [], legacy: true },
   ]);
   assert.deepEqual(browse.sources().map((s) => s.id), ['own'], 'the app\'s own reading and downloading of a built-in source know only its own');
   assert.equal(browse.builtIn('inst'), null);

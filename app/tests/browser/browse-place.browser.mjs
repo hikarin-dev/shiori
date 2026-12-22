@@ -40,15 +40,16 @@ async function open(t, path, viewport = { width: 1280, height: 900 }) {
 const grid = (page, search, n) => until(page, ([search, n]) => location.search === search && document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === n,
   [search, n], { what: `${search}: ${n} cards` });
 // A drawn menu's options as listed ('*' the chosen one; '+' with an icon), then the one named `pick` chosen (or Escape).
+// (Each by its name, without a source's tag: ./browse-installed.browser.mjs.)
 async function choose(page, trigger, pick = null) {
   await page.click(trigger);
   await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
   await sleep(250);
-  const listed = await page.$$eval('[data-slot="select-list"][data-open] [data-slot="select-option"]', (os) => os.map((o) => `${o.textContent}${o.hasAttribute('data-selected') ? '*' : ''}${o.querySelector('.browse-source-icon') ? '+' : ''}`));
+  const listed = await page.$$eval('[data-slot="select-list"][data-open] [data-slot="select-option"]', (os) => os.map((o) => `${o.textContent.replace(/Legacy$/, '')}${o.hasAttribute('data-selected') ? '*' : ''}${o.querySelector('.browse-source-icon') ? '+' : ''}`));
   if (pick == null) await page.keyboard.press('Escape');
   else {
     const options = await page.$$('[data-slot="select-list"][data-open] [data-slot="select-option"]');
-    for (const o of options) if ((await o.evaluate((e) => e.textContent)) === pick) { await o.click(); break; }
+    for (const o of options) if ((await o.evaluate((e) => e.textContent.replace(/Legacy$/, ''))) === pick) { await o.click(); break; }
   }
   await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the menu closed' });
   await sleep(250);

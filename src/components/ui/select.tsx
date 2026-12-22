@@ -55,9 +55,9 @@ import { FRAME, JOINED_BOX, LIT, ROW as LIST_ROW, STANDING, STAND_OFF, UNROLL, U
 
 // An option's `title` shows under the pointer (the system's tip, as 1.3's option titles did); a
 // disabled one is listed but can't be chosen. Its `icon` goes before its label in the drawn box and
-// list (the system's picker shows the label alone). A `hidden` one is shown in the box while it is the value and
+// list (the system's picker shows the label alone), its `tag` after it in the list alone. A `hidden` one is shown in the box while it is the value and
 // never listed, so every listed one, the one standing for the same thing included, is a choice.
-export type SelectOption = { value: string; label: string; className?: string; title?: string; disabled?: boolean; icon?: ReactNode; hidden?: boolean };
+export type SelectOption = { value: string; label: string; className?: string; title?: string; disabled?: boolean; icon?: ReactNode; tag?: ReactNode; hidden?: boolean };
 type Variant = 'field' | 'inset' | 'toolbar' | 'ghost';
 type Size = 'default' | 'toolbar' | 'xs';
 
@@ -342,8 +342,8 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, varia
                     INSET[s], o.className,
                   )}
                 >
-                  {o.icon
-                    ? <span className="flex items-center gap-[8px]">{o.icon}<SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText></span>
+                  {o.icon || o.tag
+                    ? <span className="flex items-center gap-[8px]">{o.icon}<SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>{o.tag}</span>
                     : <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>}
                 </SelectPrimitive.Item>
               ))}

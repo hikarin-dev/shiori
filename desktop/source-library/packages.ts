@@ -112,6 +112,10 @@ async function fromWorking(dir: string, gives: string[]): Promise<Installed> {
   return { ...ruled(found, undefined, gives), unreleased: true };
 }
 
+/** Whether an index's entry already says its package can't run here: by its spec, or a need this host doesn't give. */
+export const cantRun = (entry: { spec?: unknown; needs?: unknown }): boolean =>
+  !!specReason(entry.spec) || (Array.isArray(entry.needs) && entry.needs.some((need) => !GIVES.includes(String(need))));
+
 interface Found { manifest: Manifest; script: string; page?: string }
 
 // A manifest and its scripts, read: the manifest held to `faultsOf` (a published one's check, or its author's), and

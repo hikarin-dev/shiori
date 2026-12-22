@@ -50,7 +50,8 @@ export const runner = (() => {
 // instead: api.js sourceFetch).
 export const sourceFetch = typeof globalThis.shioriDesktop?.sourceFetch === 'function' ? globalThis.shioriDesktop.sourceFetch : null;
 // The sources installed in the desktop app, asked by its windows through its main process: sources() and
-// call(source, call, args), each { ok, value } or { ok: false, code, message }. Null anywhere but a window of the
+// call(source, call, args), each { ok, value } or { ok: false, code, message }; and `watch(cb)`, told once what is
+// installed changes. Null anywhere but a window of the
 // desktop app (any other page whose library it keeps asks over that connection: api.js installed).
 export const installed = typeof globalThis.shioriDesktop?.installed?.call === 'function' ? globalThis.shioriDesktop.installed : null;
 // A built-in source's sign-in, where this context can offer one: a window of the desktop app, which opens the
@@ -65,6 +66,10 @@ export const sourceSignIn = typeof globalThis.shioriDesktop?.sourceSignIn === 'f
 // window of the desktop app on the session its requests use: (sourceId, address) → resolves once that window is closed.
 // Null anywhere else.
 export const sourceCheck = typeof globalThis.shioriDesktop?.sourceCheck === 'function' ? globalThis.shioriDesktop.sourceCheck : null;
+
+// The repositories the installed sources come from, in a window of the desktop app: (action, ...args) → { ok: true, state }
+// or { ok: false, code } (the actions and codes: Settings → Browse's use of them). Null anywhere else.
+export const sourceRepositories = typeof globalThis.shioriDesktop?.repositories === 'function' ? globalThis.shioriDesktop.repositories : null;
 
 // ── Change feed ──────────────────────────────────────────────────────────────────────────
 // One beacon `{ gid, context, n, at }` per gallery mutation, delivered to every same-origin context so

@@ -23,8 +23,9 @@ import { useT, type Translate } from '@/lib/i18n';
 import type { Scrambler } from '@/lib/safe-mode';
 import { cn } from '@/lib/utils';
 import { useCover, type Shown } from './covers';
+import { LegacyTag } from '@/components/legacy-tag';
 import { Asked } from './asked';
-import { addressOf, failureLine, idOf, retries, useLink, type Entry } from './data';
+import { addressOf, failureLine, idOf, isLegacy, retries, useLink, type Entry } from './data';
 import { downloadFromCard } from './download';
 import { running, startedKey, startedNow, startedOf, useChapterJobs, useJobOf } from './jobs';
 import type { ChapterJobs } from '../overview/jobs';
@@ -366,6 +367,7 @@ export function Row({ t, source, heading, sub, pick, entries, error, more, link,
       <div className="browse-row-head">
         <div className="browse-row-name">
           {link ? <a className="browse-row-link" href={link} draggable={false}><SourceIcon source={source} />{title}</a> : <><SourceIcon source={source} />{title}</>}
+          {isLegacy(source) && <LegacyTag />}
           {pick}
         </div>
         {more && (

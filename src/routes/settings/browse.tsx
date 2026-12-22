@@ -1,6 +1,7 @@
-// Settings → Browse: the sources the Browse page could list, one card (SourcesSection); how many galleries a list
+// Settings → Browse: in the desktop app's window, the repositories sources are installed from (./repositories.tsx); the
+// sources the Browse page could list, one card (SourcesSection); how many galleries a list
 // shows a page (browsePerPage, which the Browse page reads); and how long pages read from Browse are kept, with the
-// space they take and Clear. The panel is offered where there is a source to list (turned off or not), or such pages
+// space they take and Clear. The panel is offered in the desktop app's window, where there is a source to list (turned off or not), or such pages
 // are kept (useBrowseOffered); elsewhere its nav entry is not there, as System's is outside the desktop app's window.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
@@ -11,6 +12,7 @@ import { formatBytes } from '@lib/format.js';
 import { confirmDialog } from '@lib/notice.js';
 import { sourcesOff, sourcesOrder } from '@lib/source-settings.js';
 import { StatusText } from '@/components/ui/alert';
+import { LegacyTag } from '@/components/legacy-tag';
 import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/ui/setting-row';
 import { Select } from '@/components/ui/select';
@@ -23,10 +25,11 @@ import { accounts, useSignedChange, type AccountLine } from '@/lib/source-accoun
 import type { IconStore } from '@/lib/source-icons';
 import { PrefSelect, perPageOptions } from './library';
 import { Section, SectionStatus, useStatus } from './parts';
+import { RepositoriesSection, repositoriesOffered } from './repositories';
 
-// Every source the page could list ({ id, name }: the engine's all()), drawn again whenever they change.
-type Listed = { id: string; name: string };
-const allSeen = () => JSON.stringify((all as () => Listed[])().map(({ id, name }) => ({ id, name })));
+// Every source the page could list ({ id, name, legacy? }: the engine's all()), drawn again whenever they change.
+type Listed = { id: string; name: string; legacy?: boolean };
+const allSeen = () => JSON.stringify((all as () => Listed[])().map(({ id, name, legacy }) => ({ id, name, legacy })));
 function useAllSources(): Listed[] {
   const seen = useSyncExternalStore(watch, allSeen);
   return useMemo(() => JSON.parse(seen) as Listed[], [seen]);
@@ -58,12 +61,13 @@ function useKept() {
 export function useBrowseOffered() {
   const sources = useAllSources();
   const kept = useKept();
-  return sources.length > 0 || kept;
+  return repositoriesOffered || sources.length > 0 || kept;
 }
 
 export function BrowsePanel() {
   return (
     <>
+      {repositoriesOffered && <RepositoriesSection />}
       <SourcesSection />
       <CardsSection />
       <BrowseSection />
@@ -183,7 +187,7 @@ function SourcesSection() {
   return (
     <Section id="browseSources" title={t('set.browse_sources')}>
       <div ref={list} role="list" data-slot="source-rows" className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto]">
-        {sources.map(({ id, name }) => {
+        {sources.map(({ id, name, legacy }) => {
           const line = lines.find((l) => l.id === id);
           const account = line?.account;
           return (
@@ -199,7 +203,7 @@ function SourcesSection() {
               </Button>
               <div className="flex min-w-0 flex-col gap-[3px]">
                 <span id={`browseSource-${id}-name`} className="flex min-w-0 items-center gap-[8px] text-12 leading-[1.45] font-semibold text-foreground [overflow-wrap:anywhere]">
-                  <SourceIcon source={id} />{name}
+                  <SourceIcon source={id} />{legacy ? <span className="min-w-0">{name} <LegacyTag /></span> : name}
                 </span>
                 {account && (
                   <span data-slot="account" className="min-w-0 text-11.5 leading-[1.6] text-muted-foreground [overflow-wrap:anywhere]">
