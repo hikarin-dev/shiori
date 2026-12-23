@@ -80,6 +80,7 @@ export class Reading {
           this.downloads.stored(gallery, n, key);
           signal({ type: 'PAGE_STORED', galleryId: gallery, pageNum: n, url: key });
         },
+        counted: async (gallery, pages) => { await library.galleries.mutate(gallery, { numPages: pages }, { touch: false, onlyIfExists: true }); },
       },
       series: { write: later, counted: later, exists: later },
       report: (progress) => this.downloads.report(progress),
@@ -125,12 +126,17 @@ export class Reading {
 
   /** Gallery `gallery` of `source` read at page `page`: the pages around it fetched and stored, from now on. */
   async read(source: string, gallery: string, page: number): Promise<null> {
+    void (await this.around(source, gallery, page))?.arrived.catch(() => {});
+    return null;
+  }
+  /** The same, `ahead` pages each way where the person chose how many: `arrived` ends once they have, and fails as the
+   * page being read did. Null where a newer place was told meanwhile. */
+  async around(source: string, gallery: string, page: number, ahead?: number): Promise<{ arrived: Promise<void> } | null> {
     const mine = ++this.told;
     const unit = await this.unit(source, gallery);
     if (mine !== this.told) return null;
     this.at = { source, gallery };
-    void this.installed.use(source, () => this.queue.readAhead(source, unit, page)).catch(() => {});
-    return null;
+    return { arrived: this.installed.use(source, () => this.queue.readAhead(source, unit, page, ahead)) };
   }
   /** The reader left gallery `gallery`: where it was the last place told, nothing more is fetched for it. */
   leave(source: string, gallery: string): null {

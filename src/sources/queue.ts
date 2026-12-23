@@ -62,6 +62,8 @@ export interface QueueHost {
     stored(gallery: string): Promise<Set<number>>;
     /** Stores a page as served, under its key, over any old copy (L4.5, L6.3). */
     store(gallery: string, n: number, key: string, picture: PictureAnswer): Promise<void>;
+    /** Writes the gallery's page count, not known before it was read. */
+    counted(gallery: string, pages: number): Promise<void>;
   };
   /** Where a series' chapters are kept. */
   series: {
@@ -315,9 +317,10 @@ export class Queue {
   /**
    * Read-ahead (L5.2): stores what's missing around the page on screen, nearest first: that page, then
    * outwards, the page after before the page before. A newer place takes over from an older one, and a page
-   * already arriving for an older one isn't asked for again. A locked chapter is never asked for (L5.5).
+   * already arriving for an older one isn't asked for again. A locked chapter is never asked for (L5.5). As many pages
+   * away as `ahead`, where the person chose one, else as the source's rates say. Fails as the page on screen did.
    */
-  async readAhead(sourceId: string, unit: Unit, n: number): Promise<void> {
+  async readAhead(sourceId: string, unit: Unit, n: number, ahead?: number): Promise<void> {
     const mine = ++this.reading;
     // What an older place is fetching still arrives and is stored, so it isn't asked for again.
     const arriving = new Set(this.ahead);
@@ -325,9 +328,11 @@ export class Queue {
     const source = await this.host.source(sourceId);
     const ask = { priority: PRIORITY.reader };
     const pages = await source.pages(unit.ref, unit.kept, ask);
+    if (unit.pages === undefined) await this.host.store.counted(unit.gallery, pages.length);
     const have = await this.host.store.stored(unit.gallery);
     const order = [n];
-    for (let step = 1; step <= ratesOf(source.manifest.rates).ahead; step++) order.push(n + step, n - step);
+    let onScreen: { failed: unknown } | null = null;
+    for (let step = 1; step <= (ahead ?? ratesOf(source.manifest.rates).ahead); step++) order.push(n + step, n - step);
     const rule = source.manifest.refs[unit.of] ?? source.manifest.refs.item;
     const key = (p: number) => `${unit.gallery}\n${p}`;
     await pool(order.filter((p) => p >= 1 && p <= pages.length && !have.has(p) && !arriving.has(key(p))), 2, async (p) => {
@@ -336,8 +341,9 @@ export class Queue {
       try {
         const picture = storable(await source.pagePicture(pages[p - 1]!, ask));
         await this.host.store.store(unit.gallery, p, pageKey(source.manifest, rule, unit.ref, p, EXT[picture.type as PictureType], unit.kept), picture);
-      } catch { /* the reader asks for the page itself when it gets there, and is told why then */ } finally { this.ahead.delete(key(p)); }
+      } catch (failed) { if (p === n) onScreen = { failed }; } finally { this.ahead.delete(key(p)); }
     });
+    if (onScreen) throw (onScreen as { failed: unknown }).failed;
   }
   /** The reader left: read-ahead starts nothing more. A page already arriving is still stored. */
   stopReading(): void { this.reading++; }

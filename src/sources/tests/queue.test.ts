@@ -38,6 +38,7 @@ async function queueOver(script: (request: Outgoing, n: number) => Reply, more: 
     store: {
       stored: async (gallery) => new Set(shelves.get(gallery)?.keys()),
       store: async (gallery, n, key, _picture: PictureAnswer) => { shelves.set(gallery, (shelves.get(gallery) ?? new Map()).set(n, key)); },
+      counted: async (gallery, pages) => { roster.counted.push([gallery, pages]); },
     },
     series: {
       write: async (_gallery, _item, chapters) => { roster.written.push(chapters); },
@@ -209,6 +210,18 @@ test('L5.2 read-ahead stores what\'s missing around the page on screen, nearest 
   k.shelves.set('c1', new Map([[6, 'have']]));
   await k.queue.readAhead('example', chapter('c1'), 5);
   assert.deepEqual(k.fetched(), ['c1/5.png', 'c1/4.png', 'c1/7.png', 'c1/3.png'], 'that page, the page after (stored), the page before, then two away');
+  k.close();
+});
+
+test('L5.2 read-ahead goes as many pages away as the person chose; a gallery of unknown length has it written; it fails as the page on screen did', async () => {
+  const k = await queueOver(site({ c1: 10, c2: 3 }, (request) => (/c2\/[12]\.png$/.test(request.url) ? { status: 404 } : undefined)));
+  await k.queue.readAhead('example', chapter('c1'), 5, 0);
+  assert.deepEqual([k.fetched(), k.roster.counted], [['c1/5.png'], [['c1', 10]]]);
+  await k.queue.readAhead('example', chapter('c1', { pages: 10 }), 5, 3);
+  assert.deepEqual([[...k.shelves.get('c1')!.keys()].sort(), k.roster.counted.length], [[2, 3, 4, 5, 6, 7, 8], 1], 'one known is left as it is');
+  await assert.rejects(k.queue.readAhead('example', chapter('c2'), 1), { code: 'not-found' });
+  await k.queue.readAhead('example', chapter('c2'), 3);
+  assert.deepEqual([...k.shelves.get('c2')!.keys()], [3], 'another page failing is no failure of the one read');
   k.close();
 });
 
