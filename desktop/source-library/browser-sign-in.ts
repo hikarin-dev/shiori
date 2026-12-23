@@ -113,7 +113,9 @@ export function browserSignIn(o: { browser: Browser; dir: string; page: string; 
     try {
       const port = await freePort();
       if (ended) return null;
-      const child = spawn(o.browser.path, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--no-first-run', '--no-default-browser-check', ...(o.args ?? []), o.page], { stdio: 'ignore' });
+      const child = spawn(o.browser.path, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--no-first-run', '--no-default-browser-check',
+        // (Edge signs a new profile in to the computer's own Microsoft account by itself: this one stays nobody's.)
+        '--disable-features=msImplicitSignin,msForceBrowserSignIn', ...(o.args ?? []), o.page], { stdio: 'ignore' });
       const left = new Promise<void>((resolve) => { child.once('exit', () => { gone = true; resolve(); }); child.once('error', () => { gone = failed = true; resolve(); }); });
       stop = () => { ended = true; child.kill(); };
       try {
