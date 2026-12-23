@@ -223,11 +223,13 @@ export interface Shows {
   n?: number;
   /** Text only that page's `picture` holds, of those `pages` answers: for a site that names its files and not their place. */
   holds?: string;
+  /** Beside its number, the page's `picture`, as `pages` answers it, where the site's page says all of it. */
+  picture?: Json;
   /** The address it was loaded from (`https:` or `blob:`), where that is the very file `pages` answers for the page. */
   file?: string;
 }
-/** A card of a list on the site. */
-export interface Listed { ref: string; title?: string; cover?: Address }
+/** A card of a list on the site. `link`: its own page's address, said where the manifest's `link` doesn't say it. */
+export interface Listed { ref: string; link?: Address; title?: string; cover?: Address }
 
 // ── Errors ──
 
