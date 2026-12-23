@@ -401,7 +401,7 @@ ipcMain.handle('shiori:repositories', (event, action, ...args) => {
   return action === 'icon' ? repositories.icon(args[0]) : repositories.ask(action, ...args);
 });
 const installedNow = async () => {
-  const [own, given] = await Promise.all([readInstalled({ index: await repositories.folder() }),
+  const [own, given] = await Promise.all([repositories.installed(),
     readInstalled({ index: process.env.SHIORI_SOURCE_PACKAGES, working: process.env.SHIORI_SOURCE_WORKING })]);
   restorePasted ??= pastedRestorer({ session: sourcesSessionOf(), store: pastedStore() });
   return restorePasted([...own.filter((p) => !given.some((g) => g.id === p.id)), ...given]);

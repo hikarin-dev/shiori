@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readInstalled } from '../source-library/packages.ts';
-import { indexAddresses, sourceRepositories, type Answer, type State } from '../source-library/repositories.ts';
+import { indexAddresses } from '../source-library/addresses.ts';
+import { sourceRepositories, type Answer, type State } from '../source-library/repositories.ts';
 import { SCRIPT, manifest, writeIndex, type Made } from './fixtures/source-package.ts';
 
 const scratch = mkdtempSync(join(tmpdir(), 'shiori-source-repositories-'));
@@ -36,7 +36,7 @@ function made(packages: Made[]) {
       return file && existsSync(file) ? new Response(readFileSync(file)) : new Response('', { status: 404 });
     },
   });
-  const installed = async () => readInstalled({ index: await repositories.folder() });
+  const installed = async () => repositories.installed();
   return { web, dir, asked, changed, removing, o, publish, repositories, ask: repositories.ask, installed };
 }
 const stateOf = (answer: Answer): State => { assert.ok(answer.ok, JSON.stringify(answer)); return answer.state; };
@@ -57,7 +57,7 @@ test('where the address a person writes leads', () => {
 test('a repository added lists its sources; one installed runs as any package does; removed, it is gone, its sign-in first', async () => {
   const m = made([{ manifest: manifest() }, { manifest: manifest({ id: 'other', name: 'Other', adult: true }) }]);
   assert.deepEqual(stateOf(await m.ask('state')), { repositories: [], sources: [] });
-  assert.equal(await m.repositories.folder(), undefined);
+  assert.equal((await m.repositories.installed()).length || undefined, undefined);
   const added = stateOf(await m.ask('add', HOME));
   assert.deepEqual(added.repositories, [{ url: INDEX, name: 'sources.example.org/all' }]);
   assert.deepEqual(added.sources.map((s) => [s.id, s.name, s.adult, s.version, s.installed, s.site, s.from, s.by]),
