@@ -69,7 +69,7 @@ export const sourceCheck = typeof globalThis.shioriDesktop?.sourceCheck === 'fun
 
 // The repositories the installed sources come from, in a window of the desktop app: (action, ...args) → { ok: true, state }
 // or { ok: false, code } (the actions and codes: Settings → Extension's use of them); 'icon', with a source's id → its
-// icon as a data URL, or null. Null anywhere else.
+// icon as a data URL, or null. Null anywhere else (a helper that installs sources is asked over the bridge).
 export const sourceRepositories = typeof globalThis.shioriDesktop?.repositories === 'function' ? globalThis.shioriDesktop.repositories : null;
 
 // ── Change feed ──────────────────────────────────────────────────────────────────────────

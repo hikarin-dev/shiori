@@ -332,3 +332,27 @@ test('the agent says where its library is, so its embedder can reach that librar
     _store.delete('shiori:libraryFallback');
   }
 });
+
+test('a source\'s library calls: those listed and no other, a gallery never deleted, its series\' fields never set', async () => {
+  const port = hello(EXT_ORIGIN, SECRET);
+  await tick();
+  _openPorts.push(port[0].port);
+  const call = (name, ...args) => callOverPort(port[0].port, 'library', { call: name, args });
+  for (const name of ['galleries.delete', 'pages.delete', 'series.delete', 'kv.get', 'constructor', '__proto__', 'galleries']) {
+    const said = await call(name, '123');
+    assert.equal(said.ok, false, name);
+    assert.match(said.error, /unknown library call/, name);
+  }
+  const refused = [
+    [['galleries.mutate', '123', { parentId: '4' }], /series/], [['galleries.create', '123', { chapters: [] }], /invalid gallery/],
+    [['galleries.create', '"><svg>', {}], /invalid gallery id/], [['galleries.resolveSource', '1234567890123', 'example.org'], /collides/],
+    [['galleries.makeSource', 'example.org', [{ ref: '1234567890123', meta: {} }]], /collides/],
+    [['pages.put', '123', 1, 'not a picture', { key: 'https://img.example.org/1.png' }], /invalid page/], [['covers.put', '123', 'x'], /invalid cover/],
+    [['series.attach', '123', [{ id: '<b>' }]], /invalid gallery id/],
+  ];
+  for (const [args, why] of refused) {
+    const said = await call(...args);
+    assert.equal(said.ok, false, args[0]);
+    assert.match(said.error, why, args[0]);
+  }
+});

@@ -69,16 +69,17 @@ export const PAGE = `var __page = (() => {
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-export interface Made { manifest: Manifest; script?: string; page?: string; version?: number | string; entry?: Partial<IndexEntry> }
+export interface Made { manifest: Manifest; script?: string; page?: string; capture?: string; version?: number | string; entry?: Partial<IndexEntry> }
 
 /** Writes an index of these packages into `dir`, as the release job would. */
 export function writeIndex(dir: string, made: Made[]): void {
-  const packages = made.map(({ manifest: m, script = SCRIPT, page, version = 1, entry = {} }): IndexEntry => {
+  const packages = made.map(({ manifest: m, script = SCRIPT, page, capture, version = 1, entry = {} }): IndexEntry => {
     const path = `packages/${m.id}/${version}/`;
     const files: Record<string, string> = {
-      'manifest.json': JSON.stringify({ ...m, version, calls: ['list', 'item', 'pages', 'derive'], needs: [], sourceHash: sha(script) }, null, 2),
+      'manifest.json': JSON.stringify({ ...m, version, calls: ['list', 'item', 'pages', 'derive', ...(/\breads\(/.test(script) ? ['reads'] : [])], needs: entry.needs ?? [], sourceHash: sha(script) }, null, 2),
       'source.js': script,
       ...(page !== undefined ? { 'page.js': page } : {}),
+      ...(capture !== undefined ? { 'capture.js': capture } : {}),
       'report.json': '{}\n',
     };
     mkdirSync(join(dir, path), { recursive: true });

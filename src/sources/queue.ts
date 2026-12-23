@@ -83,7 +83,7 @@ const SOURCE_STOPS: Code[] = ['banned', 'quota'];
 const PERSON_STOPS: Code[] = ['sign-in', 'check'];
 
 /** A page's picture as it may be stored. JXL never is (S6.3): a source that picks it needs a fix, so the page fails as `changed`. */
-function storable(picture: PictureAnswer): PictureAnswer {
+export function storable(picture: PictureAnswer): PictureAnswer {
   if (picture.type === 'image/jxl') throw new SourceError('changed', 'a page was answered in JXL');
   return picture;
 }
