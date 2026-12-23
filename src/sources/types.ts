@@ -197,6 +197,40 @@ export interface PictureAnswer {
 }
 export type Move = [x: number, y: number, width: number, height: number, toX: number, toY: number];
 
+// ── On the site's own pages (capture.ts) ──
+
+/** `capture.ts`'s default export. */
+export type OpenCapture = (at: Place) => Capture;
+/** What `capture.ts` is handed of the page it reads. */
+export interface Place {
+  /** The item or chapter an address is the page of, as the source itself says (`reads`). */
+  reads(address: string): Read | null;
+}
+/** What `capture.ts` answers of the page it is in, each time from the page as it stands. It makes no request and changes nothing. */
+export interface Capture {
+  /** The pictures of the site's reader, as a CSS selector: `page` is asked of these alone. */
+  pictures: string;
+  /** The item, or the chapter, open on the page. Left out: what the page's address is the page of. */
+  open?(): Read | null;
+  /** The page `img` shows, from 1, or how else it is told; null where it shows none. */
+  page(img: HTMLImageElement): number | Shows | null;
+  /** What the page lists; null where it is no list. Left out: the site has none worth reading. */
+  listed?(): Listed[] | null;
+}
+/** Which page a picture is, by one of the two. */
+export interface Shows {
+  /** Its number, from 1. */
+  n?: number;
+  /** Text only that page's `picture` holds, of those `pages` answers: for a site that names its files and not their place. */
+  holds?: string;
+  /** Beside its number, the page's `picture`, as `pages` answers it, where the site's page says all of it. */
+  picture?: Json;
+  /** The address it was loaded from (`https:` or `blob:`), where that is the very file `pages` answers for the page. */
+  file?: string;
+}
+/** A card of a list on the site. `link`: its own page's address, said where the manifest's `link` doesn't say it. */
+export interface Listed { ref: string; link?: Address; title?: string; cover?: Address }
+
 // ── Errors ──
 
 export const CODES = ['unavailable', 'throttled', 'not-found', 'sign-in', 'check', 'banned', 'quota', 'changed'] as const;

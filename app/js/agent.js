@@ -147,6 +147,44 @@ const KV_GET_KEYS = new Set(['cacheEnabled', 'apiKey']);
 const KV_SET_KEYS = new Set(['cacheEnabled', 'apiKey', 'translateSettings']);
 const KV_HAS_KEYS = new Set(['cacheEnabled', 'apiKey', 'translateSettings']);
 
+// ── The library's own calls, for a source's galleries ──
+// What the app's own code makes of a source's items (browse-read.js, browse-series.js), run by the embedder for its
+// sources: those calls of api.js and no other, each with its ids checked, a gallery only ever changed, never deleted.
+const _refs = (refs) => _cap(refs, MAX_CHAPTERS, 'refs').map((r) => { const s = String(r ?? ''); if (!s || s.length > 256) throw new Error('invalid source reference'); return s; });
+// (One as long as an internal id would stand for the gallery of that id: resolve_gid.)
+const _outside = (ref) => { const [s] = _refs([ref]); if (/^\d{13,}$/.test(s)) throw new Error('source ref collides with the internal id space'); return s; };
+const _made = (meta) => { if (!meta || typeof meta !== 'object' || meta.parentId != null || meta.chapters) throw new Error('invalid gallery'); return meta; };
+// (A series' own fields go through the series' commands.)
+const _patch = (patch) => { if (GROUPING_FIELDS.some((f) => f in (patch || {}))) throw new Error('a series is changed by its commands'); return patch || {}; };
+const LIBRARY = {
+  'galleries.findSource': (refs, source) => api.galleries.findSource(_refs(refs), _source(source)),
+  'galleries.resolveSource': (ref, source) => api.galleries.resolveSource(_outside(ref), _source(source)),
+  'galleries.makeSource': (source, metas) => api.galleries.makeSource(_source(source), _cap(metas, MAX_CHAPTERS, 'metas').map(({ ref, meta }) => ({ ref: _outside(ref), meta: _made(meta) }))),
+  'galleries.create': (gid, meta, o) => api.galleries.create(_id(gid), _made(meta), o?.temp ? { temp: true } : undefined),
+  'galleries.keep': (gid) => api.galleries.keep(_id(gid)),
+  'galleries.get': (gid) => api.galleries.get(_id(gid)),
+  'galleries.byIds': (gids) => api.galleries.byIds(_cap(gids, MAX_CHAPTERS, 'ids').map(_id)),
+  'galleries.mutate': (gid, patch) => api.galleries.mutate(_id(gid), _patch(patch), { touch: false, onlyIfExists: true }),
+  'meta.get': (gid) => api.meta.get(_id(gid)),
+  'pages.list': (gid) => api.pages.list(_id(gid)),
+  'pages.has': (gid, n) => api.pages.has(_id(gid), Number(n)),
+  'pages.put': (gid, n, image, { key, mediaId } = {}) => {
+    if (!(image instanceof Blob) || image.size > MAX_PAGE_BYTES) throw new Error('invalid page');
+    return api.pages.put(_id(gid), Number(n), image, { key: _pageKeys([key])[0], mediaId: String(mediaId ?? gid), existing: true });
+  },
+  'pages.prune': (gid, keep) => OPS.prune_pages({ galleryId: gid, keepUrls: keep }),
+  'pages.stored': (gid, n, url) => platform.jobs.signal({ type: 'PAGE_STORED', galleryId: _id(gid), pageNum: Number(n), url: _pageKeys([url])[0] }),
+  'covers.get': (gid, o) => api.covers.get(_id(gid), { seriesOnly: !!o?.seriesOnly }),
+  'covers.put': (gid, image, o) => {
+    if (!(image instanceof Blob) || image.size > MAX_COVER_BYTES) throw new Error('invalid cover');
+    return api.covers.put(_id(gid), image, { role: o?.role === 'series' ? 'series' : 'gallery' });
+  },
+  'series.attach': (owner, chapters) => api.series.attach(_id(owner), _cap(chapters, MAX_CHAPTERS, 'chapters').map((c) => ({ ...c, id: _id(c?.id) }))),
+  'series.reorder': (owner, ids) => api.series.reorder(_id(owner), _cap(ids, MAX_CHAPTERS, 'ids').map(_id)),
+  'series.setLocked': (owner, locked) => { Object.keys(locked || {}).forEach(_id); return api.series.setLocked(_id(owner), locked); },
+  'series.setChapterTitle': (owner, gid, title) => api.series.setChapterTitle(_id(owner), _id(gid), String(title ?? '')),
+};
+
 // ── Operations ──────────────────────────────────────────────────────────────────────────────
 const OPS = {
   async ping() { return { ok: true, at: Date.now() }; },
@@ -374,6 +412,12 @@ const OPS = {
     const toast = await toastFor(gid);
     if (toast) _toastedGalleries.add(gid);
     return { toast };
+  },
+
+  // One of LIBRARY's calls, answered as api.js answers it.
+  async library({ call, args }) {
+    if (!Object.hasOwn(LIBRARY, call)) throw new Error(`unknown library call: ${call}`);
+    return (await LIBRARY[call](...(Array.isArray(args) ? args : []))) ?? null;
   },
 
   // Drop a gallery's pages whose keys aren't in keepUrls and recompute its stats — the tidy-up

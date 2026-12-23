@@ -3,11 +3,11 @@
 // after its own (browse.js listed), and asks the helper whatever the page asks of one. Two requests, both optional for
 // a helper (one that answers neither adds nothing):
 //
-//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts?, tags? }] }
+//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts?, tags?, installed? }] }
 //       What it offers now: `lists` as the built-in sources' registry gives them (a kind the page has a word for,
 //       'popular', 'latest', 'ongoing', or { id, name } shown as given), `search` whether it searches, and a search's
 //       `filters`, `sorts` and `tags` (the kinds of tag it takes) as a built-in source's entry declares them
-//       (sources/README.md). Asked the first
+//       (sources/README.md), and `installed` where it is one the person installed from a repository. Asked the first
 //       time the page lists sources and again whenever the bridge says it is ready; the last answer is kept in this
 //       browser (`shiori-helper-sources`) so the next page load shows the same at once, and replaced by the next
 //       (an answer of none is not kept: where no helper answers, nothing is written).
@@ -50,7 +50,7 @@ function sourceOf(s) {
   // and tagsOf keep what the page may use.)
   return { id: String(s.id), name: String(s.name ?? s.id), lists, search: !!s.search,
     ...(Array.isArray(s.filters) ? { filters: s.filters } : {}), ...(Array.isArray(s.sorts) ? { sorts: s.sorts } : {}),
-    ...(Array.isArray(s.tags) ? { tags: s.tags } : {}) };
+    ...(Array.isArray(s.tags) ? { tags: s.tags } : {}), ...(s.installed === true ? { installed: true } : {}) };
 }
 const sourcesOf = (list) => {
   const out = [];

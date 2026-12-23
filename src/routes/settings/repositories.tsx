@@ -1,13 +1,15 @@
-// Settings → Extension, in the desktop app's window only (@lib/platform.js sourceRepositories): two cards.
+// Settings → Extension: two cards, for whatever installs sources here: in the desktop app's window the desktop app
+// (@lib/platform.js sourceRepositories), elsewhere a helper that answers for its own over the bridge.
 //   - Sources: every source the added repositories have, in one list whichever has it, by name: those installed on top
 //     (Update where its repository has a later version, and Uninstall), the rest under them (Install), one uninstalled among them again. A box above narrows
 //     the list as it is typed in, by name or site. A source's version tag says, under the pointer, which repository
 //     added it; one whose repository was removed stays among the installed.
 //   - Repositories: a box to paste a repository's address into, and each one added, to be removed.
-// The desktop app does the work (its source-library/repositories.ts) and answers how things stand; what was installed is
+// It does the work (src/sources/repositories.ts) and answers how things stand; what was installed is
 // listed by the engine at once (Settings → Browse, the Browse page). The repositories are asked again as the page is
 // first drawn. An update that also reaches other sites asks first, naming them.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { onReady, request } from '@lib/ext-bridge.js';
 import { sourceRepositories } from '@lib/platform.js';
 import { getLang } from '@lib/i18n.js';
 import { Badge } from '@/components/ui/badge';
@@ -22,8 +24,24 @@ type Offer = { id: string; name: string; names?: Record<string, string>; adult: 
 type Repository = { url: string; name: string; failed?: true };
 type State = { repositories: Repository[]; sources: Offer[] };
 type Answer = { ok: true; state: State } | { ok: false; code: string; hosts?: string[] };
-const ask = sourceRepositories as unknown as ((action: string, ...args: unknown[]) => Promise<Answer>) | null;
-export const repositoriesOffered = !!ask;
+type Ask = (action: string, ...args: unknown[]) => Promise<Answer>;
+const inWindow = sourceRepositories as unknown as Ask | null;
+// (An install fetches a package's files: longer than a word of the bridge's takes.)
+const ofHelper: Ask = async (action, ...args) => (await request({ type: 'EXT_REPOSITORIES', action, args } as never, 60_000) as Answer | null) ?? { ok: false, code: 'failed' };
+
+/** What installs sources here, once it is known: null where nothing does. */
+export function useRepositories(): { ask: Ask; helper: boolean } | null {
+  const [helper, setHelper] = useState(false);
+  useEffect(() => {
+    if (inWindow) return;
+    let live = true;
+    const look = () => { void request({ type: 'EXT_REPOSITORIES', action: 'state' } as never, 6000).then((answer) => { if (live && (answer as Answer | null)?.ok) setHelper(true); }); };
+    const stop = onReady(look);
+    look();
+    return () => { live = false; stop(); };
+  }, []);
+  return useMemo(() => (inWindow ? { ask: inWindow, helper: false } : helper ? { ask: ofHelper, helper: true } : null), [helper]);
+}
 
 const PAD = 'px-[20px] @max-[480.02px]/settings-panel:px-[15px]';
 const ROW = `flex flex-wrap items-center justify-between gap-x-[12px] gap-y-[8px] border-0 border-t border-solid border-border py-[11px] ${PAD}`;
@@ -31,7 +49,7 @@ const nameIn = (source: Offer) => source.names?.[getLang()] ?? source.name;
 const folded = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 const ERRORS = ['address', 'unreachable', 'no-index', 'already'];
 
-export function RepositoryCards() {
+export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) {
   const t = useT();
   const [state, setState] = useState<State | null>(null);
   const [address, setAddress] = useState('');
@@ -42,27 +60,29 @@ export function RepositoryCards() {
   useEffect(() => {
     live.current = true;
     const take = (answer: Answer) => { if (live.current && answer.ok) setState(answer.state); return answer; };
-    ask!('state').then(take).then((answer) => { if (answer.ok && answer.state.repositories.length) return ask!('refresh').then(take); return null; }).catch(() => {});
-    return () => { live.current = false; };
-  }, []);
+    ask('state').then(take).then((answer) => { if (answer.ok && answer.state.repositories.length) return ask('refresh').then(take); return null; }).catch(() => {});
+    // (A helper's may change by a hand elsewhere: what the browser lets it run.)
+    const stop = helper ? onReady(() => { ask('state').then(take).catch(() => {}); }) : null;
+    return () => { live.current = false; stop?.(); };
+  }, [ask, helper]);
 
   // One ask at a time, `at` the row it is of (its button busy meanwhile, and its line where it fails). Whether it was done.
   const run = useCallback(async (at: string, line: string, ...args: [string, ...unknown[]]): Promise<Answer> => {
     setBusy(at);
     setFailed(null);
-    const answer = await ask!(...args).catch((): Answer => ({ ok: false, code: 'failed' }));
+    const answer = await ask(...args).catch((): Answer => ({ ok: false, code: 'failed' }));
     if (live.current) {
       setBusy('');
       if (answer.ok) setState(answer.state);
       else if (answer.code !== 'hosts') setFailed({ at, line: ERRORS.includes(answer.code) && at === 'add' ? t(`repo.err.${answer.code}`) : line });
     }
     return answer;
-  }, [t]);
+  }, [t, ask]);
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
     if (!address.trim() || busy) return;
-    if (!await confirmNotice({ title: t('repo.add_title'), body: t('repo.add_body'), detail: address.trim(), ok: t('repo.add') })) return;
+    if (!await confirmNotice({ title: t('repo.add_title'), body: t(helper ? 'repo.add_body_open' : 'repo.add_body'), detail: address.trim(), ok: t('repo.add') })) return;
     if ((await run('add', t('repo.err.unreachable'), 'add', address)).ok) setAddress('');
   };
   const removeRepository = async ({ url, name }: Repository) => {
@@ -75,7 +95,7 @@ export function RepositoryCards() {
     if (await confirmNotice({ title: t('repo.hosts_title', { source: nameIn(source) }), body: t('repo.hosts_body'), detail: hosts.join(', '), ok: t('repo.update') })) await install(source, hosts);
   };
   const uninstall = async (source: Offer) => {
-    if (await confirmNotice({ title: t('repo.uninstall_title', { source: nameIn(source) }), body: t('repo.uninstall_body'), ok: t('repo.uninstall'), danger: true })) await run(source.id, t('repo.err.failed'), 'uninstall', source.id);
+    if (await confirmNotice({ title: t('repo.uninstall_title', { source: nameIn(source) }), body: t(helper ? 'repo.uninstall_body_open' : 'repo.uninstall_body'), ok: t('repo.uninstall'), danger: true })) await run(source.id, t('repo.err.failed'), 'uninstall', source.id);
   };
 
   // By name, each with the words the box above finds it by.
@@ -100,7 +120,7 @@ export function RepositoryCards() {
               <Badge variant="quiet" size="xs" data-slot="version" className="cursor-default" data-tip={t('repo.added_by', { repository: s.by })}>{`v.${s.installed ?? s.version}`}</Badge>
             </span>
           </span>
-          <span className="min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]">{s.unavailable ? t('repo.unavailable') : s.site}</span>
+          <span className="min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]">{s.unavailable ? t(helper ? 'repo.unavailable_open' : 'repo.unavailable') : s.site}</span>
           {line(s.id)}
         </div>
         <div className="ml-auto flex flex-none gap-[8px]">

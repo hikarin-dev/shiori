@@ -715,6 +715,20 @@ test('installed sources downloaded: a work from its view, its bar moving up to w
     return [s.chapters.map((c) => String(c.id)).filter((id) => ids.includes(id)), ...await Promise.all(ids.map(async (id) => [!!(await api.galleries.get(id)).temp, (await api.meta.get(id)).numPages]))];
   }, [c1, c3]), [[c1, c3], [false, 5], [false, 5]], 'one series, in order, each the library\'s with its page count');
 
+  // In the library its galleries offer Download too (Replace with Shift), as any that can be downloaded: on their cards,
+  // and on their series' page; pressed, a gallery is downloaded by the app.
+  await page.evaluate(async (gid) => { const api = await import('/app/js/api.js'); const [first] = await api.pages.list(gid); await api.pages.prune(gid, (await api.pages.list(gid)).filter((p) => p.url !== first.url).map((p) => p.url)); }, d1);
+  await go(page, '/');
+  const cards = () => page.$$eval('.card-btn-dl', (bs) => bs.map((b) => [b.dataset.tip, b.dataset.tipShift]).sort());
+  await until(page, () => document.querySelectorAll('.card-btn-dl').length >= 3, null, { what: 'the library\'s cards' });
+  assert.ok((await cards()).every(([tip, shift]) => /^(Download all|Fetch metadata)/.test(tip) && shift === 'Replace images from CBZ'), JSON.stringify(await cards()));
+  const asked = (await picturesAsked(page, 'd1')).length;
+  await page.click(`.card-btn-dl[data-id="${d1}"]`);
+  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 12, d1, { what: 'd1 whole again' });
+  assert.equal((await picturesAsked(page, 'd1')).length, asked + 1, 'the page it lacked alone');
+  await go(page, `/overview?g=${c1}`);
+  await until(page, () => !!document.getElementById('ovDownload'), null, { what: 'the series\' Download' });
+
   // Nothing of it on the bridge: no download asked of the helper, and no word naming one of its galleries.
   const gids = [d1, d2, c1, c3].map(String);
   assert.deepEqual(await page.evaluate((gids) => globalThis.__helper.asked.filter((m) => m.type === 'EXT_DOWNLOAD' || gids.some((gid) => JSON.stringify(m).includes(gid))), gids), []);

@@ -116,12 +116,13 @@ export class Downloads {
     }
   }
 
-  /** Stops gallery `gid`'s download running here: what is arriving is still stored, and it ends cancelled. */
-  stop(gid: string): void {
+  /** Stops gallery `gid`'s download running here (whether there was one): what is arriving is still stored, and it ends cancelled. */
+  stop(gid: string): boolean {
     const run = this.running.get(gid);
-    if (!run || run.over) return;
+    if (!run || run.over) return false;
     run.stopped = true;
     this.queue.stop(gid);
+    return true;
   }
 
   /** The queue's report, as the job's word (above). */

@@ -311,11 +311,11 @@ export function createBrowse({
   // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below; an
   // installed source's where it says so. `signIn`: an installed source's where the desktop app's window signs in to it.)
   const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: true, ...asking(s) });
-  // `legacy`: it isn't an installed source, but one from before them (the app's own, or the helper's).
+  // `legacy`: it isn't an installed source, but one from before them (the app's own, or the helper's own).
   const all = () => ordered([...reached().map((s) => ({ ...s, legacy: true })),
     ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s),
       detailsApart: !!s.detailsApart, signIn: s.signIn === true })),
-    ...helped().map((s) => ({ ...provided(s), legacy: true }))]);
+    ...helped().map((s) => ({ ...provided(s), ...(s.installed ? {} : { legacy: true }) }))]);
   // Source `id`'s entry or the desktop app's or the helper's word for it, once their first words are in where it is
   // none of them (yet).
   async function described(id) {
@@ -440,6 +440,9 @@ export function createBrowse({
       await installed.heard();
       return installedListed().some((s) => s.id === String(id ?? ''));
     },
+    // The sources installed there, { id: name }, for what is drawn before anything can be waited for (sites.js); null
+    // while their first word is awaited.
+    installedNames: () => (!installed ? {} : installed.pending() ? null : Object.fromEntries(installedListed().map((s) => [s.id, nameOf(s)]))),
     // An installed source's: how many pages its item or chapter `ref` has (its page list's); gallery `gid` of it read
     // at page `page`, the desktop app fetching and storing the pages around it from now on; the reader gone from it.
     length: (id, ref) => ask(id, 'length', ref),
@@ -474,4 +477,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, runsInstalled, length, read, leave, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });
+export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, runsInstalled, installedNames, length, read, leave, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });
