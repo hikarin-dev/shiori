@@ -59,7 +59,7 @@ async function choose(page, trigger, pick) {
     // (Found again where the list is drawn anew under it.)
     for (let tries = 0; tries < 3; tries++) {
       try {
-        for (const o of await page.$$('[data-slot="select-list"][data-open] [data-slot="select-option"]')) if ((await o.evaluate((e) => e.textContent)) === pick) { await o.click(); break; }
+        for (const o of await page.$$('[data-slot="select-list"][data-open] [data-slot="select-option"]')) if ((await o.evaluate((e) => { const c = e.cloneNode(true); c.querySelector('[data-slot="legacy"]')?.remove(); return c.textContent; })) === pick) { await o.click(); break; }
         break;
       } catch (e) { if (!String(e.message).includes('detached')) throw e; await sleep(200); }
     }

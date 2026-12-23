@@ -31,8 +31,7 @@ import { Settings } from 'lucide-react';
 import * as api from '@lib/api.js';
 import * as platform from '@lib/platform.js';
 import { getLang } from '@lib/i18n.js';
-import { canDownload, galleryLink, galleryShownId, siteName } from '@lib/sites.js';
-import { builtIn } from '@lib/browse.js';
+import { canDownload, galleryLink, galleryShownId, ownDownloads, siteName } from '@lib/sites.js';
 import { canDetachChapter, chapterNumberLabel, chapterTally } from '@lib/series.js';
 import { normalizeTitle, pickSeriesTitle, pickTitle, seriesTitleObject } from '@lib/titles.js';
 import { formatBytes, formatCompact, formatCount, formatMegapixels } from '@lib/format.js';
@@ -241,7 +240,7 @@ export default function Overview() {
       subtitle: altTitle(titles as never, heading, lang),
       startHref: readerHref((chapters.find((r) => !r.locked) || chapters[0] || refs[0]).id),
       favorite: !!ownerEntity?.favorite,
-      download: isSeries && !!builtIn(ownerEntity?.source as never) && members.some((m) => !m.locked && !!m.entity && (canDownload(m.entity as never) as boolean)),
+      download: isSeries && ownDownloads(ownerEntity?.source as never) && members.some((m) => !m.locked && !!m.entity && (canDownload(m.entity as never) as boolean)),
       archive: api.capabilities.archive ? { archived: members.every((m) => m.entity?.archived) } : null,
       movable,
       source: source ? { href: source, tip: `${siteName(ownerEntity?.source as never)}: ${source}` } : null,
