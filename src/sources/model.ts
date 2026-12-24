@@ -146,7 +146,7 @@ const kept = <T extends object>(fields: { [K in keyof T]: T[K] | undefined }): T
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
 
 const ITEM = ['ref', 'title', 'altTitles', 'description', 'cover', 'people', 'tags', 'category', 'rating', 'status', 'years',
-  'posted', 'updated', 'language', 'original', 'counts', 'direction', 'schedule', 'links', 'related', 'uploader', 'chapters',
+  'posted', 'updated', 'language', 'original', 'languages', 'counts', 'direction', 'schedule', 'links', 'related', 'uploader', 'chapters',
   'pageHints', 'thumbs', 'stats', 'extra'] as const;
 const CHAPTER = ['ref', 'kind', 'number', 'volume', 'title', 'posted', 'groups', 'language', 'pages', 'lock', 'thumbnail', 'thumbs', 'extra'] as const;
 
@@ -218,6 +218,7 @@ function item(r: Reader, value: unknown, at: string, partial = false): Item | un
     updated: r.seconds(v.updated, `${at}.updated`),
     language: r.lang(v.language, `${at}.language`),
     original: r.lang(v.original, `${at}.original`),
+    languages: r.list(v.languages, `${at}.languages`, (e, a) => r.lang(e, a)),
     counts: sub<NonNullable<Item['counts']>>('counts', ['pages', 'chapters', 'volumes'], (o, a) => ({
       pages: r.count(o.pages, `${a}.pages`), chapters: r.count(o.chapters, `${a}.chapters`), volumes: r.count(o.volumes, `${a}.volumes`),
     })),

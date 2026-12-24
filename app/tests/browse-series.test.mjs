@@ -193,6 +193,46 @@ test('each chapter carries its number, language and groups into the series, one 
   assert.deepEqual(await says(), [one, two, vol]);
 });
 
+test('a series\' other languages are listed as versions, and one is loaded when picked; a chapter kept in another joins the same series', async (t) => {
+  const said = (language) => (language === 'ja' ? [['j1', 1], ['j2', 2]] : [['e1', 1], ['e2', 2]]);
+  const asked = [];
+  const engine = { ...standIn().engine, cover: async () => { throw new Error('none'); },
+    item: async (source, ref, { language = 'en' } = {}) => { asked.push(language); return { ref, title: 'Told', cover: null, tags: [], languages: ['en', 'ja'],
+      chapters: said(language).map(([c, number]) => ({ ref: `told#${c}`, title: `#${number}`, locked: false, number, language, groups: ['G'] })) }; } };
+  const p = page(t, engine);
+  const at = async (refs) => { const f = await api.galleries.findSource(refs.map((r) => `told#${r}`), 'alpha'); return refs.map((r) => f.find((x) => x.ref === `told#${r}`)?.gid ?? null); };
+  const e1 = await p.reading.open('alpha', await engine.item('alpha', 'told'), (await engine.item('alpha', 'told')).chapters[0]);
+  await api.galleries.keep(e1);
+  const [, e2] = await until(async () => { const g = await at(['e1', 'e2']); return g.every(Boolean) && g; }, 'the English chapters');
+  await inSeries(e1, [e1, e2]);
+  assert.deepEqual((await api.meta.get(e1)).versions, [{ language: 'en' }, { language: 'ja' }]);
+  assert.deepEqual(await at(['j1', 'j2']), [null, null], 'nothing of the other language made until it is picked');
+  assert.equal(await p.series.load(e1, 'ja'), true);
+  const [j1, j2] = await at(['j1', 'j2']);
+  const series = await inSeries(e1, [e1, e2, j1, j2]);
+  assert.equal(series.owner, e1);
+  assert.deepEqual((await api.meta.get(e1)).chapters.map((c) => c.language), ['en', 'en', 'ja', 'ja']);
+  assert.equal((await api.galleries.get(e1)).chapterCount, 2, 'each number counted once');
+  assert.equal((await api.galleries.get(j1)).count, 0, 'no page asked');
+  assert.ok(asked.includes('ja'));
+
+  // Another series, its first chapter kept in Japanese: joined with the languages chosen, as one series.
+  const item = { ...(await engine.item('alpha', 'told-2', { language: 'ja' })) };
+  item.chapters = item.chapters.map((c) => ({ ...c, ref: c.ref.replace('told#', 'told2#') }));
+  const second = { ...engine, item: async (source, ref, how) => { const i = await engine.item(source, ref, how); return { ...i, chapters: i.chapters.map((c) => ({ ...c, ref: c.ref.replace('told#', 'told2#') })) }; } };
+  const settled = createSeries({ engine: second, reading: p.reading, start: async () => 'tab' });
+  const kept = await p.reading.hold('alpha', item, item.chapters[1]);
+  await settled.join(kept);
+  const joined = await api.series.resolve(kept);
+  assert.deepEqual(joined.chapters.map((c) => `${c.language}${c.number}`).sort(), ['en1', 'en2', 'ja1', 'ja2']);
+  assert.equal((await api.meta.get(kept)).joinsSeries ?? null, null);
+});
+
+test('a gallery no source gave has no other language to load', async () => {
+  await api.meta.put({ galleryId: '1791111111111', title: { english: 'x', japanese: '', pretty: '' }, tags: [] });
+  assert.equal(await createSeries({ engine: standIn().engine, reading: {} }).load('1791111111111', 'ja'), false);
+});
+
 test('a series reached by two refs that answer one lasting ref is one series: a chapter kept from each joins it', async (t) => {
   // The engine itself (browse.js) over a module whose series is reached by any of its chapters ("by:<n>") and answers
   // its own lasting ref ("lasting"), and is asked by it too.

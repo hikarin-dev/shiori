@@ -198,6 +198,19 @@ test('an item: a series with its roster of every part, or a work where a source 
   assert.deepEqual(await both.ask('example', 'item', 'w'), { ok: true, value: { ref: 'w', title: 'Item w', short: 'w', versions: { source: '1', spec: '1.1' } } });
 });
 
+test('a series\' languages are the ones its list can be asked in; asked in one, its chapters there, whatever was chosen', async () => {
+  const m = manifest({ settings: [{ id: 'languages', name: 'Languages', kind: 'many', options: ['en', 'fr'], default: ['en'] }] });
+  const SAYS: Open = (h) => ({ ...EXAMPLE(h, m as never), item: async (ref: string) => ({ ref, title: 'T', languages: ['en', 'fr', 'de'] }),
+    chapters: async () => ({ items: (await h.setting('languages') as string[]).map((language) => ({ ref: `c-${language}`, number: 1, language, groups: ['G'], posted: 1700000000 })), next: null }) }) as never;
+  const k = standIn({ manifests: [m], opens: { example: SAYS } });
+  const said = async (...how: unknown[]) => { const r = await k.ask('example', 'item', 'one', ...how); return r.ok && r.value as { languages?: string[]; chapters: unknown[] }; };
+  const chosen = await said();
+  assert.deepEqual(chosen && chosen.languages, ['en', 'fr'], 'one its list can\'t be asked in is left out');
+  assert.deepEqual(chosen && chosen.chapters, [{ ref: 'c-en', title: '#1', locked: false, number: 1, language: 'en', groups: ['G'], posted: 1700000000 }]);
+  const french = await said({ language: 'fr' });
+  assert.deepEqual(french && french.chapters, [{ ref: 'c-fr', title: '#1', locked: false, number: 1, language: 'fr', groups: ['G'], posted: 1700000000 }]);
+});
+
 test('a pasted address read by a source\'s templates opens no frame; the link from its template; what isn\'t there, not found', async () => {
   // (A published source says which calls it has: this one has no reads() of its own.)
   const k = standIn({ manifests: [{ ...manifest(), calls: ['list', 'item', 'pages', 'derive'] } as Manifest], opens: { example: EXAMPLE } });
