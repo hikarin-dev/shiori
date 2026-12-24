@@ -90,6 +90,12 @@ const save = (blob, name) => {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 };
 
+// The details of every gallery saved as a file (a .shi, as Export makes), without a word: before an upgrade changes them.
+export async function saveDetails() {
+  const { blob, suggestedName } = await exportMetadata();
+  save(blob, suggestedName);
+}
+
 // ── Restoring ──
 
 // Ask before anything is written: what the backup holds, what can't be restored, and — when a

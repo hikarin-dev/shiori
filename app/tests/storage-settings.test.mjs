@@ -93,11 +93,11 @@ test('the write counter: a library kept as files\' figure and its tip by drive a
   }
 });
 
-test('the sections shown for each kind of library, as 1.3\'s page showed them', () => {
+test('the sections shown for each kind of library, as 1.3\'s page showed them — but the upgrades, a library kept as files\' too', () => {
   const o = oracle();
   for (const browserLibrary of [true, false]) for (const archive of [true, false]) {
     const shown = o.sections({ browserLibrary, archive });
     assert.deepEqual(storageSections({ browserLibrary, archive }),
-      { upgrades: shown.upgradesSection !== 'none', stats: shown.statsSection !== 'none' }, JSON.stringify({ browserLibrary, archive }));
+      { upgrades: browserLibrary || archive, browserUpgrades: shown.upgradesSection !== 'none', stats: shown.statsSection !== 'none' }, JSON.stringify({ browserLibrary, archive }));
   }
 });
