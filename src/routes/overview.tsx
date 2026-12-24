@@ -391,8 +391,8 @@ export default function Overview() {
             : (
               <>
                 <Hero t={t} view={hero} cover={heroCover} editing={editing} on={heroOn} />
-                <div className="ov-list-head mb-[12px] flex min-h-[34px] flex-wrap items-center justify-between gap-x-[16px] gap-y-[8px]">
-                <Eyebrow as="h2" size="md" className="ov-section-title m-0 flex items-baseline gap-[8px]" id="ovSection">
+                <div className="ov-list-head mb-[12px] flex flex-wrap items-center gap-x-[16px] gap-y-[8px]">
+                <Eyebrow as="h2" size="md" className="ov-section-title m-0 flex grow items-baseline gap-[8px]" id="ovSection">
                   {listed ? (
                     <Tabs variant="underline" className="contents" value={kind === 'volume' ? 'volumes' : 'chapters'} onValueChange={chooseView}>
                       <TabsList className="ov-view-toggle">

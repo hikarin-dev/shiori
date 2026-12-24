@@ -107,7 +107,14 @@ export async function settled(page) {
   await sleep(200);
 }
 
+// (The versions' dropdown is left out of these pages: it came after 1.3, whose boxes and Tab stops they are held against.
+// overview-versions.browser.mjs has it.)
+const without = new WeakSet();
 export async function visit(page, origin, path, gidOrQuery) {
+  if (!without.has(page)) {
+    without.add(page);
+    await page.evaluateOnNewDocument(() => { const s = new CSSStyleSheet(); s.replaceSync('.version-pick { display: none; }'); document.adoptedStyleSheets = [s]; });
+  }
   await page.goto(`${origin}${path}${gidOrQuery == null ? '' : `?g=${gidOrQuery}`}`, { waitUntil: 'load' });
   await settled(page);
 }
