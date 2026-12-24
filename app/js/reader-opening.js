@@ -16,7 +16,8 @@
 // has, the view it opens in, and which picture of a page that view shows.
 import * as api from './api.js';
 import * as platform from './platform.js';
-import { resolveSeries, chapterNumberLabel } from './series.js';
+import { getLang } from './i18n.js';
+import { resolveSeries, chapterNumberLabel, shownMembers } from './series.js';
 import { memberKind } from './gallery-model.js';
 import { canDownload } from './sites.js';
 import { resumeAt } from './storage/personal.js';
@@ -30,15 +31,17 @@ export const READER_SETTINGS = ['readerMode', 'readerLastPageMode', 'readerThumb
 // An opening read ahead and not taken is let go after this long.
 export const OPENING_KEEP_MS = 20000;
 
-// The chapters gallery `gid` is read with: a series is read one kind of member at a time (the chapters, or the
+// The chapters gallery `gid` is read with: a series is read one version at a time (series.js shownMembers: the one
+// shown, or the one `gid` is of), and one kind of member at a time (the chapters, or the
 // volumes: whichever `gid` is), a locked chapter never (it keeps its number, as in the overview, but is in neither
 // the list nor the way on or back); a gallery of its own alone.
 // `members`: how many the series has of that kind, locked ones included (the "of N" in the reader's labels).
 export function chapterRefs(series, gid) {
   gid = String(gid);
   if (!series) return { refs: [{ id: gid, num: 1, title: '' }], members: 1 };
-  const readKind = memberKind(series.chapters.find(c => String(c.id) === gid));
-  const members = series.chapters.filter(c => memberKind(c) === readKind);
+  const list = shownMembers(series, getLang(), gid);
+  const readKind = memberKind(list.find(c => String(c.id) === gid));
+  const members = list.filter(c => memberKind(c) === readKind);
   const refs = members.map((c, i) => ({ id: String(c.id), num: chapterNumberLabel(c) ?? i + 1, title: c.title || '', kind: readKind }))
     .filter((c, i) => !members[i].locked);
   return { refs, members: members.length };

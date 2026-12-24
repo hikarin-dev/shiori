@@ -7,14 +7,15 @@
 // archive or PDF a chapter, loose pictures together one more, and so each dropped folder's pictures;
 // several ask first and go as one batch the page's tracker follows (the desktop app's runner takes it
 // where there is one, this browser's worker otherwise, or this page); each new chapter joins the series
-// as its turn comes (attachTo: the owner; a volume in the volumes' view). The rows come by the frame read
+// as its turn comes (attachTo: the owner; a volume in the volumes' view), in the version shown. The rows come by the frame read
 // again as the series changes, never by hand.
 import type { DropItems } from '@/lib/drop-items';
 import { alertNotice, t } from '@/lib/gallery-actions';
+import type { MemberFields } from '@/lib/versions';
 
 type Folder = { name: string; entries: unknown[] };
 
-export async function dropChapters(drop: DropItems, owner: () => string | null, kind: () => 'chapter' | 'volume') {
+export async function dropChapters(drop: DropItems, owner: () => string | null, kind: () => 'chapter' | 'volume', release: () => MemberFields) {
   const { droppedImports, groupImports, isImportable } = await import('@lib/import-files.js');
   const read = await (droppedImports as unknown as (dt: DropItems) => Promise<{ files: File[]; folders: Folder[]; leftOut: number }>)(drop);
   const attachTo = owner();
@@ -26,6 +27,6 @@ export async function dropChapters(drop: DropItems, owner: () => string | null, 
   const { importDropped } = await import('@lib/import-tracker.js');
   await (importDropped as (groups: unknown[], what: object) => Promise<void>)(groupImports(media, read.folders as never), {
     files: media, folders: read.folders, leftOut: read.leftOut + list.length - media.length,
-    attachTo, meta: kind() === 'volume' ? { kind: 'volume' } : {},
+    attachTo, attachAs: release(), meta: kind() === 'volume' ? { kind: 'volume' } : {},
   });
 }

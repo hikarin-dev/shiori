@@ -275,7 +275,10 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
     // runner's to work out); where nothing is missing it can only mean "again", and asks that.
     download: (id) => shown(id, async (g) => {
       if (series(g)) {
-        const refs = (g.chapters || []).filter((c) => !c.locked);
+        const { shownMembers, resolveSeries } = await import('@lib/series.js');
+        const whole = await resolveSeries(g.id);
+        // (The version shown of it: its overview's.)
+        const refs = (whole ? shownMembers(whole, getLang()) as { id: string; locked?: boolean }[] : g.chapters || []).filter((c) => !c.locked);
         const known = ((await api.galleries.byIds(refs.map((c) => c.id))) as ShownGallery[]).filter(Boolean);
         if (!known.length || !known.some((x) => deps.canDownload(x))) return;
         const nothingMissing = known.every((x) => (x.numPages ?? 0) > 0 && (x.count ?? 0) >= (x.numPages ?? 0));
@@ -294,7 +297,7 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
           const one = picked === 'first' ? first : latest;
           if (picked !== 'all') { if (can(one)) await intent.download(one, false); return; }
         }
-        await rpc({ type: 'CACHE_ALL_PAGES', galleryId: g.id, source: g.source, series: true, overwrite: nothingMissing });
+        await rpc({ type: 'CACHE_ALL_PAGES', galleryId: g.id, source: g.source, series: true, chapters: refs.map((c) => String(c.id)), overwrite: nothingMissing });
         return;
       }
       if (jobs.get(g.id).pending) return;

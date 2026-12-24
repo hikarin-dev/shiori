@@ -16,9 +16,9 @@ import { handImportBatch, handBatchToWorker, workerAvailable } from './submit-jo
 // ask first. The batch goes to the desktop app's runner when there is one; else to this browser's
 // service worker, which carries on whatever this page does while any app page is open (not a batch
 // with a PDF: pdf.js draws its pages in a page); else it runs in this page, which then asks before it
-// is left. A single title says how it ended unless it simply imported. `attachTo` and `meta` as
+// is left. A single title says how it ended unless it simply imported. `attachTo`, `attachAs` and `meta` as
 // import-batch.js runImportBatch takes them.
-export async function importDropped(groups, { files = [], folders = [], leftOut = 0, attachTo = null, meta = {} }) {
+export async function importDropped(groups, { files = [], folders = [], leftOut = 0, attachTo = null, attachAs = {}, meta = {} }) {
   if (!groups.length) return;
   const name = folders.length === 1 && !files.length ? folders[0].name
     : groups.length === 1 ? groups[0].name.replace(/\.[^.]+$/, '') : t('imp.name_items', { n: formatCount(files.length + folders.length) });
@@ -26,7 +26,7 @@ export async function importDropped(groups, { files = [], folders = [], leftOut 
   const pdf = groups.some((g) => !g.paths && /\.pdf$/i.test(g.files[0]?.name || ''));
   const runsIn = desktop ? 'app' : !pdf && workerAvailable() ? 'worker' : 'page';
   if (groups.length > 1 && !await confirmImport(groups, { name, leftOut, runsIn })) return;
-  const batch = { id: `import-${Date.now()}`, name, groups, attachTo, meta };
+  const batch = { id: `import-${Date.now()}`, name, groups, attachTo, attachAs, meta };
   if (groups.length === 1) _followTitle(batch.id);
   if (await handImportBatch(batch)) return;
   if (!pdf && await handBatchToWorker(batch)) return;

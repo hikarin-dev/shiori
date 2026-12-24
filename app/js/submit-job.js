@@ -145,7 +145,7 @@ export async function handImport({ galleryId, group, skipExisting = true }) {
 
 // A batch of titles (import-batch.js runImportBatch takes it) handed to the desktop app's runner
 // whole, the same way: false when there is none, and this page runs it.
-export async function handImportBatch({ id, name, groups, attachTo = null, meta = {} }) {
+export async function handImportBatch({ id, name, groups, attachTo = null, attachAs = {}, meta = {} }) {
   const shell = globalThis.shioriDesktop?.shell;
   if (typeof shell !== 'function') return false;
   try { if (!await shell('runner')) return false; } catch { return false; }
@@ -154,7 +154,7 @@ export async function handImportBatch({ id, name, groups, attachTo = null, meta 
     return await new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), RUNNER_ANSWER_MS);
       channel.onmessage = ({ data }) => { if (data?.type === 'taken' && data.id === id) { clearTimeout(timer); resolve(true); } };
-      channel.postMessage({ type: 'batch', id, batch: { id, name, attachTo, meta, groups: groups.map((g) => ({
+      channel.postMessage({ type: 'batch', id, batch: { id, name, attachTo, attachAs, meta, groups: groups.map((g) => ({
         files: [...g.files], paths: g.paths, name: g.name, unreadable: g.unreadable, fromFolder: g.fromFolder })) } });
     });
   } finally { channel.close(); }
@@ -166,7 +166,7 @@ export async function handImportBatch({ id, name, groups, attachTo = null, meta 
 // it doesn't take it in time: this page runs it.
 const WORKER_ANSWER_MS = 10000;
 export const workerAvailable = () => !!_sw();
-export function handBatchToWorker({ id, name, groups, attachTo = null, meta = {} }) {
+export function handBatchToWorker({ id, name, groups, attachTo = null, attachAs = {}, meta = {} }) {
   const sw = _sw();
   if (!sw) return Promise.resolve(false);
   return new Promise((resolve) => {
@@ -174,7 +174,7 @@ export function handBatchToWorker({ id, name, groups, attachTo = null, meta = {}
     const timer = setTimeout(() => resolve(false), WORKER_ANSWER_MS);
     channel.port1.onmessage = ({ data }) => { clearTimeout(timer); resolve(!!data?.taken); };
     try {
-      sw.postMessage({ __shioriImportBatch: true, batch: { id, name, attachTo, meta, groups: groups.map((g) => ({
+      sw.postMessage({ __shioriImportBatch: true, batch: { id, name, attachTo, attachAs, meta, groups: groups.map((g) => ({
         files: [...g.files], paths: g.paths, name: g.name, unreadable: g.unreadable, fromFolder: g.fromFolder })) } }, [channel.port2]);
     } catch { clearTimeout(timer); resolve(false); }
   });

@@ -145,13 +145,14 @@ export type RowView = {
   id: { text: string; href: string | null };
   pages: string;
   translated: boolean;
+  release: string;           // whose it is, where the list holds several releases ('' where it doesn't)
   missing: boolean;
   locked: boolean;           // its source won't let it be read: its place and name only
 };
 
 export function rowView(ch: Ref, idx: number, e: Entity | null, deps: {
   pickTitle: (e: unknown, lang: string) => string; chapterNumberLabel: (ch: unknown) => string | null; memberKind: (m: unknown) => string;
-  safeExternalUrl: (u: unknown) => string | null; readerHref: (gid: string) => string; shownId: (g: unknown) => string;
+  safeExternalUrl: (u: unknown) => string | null; readerHref: (gid: string) => string; shownId: (g: unknown) => string; release: (ch: Ref) => string;
 }, f: Pick<Formats, 't' | 'lang' | 'count'>): RowView {
   const { t } = f;
   const title = deps.pickTitle(e, f.lang) || '';
@@ -165,6 +166,7 @@ export function rowView(ch: Ref, idx: number, e: Entity | null, deps: {
     // The id opens the chapter's source page, as a library card's id does.
     id: { text: `#${e ? deps.shownId(e) : ch.id}`, href: sourceHref },
     pages: ch.locked ? t('ov.locked') : e ? `${f.count(e.count || 0)}${e.numPages ? ` / ${f.count(e.numPages)}` : ''} ${t('card.pages')}` : t('ov.missing'),
+    release: deps.release(ch),
     translated: !!e?.translated,
     missing: !!e?.missing,
     locked: !!ch.locked,
