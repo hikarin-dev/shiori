@@ -1230,6 +1230,7 @@ export default {
   'browse.in_library': 'Dans la bibliothèque',
   'browse.unreleased': '{source} (non publiée)',
   'browse.remove': 'Retirer',
+  'browse.add_to_library': 'Ajouter à la bibliothèque',
   'browse.expires_min': 'Expire dans {n} min',
   'browse.expires_h': 'Expire dans {n} h',
   'browse.expires_d': 'Expire dans {n} j',

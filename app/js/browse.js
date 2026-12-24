@@ -286,10 +286,10 @@ export function createBrowse({
   };
   // A list's or a search's answer (`name` 'list' or 'search', `first` its kind or its query): a built-in module's
   // (first, next, asked?), an installed one's or a helper's (first, next, details?, asked?: details told where the page
-  // shows them), each set of them kept as an answer of its own.
+  // shows them, or the ref of the one card they are asked for), each set of them kept as an answer of its own.
   const answered = (source, name, first, next, details, asked) => {
-    const told = details && theirs(source.id) ? [true] : [];
-    const args = !Object.keys(asked).length ? told : theirs(source.id) ? [!!told.length, asked] : [asked];
+    const told = details && theirs(source.id) ? [details] : [];
+    const args = !Object.keys(asked).length ? told : theirs(source.id) ? [told.length ? details : false, asked] : [asked];
     return remembered(JSON.stringify([source.id, name, first, next, ...told, ...(args.length > told.length ? [asked] : [])]),
       () => ask(source.id, name, first, next, ...args));
   };
@@ -309,12 +309,12 @@ export function createBrowse({
     return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
   };
   // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below; an
-  // installed source's where it says so. `signIn`: an installed source's where the desktop app's window signs in to it.)
-  const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: true, ...asking(s) });
+  // installed source's where it says so; 'each', an ask a card, where it says each costs it a request. `signIn`: an installed source's where the desktop app's window signs in to it.)
+  const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: s.detailsApart === 'each' ? 'each' : true, ...asking(s) });
   // `legacy`: it isn't an installed source, but one from before them (the app's own, or the helper's own).
   const all = () => ordered([...reached().map((s) => ({ ...s, legacy: true })),
     ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s),
-      detailsApart: !!s.detailsApart, signIn: s.signIn === true })),
+      detailsApart: s.detailsApart === 'each' ? 'each' : !!s.detailsApart, signIn: s.signIn === true })),
     ...helped().map((s) => ({ ...provided(s), ...(s.installed ? {} : { legacy: true }) }))]);
   // Source `id`'s entry or the desktop app's or the helper's word for it, once their first words are in where it is
   // none of them (yet).
@@ -366,7 +366,8 @@ export function createBrowse({
     // `details`: the page shows its items' details (a list's or a search's grid). A helper is told so, and may spend
     // requests more on them, so its part is asked twice where they show (a source listed with `detailsApart`): without,
     // for its cards, which wait for nothing else (the answer its row was shown from, where one is kept), then with, for
-    // their details. A built-in module gives what its answer carries whether or not, so it is never asked twice.
+    // their details; one listed with `detailsApart` 'each' is asked a card at a time (`details` the card's ref: its part
+    // answers with that card alone), so each shows as soon as it is known. A built-in module gives what its answer carries whether or not, so it is never asked twice.
     // `how`: { filters } the page chose (values as valuesOf takes them), handed on as { filters } where they are the
     // list's own (`on` it) and not their defaults: a built-in module's list(kind, next, how), a helper's
     // list(kind, next, details, how).

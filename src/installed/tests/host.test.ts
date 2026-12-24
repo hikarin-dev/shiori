@@ -181,12 +181,21 @@ test('details apart: the part asked again told they show, its cards\' details fr
   assert.deepEqual(paths(k.sent), ['list/popular', 'details/a', 'details/b'], 'the list asked once');
 });
 
+test('details each: a card asked for by its ref is answered alone, from the list kept; one the part lacks, none', async () => {
+  const k = standIn({ manifests: [manifest({ spec: '1.1', details: 'each' })], opens: { example: EXAMPLE } });
+  await k.ask('example', 'list', 'popular', null);
+  const one = await k.ask('example', 'list', 'popular', null, 'b');
+  assert.deepEqual(one.ok && (one.value as { items: { ref: string; details?: unknown }[] }).items.map((c) => [c.ref, c.details]), [['b', { numPages: 20, tags: [{ type: 'tag', name: 'x' }] }]]);
+  assert.deepEqual(await k.ask('example', 'list', 'popular', null, 'gone'), { ok: true, value: { items: [], next: null } });
+  assert.deepEqual(paths(k.sent), ['list/popular', 'details/b'], 'the list once, that card alone');
+});
+
 test('an item: a series with its roster of every part, or a work where a source of both kinds lists no chapters', async () => {
   const series = standIn({ manifests: [manifest()], opens: { example: EXAMPLE } });
   assert.deepEqual(await series.ask('example', 'item', 'one'), { ok: true, value: {
-    ref: 'one', title: 'Item one', short: 'one', chapters: [{ ref: 'c0', title: '#1', locked: false }, { ref: 'c1', title: '#2', locked: false }], versions: { source: '1', spec: '1.0' } } });
+    ref: 'one', title: 'Item one', short: 'one', chapters: [{ ref: 'c0', title: '#1', locked: false }, { ref: 'c1', title: '#2', locked: false }], versions: { source: '1', spec: '1.1' } } });
   const both = standIn({ manifests: [manifest({ kind: 'both' })], opens: { example: (h) => ({ ...(EXAMPLE(h, {}) as object), chapters: undefined }) as never } });
-  assert.deepEqual(await both.ask('example', 'item', 'w'), { ok: true, value: { ref: 'w', title: 'Item w', short: 'w', versions: { source: '1', spec: '1.0' } } });
+  assert.deepEqual(await both.ask('example', 'item', 'w'), { ok: true, value: { ref: 'w', title: 'Item w', short: 'w', versions: { source: '1', spec: '1.1' } } });
 });
 
 test('a pasted address read by a source\'s templates opens no frame; the link from its template; what isn\'t there, not found', async () => {
@@ -269,10 +278,10 @@ test('kept handed back: a card\'s, then an item\'s and its chapters\', on item, 
 test('an item says what a gallery of it stores of the source: its extra, its chapters\', and the versions that read it, a working folder\'s none', async () => {
   const released = standIn({ manifests: [keptManifest()], opens: { example: KEPT } });
   const work = await released.ask('example', 'item', 'a');
-  assert.deepEqual(work.ok && [(work.value as { extra: unknown }).extra, (work.value as { versions: unknown }).versions], [{ t: 'item' }, { source: '1', spec: '1.0' }]);
+  assert.deepEqual(work.ok && [(work.value as { extra: unknown }).extra, (work.value as { versions: unknown }).versions], [{ t: 'item' }, { source: '1', spec: '1.1' }]);
   const working = standIn({ manifests: [keptManifest()], opens: { example: KEPT }, listed: [{ version: null, unreleased: true }] });
   const own = await working.ask('example', 'item', 'a');
-  assert.deepEqual(own.ok && (own.value as { versions: unknown }).versions, { source: null, spec: '1.0' });
+  assert.deepEqual(own.ok && (own.value as { versions: unknown }).versions, { source: null, spec: '1.1' });
 });
 
 test('a gallery read: the pages around the place stored under the template\'s keys, as served and told, those it has skipped; a newer place takes over', async () => {

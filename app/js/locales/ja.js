@@ -1230,6 +1230,7 @@ export default {
   'browse.in_library': 'ライブラリにあり',
   'browse.unreleased': '{source}（未リリース）',
   'browse.remove': '削除',
+  'browse.add_to_library': 'ライブラリに追加',
   'browse.expires_min': 'あと {n} 分で期限切れ',
   'browse.expires_h': 'あと {n} 時間で期限切れ',
   'browse.expires_d': 'あと {n} 日で期限切れ',

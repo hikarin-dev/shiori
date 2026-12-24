@@ -1,12 +1,13 @@
 // The front page's Recently read row: what was read from a source and not kept (api.temporary.list, last read
 // first), each a front row's card (no frame, the cover alone: browse.css .browse-tile) with the library's cover for
-// it, its title, when it expires, and under it Download (the app's own download job, services.js CACHE_ALL_PAGES: the gallery is kept as it starts, so it leaves
-// the row for the library) and a remove button (the library card's delete, asked first as there). Absent when there
+// it, its title, when it expires, and under it Add to library (the gallery made the library's as it is, with the pages
+// it has and no download: api.galleries.keep; it leaves the row, and a chapter joins its series, made whole with every
+// chapter the source lists: @lib/browse-series.js join) and a remove button (the library card's delete, asked first as there). Absent when there
 // is none. The page reads the library again whenever it changes (useLibraryChanges): a temporary gallery made, kept,
 // removed or swept changes the row, and a chapter kept changes its mark in an item's view.
 import { useContext, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import * as api from '@lib/api.js';
 import * as platform from '@lib/platform.js';
 import { getLang } from '@lib/i18n.js';
@@ -24,6 +25,7 @@ import { CoverFrame, SafeWords } from './parts';
 type Temporary = ShownGallery & { expiresAt: number };
 const library = api as unknown as {
   temporary: { list(): Promise<Temporary[]> };
+  galleries: { keep(gid: string): Promise<unknown> };
   events: { watch(cb: (gid: string) => void): () => void };
 };
 
@@ -72,15 +74,14 @@ function RecentCard({ t, gallery }: { t: Translate; gallery: Temporary }) {
   // suggestive, and none in the question about it while it is.
   const scrambler = useContext(SafeWords);
   const sfw = ratedSafe(gallery);
-  const [starting, setStarting] = useState(false);
+  const [adding, setAdding] = useState(false);
   const remove = async () => {
     if (!(await askDelete(gallery, { detail: galleryDetail(gallery, title), cover: scrambler && !sfw ? '' : shown?.src ?? '' }))) return;
     await rpc({ type: 'DELETE_GALLERY', galleryId: gallery.id }).catch(() => {});
   };
-  const download = async () => {
-    setStarting(true);
-    await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gallery.id, source: gallery.source }).catch(() => {});
-    setStarting(false);
+  const add = async () => {
+    setAdding(true);
+    await library.galleries.keep(String(gallery.id)).catch(() => setAdding(false));
   };
   return (
     <div className="browse-run-cell">
@@ -90,9 +91,9 @@ function RecentCard({ t, gallery }: { t: Translate; gallery: Temporary }) {
           <a href={href} className="card-title no-underline" draggable={false}>{scrambler?.words(String(gallery.id), title, '', []).title ?? title}</a>
           <span className="card-meta browse-expires">{expiresIn(t, gallery.expiresAt)}</span>
           <span className="browse-recent-foot">
-            <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="40" className="browse-download" aria-label={t('browse.download')}
-              data-tip={t('browse.download')} disabled={starting} onClick={download}>
-              <Download />
+            <Button variant="ghost" tone="primary" rest="tone" size="icon" coarse="40" className="browse-add" aria-label={t('browse.add_to_library')}
+              data-tip={t('browse.add_to_library')} disabled={adding} onClick={add}>
+              <Plus />
             </Button>
             <Button variant="ghost" size="icon" coarse="40" className="browse-remove" aria-label={t('browse.remove')} data-tip={t('browse.remove')} onClick={remove}>
               <X />

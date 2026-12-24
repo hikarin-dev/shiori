@@ -7,7 +7,8 @@
 // waiting, and only the pages the library lacked are asked of the source, each once. One chapter kept makes the whole
 // series; Next (the first held whole) and Latest start that chapter alone. One chapter kept makes the whole
 // series: a chapter read (temporary) leaves Recently read and joins at its place, one not read joins empty; In library
-// marks only a chapter with pages; a row's Download is its Stop while it runs, and its marks follow the library. And the layout checklist
+// marks only a chapter with pages; a row's Download is its Stop while it runs, and its marks follow the library. A
+// row's pages open under it as the overview's do: those the library holds, or its thumbnails where the source gives them. And the layout checklist
 // on the rows' new button and the series' Download: phone widths, its place in the row, a row's line coming moves
 // nothing, nothing darker under the pointer, no eased transform, nothing moving after a resize.
 import test, { before, after } from 'node:test';
@@ -30,12 +31,12 @@ const SERIES = 'alpha-popular-0';
 const ITEM = `/browse?source=alpha&item=${SERIES}`;
 
 // A page over the stand-in source at `path`, in a browser context of its own unless `context`.
-async function open(t, path, { context = null, viewport = { width: 1280, height: 900 }, holds = [] } = {}) {
+async function open(t, path, { context = null, viewport = { width: 1280, height: 900 }, holds = [], source = ALPHA } = {}) {
   let ctx = context;
   if (!ctx) { ctx = await browser.createBrowserContext(); t.after(() => ctx.close().catch(() => {})); }
   const page = await openPage(ctx, origin, { browse: STAND_IN });
   t.after(async () => { await page.close().catch(() => {}); assert.deepEqual(page.problems, []); });
-  await standIn(page, { sources: [ALPHA], holds });
+  await standIn(page, { sources: [source], holds });
   await page.setViewport(viewport);
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
   return { page, context: ctx };
@@ -199,6 +200,68 @@ test('one chapter kept makes the whole series: a chapter read leaves Recently re
   await until(page, (ref) => document.querySelector(`li[data-ref="${ref}"] .browse-chapter-download`)?.getAttribute('aria-label') === 'Download'
     && /Cancelled|^$/.test(document.querySelector(`li[data-ref="${ref}"] .browse-job`)?.textContent ?? ''), `${SERIES}#1`, { what: 'stopped: Download again' });
   assert.ok((await stored(page, c1)) < 6, 'stopped part way');
+});
+
+// The open rows' tiles: how many, the first tile's box, and the grid's place in its row. (In the page.)
+const openRows = (row) => [...document.querySelectorAll(row)].map((li) => {
+  const grid = li.querySelector('.ch-pages:not([hidden])'), tiles = [...(grid?.querySelectorAll('a, button') ?? [])].filter((el) => el.getBoundingClientRect().height);
+  const at = tiles[0]?.getBoundingClientRect(), box = grid?.getBoundingClientRect();
+  return { arrow: li.querySelector('.ch-expand')?.getAttribute('aria-expanded') ?? null, tiles: tiles.length,
+    tile: at ? [at.width, at.height].map((n) => Math.round(n)) : null, inset: at ? Math.round(at.left - box.left) : null };
+});
+
+test('a chapter\'s pages under its row: an arrow only where the library holds some, a temporary chapter\'s too; the overview\'s grid, as large; open again on Back', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const { page } = await open(t, '/tasks');
+  const gid = await read(page, 1, [1, 2, 3]);
+  await go(page, ITEM);
+  await rowsReady(page);
+  const arrow = `li[data-ref="${SERIES}#1"] .ch-expand`;
+  await until(page, (a) => !!document.querySelector(a), arrow, { what: 'the arrow of the one read' });
+  const rows = '.browse-item li', row = `li[data-ref="${SERIES}#1"]`;
+  assert.deepEqual((await page.evaluate(openRows, rows)).map((r) => r.arrow), [null, 'false', null, null], 'the one with pages stored alone');
+  const height = await page.$eval(row, (li) => li.getBoundingClientRect().height);
+  assert.equal(await page.$eval(`li[data-ref="${SERIES}#0"]`, (li) => li.getBoundingClientRect().height), height, 'the arrow makes its row no taller');
+  await page.click(arrow);
+  await until(page, (row) => document.querySelectorAll(`${row} .ch-pages img`).length === 3, row, { what: 'its three pages' });
+  const [here] = await page.evaluate(openRows, row);
+  assert.deepEqual([here.arrow, here.tiles], ['true', 3]);
+  // Read from a tile, then Back: open still.
+  await page.click(`${row} .ch-pages a, ${row} .ch-pages button`);
+  await until(page, () => location.pathname.endsWith('/reader'), null, { what: 'the reader' });
+  await page.goBack();
+  await rowsReady(page);
+  await until(page, (row) => document.querySelectorAll(`${row} .ch-pages img`).length >= 3, row, { what: 'open again' });
+  // The overview's own row, beside it.
+  await page.evaluate(async (id) => (await import('/app/js/api.js')).galleries.keep(id), gid);
+  await poll(async () => (await seriesOf(page, gid))?.ids.length === 4, 'the series of four');
+  await go(page, `/overview?g=${gid}`);
+  const its = `.ch-row[data-chapter-id="${gid}"]`;
+  await until(page, (r) => !!document.querySelector(`${r} .ch-expand`), its, { what: 'the overview\'s row' });
+  await page.click(`${its} .ch-expand`);
+  await until(page, (r) => document.querySelectorAll(`${r} .ch-pages img`).length >= 3, its, { what: 'the overview\'s grid' });
+  const [there] = await page.evaluate(openRows, its);
+  assert.deepEqual([here.tile, here.inset], [there.tile, there.inset], 'tiles as large, as far in');
+});
+
+test('a chapter\'s pages where its source gives their thumbnails: every row\'s arrow, asked for only once opened; a tile reads from its page; the arrow 44px on a phone', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const source = { ...ALPHA, thumbs: { part: 4 }, chapterThumbs: true };
+  const { page } = await open(t, ITEM, { source });
+  await rowsReady(page);
+  assert.deepEqual((await page.evaluate(openRows, '.browse-item li')).map((r) => r.arrow), ['false', 'false', null, 'false'], 'all but the locked one');
+  const asks = () => page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/thumbs/')).length);
+  assert.equal(await asks(), 0);
+  const row = `li[data-ref="${SERIES}#3"]`;
+  await page.click(`${row} .ch-expand`);
+  await until(page, (row) => document.querySelectorAll(`${row} .ch-pages :is(a, button)`).length >= 4, row, { what: 'its thumbnails' });
+  assert.ok(await asks() >= 1);
+  await page.evaluate((row) => document.querySelectorAll(`${row} .ch-pages :is(a, button)`)[1].click(), row);
+  await until(page, () => location.pathname.endsWith('/reader'), null, { what: 'the reader' });
+  assert.equal(new URLSearchParams(await page.evaluate(() => location.search)).get('page'), '2', 'at its page');
+  const { page: phone } = await open(t, ITEM, { source, viewport: { width: 390, height: 844, hasTouch: true, isMobile: true } });
+  await rowsReady(phone);
+  assert.deepEqual(await phone.evaluate(() => { const b = document.querySelector('.ch-expand').getBoundingClientRect(); return [b.width >= 44, b.height >= 38, document.documentElement.scrollWidth <= innerWidth]; }), [true, true, true]);
 });
 
 test('the layout checklist on the series\' Download and the rows\' button: phone widths, its place in the row, a line coming moves nothing, nothing darker under the pointer, no eased transform, a resize final in the next frame', async (t) => {

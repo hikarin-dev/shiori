@@ -25,6 +25,7 @@
 // its genres as tags: "writer one", "artist two", Drama, Healing).
 // spec.sources[].manyTags: [index…]: those of its lists' detailed items carry 30 more tags ("theme <k>").
 // spec.sources[].ratings: { <index>: rating }: those of its lists' detailed items carry that rating as a tag.
+// spec.sources[].chapterThumbs: its series' chapters answer `thumbs` too (with `thumbs` below).
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
 // sheet of four (".../sheet/<ref>/<sheet>").
@@ -116,7 +117,7 @@ function install(spec) {
           japanese: `${own}の題`, posted: 1700000000 } } : {}),
         ...(!single && source.seriesDetails ? { details: { tags: [{ type: 'artist', name: 'writer one' }, { type: 'artist', name: 'artist two' },
           { type: 'tag', name: 'Drama' }, { type: 'tag', name: 'Healing' }] } } : {}),
-        ...(single ? {} : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${own}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i) })) }),
+        ...(single ? {} : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${own}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i), ...(source.chapterThumbs ? { thumbs: true, length: source.pages ?? 12 } : {}) })) }),
       });
     }
     return { status: 404, url, headers: {}, body: new ArrayBuffer(0) };

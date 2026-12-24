@@ -229,7 +229,7 @@ test('the layout checklist on what reading added: phone widths, nothing darker u
     if (path === '/browse') {
       // The card's foot: its words on a line of their own, then Download and remove side by side at its end, inside it.
       const foot = await page.$eval('[data-row="recent"] .browse-card', (c) => {
-        const [card, words, download, button] = [c, c.querySelector('.browse-expires'), c.querySelector('.browse-download'), c.querySelector('.browse-remove')].map((e) => e.getBoundingClientRect());
+        const [card, words, download, button] = [c, c.querySelector('.browse-expires'), c.querySelector('.browse-add'), c.querySelector('.browse-remove')].map((e) => e.getBoundingClientRect());
         return [button.right <= card.right + 0.5 && words.left >= card.left - 0.5 && words.right <= card.right + 0.5, download.right <= button.left && Math.abs(download.top - button.top) < 0.5,
           words.bottom <= download.top];
       });

@@ -28,7 +28,7 @@ export type Filter = { id: string; name: string | null; kind: 'one' | 'many' | '
 // (`detailsApart`: its lists' and searches' details come by an ask of their own: usePartDetails. `tags`: the kinds of tag
 // its search takes, in the library's types: app/js/browse.js tagsOf.)
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean;
-  filters: Filter[]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean; legacy?: boolean };
+  filters: Filter[]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean | 'each'; legacy?: boolean };
 // `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
 // page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
 // grid; an item's on its view, as the overview shows a gallery's.
@@ -36,8 +36,8 @@ export type Tagged = { type: string; name: string };
 export type Details = { numPages?: number; numChapters?: number; tags?: Tagged[]; japanese?: string; posted?: number };
 export type Entry = { ref: string; title: string; cover?: string | null; details?: Details };
 export type Part = { items: Entry[]; next: unknown };
-export type Chapter = { ref: string; title: string; locked?: boolean };
-// `thumbs`: the source gives its pages' thumbnails (a single work: its thumbs(ref, next)).
+export type Chapter = { ref: string; title: string; locked?: boolean; length?: number; thumbs?: boolean };
+// `thumbs`: the source gives its pages' thumbnails (a single work's, or a chapter's: thumbs(ref, next)).
 export type Item = { ref: string; title: string; cover?: string | null; tags?: string[]; details?: Details; length?: number; thumbs?: boolean;
   direction?: string; chapters?: Chapter[] };
 // A page's thumbnail: its picture (a cover's value), or the part of a larger one (a sheet of several) it is.
@@ -47,8 +47,8 @@ export type Thumb = { page: number; picture: string | { picture: string; x: numb
 export const engine = browse as unknown as {
   listed(): Source[];
   watch(cb: () => void): () => void;
-  list(id: string, kind: string, next?: unknown, details?: boolean, how?: How): Promise<Part>;
-  search(id: string, query: string, next?: unknown, details?: boolean, how?: How): Promise<Part>;
+  list(id: string, kind: string, next?: unknown, details?: boolean | string, how?: How): Promise<Part>;
+  search(id: string, query: string, next?: unknown, details?: boolean | string, how?: How): Promise<Part>;
   item(id: string, ref: string): Promise<Item>;
   shortId(source: string, ref: string): string;
   thumbs(id: string, ref: string, next?: unknown): Promise<{ items: Thumb[]; next: unknown }>;
@@ -174,8 +174,9 @@ export const useListPart = (source: string, list: string, enabled = true) =>
   useQuery<Part>({ queryKey: ['browse', 'list', source, list], queryFn: () => engine.list(source, list), staleTime: KEPT, gcTime: KEPT, enabled });
 
 // A grid's part (See all): the source's list, or its search (isSearch: with `q`, or filters or an order of the search
-// chosen in `how`, of nothing where there is no `q`); `details`: asked told that its items' details show.
-const partOf = (source: string, list: string, q: string | undefined, how: How | undefined, next: unknown, details: boolean) =>
+// chosen in `how`, of nothing where there is no `q`); `details`: asked told that its items' details show, or for
+// one card's, by its ref.
+const partOf = (source: string, list: string, q: string | undefined, how: How | undefined, next: unknown, details: boolean | string) =>
   (isSearch(source, list, q, how) ? engine.search(source, q ?? '', next, details, how) : engine.list(source, list, next, details, how));
 const partKey = (source: string, list: string, q?: string, how?: How) =>
   [...(isSearch(source, list, q, how) ? ['found', source, q ?? ''] : ['all', source, list]), ...(choosing(how) ? [how] : [])];
@@ -192,22 +193,42 @@ export const useListAll = (source: string, list: string, q?: string, how?: How) 
     staleTime: KEPT, gcTime: KEPT,
   });
 
+// `ask` once fewer than FEW of source `source`'s are under way, in the order asked; never where `signal` has said by then
+// that nothing waits for it any more.
+const FEW = 3;
+const lines = new Map<string, { busy: number; waiting: (() => void)[] }>();
+async function inTurn<T>(source: string, signal: AbortSignal, ask: () => Promise<T>): Promise<T> {
+  const line = lines.get(source) ?? { busy: 0, waiting: [] };
+  lines.set(source, line);
+  if (line.busy >= FEW) await new Promise<void>((go) => { line.waiting.push(go); });
+  else line.busy++;
+  // (One that ends hands its place to the next; so does one no longer wanted, at once.)
+  try { signal.throwIfAborted(); return await ask(); } finally { const next = line.waiting.shift(); if (next) next(); else line.busy--; }
+}
+
 // The details of a grid's parts read so far (`cursors`: each part's, useListAll's pageParams), where the source's
 // come apart from its cards (Source.detailsApart): each part asked again, told its details show, and what comes kept
 // by item. `of(entry)`: the entry with its details, once they are in, added to those its card's answer already
 // carried (a source may give the ones it has for nothing there: a chapter count); `pending`: some are still to come.
 // One that fails leaves its part's cards as they are.
-export const usePartDetails = (source: string, list: string, q: string | undefined, how: How | undefined, cursors: unknown[]) => {
-  const apart = !!sources().find((s) => s.id === source)?.detailsApart;
+// Where a card's cost the source a request each ('each'), they are asked for a card at a time, in the cards' order, and
+// each shows as it comes: a few under way at once (the source's own pace spaces them), the rest waiting here, so those of
+// a grid that has been left are never asked for.
+export const usePartDetails = (source: string, list: string, q: string | undefined, how: How | undefined, cursors: unknown[], parts: Part[]) => {
+  const apart = sources().find((s) => s.id === source)?.detailsApart ?? false;
+  const wanted: { cursor: unknown; ref?: string }[] = apart === 'each' ? parts.flatMap((part, i) => part.items.map(({ ref }) => ({ cursor: cursors[i], ref })))
+    : apart ? cursors.map((cursor) => ({ cursor })) : [];
   const answers = useQueries({
-    queries: (apart ? cursors : []).map((cursor) => ({
-      queryKey: ['browse', 'details', ...partKey(source, list, q, how), cursor],
-      queryFn: () => partOf(source, list, q, how, cursor, true), staleTime: KEPT, gcTime: KEPT,
+    queries: wanted.map(({ cursor, ref }) => ({
+      queryKey: ['browse', 'details', ...partKey(source, list, q, how), cursor, ...(ref != null ? [ref] : [])],
+      queryFn: ({ signal }: { signal: AbortSignal }) => (ref == null ? partOf(source, list, q, how, cursor, true)
+        : inTurn(source, signal, () => partOf(source, list, q, how, cursor, ref))),
+      staleTime: KEPT, gcTime: KEPT,
     })),
   });
   const known = new Map<string, Details>();
   for (const a of answers) for (const item of a.data?.items ?? []) if (item.details) known.set(item.ref, item.details);
-  return { apart, pending: answers.some((a) => a.isPending), of: (entry: Entry): Entry => (!known.has(entry.ref) ? entry : { ...entry, details: { ...entry.details, ...known.get(entry.ref) } }) };
+  return { apart: !!apart, pending: answers.some((a) => a.isPending), of: (entry: Entry): Entry => (!known.has(entry.ref) ? entry : { ...entry, details: { ...entry.details, ...known.get(entry.ref) } }) };
 };
 
 // The first part of every searching source's answer to `q`, each as it comes.

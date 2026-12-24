@@ -1230,6 +1230,7 @@ export default {
   'browse.in_library': '已在书库中',
   'browse.unreleased': '{source}（未发布）',
   'browse.remove': '移除',
+  'browse.add_to_library': '添加到书库',
   'browse.expires_min': '{n} 分钟后过期',
   'browse.expires_h': '{n} 小时后过期',
   'browse.expires_d': '{n} 天后过期',

@@ -1,8 +1,8 @@
 // browse-download.browser.mjs — downloading a built-in source's gallery (browse-download.js; Download on Browse's
-// Recently read cards and a single work's view, the library card's) over made-up sources run by the app's own engine
-// (stand-in-sources.mjs). Download on a Recently read card: the gallery leaves the row, the Tasks page shows the job
-// (the app's own, run by this tab), it lands in the library with all its pages, and only the pages it lacked were asked
-// of the source, each once. Its library card names the source, links to the item's own page and downloads; Stop there
+// grid cards and a single work's view, the library card's) over made-up sources run by the app's own engine
+// (stand-in-sources.mjs). Add to library on a Recently read card: the gallery leaves the row for the library as it is,
+// its series whole, with no job and no page asked for. The library card's Download: the Tasks page shows the job
+// (the app's own, run by this tab), it gets all its pages, and only the pages it lacked are asked of the source, each once. Its library card names the source, links to the item's own page and downloads; Stop there
 // ends the job after the page under way, and Download again finishes it, asking for no page twice. A download waiting
 // to be resumed (a replay entry) is carried on. A single work's Download on its view puts it in the library. A grid
 // card's Download (the library card's quick action) does as the item's view's does, asked at once, and the card follows its job as the
@@ -48,16 +48,21 @@ const read = (page, ref, pages = []) => page.evaluate(async (ref, pages) => {
   return gid;
 }, ref, pages);
 
-test('Download on a Recently read card: it leaves the row, the Tasks page shows the job, and it is in the library whole, only the pages it lacked asked for', async (t) => {
+test('Add to library on a Recently read card: the library\'s as it is, its series with it, nothing downloaded; its library card\'s Download then asks only for the pages it lacks', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/tasks', { delay: 120 });
   const ref = 'alpha-popular-0#0';
   const gid = await read(page, ref, [1, 2, 3]);
   await go(page, '/browse');
   await until(page, () => document.querySelectorAll('[data-row="recent"] .browse-card').length === 1, null, { what: 'Recently read' });
-  assert.equal(await page.$eval('[data-row="recent"] .browse-download', (b) => b.getAttribute('aria-label')), 'Download');
-  await page.click('[data-row="recent"] .browse-download');
+  assert.equal(await page.$eval('[data-row="recent"] .browse-add', (b) => b.getAttribute('aria-label')), 'Add to library');
+  await page.click('[data-row="recent"] .browse-add');
   await until(page, () => !document.querySelector('[data-row="recent"]'), null, { what: 'the row gone: kept' });
+  await until(page, async (gid) => (await (await import('/app/js/api.js')).series.resolve(gid))?.chapters.length === 3, gid, { what: 'its series, every chapter of the source' });
+  await sleep(400);
+  assert.deepEqual(await page.evaluate(async (gid) => [(await (await import('/app/js/api.js')).galleries.get(gid)).temp ?? null, (await (await import('/app/js/platform.js')).jobs.current()).length], gid), [null, 0], 'the library\'s, and no job');
+  assert.deepEqual([(await stored(page, gid)).sort((a, b) => a - b), await asked(page, ref)], [[1, 2, 3], [1, 2, 3]], 'its pages as they were, none asked for');
+  await page.evaluate(async (gid) => (await import('/app/js/submit-job.js')).submitJob('download', { galleryId: gid, source: 'alpha' }), gid);
   await go(page, '/tasks');
   const row = `[data-key="${gid}:download"]`;
   await until(page, (row) => !!document.querySelector(row), row, { what: 'the job on the Tasks page' });

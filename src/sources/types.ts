@@ -92,6 +92,7 @@ export interface Chapter {
   /** A lock whose kind this version doesn't know has none: locked, with no more said. */
   lock?: { kind?: LockKind; freeAt?: Seconds };
   thumbnail?: Picture;
+  thumbs?: boolean;
   extra?: Json;
 }
 
@@ -263,7 +264,7 @@ export interface Manifest {
   lists: List[];
   search?: Search;
   filters?: Filter[];
-  details?: 'inline' | 'apart';
+  details?: 'inline' | 'apart' | 'each';
   refs: { item: RefRule; chapter?: RefRule };
   defaults?: Defaults;
   words?: Words;
@@ -420,4 +421,4 @@ export interface IndexEntry {
 }
 
 /** The spec this code implements. A package of another major, or of a later minor, isn't run. */
-export const SPEC = '1.0';
+export const SPEC = '1.1';

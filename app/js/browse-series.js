@@ -30,7 +30,9 @@
 // (the source unreachable) keeps its mark and joins when its series is next settled. A temporary chapter (only read)
 // starts nothing.
 //
-// join(gid) — settle the series of gallery `gid`, when it is a marked chapter: told of every keep (api.onKept).
+// join(gid) — settle the series of gallery `gid`, when it is a marked chapter: told of every keep (api.onKept). One of a
+// source this window reaches neither way has its keep told to whoever supplies that source (EXT_KEPT: which gallery, of
+// which source), who may settle it from what they know of the series.
 //
 // download(source, item, chapters?) — chapters of `item` (every one not locked, unless given) made the library's
 // (browse-read.js holdAll: those not read yet made as library galleries in one write, temporary ones kept), its series settled, and
@@ -40,6 +42,7 @@
 import * as api from './api.js';
 import * as browse from './browse.js';
 import { holdAll, open } from './browse-read.js';
+import { request } from './ext-bridge.js';
 import * as platform from './platform.js';
 import { submitJob } from './submit-job.js';
 
@@ -54,10 +57,13 @@ const owns = (meta) => Array.isArray(meta?.chapters) && meta.chapters.length > 1
 const whole = (g) => Number(g?.numPages) > 0 && (Number(g?.count) || 0) >= Number(g.numPages);
 
 export function createSeries({ engine, reading, library = api, start = (gid, source) => submitJob('download', { galleryId: gid, source }),
-  forward = (gid, source) => platform.rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source }), now = Date.now }) {
+  forward = (gid, source) => platform.rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source }),
+  tell = (gid, source) => request({ type: 'EXT_KEPT', galleryId: gid, source }), now = Date.now }) {
   const known = new Map();   // keyOf(source, ref) → { at, item }
   const lines = new Map();   // keyOf(source, ref) → the end of its settles (a promise)
 
+  // Whether this window's engine reads source `id` itself: one of the app's own, or one the desktop app runs installed.
+  const reached = async (id) => engine.sources().some((s) => s.id === _id(id)) || !!await engine.runsInstalled(id);
   const remember = (source, ref, item) => { known.set(keyOf(source, ref), { at: now(), item }); };
   async function itemOf(source, ref) {
     const kept = known.get(keyOf(source, ref));
@@ -138,7 +144,7 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     if (item) remember(source, ref, item);
     const key = keyOf(source, ref);
     const mine = (lines.get(key) || Promise.resolve()).catch(() => {}).then(async () => {
-      if (!engine.sources().some((s) => s.id === source) && !await engine.runsInstalled(source)) return;   // nothing reaches the source here: later
+      if (!await reached(source)) return;   // nothing reaches the source here: later
       const chapters = await itemOf(source, ref);
       for (let tries = 1; ; tries++) {
         try { return await settleNow(source, ref, chapters); } catch (e) {
@@ -154,7 +160,8 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
   async function join(gid) {
     const meta = await library.meta.get(gid);
     if (!meta?.joinsSeries || !meta.seriesSourceId) return;
-    await settle(meta.source, meta.seriesSourceId);
+    if (await reached(meta.source)) await settle(meta.source, meta.seriesSourceId);
+    else await tell(_id(gid), _id(meta.source));
   }
 
   async function download(source, item, chapters = (item.chapters || []).filter((c) => !c.locked)) {
@@ -162,7 +169,7 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     // A helper's source: each chapter's gallery made as Read makes it, and the download's intent forwarded, as any
     // download of a gallery not of the app's own sources is (services.js CACHE_ALL_PAGES). One the desktop app runs
     // installed is the app's own.
-    if (!engine.sources().some((s) => s.id === source) && !await engine.runsInstalled(source)) {
+    if (!await reached(source)) {
       let forwarded = 0;
       for (const chapter of chapters) if ((await forward(await reading.open(source, item, chapter), source))?.ok) forwarded++;
       return forwarded;

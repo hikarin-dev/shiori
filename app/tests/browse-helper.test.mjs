@@ -194,6 +194,10 @@ test('a list\'s and a search\'s details: a helper is told where the page shows t
   await browse.search('side', 'cat');
   await browse.search('side', 'cat', null, true);
   assert.deepEqual(calls(), [['top', null], ['top', null, true], ['cat', null], ['cat', null, true]], 'told, and kept apart from the row\'s');
+  await browse.list('side', 'top', null, 'r');
+  await browse.list('side', 'top', null, 'r');
+  await browse.list('side', 'top', null, 'q');
+  assert.deepEqual(calls().slice(4), [['top', null, 'r'], ['top', null, 'q']], 'one card\'s, by its ref: each asked once');
   const row = await browse.list('own', 'popular');
   assert.equal(await browse.list('own', 'popular', null, true), row, 'a built-in source: the row\'s answer, not asked again');
   assert.deepEqual(own.fetched, ['https://own.test/list']);

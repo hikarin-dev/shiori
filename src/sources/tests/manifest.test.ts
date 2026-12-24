@@ -46,6 +46,11 @@ test('S1.1 a missing field, a wrong shape and a field the schema doesn\'t know a
   assert.deepEqual(faultsOf({ lists: ['popular', 'popular'] }).map((f) => f.at), ['lists']);
 });
 
+test('S3.6 details a card at a time are words of spec 1.1', () => {
+  assert.deepEqual(faultsOf({ spec: '1.0', details: 'each' }).map((f) => f.at), ['spec']);
+  assert.deepEqual(faultsOf({ spec: '1.1', details: 'each', gives: ['cover', 'chapters', 'chapter.thumbs'] }), []);
+});
+
 test('S1.1 a search finds a person by a role of the model\'s, and a work by a language\'s code', () => {
   assert.deepEqual(faultsOf({ search: { people: ['artist'], languages: ['english'] } }).map((f) => f.at), ['search.people[0]', 'search.languages[0]']);
   assert.deepEqual(faultsOf({ search: { people: [], languages: [] } }).map((f) => f.at), ['search.people', 'search.languages']);

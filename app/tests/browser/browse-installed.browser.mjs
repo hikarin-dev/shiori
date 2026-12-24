@@ -563,7 +563,7 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
   assert.deepEqual(await page.evaluate(async (gid) => {
     const m = await (await import('/app/js/api.js')).meta.get(gid);
     return [m.source, m.sourceId, m.numPages, m.seriesSourceId, m.sourceMetadata, m.seriesSourceMetadata, m.sourceVersions];
-  }, chapter), ['inst', 'one-1', 12, 'one', { at: 'c1' }, { at: 'one' }, { source: 1, spec: '1.0' }]);
+  }, chapter), ['inst', 'one-1', 12, 'one', { at: 'c1' }, { at: 'one' }, { source: 1, spec: '1.1' }]);
 
   // Turned on to page 9: a newer place taking over, what is missing around it asked, page 9 first, then outwards.
   await page.evaluate(() => document.querySelector('#stripView .page-wrap[data-page="9"]').scrollIntoView({ block: 'start' }));

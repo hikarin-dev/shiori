@@ -38,8 +38,6 @@ import { formatBytes, formatCompact, formatCount, formatMegapixels } from '@lib/
 import { describePage } from '@lib/page-size.js';
 import { memberKind } from '@lib/gallery-model.js';
 import { safeExternalUrl } from '@lib/sanitize.js';
-import { imageToBlob, resizeToWidth } from '@lib/image-util.js';
-import { STORED_THUMB_W, storedThumb, thumbFits } from '@lib/page-thumb-store.js';
 import { tagKey } from '@lib/tag-editor.js';
 import { HeaderSlot } from '@/components/header-slot';
 import type { RerunAsk } from '@/components/rerun-menu';
@@ -57,7 +55,6 @@ import { goTo, warmOnRest } from '@/lib/links';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
 import { useShiftHeld } from '@/lib/modifiers';
 import { useTitle } from '@/lib/title';
-import { siteRoot } from '../entry';
 import { overviewActions, type TagRef } from './overview/actions';
 import { coverKey, createOverviewCovers, HERO_WIDTH, ROW_WIDTH } from './overview/covers';
 import { shownCover } from '@/lib/covers';
@@ -66,14 +63,13 @@ import { Hero, type HeroOn, type HeroView } from './overview/hero';
 import { AddBar, type AddBarDeps } from './overview/add-bar';
 import { createChapterJobs } from './overview/jobs';
 import type { RowDrag } from '@/lib/row-drag';
-import { createGridEngine, PageGrid, useCover } from './overview/parts';
+import { readerHref, rowsOpenedAt, usePageGrids } from './overview/grids';
+import { PageGrid, useCover } from './overview/parts';
 import { prefs, useSeriesView } from './overview/prefs';
 import { ChapterList, ChapterRow, type RowDeps, type RowOn } from './overview/rows';
 import { useRunners } from './overview/runners';
 import { altTitle, chapterJob, heroMeta, rowActions, rowView, shownKind, tableTags, tagRows, type Formats, type Member } from './overview/view';
 import './overview/overview.css';
-
-const readerHref = (gid: string) => `reader?g=${encodeURIComponent(String(gid))}`;
 
 // What a press opens, loaded the first time it is asked for (the page draws none of it at rest).
 const rerunMenu = () => import('@/components/rerun-menu');
@@ -99,27 +95,6 @@ export function warm(url: URL) {
 // The covers of the overviews shown this session (./overview/covers.ts, `kept`).
 const keptCovers = new Map<string, string>();
 
-// The chapters whose pages were open, by history entry (the router's key for it; the last ENTRIES):
-// an overview come Back or Forward to shows them open as it was left, as a document the browser kept
-// did, so the page is as tall as it was and the scroll it had holds. Arrived at anew (another entry),
-// none is open.
-const ENTRIES = 20;
-const openedRows = new Map<string, Set<string>>();
-function rowsOpenedAt(entry: string): RowDeps['opened'] {
-  return {
-    has: (id) => !!openedRows.get(entry)?.has(id),
-    set(id, open) {
-      let rows = openedRows.get(entry);
-      if (!rows) {
-        if (!open) return;
-        openedRows.set(entry, rows = new Set());
-        for (const oldest of openedRows.keys()) { if (openedRows.size <= ENTRIES) break; openedRows.delete(oldest); }
-      }
-      if (open) rows.add(id); else rows.delete(id);
-    },
-  };
-}
-
 export default function Overview() {
   // 1.3's page's own title (overview.html).
   useTitle('Series');
@@ -135,14 +110,7 @@ export default function Overview() {
   useEffect(() => { covers.start(); return () => covers.stop(); }, [covers]);
   const [jobs] = useState(() => createChapterJobs({ jobs: platform.jobs as never, now: Date.now, reread: (gid) => { readAgain(client, gid).catch(() => {}); } }));
   useEffect(() => { jobs.start(); return () => jobs.stop(); }, [jobs]);
-  const [grids] = useState(() => createGridEngine({
-    pages: api.pages as never, imageToBlob: imageToBlob as never, resizeToWidth: resizeToWidth as never,
-    worker: () => new Worker(new URL(`${siteRoot}app/js/thumb-worker.js`, location.origin), { type: 'module' }),
-    stored: { width: STORED_THUMB_W, fits: thumbFits, get: storedThumb },
-    readerHref: (gid, n) => `${readerHref(gid)}&page=${n}`,
-    noPages: () => t('ov.no_pages'),
-  }));
-  useEffect(() => () => grids.stop(), [grids]);
+  const grids = usePageGrids(t);
   const [batches] = useState(createBatchStore);
   useEffect(() => { batches.start(); return () => batches.stop(); }, [batches]);
   useEffect(() => { prefs.start(); return () => prefs.stop(); }, []);

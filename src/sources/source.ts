@@ -150,7 +150,7 @@ export class Source {
     return readPicture(given.bytes, isRecord(given.headers) ? given.headers : {}, typeof given.took === 'number' ? given.took : 0);
   }
   async thumbs(ref: string, next: Json = null, kept?: Json, ask: Ask = {}): Promise<Part<Thumb>> {
-    return this.checked('thumbs', readThumbs(await this.ask('thumbs', withKept([ref, next], kept), { priority: PRIORITY.extra, ...ask }), this.ctx));
+    return this.checked('thumbs', readThumbs(await this.ask('thumbs', withKept([ref, next], kept), ask), this.ctx));
   }
   async archive(ref: string, kept?: Json, ask: Ask = {}): Promise<{ url: Address }> {
     return this.checked('archive', readArchive(await this.ask('archive', withKept([ref], kept), ask), this.ctx));

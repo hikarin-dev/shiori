@@ -48,7 +48,7 @@ const transport = async (id, { url }) => ({ status: 200, url, headers: {}, body:
 
 test('listed after the app\'s own and before a helper\'s; a helper\'s of the same id left out; an unreleased one says so; none signs in', async () => {
   const d = desktop({ listed: [
-    { id: 'inst', name: 'Installed', names: { ja: 'インストール' }, lists: ['popular', { id: 'weekly', name: 'Weekly' }], search: true, tags: ['tag', 'genre'], detailsApart: true },
+    { id: 'inst', name: 'Installed', names: { ja: 'インストール' }, lists: ['popular', { id: 'weekly', name: 'Weekly' }], search: true, tags: ['tag', 'genre'], detailsApart: 'each' },
     { id: 'work', name: 'Working', unreleased: true, lists: ['latest'], search: false, detailsApart: false },
     { id: 'own', name: 'Imposter', lists: [], search: false } ] });
   const h = helperOf([{ id: 'inst', name: 'Helper copy', lists: ['popular'], search: true }, { id: 'side', name: 'Side', lists: ['latest'], search: false }]);
@@ -58,7 +58,7 @@ test('listed after the app\'s own and before a helper\'s; a helper\'s of the sam
   assert.equal(browse.pending(), false);
   assert.deepEqual(browse.listed(), [
     { id: 'own', name: 'Own', lists: [{ id: 'popular', name: null }], search: true, signIn: false, filters: [], sorts: [], tags: [], legacy: true },
-    { id: 'inst', name: 'Installed', lists: [{ id: 'popular', name: null }, { id: 'weekly', name: 'Weekly' }], search: true, signIn: false, detailsApart: true,
+    { id: 'inst', name: 'Installed', lists: [{ id: 'popular', name: null }, { id: 'weekly', name: 'Weekly' }], search: true, signIn: false, detailsApart: 'each',
       filters: [], sorts: [], tags: ['tag'] },
     { id: 'work', name: 'Working (unreleased)', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: false, filters: [], sorts: [], tags: [] },
     { id: 'side', name: 'Side', lists: [{ id: 'latest', name: null }], search: false, signIn: false, detailsApart: true, filters: [], sorts: [], tags: [], legacy: true },

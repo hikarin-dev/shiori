@@ -1230,6 +1230,7 @@ export default {
   'browse.in_library': 'В библиотеке',
   'browse.unreleased': '{source} (не выпущен)',
   'browse.remove': 'Удалить',
+  'browse.add_to_library': 'Добавить в библиотеку',
   'browse.expires_min': 'Истекает через {n} мин',
   'browse.expires_h': 'Истекает через {n} ч',
   'browse.expires_d': 'Истекает через {n} дн.',
