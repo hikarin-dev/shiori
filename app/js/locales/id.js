@@ -1275,6 +1275,7 @@ export default {
   'repo.added_by': 'Ditambahkan oleh {repository}',
   'repo.none': 'Tambahkan repositori di bawah untuk mendapatkan sumber.',
   'repo.unavailable': 'Memerlukan versi Shiori Desktop yang lebih baru.',
+  'repo.only_extension': 'Hanya tersedia di ekstensi browser.',
   'repo.hosts_title': 'Perbarui {source}?',
   'repo.hosts_body': 'Versi baru juga terhubung ke situs berikut:',
   'repo.uninstall': 'Copot',

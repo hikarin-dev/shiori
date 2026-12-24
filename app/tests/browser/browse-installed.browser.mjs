@@ -124,7 +124,7 @@ function install(spec) {
     const added = [], url = 'https://repo.example.org/index.json';
     const has = (id) => spec.sources.find((s) => s.manifest.id === id);
     const changed = (id) => { state.runner?.([id]); state.heard?.(); };
-    const offer = ({ manifest, version, settings }) => ({ id: manifest.id, name: manifest.name, adult: manifest.adult, version, installed: has(manifest.id)?.version ?? null, site: 'example.org', from: url, by: 'repo.example.org', ...(has(manifest.id) && settings ? { settings: true } : {}), ...(has(manifest.id) && has(manifest.id).version !== version ? { update: true } : {}) });
+    const offer = ({ manifest, version, settings, unavailable }) => ({ id: manifest.id, name: manifest.name, adult: manifest.adult, version, installed: has(manifest.id)?.version ?? null, site: 'example.org', from: url, by: 'repo.example.org', ...(has(manifest.id) && settings ? { settings: true } : {}), ...(unavailable ? { unavailable } : {}), ...(has(manifest.id) && has(manifest.id).version !== version ? { update: true } : {}) });
     const answer = () => ({ ok: true, state: { repositories: added.map((url) => ({ url, name: 'repo.example.org' })), sources: spec.repository.filter((s) => added.length || has(s.manifest.id)).map(offer) } });
     surface.changed = (heard) => { state.runner = heard; };
     globalThis.shioriDesktop.repositories = async (action, ...args) => {
@@ -279,6 +279,17 @@ test('installed sources signed in to: Browse\'s sign-in line and button for one 
 const answered = (page, text) => until(page, (text) => { const b = [...document.querySelectorAll('[data-notice="dialog"] button')].find((x) => x.textContent === text); if (!b) return false; b.click(); return true; }, text, { what: `"${text}" pressed` });
 const offers = (page) => page.$$eval('[data-group]', (groups) => groups.map((g) => [g.dataset.group, ...[...g.querySelectorAll('[data-offer]')].map((r) =>
   [r.dataset.offer, r.querySelector('[data-slot="version"]').textContent, [...r.querySelectorAll('button')].map((b) => b.dataset.action)])]));
+// One of an installed source's things to do, chosen in its "more" menu.
+const choose = async (page, id, action) => {
+  await until(page, (id) => !document.querySelector('[data-slot="menu"]') && !!document.querySelector(`[data-offer="${id}"] [data-action="more"]:not([disabled])`), id, { what: `${id}'s menu to open` });
+  await page.click(`[data-offer="${id}"] [data-action="more"]`);
+  // (Unrolled over it: what the pointer would press there is the item.)
+  await until(page, (action) => {
+    const item = document.querySelector(`[data-slot="menu"][data-open] [data-action="${action}"]`), box = item?.getBoundingClientRect();
+    return !!box && item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }, action, { what: `${action} in the open menu` });
+  await page.click(`[data-slot="menu"] [data-action="${action}"]`);
+};
 const listedIds = (page) => page.$$eval('#browseSources [data-source]', (rows) => rows.map((r) => r.dataset.source));
 
 test('Settings → Extension: a repository added by its address; its sources searched, installed, updated and removed, each listed for Browse at once; an address that is none says so', async (t) => {
@@ -322,19 +333,19 @@ test('Settings → Extension: a repository added by its address; its sources sea
   await until(page, () => !!document.querySelector('#browseSources [data-source="inst"] [data-action="sign-in"]'), null, { what: 'it listed, with its Sign in' });
   assert.equal(await page.$('#browseSources [data-source="inst"] [data-slot="legacy"]'), null);
   assert.equal(await page.$$eval('#browseSources [data-source="other"] [data-slot="legacy"]', (l) => l.length), 1);
-  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1', ['update', 'uninstall']]], ['available', ['grown', 'v.1', ['install']]]]);
+  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1', ['update', 'more']]], ['available', ['grown', 'v.1', ['install']]]]);
 
   // An update that also reaches another site: asked, naming it.
   await page.click('[data-offer="inst"] [data-action="update"]');
   await until(page, () => document.querySelector('[data-notice="dialog"]')?.textContent.includes('new.example.net'), null, { what: 'the new site named' });
   await answered(page, 'Update');
   await until(page, () => !document.querySelector('[data-offer="inst"] [data-action="update"]'), null, { what: 'updated' });
-  assert.deepEqual((await offers(page))[0], ['installed', ['inst', 'v.1.1', ['uninstall']]]);
+  assert.deepEqual((await offers(page))[0], ['installed', ['inst', 'v.1.1', ['more']]]);
 
   // Uninstalled: offered again, and installed again from there.
   const gone = () => until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
   await gone();
-  await page.click('[data-offer="inst"] [data-action="uninstall"]');
+  await choose(page, 'inst', 'uninstall');
   await answered(page, 'Uninstall');
   await until(page, () => !document.querySelector('[data-group="installed"]'), null, { what: 'none installed' });
   assert.deepEqual(await offers(page), [['available', ['grown', 'v.1', ['install']], ['inst', 'v.1.1', ['install']]]]);
@@ -347,15 +358,15 @@ test('Settings → Extension: a repository added by its address; its sources sea
   await page.click('[data-action="remove-repository"]');
   await answered(page, 'Remove');
   await until(page, () => !document.querySelector('[data-repository]'), null, { what: 'the repository gone' });
-  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1.1', ['uninstall']]]]);
+  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1.1', ['more']]]]);
   await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
-  await page.click('[data-offer="inst"] [data-action="uninstall"]');
+  await choose(page, 'inst', 'uninstall');
   await answered(page, 'Uninstall');
   await until(page, () => !document.querySelector('[data-offer]'), null, { what: 'it gone' });
   assert.deepEqual(await listedIds(page), ['other']);
 });
 
-test('Settings → Extension: an installed source\'s settings, in its own words, opened by its gear: only what was changed is kept, at once; Reset puts them back; a key is never shown, replaced or removed', async (t) => {
+test('Settings → Extension: an installed source\'s settings, in its own words, opened from its menu: only what was changed is kept, at once; Reset puts them back; a key is never shown, replaced or removed', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const settings = [
     { setting: { id: 'languages', name: 'Chapter languages', kind: 'many', options: [{ id: 'en', name: 'English' }, { id: 'fr', name: 'French' }, { id: 'ja', name: 'Japanese' }] }, value: ['en'], default: ['en'] },
@@ -374,14 +385,26 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
     await page.click(`[data-offer="${id}"] [data-action="install"]`);
     await until(page, (id) => !!document.querySelector(`[data-group="installed"] [data-offer="${id}"]`), id, { what: `${id} installed` });
   }
-  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1', ['settings', 'uninstall']], ['plain', 'v.1', ['uninstall']]]], 'a gear only where there is something to choose');
+  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1', ['more']], ['plain', 'v.1', ['more']]]]);
+  const inMenu = async (id) => {
+    await page.click(`[data-offer="${id}"] [data-action="more"]`);
+    await page.waitForSelector('[data-slot="menu"][data-open]');
+    const items = await page.$$eval('[data-slot="menu"] [data-slot="menu-item"]', (l) => l.map((i) => i.textContent));
+    await page.keyboard.press('Escape');
+    await until(page, () => !document.querySelector('[data-slot="menu"]'), null, { what: 'the menu gone' });
+    assert.equal(await page.evaluate(() => document.activeElement.closest('[data-offer]')?.dataset.offer), id, 'the keyboard back on what opened it');
+    return items;
+  };
+  assert.deepEqual([await inMenu('inst'), await inMenu('plain')], [['Settings', 'Uninstall'], ['Uninstall']], 'Settings only where there is something to choose');
 
   const opened = async () => {
-    await until(page, () => !!document.querySelector('[data-offer="inst"] [data-action="settings"]:not([disabled])'), null, { what: 'the gear' });
-    await page.click('[data-offer="inst"] [data-action="settings"]');
+    await choose(page, 'inst', 'settings');
     await until(page, () => !!document.getElementById('sourceSettings'), null, { what: 'its settings' });
   };
-  const closed = () => until(page, () => !document.getElementById('sourceSettings'), null, { what: 'the dialog gone' });
+  const closed = async () => {
+    await until(page, () => !document.getElementById('sourceSettings'), null, { what: 'the dialog gone' });
+    await until(page, () => document.activeElement?.closest('[data-offer="inst"]') && document.activeElement.dataset.action === 'more', null, { what: 'the keyboard back on what opened it', timeout: 2000 });
+  };
   const said = () => page.evaluate(() => window.__installed.repositories.filter(([a]) => a === 'set').map(([, ...args]) => args));
   await opened();
   assert.equal(await page.$eval('#sourceSettingsTitle', (h) => h.textContent), 'Installed settings');
@@ -422,7 +445,19 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
   await page.keyboard.press('Escape');
   await closed();
   assert.equal((await said()).length, before);
-  if (process.env.SHOT) { await opened(); await page.screenshot({ path: process.env.SHOT }); }
+  if (process.env.SHOT) { await page.click('[data-offer="inst"] [data-action="more"]'); await page.waitForSelector('[data-slot="menu"][data-open]'); await new Promise((r) => setTimeout(r, 400)); await page.screenshot({ path: process.env.SHOT }); }
+});
+
+test('Settings → Extension: a source that can\'t run here says why: a newer version is asked for only where one would run it', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/library', { sources: [], repository: [{ manifest: manifest('checked', 'Checked'), version: '1', unavailable: 'here' }, { manifest: manifest('later', 'Later'), version: '1', unavailable: 'update' }] });
+  await panelExtension(page);
+  await page.type('#repositoryAddress', 'https://repo.example.org');
+  await page.click('#repositoryAdd');
+  await answered(page, 'Add');
+  await until(page, () => document.querySelectorAll('[data-offer]').length === 2, null, { what: 'its sources' });
+  assert.deepEqual(await page.$$eval('[data-offer]', (l) => l.map((r) => [r.dataset.offer, r.querySelector('.text-muted-foreground.text-11:last-child').textContent, r.querySelectorAll('button').length])),
+    [['checked', 'Only available in a browser extension.', 0], ['later', 'Needs a newer version of Shiori Desktop.', 0]]);
 });
 
 test('Settings: no repositories where no window of the desktop app is', async (t) => {

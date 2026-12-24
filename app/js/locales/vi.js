@@ -1275,6 +1275,7 @@ export default {
   'repo.added_by': 'Được thêm bởi {repository}',
   'repo.none': 'Thêm một kho bên dưới để có nguồn.',
   'repo.unavailable': 'Cần phiên bản Shiori Desktop mới hơn.',
+  'repo.only_extension': 'Chỉ có trong tiện ích mở rộng của trình duyệt.',
   'repo.hosts_title': 'Cập nhật {source}?',
   'repo.hosts_body': 'Phiên bản mới cũng kết nối tới các trang này:',
   'repo.uninstall': 'Gỡ cài đặt',

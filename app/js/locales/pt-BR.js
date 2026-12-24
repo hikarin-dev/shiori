@@ -1275,6 +1275,7 @@ export default {
   'repo.added_by': 'Adicionada por {repository}',
   'repo.none': 'Adicione um repositório abaixo para obter fontes.',
   'repo.unavailable': 'Precisa de uma versão mais nova do Shiori Desktop.',
+  'repo.only_extension': 'Disponível apenas em uma extensão do navegador.',
   'repo.hosts_title': 'Atualizar {source}?',
   'repo.hosts_body': 'A nova versão também se conecta a estes sites:',
   'repo.uninstall': 'Desinstalar',
