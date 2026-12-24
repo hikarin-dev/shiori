@@ -57,6 +57,8 @@ export interface Entry { ref: string; title: string; cover?: string; details?: D
 export interface TodayItem extends Entry {
   direction?: string; length?: number; thumbs?: boolean; extra?: Json;
   languages?: string[];
+  /** A single work's own language, where its source links others of it, and those (S2.12): each a work of its own. */
+  language?: string; others?: { ref: string; title?: string; language?: string }[];
   chapters?: { ref: string; title: string; locked: boolean; number?: number; kind?: 'volume'; language?: string; groups?: string[]; posted?: number; length?: number; thumbs?: boolean; extra?: Json }[];
 }
 export interface TodayThumb { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } }
@@ -166,12 +168,14 @@ const optionFor = (m: Manifest, language: string) => languageOptions(m).find((o)
 export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, short?: string): TodayItem {
   // The languages it has chapters in that its list can be asked in (S2.5).
   const languages = chapters ? item.languages?.filter((l) => optionFor(m, l)) ?? [] : [];
+  const others = chapters ? [] : (item.related ?? []).filter((r) => r.relation === 'translation').map(({ ref, title, language }) => ({ ref, ...(title ? { title } : {}), ...(language ? { language } : {}) }));
   const direction = item.direction ?? m.defaults?.direction, details = detailsOf(item, m, true);
   const { details: _card, ...card } = cardOf(item, m, short);
   return {
     ...card, ...(details ? { details } : {}), ...(direction ? { direction } : {}), ...(item.extra !== undefined ? { extra: item.extra } : {}), ...(languages.length ? { languages } : {}),
     ...(chapters ? { chapters: chapters.map(chapterOf) }
-      : { ...(item.counts?.pages !== undefined ? { length: item.counts.pages } : {}), ...(item.thumbs ? { thumbs: true } : {}) }),
+      : { ...(item.counts?.pages !== undefined ? { length: item.counts.pages } : {}), ...(item.thumbs ? { thumbs: true } : {}),
+        ...(others.length ? { ...(item.language ? { language: item.language } : {}), others } : {}) }),
   };
 }
 export const thumbOf = (t: Thumb): TodayThumb => ({ page: t.page, picture: typeof t.picture === 'object' && t.picture !== null && !Array.isArray(t.picture) && 'x' in t.picture

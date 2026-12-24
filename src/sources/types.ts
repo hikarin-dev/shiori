@@ -70,7 +70,8 @@ export interface Item {
   direction?: Direction;
   schedule?: Weekday[];
   links?: { site: string; id?: string; url: Address }[];
-  related?: { ref: string; relation: Relation; title?: string }[];
+  /** `language`: a `translation`'s own (S2.12). */
+  related?: { ref: string; relation: Relation; title?: string; language?: Lang }[];
   uploader?: string;
   chapters?: Chapter[];
   pageHints?: { width: number; height: number }[];

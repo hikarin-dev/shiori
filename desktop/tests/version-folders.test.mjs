@@ -99,6 +99,27 @@ test('one version: the series\' folder holds its chapters; a second one made: a 
   await whole(fresh);
 });
 
+test('a single work joined by its version in another language: a folder each, the work in its own, its pages moved and not written again', async (t) => {
+  const library = await open(t);
+  await made(library, LONE, 'The Work', [{ type: 'language', name: 'japanese', url: '' }]);
+  await flush(library);
+  const was = identity(path.join(library.libraryDir, ...at(library, LONE).split('/'), 'images', '0001.png'));
+  await library.metaPut({ galleryId: E1, title: title('The Work (English)'), numPages: 21, tags: english });
+  await library.seriesCommand('attach', LONE, [{ id: E1, title: 'The Work (English)', language: 'en' }]);
+  await flush(library);
+  assert.deepEqual((await library.seriesResolve(LONE)).chapters.map((c) => [c.id, c.language]), [[LONE, 'ja'], [E1, 'en']]);
+  const [work, version] = paths(library, LONE, E1);
+  assert.match(work, /^[^/]+\/Japanese\/[^/]+$/);
+  if (version) assert.match(version, /^[^/]+\/English\/[^/]+$/);
+  assert.deepEqual(identity(path.join(library.libraryDir, ...work.split('/'), 'images', '0001.png')), was);
+  await library.pagePut(E1, 1, png(9));
+  await flush(library);
+  assert.match(at(library, E1), /^[^/]+\/English\/[^/]+$/);
+  const check = await scanLibrary(library);
+  assert.deepEqual([check.moved, check.missing, check.found, check.added, check.updated, check.removed, check.problems], [[], [], [], [], [], 0, []]);
+  await whole(library);
+});
+
 test('no language said: "1"; a chapter out of its series is on its own; its versions\' folders go with their last chapter, the series\' with its last', async (t) => {
   const library = await open(t);
   await series(library, []);

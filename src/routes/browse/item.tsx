@@ -21,7 +21,8 @@
 //
 // A series in several versions (its languages, their groups: @/lib/versions) shows one of them, chosen at the end of its
 // chapters' heading as on the overview; a language not read yet is asked of the source as it is picked (./data.ts
-// loadLanguage).
+// loadLanguage). A single work's versions are works of their own at the source: the dropdown stands at the end of its
+// pages' heading, and one picked is read, then shown in this one's place.
 //
 // A chapter's pages open under its row as the overview's do (its arrow, ../overview/gallery.css .ch-expand, .ch-pages; the
 // ones left open, open again on Back): their thumbnails where its source gives a chapter's (`thumbs`: ./thumbs.tsx), else
@@ -61,7 +62,7 @@ import { jobView, type JobNews, type JobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { tagToken } from '@/lib/library-search';
 import { cn } from '@/lib/utils';
-import { releaseLabel, versionLabel, type Version } from '@/lib/versions';
+import { releaseLabel, versionLabel, worksView, type Version } from '@/lib/versions';
 import { Backdrop } from '../overview/backdrop';
 import { MetaLine, TagTable } from '../overview/details';
 import { rowsOpenedAt, usePageGrids } from '../overview/grids';
@@ -69,7 +70,7 @@ import { DownIcon, DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
 import { isEnded, type ChapterJobs } from '../overview/jobs';
 import { PageGrid, type GridEngine } from '../overview/parts';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
-import { addressOf, failureLine, lacks, loadLanguage, searchIn, sourceName, sources, useHeld, useItem, useLink, useVersion, versionOf, type Chapter, type Held, type Item, type Tagged } from './data';
+import { addressOf, failureLine, itemQuery, lacks, loadLanguage, searchIn, sourceName, sources, useHeld, useItem, useLink, useVersion, versionOf, type Chapter, type Held, type Item, type Tagged } from './data';
 import { Asked } from './asked';
 import { askSeries, downloader, opener, seriesLines } from './download';
 import { useChapterJobs, useJob } from './jobs';
@@ -273,6 +274,18 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
       else alertNotice({ title: t('ver.fail_title'), body: t('ver.fail_body'), detail: versionLabel(t, v), tone: 'error' });
     } finally { setLoading(false); }
   };
+  const works = useMemo(() => (item && !item.chapters ? worksView(item) : null), [item, t]);
+  const pickWork = async (v: Version) => {
+    setLoading(true);
+    try {
+      await client.fetchQuery(itemQuery(client, source, v.key));
+      navigate(`/${addressOf({ kind: 'item', source, ref: v.key })}`, { replace: true });
+    } catch (err) {
+      console.error(err);
+      alertNotice({ title: t('ver.fail_title'), body: t('ver.fail_body'), detail: v.name, tone: 'error' });
+    } finally { setLoading(false); }
+  };
+  const workPick = works && works.versions.length > 1 && <VersionSelect t={t} versions={works.versions} shown={works.shown} busy={loading} onPick={pickWork} />;
   const opening = useOpen(source, item, unlocked, held);
   const jobs = useChapterJobs();
   const grids = usePageGrids(t);
@@ -355,8 +368,9 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
             )}
         </div>
       </section>
+      {item && !item.chapters && !item.thumbs && workPick && <div className="flex justify-end">{workPick}</div>}
       {item && !item.chapters && item.thumbs && (
-        <Thumbs t={t} source={source} itemRef={item.ref} count={Number(item.details?.numPages ?? item.length) || 0}
+        <Thumbs t={t} end={workPick} source={source} itemRef={item.ref} count={Number(item.details?.numPages ?? item.length) || 0}
           onRead={(page) => opening.read(item.ref, undefined, page)} />
       )}
       {item?.chapters && (

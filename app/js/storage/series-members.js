@@ -84,7 +84,7 @@ const _slot = (/** @type {MemberFields} */ m) => (_number(m) === null ? null : `
 // Languages as they are preferred: `order` (the person's first), then English, Japanese, then as they come. A region's own
 // (es-419) stands for its language where that isn't there itself.
 /** @param {string[]} order @returns {(language: string) => number} */
-function _rank(order) {
+export function rankOf(order) {
   const all = [...order, 'en', 'ja'].map(_plain), base = (/** @type {string} */ l) => l.split('-')[0];
   return (language) => {
     const of = _plain(language), near = all.findIndex((l) => base(l) === base(of));
@@ -97,14 +97,14 @@ const _plain = (/** @type {string} */ l) => _SCRIPTS[l.toLowerCase()] ?? l.toLow
 /** The one of `languages` read first: by `order`, English, Japanese, then as they come.
  * @param {string[]} languages @param {string[]} [order] @returns {string | undefined} */
 export function firstLanguage(languages, order = []) {
-  const rank = _rank(order);
+  const rank = rankOf(order);
   return languages.length ? languages.reduce((best, l) => (rank(l) < rank(best) ? l : best)) : undefined;
 }
 
 // Each member with its language: a member that says neither a language nor a version is in the series' first.
 /** @param {Member[]} members @param {string[]} order @returns {Member[]} */
 function _spoken(members, order) {
-  const rank = _rank(order), said = members.filter((m) => m.language && !m.version).map((m) => /** @type {string} */ (m.language));
+  const rank = rankOf(order), said = members.filter((m) => m.language && !m.version).map((m) => /** @type {string} */ (m.language));
   const first = said.reduce((best, l) => (best && rank(best) <= rank(l) ? best : l), '');
   return first ? members.map((m) => (m.language || m.version ? m : { ...m, language: first })) : members;
 }
@@ -113,7 +113,7 @@ function _spoken(members, order) {
  * language of several releases with all of them first, and those with no chapter here after the ones that have some.
  * @param {Member[]} members @param {ListedVersion[]} [listed] the owner's `versions` @param {string[]} [order] @returns {Version[]} */
 export function versionsOf(members, listed = [], order = []) {
-  const rank = _rank(order), names = new Map(listed.map((v) => [versionKey(v), v.name]));
+  const rank = rankOf(order), names = new Map(listed.map((v) => [versionKey(v), v.name]));
   /** @type {Map<string, Version>} */
   const found = new Map();
   /** @param {MemberFields} m @param {boolean} empty */
@@ -147,7 +147,7 @@ export function membersOf(members, shown, order = []) {
   if (!shown) return members;
   const spoken = _spoken(members, order);
   if (!shown.every) return members.filter((_, i) => versionKey(spoken[i]) === shown.key);
-  const rank = _rank(order);
+  const rank = rankOf(order);
   /** @type {Map<string, number>} */
   const sizes = new Map();
   for (const m of spoken) sizes.set(versionKey(m), (sizes.get(versionKey(m)) ?? 0) + 1);

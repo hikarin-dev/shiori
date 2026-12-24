@@ -9,7 +9,7 @@
 // requests). A tile's picture travels as a cover does (engine.cover); a sheet holding several pages' is asked for once
 // however many it holds, and each page's part cut out of it (createImageBitmap) and drawn whole in one frame once
 // decoded. Memory only: nothing is written anywhere. A tile pressed opens the work in the reader at its page.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { formatCount } from '@lib/format.js';
 import { Eyebrow } from '@/components/ui/text';
@@ -100,13 +100,17 @@ export function ThumbGrid({ t, source, itemRef, count, onRead, className }: Thum
   );
 }
 
-export function Thumbs(props: ThumbsProps) {
+// (`end`: what stands at its heading's end.)
+export function Thumbs({ end, ...props }: ThumbsProps & { end?: ReactNode }) {
   return (
     <>
-      <Eyebrow as="h2" size="md" className="m-0 mb-[12px] flex items-baseline gap-[8px]">
-        {props.t('card.pages')}
-        <span className="font-normal tracking-normal text-muted-dim tabular-nums">{formatCount(props.count)}</span>
-      </Eyebrow>
+      <div className="mb-[12px] flex flex-wrap items-center gap-x-[16px] gap-y-[8px]">
+        <Eyebrow as="h2" size="md" className="m-0 flex grow items-baseline gap-[8px]">
+          {props.t('card.pages')}
+          <span className="font-normal tracking-normal text-muted-dim tabular-nums">{formatCount(props.count)}</span>
+        </Eyebrow>
+        {end}
+      </div>
       <ThumbGrid {...props} className="ov-pages browse-thumbs" />
     </>
   );

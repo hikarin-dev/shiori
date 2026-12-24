@@ -2,7 +2,7 @@
 // of @lib/storage/series-members.js in the app's language: which there are, the one shown, its members, and their names.
 import { getLang } from '@lib/i18n.js';
 import { LANG_NAME_TO_CODE } from '@lib/gallery-model.js';
-import { languageName, membersOf, shownVersion, versionName, versionsOf, type ListedVersion, type MemberFields, type Version } from '@lib/storage/series-members.js';
+import { languageName, membersOf, rankOf, shownVersion, versionName, versionsOf, type ListedVersion, type MemberFields, type Version } from '@lib/storage/series-members.js';
 import type { Translate } from '@/lib/i18n';
 
 export type { ListedVersion, MemberFields, Version };
@@ -15,6 +15,20 @@ export function versionView<T extends Listed>(members: T[], listed: ListedVersio
   const order = [getLang()];
   const versions = versionsOf(members, listed, order), shown = shownVersion(versions, choice);
   return { versions, shown, members: shown?.empty ? [] : membersOf(members, shown, order) };
+}
+
+type Work = { ref: string; title?: string; language?: string };
+/** A single work and its `others`, each a work of its own at its source, as versions to choose from (`key`: its ref): in
+ * one order whichever of them is open, named by language, the second of a language "English (2)". */
+export function worksView(work: Work & { others?: Work[] }): { versions: Version[]; shown: Version | null } {
+  const lang = getLang(), rank = rankOf([lang]), met = new Map<string, number>();
+  const versions = [work, ...(work.others ?? [])].sort((a, b) => rank(a.language ?? '') - rank(b.language ?? '') || (a.language ?? '').localeCompare(b.language ?? '')
+    || a.ref.localeCompare(b.ref, 'en', { numeric: true })).map((w): Version => {
+    const said = w.language ? languageName(w.language, lang) : w.title || '?', n = (met.get(said) ?? 0) + 1;
+    met.set(said, n);
+    return { key: w.ref, name: n > 1 ? `${said} (${n})` : said, every: false, empty: false, language: w.language ?? '', groups: [], version: '', count: 1 };
+  });
+  return { versions, shown: versions.find((v) => v.key === work.ref) ?? null };
 }
 
 /** What a gallery's own tags say of its version: its one language. (Not its groups: the owner, 2026-12-24.) */

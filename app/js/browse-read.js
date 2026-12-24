@@ -63,6 +63,13 @@ function refOf(ref) {
   return s;
 }
 
+/** The languages a single work's source has it in besides its own (`item.others`), as its gallery lists its versions:
+ * { versions }, or nothing. One picked is loaded by browse-series.js load. */
+export function versionsIn(item) {
+  const languages = new Set((item.others || []).map((o) => o.language).filter((l) => l && l !== item.language));
+  return languages.size ? { versions: [...languages].map((language) => ({ language })) } : {};
+}
+
 /** The pages to fetch for page `page` of `total`, `ahead` each way ('all': every one), nearest first (after before
  * before, at one distance).
  * @param {number} page @param {number} total @param {number | 'all'} ahead @returns {number[]} */
@@ -131,6 +138,7 @@ export function createReading({ engine, library = api, signal = (event) => platf
     tags: Array.isArray(item.details?.tags)
       ? item.details.tags.filter((tg) => tg?.type && tg?.name).map((tg) => ({ type: String(tg.type), name: String(tg.name) }))
       : (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
+    ...(!chapter ? versionsIn(item) : {}),
     ...(chapter?.kind === 'volume' ? { kind: 'volume' } : {}),
     ...(!chapter && Number(item.details?.posted) > 0 ? { uploadDate: Number(item.details.posted) } : {}),
     ...(chapter?.language ? { seriesSourceLanguage: String(chapter.language) } : {}),

@@ -65,7 +65,8 @@ test('the overview: the last first, numbered as they are read; turned round, and
   await listed(page, [A2, A4, A3, A1]);
   await until(page, async ([g, want]) => (await (await import('/app/js/api.js')).series.resolve(g)).chapters.map((c) => String(c.id)).join() === want, [A1, [A1, A3, A4, A2].join()], { what: 'the drop saved' });
 
-  // Turned round: just there (no row slides across the page), and kept.
+  // Turned round: just there (no row slides across the page), and kept. (The drop's own slide has ended.)
+  await until(page, () => ![...document.querySelectorAll('.ch-row')].some((x) => x.getAnimations().length), null, { what: 'the drop settled' });
   const sliding = await page.evaluate(() => { document.getElementById('chapterOrder').click(); return new Promise((r) => requestAnimationFrame(() => r([...document.querySelectorAll('.ch-row')].flatMap((x) => x.getAnimations()).length))); });
   assert.equal(sliding, 0);
   await listed(page, [A1, A3, A4, A2]);

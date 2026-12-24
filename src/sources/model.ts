@@ -227,8 +227,9 @@ function item(r: Reader, value: unknown, at: string, partial = false): Item | un
     links: r.list(v.links, `${at}.links`, each<NonNullable<Item['links']>[number]>(['site', 'id', 'url'], (o, a) => ({
       site: r.text(o.site, `${a}.site`), id: r.text(o.id, `${a}.id`), url: r.address(o.url, `${a}.url`),
     }), ['site', 'url'])),
-    related: r.list(v.related, `${at}.related`, each<NonNullable<Item['related']>[number]>(['ref', 'relation', 'title'], (o, a) => ({
+    related: r.list(v.related, `${at}.related`, each<NonNullable<Item['related']>[number]>(['ref', 'relation', 'title', 'language'], (o, a) => ({
       ref: r.ref(o.ref, `${a}.ref`), relation: r.word(o.relation, `${a}.relation`, RELATIONS, { general: 'other' }), title: r.text(o.title, `${a}.title`),
+      language: r.lang(o.language, `${a}.language`),
     }), ['ref', 'relation'])),
     uploader: r.text(v.uploader, `${at}.uploader`),
     chapters: r.list(v.chapters, `${at}.chapters`, (e, a) => chapter(r, e, a)),
