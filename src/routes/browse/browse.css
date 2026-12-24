@@ -9,6 +9,18 @@
   /* An item's view is the overview's column (.ov-wrap), with nothing of this page's round it. */
   .browse-page[data-view="item"] { max-width: none; padding: 0; }
 
+  /* The front's shortcuts: each source's icon over its name, centred under it, as many a line as fit. Their columns
+     share the line's width, so a phone's fill it; a name past two lines is cut short. */
+  .browse-shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 4px; margin-bottom: 20px; }
+  .browse-shortcut {
+    display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; border-radius: var(--radius-8);
+    color: var(--foreground); font-size: var(--text-12); line-height: 16px; text-align: center; text-decoration: none; cursor: pointer;
+    transition: background-color var(--transition-duration-fast) var(--ease-standard);
+  }
+  .browse-shortcut:is(:hover, [data-force~="hover"]) { background: var(--secondary); }
+  .browse-shortcut > .browse-source-icon { width: 32px; height: 32px; border-radius: var(--radius-4); }
+  .browse-shortcut > :last-child { display: -webkit-box; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
   .browse-row + .browse-row { margin-top: 28px; }
   .browse-row-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 10px; }
   /* As tall as See all, at a finger's size too, whether it is there or not (it comes with the row's list). */
