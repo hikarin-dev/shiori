@@ -21,6 +21,7 @@
 //                                       or null: for the gate to attach where the manifest says (L1.4), and for nothing
 //                                       else. Kept where the host keeps keys (`secret`: keys.ts); none where it keeps none.
 //   'sources:setting' (id, setting)   → what the person chose for the source's setting, or null where it stands at its default
+//   'sources:choose' (id, setting, value) → keeps `value` as what the person chose for it, as Settings does: whether it could
 //   'sources:signed-in' (id)          → whether a sign-in to the source is kept here (a key, pasted cookies, or the
 //                                       session its window set: sessions.ts storedSignIn), whether or not its site
 //                                       names the account. False where the host keeps none.
@@ -64,6 +65,8 @@ export function sourceLibrary(o: {
   secret?(id: string, setting: string): Promise<string | undefined>;
   /** What the person chose for source `id`'s setting, where the host lets them choose. */
   setting?(id: string, setting: string): Promise<Json | undefined>;
+  /** Keeps `value` as that. Whether it could. */
+  choose?(id: string, setting: string, value: Json): Promise<boolean>;
   /** Whether a sign-in to source `id` (of manifest `m`) is kept, where the host keeps sign-ins. */
   signedIn?(id: string, m: Manifest): Promise<boolean>;
 }): { signed(id: string): void; changed(ids: string[]): void } {
@@ -149,6 +152,11 @@ export function sourceLibrary(o: {
   handle('sources:setting', async (_asker, _contents, id, setting) => {
     const p = await runnable(id);
     return (p && await o.setting?.(p.id, String(setting))) ?? null;
+  });
+
+  handle('sources:choose', async (_asker, _contents, id, setting, value) => {
+    const p = await runnable(id);
+    return !!p && !!await o.choose?.(p.id, String(setting), value as Json);
   });
 
   handle('sources:signed-in', async (_asker, _contents, id) => {

@@ -28,8 +28,9 @@ export interface Ask {
   fresh?: boolean;
   /** Hears the part of a picture that has arrived, from 0 to 1. */
   progress?: Progress;
-  /** The languages a series' chapters are asked in, in place of the ones chosen (its setting `languages`, S2.5). */
-  languages?: string[];
+  /** What some of its settings stand at for this call, in place of what the person chose: the languages a series' chapters
+   * are asked in (`languages`, S2.5), the quality its pages are (`quality`, S6.4). */
+  settings?: Record<string, Json>;
 }
 /** How long a list's, a search's and a page list's answer is kept. */
 export const KEEP = 5 * 60_000;
@@ -137,10 +138,11 @@ export class Source {
   // ── Pages and pictures ──
 
   async pages(ref: string, kept?: Json, ask: Ask = {}): Promise<Page[]> {
-    const had = ask.fresh ? undefined : this.pageLists.get(ref);
+    const key = JSON.stringify([ref, ask.settings ?? null]);
+    const had = ask.fresh ? undefined : this.pageLists.get(key);
     if (had) return had;
     const pages = this.checked('pages', readPages(await this.ask('pages', withKept([ref], kept), ask), this.ctx));
-    this.pageLists.set(ref, pages, KEEP);
+    this.pageLists.set(key, pages, KEEP);
     return pages;
   }
   /** A page's picture: the source's own `page()` where it has one, else the address fetched as it is. */
@@ -211,7 +213,7 @@ export class Source {
   }
 
   private ask(call: CallName, args: unknown[], ask: Ask): Promise<unknown> {
-    return this.running.call(call, args, ask.priority ?? PRIORITY.asked, ask.progress, ask.languages);
+    return this.running.call(call, args, ask.priority ?? PRIORITY.asked, ask.progress, ask.settings);
   }
   private checked<T>(call: CallName, reading: Reading<T>): T {
     if (this.host.finding) for (const finding of reading.findings) this.host.finding(this.manifest.id, call, finding);

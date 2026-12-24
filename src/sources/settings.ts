@@ -20,7 +20,9 @@ const SECRET_MOST = 1000;
 const fileOf = (id: string) => `settings/${id}.json`;
 
 // What a setting never touched stands at. Languages: none chosen, which is every one, whatever the source declares.
-const untouched = (setting: Setting): Json | undefined => (setting.id === 'languages' && setting.kind === 'many' ? [] : setting.default);
+// Quality: nothing chosen, which is asked at each download; the source is then answered its default, its site's reader's.
+const untouched = (setting: Setting): Json | undefined => (setting.id === 'languages' && setting.kind === 'many' ? []
+  : setting.id === 'quality' && setting.kind === 'one' ? undefined : setting.default);
 
 export function sourceSettings(o: { store: Files; secrets: Secrets }) {
   const chosen = async (id: string): Promise<Record<string, Json>> => {

@@ -9,12 +9,12 @@ import type { QueryClient } from '@tanstack/react-query';
 import { open } from '@lib/browse-read.js';
 import { download } from '@lib/browse-series.js';
 import { formatCount } from '@lib/format.js';
-import { askSeriesDownload, rpc, t } from '@/lib/gallery-actions';
+import { askDownload, askSeriesDownload, rpc, t, type How } from '@/lib/gallery-actions';
 import { heldCover } from './covers';
 import { heldOf, itemQuery, lacks, versionOf, type Chapter, type Held, type Item } from './data';
 
 export const opener = open as unknown as (source: string, item: Item, chapter?: Chapter, given?: { cover: Promise<Blob | null> | null }) => Promise<string>;
-export const downloader = download as unknown as (source: string, item: Item, chapters?: Chapter[]) => Promise<number>;
+export const downloader = download as unknown as (source: string, item: Item, chapters?: Chapter[], quality?: string) => Promise<number>;
 
 type Asked = { item: Item; held: Map<string, Held> | undefined; choice?: string | null };
 // (Of the version `choice` shows of it, as its view does: none, its first.)
@@ -31,20 +31,26 @@ export const seriesLines = (title: string, chapters?: number) => (chapters ? [ti
 
 // A series' Download asked, its `cover` (as shown; '' for none) beside its `lines`. `asked` may still be coming (its
 // chapters being read): the question shows at once, its choices once it comes (`unsure`: what is read may be no series:
-// none drawn meanwhile; askSeriesDownload). Resolves 'all', the one chapter picked, or null.
-export async function askSeries(asked: Asked | Promise<Asked>, lines: string[], cover: string, unsure = false): Promise<'all' | Chapter | null> {
+// none drawn meanwhile; askSeriesDownload). Resolves 'all' or the one chapter picked, and how it is to be
+// done (its quality), or null.
+export async function askSeries(source: string, asked: Asked | Promise<Asked>, lines: string[], cover: string, unsure = false): Promise<{ which: 'all' | Chapter; how: How } | null> {
   const planned = asked instanceof Promise ? asked.then(plan) : plan(asked);
-  const picked = await askSeriesDownload({ counts: planned instanceof Promise ? planned.then((p) => p.counts) : planned.counts, detail: lines, cover, unsure });
+  const picked = await askSeriesDownload({ source, counts: planned instanceof Promise ? planned.then((p) => p.counts) : planned.counts, detail: lines, cover, unsure });
   if (!picked) return null;
   const { first, latest } = await planned;
-  return picked === 'all' ? 'all' : picked === 'first' ? first! : latest!;
+  return { which: picked.which === 'all' ? 'all' : picked.which === 'first' ? first! : latest!, how: picked.how };
 }
 
-// A single work's download started, its gallery the library's (or made as Read makes it): its gallery's id.
-async function downloadWork(source: string, item: Item) {
-  const gid = (await heldOf(source, [item.ref])).get(item.ref)?.gid ?? await opener(source, item, undefined, { cover: heldCover(source, item.cover) });
-  await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source });
-  return gid;
+// A single work's download asked (its quality) and started, its gallery the library's (or made as Read makes it): its
+// gallery's id, or none where it wasn't to be.
+async function downloadWork(source: string, item: Item, cover: string, working: () => void) {
+  const own = (await heldOf(source, [item.ref])).get(item.ref), held = own?.gid;
+  const how = await askDownload({ source, gid: held, about: { detail: seriesLines(item.title), cover }, translated: own?.translated });
+  if (!how) return [];
+  working();
+  const gid = held ?? await opener(source, item, undefined, { cover: heldCover(source, item.cover) });
+  await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source, ...how });
+  return [gid];
 }
 // What a card took for a series turned out a single work, read while its question showed (which it closes).
 class NoSeries extends Error { constructor(readonly item: Item) { super('no series'); } }
@@ -62,7 +68,7 @@ export async function downloadFromCard(client: QueryClient, source: string, ref:
   const query = itemQuery(client, source, ref);
   const reading = client.fetchQuery(query);
   const read = client.getQueryData<Item>(query.queryKey) ?? (pages && !chapters ? (working(), await reading) : null);
-  if (read && !read.chapters) { working(); return [await downloadWork(source, read)]; }
+  if (read && !read.chapters) return downloadWork(source, read, cover, working);
   const asked = reading.then(async (item) => {
     if (!item.chapters) throw new NoSeries(item);
     return { item, held: await heldOf(source, unlocked(item).map((c) => c.ref)) };
@@ -70,14 +76,17 @@ export async function downloadFromCard(client: QueryClient, source: string, ref:
   // (Its failure, known by the time the question it closes is answered; a question cancelled first leaves it unsaid.)
   const failure: { of?: { error: unknown } } = {};
   asked.catch((error: unknown) => { failure.of = { error }; });
-  const picked = await askSeries(asked, seriesLines(title, read ? unlocked(read).length : chapters), cover, !read && !chapters);
-  if (failure.of?.error instanceof NoSeries) { working(); return [await downloadWork(source, failure.of.error.item)]; }
+  const picked = await askSeries(source, asked, seriesLines(title, read ? unlocked(read).length : chapters), cover, !read && !chapters);
+  if (failure.of?.error instanceof NoSeries) return downloadWork(source, failure.of.error.item, cover, working);
   if (failure.of) throw failure.of.error;
   if (!picked) return [];
+  // (Read as its question showed, which had no quality yet: asked now.)
+  const how = picked.how.quality || read || chapters ? picked.how : await askDownload({ source, about: { detail: seriesLines(title), cover } });
+  if (!how) return [];
   working();
   const { item } = await asked;
-  const wanted = picked === 'all' ? unlocked(item) : [picked];
-  await downloader(source, item, wanted);
+  const wanted = picked.which === 'all' ? unlocked(item) : [picked.which];
+  await downloader(source, item, wanted, how.quality);
   const refs = wanted.map((c) => c.ref);
   return [...(await heldOf(source, refs)).values()].map((h) => h.gid);
 }

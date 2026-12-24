@@ -299,7 +299,7 @@ export const services = {
           for (const [i, id] of ids.entries()) {
             const g = shown[i];
             if (msg.series && (String(g?.source ?? '') !== own.id || (!msg.overwrite && g.numPages > 0 && g.count >= g.numPages))) continue;
-            routed = (await submitJob('download', { galleryId: id, overwrite: !!msg.overwrite, source: own.id })) ?? routed;
+            routed = (await submitJob('download', { galleryId: id, overwrite: !!msg.overwrite, source: own.id, ...(msg.quality ? { quality: msg.quality } : {}) })) ?? routed;
           }
           return { ok: routed != null, started: routed != null };
         }
@@ -308,7 +308,7 @@ export const services = {
         platform.jobs.publish({ gid, kind: 'download', status: 'started', labelKey: 'prog.contacting_helper', runner: { kind: 'helper', host: platform.helperHost } });
         // One forwarded intent. `series` means "this item and whatever belongs with it" — the
         // receiver expands that; the app neither enumerates chapters nor schedules the work.
-        const resp = await extRequest({ type: 'EXT_DOWNLOAD', galleryId: gid, source: msg.source, overwrite: !!msg.overwrite, series: !!msg.series, ...(msg.series && msg.chapters ? { chapters: msg.chapters.map(String) } : {}) });
+        const resp = await extRequest({ type: 'EXT_DOWNLOAD', galleryId: gid, source: msg.source, overwrite: !!msg.overwrite, ...(msg.quality ? { quality: msg.quality } : {}), series: !!msg.series, ...(msg.series && msg.chapters ? { chapters: msg.chapters.map(String) } : {}) });
         // Any failure to hand off — no helper, no reply, or a refusal — must end the job, or the
         // card would sit on the contacting label forever. Error keys keep the copy generic and
         // localized; a helper-supplied error string passes through as-is.

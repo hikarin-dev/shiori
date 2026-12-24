@@ -22,6 +22,8 @@ export interface Unit {
   pages?: number;
   /** A locked chapter is never asked for (L5.5). */
   locked?: boolean;
+  /** What some of the source's settings stand at for its pages, in place of what the person chose (the quality they are fetched in). */
+  settings?: Record<string, Json>;
 }
 export interface Job {
   id: string;
@@ -96,6 +98,8 @@ export function storable(picture: PictureAnswer): PictureAnswer {
   if (picture.type === 'image/jxl') throw new SourceError('changed', 'a page was answered in JXL');
   return picture;
 }
+
+const settingsFor = ({ settings }: Unit) => (settings ? { settings } : {});
 
 interface Doing {
   job: Job;
@@ -220,7 +224,7 @@ export class Queue {
     if (unit.locked) { leave('locked'); return; }
     d.busy = true;
     try {
-      const ask = { priority: PRIORITY.download };
+      const ask = { priority: PRIORITY.download, ...settingsFor(unit) };
       let pages = await source.pages(unit.ref, unit.kept, ask);
       d.counts[i] = pages.length;
       const have = d.job.overwrite ? new Set<number>() : await this.host.store.stored(unit.gallery);
@@ -299,7 +303,7 @@ export class Queue {
   private async wholeWork(source: Source, d: Doing, i: number): Promise<PictureAnswer[] | null> {
     const unit = d.job.units[i]!, count = d.counts[i]!, { archive } = this.host, arriving = `${i}:file`;
     if (!archive || unit.of !== 'item' || !source.has.has('archive') || !await archive.given(source)) return null;
-    const ask = { priority: PRIORITY.download };
+    const ask = { priority: PRIORITY.download, ...settingsFor(unit) };
     d.unhand = new AbortController();
     try {
       const { url } = await source.archive(unit.ref, unit.kept, ask);
@@ -366,7 +370,7 @@ export class Queue {
     const arriving = new Set(this.ahead);
     if (unit.locked) return;
     const source = await this.host.source(sourceId);
-    const ask = { priority: PRIORITY.reader };
+    const ask = { priority: PRIORITY.reader, ...settingsFor(unit) };
     const pages = await source.pages(unit.ref, unit.kept, ask);
     if (unit.pages === undefined) await this.host.store.counted(unit.gallery, pages.length);
     const have = await this.host.store.stored(unit.gallery);

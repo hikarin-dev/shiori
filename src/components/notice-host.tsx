@@ -20,6 +20,7 @@ import { RadioGroup } from './ui/radio-group';
 import { Checkbox } from './ui/checkbox';
 import { Switch } from './ui/switch';
 import { Select } from './ui/select';
+import { Eyebrow } from './ui/text';
 import { Progress } from './ui/progress';
 import { Spinner } from './ui/spinner';
 import { Toast, ToastRegion } from './ui/toast';
@@ -87,14 +88,14 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
   const coming = !!form?.coming && choices === form.choices;
   const [checks, setChecks] = useState(() => Object.fromEntries((form?.checks ?? []).map((c) => [c.name, !!c.checked])));
   const [toggled, setToggled] = useState(false);
-  const [option, setOption] = useState(toggle?.value);
+  const [option, setOption] = useState(toggle?.value ?? form?.select?.value);
   const paused = useRef(false);
   const field = useRef<HTMLInputElement>(null);
   const no = useRef<HTMLButtonElement>(null);
   const yes = useRef<HTMLButtonElement>(null);
 
   const answer = (a: unknown) => { finish(request); request.resolve(a); };
-  const accept = () => answer(input ? value.trim() : form ? { value: picked, checks } : toggle ? { toggle: toggled, option } : true);
+  const accept = () => answer(input ? value.trim() : form ? { value: picked, checks, ...(form.select ? { option } : {}) } : toggle ? { toggle: toggled, option } : true);
   const dismiss = () => answer(dismissed(request.ask));
   // A toggle's confirm question, asked when it is turned on or its choice changes while on.
   const confirmed = async (o: string | undefined) => { paused.current = true; try { return (await toggle?.confirm?.(o)) !== false; } finally { paused.current = false; } };
@@ -138,6 +139,12 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
               <RadioGroup value={picked ?? null} onValueChange={(v) => setPicked(v as string)} aria-label={title} aria-busy={coming || undefined} className={cn('gap-[8px]', detail && 'mt-[12px]')}>
                 {choices.map((c) => <OptionCardRadio key={c.value} value={c.value} title={c.label} detail={c.detail} disabled={coming || c.disabled} />)}
               </RadioGroup>
+            )}
+            {form.select && (
+              <div className="mt-[14px] flex flex-col gap-[6px]">
+                <Eyebrow>{form.select.label}</Eyebrow>
+                <Select variant="inset" options={form.select.options} value={option} aria-label={form.select.label} onValueChange={setOption} />
+              </div>
             )}
             {form.checks.length > 0 && (
               <div className="mt-[14px] flex flex-col gap-[8px]">

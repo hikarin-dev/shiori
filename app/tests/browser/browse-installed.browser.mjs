@@ -68,7 +68,7 @@ function install(spec) {
   if (window !== window.top) return;   // (the page alone: the sources' frames are in it)
   const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
   // (`slow`: ms each page's picture takes; `holdFrom`: the pictures of pages from that number on wait for release().)
-  const state = { sent: [], opened: [], answer: null, slow: 0, holdFrom: Infinity, held: [], signIns: [], signOuts: [], checks: [], repositories: [] };
+  const state = { sent: [], opened: [], answer: null, slow: 0, holdFrom: Infinity, held: [], signIns: [], signOuts: [], checks: [], repositories: [], chosen: {} };
   state.release = () => { state.holdFrom = Infinity; state.held.splice(0).forEach((go) => go()); };
   const bodies = new Map();
   let frames = 0;
@@ -92,7 +92,8 @@ function install(spec) {
     close: async () => {},
     // (No key is entered for any source here.)
     secret: async () => null,
-    setting: async () => null,
+    setting: async (id, setting) => state.chosen[setting] ?? null,
+    choose: async (id, setting, value) => { state.chosen[setting] = value; return true; },
     signedIn: async () => false,
     async send(id, request, ask) {
       state.sent.push([id, request.url]);
@@ -370,6 +371,7 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
     { setting: { id: 'languages', name: 'Chapter languages', kind: 'many', options: [{ id: 'en', name: 'English' }, { id: 'fr', name: 'French' }, { id: 'ja', name: 'Japanese' }] }, value: ['en'], default: ['en'] },
     { setting: { id: 'server', name: 'Server', kind: 'one', options: ['near', 'far'] }, value: 'near', default: 'near' },
     { setting: { id: 'whole', name: 'Whole pages', kind: 'toggle' }, value: null, default: null },
+    { setting: { id: 'quality', name: 'Quality', kind: 'one', options: [{ id: 'original', name: 'Original' }, { id: 'light', name: 'Light' }] }, value: null, default: null },
     { setting: { id: 'key', name: 'API key', kind: 'secret' }, value: false, default: false },
   ];
   const page = await open(t, '/library', { sources: [], helped: [], repository: [{ manifest: manifest('inst', 'Installed'), version: '1', settings }, { manifest: manifest('plain', 'Plain'), version: '1' }] });
@@ -406,7 +408,8 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
   const said = () => page.evaluate(() => window.__installed.repositories.filter(([a]) => a === 'set').map(([, ...args]) => args));
   await opened();
   assert.equal(await page.$eval('#sourceSettingsTitle', (h) => h.textContent), 'Installed settings');
-  assert.deepEqual(await page.$$eval('#sourceSettings .choice', (l) => l.map((c) => [c.dataset.choice, c.dataset.kind])), [['languages', 'many'], ['server', 'one'], ['whole', 'toggle'], ['key', 'secret']]);
+  assert.deepEqual(await page.$$eval('#sourceSettings .choice', (l) => l.map((c) => [c.dataset.choice, c.dataset.kind])), [['languages', 'many'], ['server', 'one'], ['whole', 'toggle'], ['quality', 'one'], ['key', 'secret']]);
+  assert.equal(await page.$eval('#sourceSetting-quality', (s) => s.textContent), 'Always ask', 'a quality not chosen is asked at each download');
   assert.deepEqual(await page.$$eval('#sourceSettings .choice-option', (l) => l.map((o) => [o.textContent, !!o.querySelector('[data-checked]')])), [['English', true], ['French', false], ['Japanese', false]]);
   assert.deepEqual(await page.$eval('#sourceSetting-key', (i) => [i.type, i.value, i.placeholder]), ['password', '', '']);
   await page.click('#sourceSettingsSave');
@@ -845,4 +848,108 @@ test('installed sources downloaded: a work from its view, its bar moving up to w
   // Nothing of it on the bridge: no download asked of the helper, and no word naming one of its galleries.
   const gids = [d1, d2, c1, c3].map(String);
   assert.deepEqual(await page.evaluate((gids) => globalThis.__helper.asked.filter((m) => m.type === 'EXT_DOWNLOAD' || gids.some((gid) => JSON.stringify(m).includes(gid))), gids), []);
+});
+
+// A source whose pictures come in two qualities (its setting `quality`), its site's reader showing the lighter.
+const QUALITY = { id: 'quality', name: 'Quality', kind: 'one', options: [{ id: 'original', name: 'Original' }, { id: 'light', name: 'Light' }], default: 'light' };
+const QUALITY_SCRIPT = SCRIPT.replace(/async pages\(ref, kept\) \{.*\n/, `async pages(ref) { const q = await h.setting('quality'); return [1, 2, 3].map((n) => ({ picture: 'https://img.cdn.example.net/' + q + '/' + ref + '/' + n + '.png' })); },\n`);
+const QUALITY_SITE = { 'https://api.example.org/item/q1': { ref: 'q1', title: { en: 'Work q1' }, counts: { pages: 3 }, extra: { at: 'q1' } },
+  ...Object.fromEntries(['original', 'light'].flatMap((q) => [1, 2, 3].map((n) => [`https://img.cdn.example.net/${q}/q1/${n}.png`, 'png']))) };
+
+test('a source with more than one quality: Download asks which, till one is remembered; asked again in another, every page is that one\'s', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=wk&item=q1', { sources: [{ manifest: manifest('wk', 'Works', { kind: 'works', settings: [QUALITY] }) }], site: QUALITY_SITE, helped: [], script: QUALITY_SCRIPT });
+  const asked = () => page.evaluate(() => globalThis.__installed.sent.splice(0).map(([, url]) => url).filter((u) => u.endsWith('.png')).map((u) => u.replace('https://img.cdn.example.net/', '')));
+  const all = (q) => [1, 2, 3].map((n) => `${q}/q1/${n}.png`);
+  const question = async () => {
+    await until(page, () => !!document.querySelector('[data-notice="dialog"]'), null, { what: 'the question' });
+    return page.$eval('[data-notice="dialog"]', (d) => ({ title: d.querySelector('h2').textContent, radios: [...d.querySelectorAll('[data-slot="option-card"]')].map((c) => [c.textContent, c.querySelector('[role="radio"]').getAttribute('aria-checked')]), remember: d.querySelector('label:not([data-slot="option-card"])')?.textContent ?? null }));
+  };
+  const gone = () => until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question gone' });
+  const pick = (name) => page.$$eval('[data-notice="dialog"] [data-slot="option-card"]', (l, name) => l.find((r) => r.textContent === name).click(), name);
+
+  await until(page, () => !!document.getElementById('browseDownload') && !document.getElementById('browseDownload').disabled, null, { what: 'Download' });
+  await page.click('#browseDownload');
+  assert.deepEqual(await question(), { title: 'Picture quality', radios: [['Original', 'true'], ['Light', 'false']], remember: 'Remember my choice' });
+  await press(page, 'Cancel');
+  await gone();
+  assert.deepEqual(await page.evaluate(async () => (await (await import('/app/js/api.js')).galleries.findSource(['q1'], 'wk')).length), 0, 'cancelled, nothing is made');
+  await asked();
+  await page.click('#browseDownload');
+  await question();
+  await press(page, 'Download');
+  const gid = await until(page, async () => (await (await import('/app/js/api.js')).galleries.findSource(['q1'], 'wk'))[0]?.gid, null, { what: 'its gallery' });
+  const quality = () => page.evaluate(async (gid) => (await (await import('/app/js/api.js')).meta.get(gid)).quality ?? null, gid);
+  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 3, gid, { what: 'it whole' });
+  assert.equal(await quality(), 'original');
+  assert.deepEqual((await asked()).toSorted(), all('original'));
+
+  // From the library, whole: one question for both, its own quality picked; another, remembered, takes every page anew.
+  await page.evaluate(() => { globalThis.history.pushState({}, '', '/library'); dispatchEvent(new PopStateEvent('popstate')); });
+  await until(page, (gid) => !!document.querySelector(`#grid > .card [data-id="${gid}"]`), gid, { what: 'its card' });
+  const again = () => page.evaluate((gid) => document.querySelector(`#grid > .card [data-id="${gid}"]`).closest('.card').querySelector('.card-btn-dl').click(), gid);
+  await again();
+  const said = await question();
+  assert.deepEqual([said.radios, said.remember], [[['Original', 'true'], ['Light', 'false']], 'Remember my choice']);
+  assert.notEqual(said.title, 'Picture quality', 'it says it is a download again');
+  await pick('Light');
+  await page.click('[data-notice="dialog"] label:not([data-slot="option-card"])');
+  await page.$$eval('[data-notice="dialog"] button', (l) => l.filter((b) => !b.getAttribute('role')).at(-1).click());
+  await until(page, async (gid) => ((await (await import('/app/js/api.js')).meta.get(gid)).quality) === 'light', gid, { what: 'it in the other quality' });
+  assert.deepEqual((await asked()).toSorted(), all('light'));
+  assert.deepEqual(await page.evaluate(() => globalThis.__installed.chosen), { quality: 'light' }, 'remembered');
+
+  // Remembered, it is asked no more: only that it is a download again.
+  const ready = async () => { await gone(); await until(page, (gid) => !document.querySelector(`#grid > .card [data-id="${gid}"]`)?.closest('.card').querySelector('.card-btn-dl').disabled, gid, { what: 'its Download' }); };
+  await ready();
+  await again();
+  assert.deepEqual((await question()).radios, []);
+  await press(page, 'Cancel');
+  await gone();
+
+  // Translated, its pages in another quality take the translations with them: asked first, and cancelled nothing changes.
+  await page.evaluate(async (gid) => { globalThis.__installed.chosen = { quality: 'original' }; await (await import('/app/js/api.js')).galleries.mutate(gid, { translated: true }); }, gid);
+  await sleep(500);   // the card reads the change
+  await again();
+  await question();
+  await page.$$eval('[data-notice="dialog"] button', (l) => l.at(-1).click());
+  await until(page, () => /Replace the translated pages/.test(document.querySelector('[data-notice="dialog"] h2')?.textContent ?? ''), null, { what: 'the question of its translations' });
+  await press(page, 'Cancel');
+  await gone();
+  assert.deepEqual(await asked(), []);
+  assert.equal(await quality(), 'light');
+});
+
+// A series': which chapters and in which quality, asked at once.
+const QUALITY_SERIES = { 'https://api.example.org/item/qs': { ref: 'qs', title: { en: 'Series qs' }, chapters: [1, 2, 3].map((n) => ({ ref: `qs-${n}`, number: n, extra: { at: `c${n}` } })) },
+  ...Object.fromEntries(['original', 'light'].flatMap((q) => [1, 2, 3].flatMap((c) => [1, 2, 3].map((n) => [`https://img.cdn.example.net/${q}/qs-${c}/${n}.png`, 'png'])))) };
+test('a series of a source with more than one quality: Download asks for the chapters and the quality in one question', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=se&item=qs', { sources: [{ manifest: manifest('se', 'Series', { settings: [QUALITY] }) }], site: QUALITY_SERIES, helped: [], script: QUALITY_SCRIPT });
+  const asked = () => page.evaluate(() => globalThis.__installed.sent.map(([, url]) => url).filter((u) => u.endsWith('.png')).map((u) => u.replace('https://img.cdn.example.net/', '')));
+  const question = async () => {
+    await until(page, () => !!document.querySelector('[data-notice="dialog"] [data-slot="select-trigger"]'), null, { what: 'the question' });
+    return page.$eval('[data-notice="dialog"]', (d) => ({ radios: [...d.querySelectorAll('[data-slot="option-card"] [role="radio"]')].map((r) => r.getAttribute('aria-checked')), quality: d.querySelector('[data-slot="select-trigger"]').textContent, label: d.querySelector('[data-slot="select-trigger"]').getAttribute('aria-label'), remember: [...d.querySelectorAll('label:not([data-slot="option-card"])')].map((l) => l.textContent) }));
+  };
+  const whole = (ref) => until(page, async (ref) => { const api = await import('/app/js/api.js'); const g = (await api.galleries.findSource([ref], 'se'))[0]?.gid; return !!g && (await api.pages.list(g)).length === 3; }, ref, { what: `${ref} whole` });
+  const all = (q, c) => [1, 2, 3].map((n) => `${q}/qs-${c}/${n}.png`);
+  await until(page, () => !!document.getElementById('browseDownload') && !document.getElementById('browseDownload').disabled, null, { what: 'Download' });
+  await page.click('#browseDownload');
+  assert.deepEqual(await question(), { radios: ['true', 'false', 'false'], quality: 'Original', label: 'Picture quality', remember: ['Remember my choice'] });
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.click('[data-notice="dialog"] [data-slot="select-trigger"]');
+  await until(page, () => document.querySelectorAll('[data-slot="select-option"]').length === 2, null, { what: 'the qualities' });
+  await page.$$eval('[data-slot="select-option"]', (l) => l.find((o) => o.textContent.includes('Light')).click());
+  await until(page, () => document.querySelector('[data-notice="dialog"] [data-slot="select-trigger"]').textContent === 'Light', null, { what: 'Light picked' });
+  await press(page, 'Download');
+  await whole('qs-1');
+  assert.deepEqual((await asked()).toSorted(), all('light', 1), 'the first chapter, in the quality picked');
+  assert.ok(!(await page.evaluate(() => globalThis.__installed.chosen?.quality)), 'not remembered');
+  // The next, in the other.
+  await until(page, () => !document.querySelector('[data-notice="dialog"]') && !document.getElementById('browseDownload').disabled, null, { what: 'Download again' });
+  await page.click('#browseDownload');
+  assert.equal((await question()).quality, 'Original', 'asked again, the best first');
+  await press(page, 'Download');
+  await whole('qs-2');
+  assert.deepEqual((await asked()).slice(3).toSorted(), all('original', 2));
 });

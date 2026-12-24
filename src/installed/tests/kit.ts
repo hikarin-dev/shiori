@@ -71,7 +71,7 @@ export function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>;
   status?: (url: string) => number | undefined; hold?: (url: string) => Promise<void> | undefined;
   page?: (id: string, name: string, route: string, value: unknown) => Promise<PageAnswer>; draw?: Draw;
   bytes?: (url: string) => Uint8Array | undefined;
-  secret?: (id: string, setting: string) => string | null; setting?: (id: string, setting: string) => Json | null; signedIn?: (id: string) => boolean | null }) {
+  secret?: (id: string, setting: string) => string | null; setting?: (id: string, setting: string) => Json | null; choose?: (id: string, setting: string, value: Json) => boolean; signedIn?: (id: string) => boolean | null }) {
   const clock = new VirtualClock(1_000_000);
   const sent: Request[] = [], stopped: number[] = [], opened: string[] = [], closed: number[] = [];
   const frames = new Map<number, Port>();
@@ -110,6 +110,7 @@ export function standIn(o: { manifests: Manifest[]; opens: Record<string, Open>;
     page: async (id, name, route, value) => o.page ? o.page(id, name, route, value) : { ok: true, value: null },
     secret: async (id, setting) => o.secret?.(id, setting) ?? null,
     setting: async (id, setting) => o.setting?.(id, setting) ?? null,
+    choose: async (id, setting, value) => o.choose?.(id, setting, value) ?? false,
     signedIn: async (id) => (o.signedIn ? o.signedIn(id) : false),
   };
   const installed = new Installed({ surface, port: async (frame) => frames.get(frame)!, clock, ...(o.draw ? { draw: o.draw } : {}) });

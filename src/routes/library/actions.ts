@@ -31,7 +31,7 @@ import { TAG_TYPE_LABEL, langDisplayName, tagPatchFor } from '@lib/tag-editor.js
 const zipping = () => import('@lib/zip.js');
 import type { CardHandlers, CardTagRef } from '@/components/gallery-card';
 import { editGallery } from '@/lib/library-query';
-import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRevert, askSeriesDownload, askTranslate, choose, confirmNotice, galleryDetail, intent, isWhole, promptNotice, rpc, seriesDetail, t, type ShownGallery } from '@/lib/gallery-actions';
+import { alertNotice, askDelete, askDownload, askRemoveTag, askRevert, askSeriesDownload, askTranslate, choose, confirmNotice, galleryDetail, type How, intent, isWhole, promptNotice, rpc, seriesDetail, t, type ShownGallery } from '@/lib/gallery-actions';
 import type { LibraryJobs } from '@/lib/library-jobs';
 import { PAGES, TOTALS } from './data';
 
@@ -282,9 +282,7 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
         const known = ((await api.galleries.byIds(refs.map((c) => c.id))) as ShownGallery[]).filter(Boolean);
         if (!known.length || !known.some((x) => deps.canDownload(x))) return;
         const nothingMissing = known.every((x) => (x.numPages ?? 0) > 0 && (x.count ?? 0) >= (x.numPages ?? 0));
-        if (nothingMissing && !(await confirmNotice({
-          title: t('dlg.redl_series_title'), body: t('dlg.redl_series_body'), detail: seriesDetail(g), cover: deps.cover(g.id), ok: t('dlg.redl_ok'),
-        }))) return;
+        const start = (how: How) => rpc({ type: 'CACHE_ALL_PAGES', galleryId: g.id, source: g.source, series: true, chapters: refs.map((c) => String(c.id)), overwrite: nothingMissing, ...how });
         if (!nothingMissing) {
           const can = (x: ShownGallery | undefined): x is ShownGallery => !!x && deps.canDownload(x) && !isWhole(x);
           const byId = new Map(known.map((x) => [String(x.id), x]));
@@ -292,19 +290,24 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
           // (Its chapters; a series of volumes alone, those.)
           const chapters = members('chapter'), listed = chapters.length ? chapters : members('volume');
           const first = listed.find(can), latest = listed[listed.length - 1];
-          const picked = await askSeriesDownload({ counts: { first: !!first, next: !!first && first !== listed[0], latest: can(latest), all: known.filter(can).length }, detail: seriesDetail(g), cover: deps.cover(g.id) });
-          if (!picked) return;
-          const one = picked === 'first' ? first : latest;
-          if (picked !== 'all') { if (can(one)) await intent.download(one, false); return; }
+          const asked = await askSeriesDownload({ source: g.source, counts: { first: !!first, next: !!first && first !== listed[0], latest: can(latest), all: known.filter(can).length }, detail: seriesDetail(g), cover: deps.cover(g.id) });
+          if (!asked) return;
+          const { which: picked, how } = asked, one = picked === 'first' ? first : latest;
+          if (picked !== 'all' && !can(one)) return;
+          if (picked !== 'all') { await intent.download(one!, false, how); return; }
+          await start(how);
+          return;
         }
-        await rpc({ type: 'CACHE_ALL_PAGES', galleryId: g.id, source: g.source, series: true, chapters: refs.map((c) => String(c.id)), overwrite: nothingMissing });
+        const how = await askDownload({ source: g.source, about: { detail: seriesDetail(g), cover: deps.cover(g.id) }, again: 'series' });
+        if (how) await start(how);
         return;
       }
       if (jobs.get(g.id).pending) return;
       const alreadyComplete = isWhole(g);
-      if (alreadyComplete && !(await askDownloadAgain(g, { detail: galleryDetail(g), cover: deps.cover(g.id) }))) return;
+      const how = await askDownload({ source: g.source, gid: g.id, about: { detail: galleryDetail(g), cover: deps.cover(g.id) }, translated: !!g.translated, ...(alreadyComplete ? { again: g.numPages } : {}) });
+      if (!how) return;
       jobs.press(g.id, 'download');
-      try { await intent.download(g, alreadyComplete); } catch (err) { jobs.release(g.id); throw err; }
+      try { await intent.download(g, alreadyComplete, how); } catch (err) { jobs.release(g.id); throw err; }
     }),
     stopDownload: (id) => shown(id, (g) => intent.stopDownload(g.id, series(g))),
     replace: (id) => deps.pickFile(id),

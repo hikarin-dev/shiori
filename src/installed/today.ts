@@ -5,7 +5,8 @@
 //
 // A call arrives as the page asks a helper's source, `call(source, call, args)` (`source` null: of all of them):
 //   sources()                              → [{ id, name, names?, unreleased?, lists, search, filters?, sorts?, tags?, detailsApart,
-//                                            signIn? }]: `signIn` where its site is signed in to in Shiori Desktop's window
+//                                            signIn?, quality? }]: `signIn` where its site is signed in to in Shiori Desktop's
+//                                            window, `quality` where its pictures come in more than one (./quality.ts)
 //   list(kind, next, details?, how?)       → { items: [{ ref, title, cover?, details?, short? }], next }
 //   search(query, next, details?, how?)    → the same
 //   item(ref)                              → a work { ref, title, cover?, details?, direction?, length?, thumbs?, short?, extra?,
@@ -23,6 +24,10 @@
 //   read(gallery, page, ahead?)            → null: the library's gallery of the source read at that page (./reading.ts),
 //                                            `ahead` pages kept ready each way ('all': the whole of it)
 //   leave(gallery)                         → null: the reader left it
+//   quality(gallery?, choose?)             → what a download asks: { options: [{ id, name, names? }], chosen, held }, the
+//                                            qualities, the best first, the one chosen for every download (null: asked each
+//                                            time) and the one the gallery's pages are in (null: it has none); null where
+//                                            there is no choice. With `choose` (one of them), chosen from now on
 //   reads(address), of all of them        → { source, ref }, or null
 // A picture (a cover, a thumbnail) is handed out as a value of its own, the model's picture as JSON, and taken back
 // by cover(). `short` is the short id shown for a card or an item. Card details: a source whose list answers carry
@@ -43,12 +48,13 @@ import { SPEC, type Card, type Chapter, type Filter, type How, type Item, type J
   type Role, type TagKind, type Text, type Thumb } from '../sources/types.ts';
 import type { Listed } from './desktop.ts';
 import type { Installed } from './host.ts';
+import { qualitySetting } from './quality.ts';
 import type { Reading } from './reading.ts';
 
 type Named = string | { id: string; name: string };
 export interface TodaySource {
   id: string; name: string; names?: Record<string, string>; unreleased?: true;
-  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean | 'each'; signIn?: true;
+  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean | 'each'; signIn?: true; quality?: true;
 }
 export interface TodayFilter { id: string; name?: string; kind: Filter['kind']; on?: string[]; options?: Named[]; default?: Json }
 export interface Tagged { type: string; name: string }
@@ -78,7 +84,7 @@ export function sourceOf(p: Listed): TodaySource | null {
     ...(m.search?.sorts ? { sorts: m.search.sorts.map(named) } : {}),
     ...(searched(m).length ? { tags: searched(m) } : {}),
     detailsApart: m.details === 'each' ? 'each' : m.details === 'apart',
-    ...(signsIn(p) ? { signIn: true } : {}),
+    ...(signsIn(p) ? { signIn: true } : {}), ...(qualitySetting(m) ? { quality: true } : {}),
   };
 }
 /** Whether its site is signed in to in a window of Shiori Desktop's: its manifest's sign-in is the site's page there or
@@ -243,12 +249,12 @@ async function answer(reading: Reading, source: string | null, call: string, arg
     }
     case 'item': return installed.use(source, async (s) => {
       const { language, first } = (args[1] ?? {}) as { language?: string; first?: string };
-      const item = await s.item(text(0), (await known()).kept, language ? { languages: [optionFor(m, language) ?? language] } : {});
+      const item = await s.item(text(0), (await known()).kept, language ? { settings: { languages: [optionFor(m, language) ?? language] } } : {});
       // None chosen, every language: the chapters then come in the one read first (`first`, the app's own, before English and
       // Japanese), the others listed, each asked for as it is picked.
       const every = !language && languageOptions(m).length > 0 && !(await installed.chosen(source, 'languages') as string[] | null)?.length;
       const one = language ?? (every ? firstLanguage((item.languages ?? languageOptions(m)).filter((l) => optionFor(m, l)), first ? [first] : []) : undefined);
-      const roster = m.kind === 'works' ? [] : await s.roster(item, one ? { languages: [optionFor(m, one) ?? one] } : {});
+      const roster = m.kind === 'works' ? [] : await s.roster(item, one ? { settings: { languages: [optionFor(m, one) ?? one] } } : {});
       reading.item(source, item, roster);
       return { ...itemOf(item, m.kind === 'series' || roster.length ? roster : null, m, await short(s, item.ref)), versions: { source: version, spec: SPEC } };
     });
@@ -273,6 +279,13 @@ async function answer(reading: Reading, source: string | null, call: string, arg
     case 'refresh': return installed.use(source, async (s) => { s.refresh(); return null; });
     case 'read': return reading.read(source, text(0), Number(args[1]), args[2] === 'all' ? Infinity : typeof args[2] === 'number' ? args[2] : undefined);
     case 'leave': return reading.leave(source, text(0));
+    case 'quality': {
+      const setting = qualitySetting(m);
+      if (!setting) return null;
+      if (typeof args[1] === 'string') await installed.choose(source, setting.id, args[1]);
+      return { options: (setting.options ?? []).map((o) => (typeof o === 'string' ? { id: o, name: o } : { id: o.id, name: o.name ?? o.id, ...(o.names ? { names: o.names } : {}) })),
+        chosen: await installed.chosen(source, setting.id), held: args[0] == null ? null : (await reading.quality(source, text(0)))?.held ?? null };
+    }
     default: throw new SourceError('not-found', `no call ${call}`);
   }
 }

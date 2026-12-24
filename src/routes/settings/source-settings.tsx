@@ -53,14 +53,15 @@ export function SourceSettings({ source, settings, save, onClose }: {
         <div className="flex flex-col gap-[14px]">
           {settings.map((s) => {
             const { setting } = s, id = `sourceSetting-${setting.id}`, now = at(s);
-            // (No language ticked is every one: said.)
+            // (No language ticked is every one: said. No quality chosen is asked at each download: its first option.)
             const all = setting.id === 'languages' && Array.isArray(now) && !now.length;
-            const name = `${nameOf(setting, setting.id)}${all ? ` (${t('browse.option.all')})` : ''}`;
+            const name = `${setting.id === 'quality' ? t('dlg.quality_title') : nameOf(setting, setting.id)}${all ? ` (${t('browse.option.all')})` : ''}`;
+            const ask = setting.id === 'quality' && setting.kind === 'one' ? [{ id: '', label: t('repo.always_ask') }] : [];
             const kept = setting.kind === 'secret' && s.value === true && draft[setting.id] !== null;
             return (
               <Choice key={setting.id} name={name} id={id} choice={setting.id} kind={setting.kind} min={setting.min} max={setting.max}
-                options={setting.options?.map((o) => (typeof o === 'string' ? { id: o, label: o } : { id: o.id, label: nameOf(o, o.id) }))}
-                value={now} onChange={(value) => put(setting.id, value)}>
+                options={[...ask, ...(setting.options ?? []).map((o) => (typeof o === 'string' ? { id: o, label: o } : { id: o.id, label: nameOf(o, o.id) }))]}
+                value={now} onChange={(value) => put(setting.id, ask.length && value === '' ? null : value)}>
                 {setting.kind === 'secret' && (
                   <div className="flex gap-[8px]">
                     <Input id={id} type="password" autoComplete="off" spellCheck={false} aria-label={name} className="flex-1" placeholder={kept ? t('repo.key_kept') : undefined}

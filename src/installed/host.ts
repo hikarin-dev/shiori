@@ -57,6 +57,11 @@ export class Installed {
   /** What the person chose of setting `setting` of source `id`, or what it stands at. */
   chosen(id: string, setting: string) { return this.surface.setting(id, setting).catch(() => null); }
 
+  /** Keeps `value` as what the person chose of setting `setting` of source `id`. */
+  async choose(id: string, setting: string, value: string): Promise<void> {
+    if (!await this.surface.choose(id, setting, value)) throw new SourceError('unavailable', `"${setting}" can't stand at "${value}"`);
+  }
+
   /**
    * Source `id` was signed in to or out of, or its settings changed: its open instance lets go of what it had before,
    * and it keeps to the limits it declares for the person as they are now.

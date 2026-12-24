@@ -20,6 +20,7 @@ import type { Card, Chapter, Item, Json } from '../sources/types.ts';
 import { sortImageEntries, zipEntries } from '../../app/js/zip-read.js';
 import { Downloads, type Publish } from './downloads.ts';
 import type { Installed } from './host.ts';
+import { qualityFor, qualitySetting, type Quality } from './quality.ts';
 
 /** The app's library, as the runner page has it (app/js/api.js). */
 export interface Library {
@@ -87,7 +88,7 @@ export class Reading {
       archive: { given: (source) => o.installed.givesArchive(source), unpack: async (file) => sortImageEntries(await zipEntries(file)) },
       report: (progress) => this.downloads.report(progress),
     });
-    this.downloads = new Downloads({ installed: o.installed, library, queue: this.queue, unit: (source, gallery) => this.unit(source, gallery),
+    this.downloads = new Downloads({ installed: o.installed, library, queue: this.queue, unit: (source, gallery, quality) => this.unit(source, gallery, quality), quality: (source, gallery, download) => this.quality(source, gallery, download),
       publish: o.publish ?? (() => {}) });
   }
 
@@ -114,16 +115,26 @@ export class Reading {
 
   /** Gallery `gallery` of `source` as the queue has it: its ref, what the source kept of it (lately said, else what the
    * gallery keeps), a chapter's or a work's, its page count where it has one, and a chapter's lock. Not found where the
-   * library has no such gallery of that source. */
-  async unit(source: string, gallery: string): Promise<Unit> {
+   * library has no such gallery of that source. Its pages are fetched in `quality` (./quality.ts), marked on it here
+   * where it has none yet. */
+  async unit(source: string, gallery: string, quality?: Quality | null): Promise<Unit> {
     const meta = await this.library.meta.get(gallery);
     if (!meta || meta.source !== source || meta.sourceId == null) throw new SourceError('not-found', `no gallery ${gallery} of ${source}`);
     const ref = String(meta.sourceId);
     const { manifest } = await this.installed.find(source);
     const known = this.said.get(keyOf(source, ref)) ?? keptBy(meta);
-    const pages = Number(meta.numPages);
+    const pages = Number(meta.numPages), its = quality === undefined ? await this.quality(source, gallery) : quality;
+    if (its && its.held === null && its.use !== (meta.quality ?? its.reader)) await this.library.galleries.mutate(gallery, { quality: its.use }, { touch: false, onlyIfExists: true });
     return { gallery, ref, of: known.chapter || manifest.kind === 'series' ? 'chapter' : 'item',
-      ...(known.kept !== undefined ? { kept: known.kept } : {}), ...(pages > 0 ? { pages } : {}), ...(known.locked ? { locked: true } : {}) };
+      ...(known.kept !== undefined ? { kept: known.kept } : {}), ...(pages > 0 ? { pages } : {}), ...(known.locked ? { locked: true } : {}),
+      ...(its && its.use !== its.standing ? { settings: { quality: its.use } } : {}) };
+  }
+  /** The quality gallery `gallery` of `source` is read in, or downloaded in (`download`; `asked` with it); null where its source has one alone. */
+  async quality(source: string, gallery: string, download?: { asked?: unknown }): Promise<Quality | null> {
+    const setting = qualitySetting((await this.installed.find(source)).manifest);
+    if (!setting) return null;
+    const [meta, pages, chosen] = await Promise.all([this.library.meta.get(gallery), this.library.pages.list(gallery), this.installed.chosen(source, setting.id)]);
+    return qualityFor(setting, { marked: meta?.quality, pages: pages.length > 0, chosen, ...(download ? { asked: download.asked, download: true } : {}) });
   }
 
   /** Gallery `gallery` of `source` read at page `page`: the pages around it (`ahead` each way, where the person chose:

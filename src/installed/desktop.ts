@@ -37,6 +37,8 @@ export interface Surface {
   secret(id: string, setting: string): Promise<string | null>;
   /** What the person chose for source `id`'s setting `setting`, or null where it stands at its default. */
   setting(id: string, setting: string): Promise<Json | null>;
+  /** Keeps `value` as what the person chose for it. Whether it could. */
+  choose(id: string, setting: string, value: Json): Promise<boolean>;
   /** Whether a sign-in to source `id` is kept (a key, pasted cookies, or the session its window set), whether or not its
    * site names the account; null where this host can't tell (the session is the person's own browser's). */
   signedIn(id: string): Promise<boolean | null>;
