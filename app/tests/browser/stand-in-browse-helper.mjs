@@ -2,14 +2,14 @@
 // (app/js/ext-bridge.js) as the relay a helper injects would: it takes the page's { __shiori: 'to-ext' } messages and
 // posts { __shiori: 'from-ext' } answers, none before it is "injected" (`readyAfter` ms after the document starts, as a
 // relay injected at document_idle; then it says it is ready). helperSays(page, spec) installs it in the page before it
-// loads; every message it was sent is kept in window.__helper.asked (those sent before it was injected in .lost).
+// loads; its spec stays window.__helper.spec, and every message it was sent is kept in window.__helper.asked (those sent before it was injected in .lost).
 //
 // spec.sources: what it announces (EXT_BROWSE_SOURCES), after `wordAfter` ms; null: it never answers that. Its
 // answers to EXT_BROWSE for a source <id>: a list <kind> six items "<name> <kind> <i>" (ref "<id>-<kind>-<i>"); a
 // search two, "<name> <query> <i>" (ref "<id>-found-<i>"); an item its ref as its title, the tag "Made-up", five pages
 // (`length`), or, a ref starting "series", two chapters of four pages; a cover a made-up 1x1 picture; a link
 // "https://helper.test/<id>/<ref>", and reads that address as <ref>. spec.fail: { "<id>:<call>": code } answered as
-// that code. A list asked with its details (list(kind, next, true)) gives each item details: { numPages: 10 + i, tags:
+// that code (or { code, page }). A list asked with its details (list(kind, next, true)) gives each item details: { numPages: 10 + i, tags:
 // [artist "helper artist"] }, after spec.detailsAfter ms where said (the same list asked without waits for nothing);
 // with spec.chapters, a series' count in place of the page count, { numChapters: 100 + i }, in the answer without too. PING, EXT_SITES (its sources, downloadable) and EXT_DOWNLOAD are answered as a helper that runs them;
 // anything else with nothing.
@@ -19,14 +19,14 @@ function install(spec) {
   // (In the page alone, never a frame in it: a helper's relay runs in the top page.)
   if (window !== window.top) return;
   const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  const state = { asked: [], lost: [], injected: false };
+  const state = { asked: [], lost: [], injected: false, spec };
   const sources = spec.sources;
   const nameOf = (id) => sources?.find((s) => s.id === id)?.name ?? id;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   async function browse({ source, call, args }) {
     if (call === 'list' && args[2] === true && spec.detailsAfter) await wait(spec.detailsAfter);
     const code = spec.fail?.[`${source}:${call}`];
-    if (code) return { ok: false, code };
+    if (code) return { ok: false, ...(typeof code === 'string' ? { code } : code) };
     const ok = (answer) => ({ ok: true, answer });
     if (call === 'list') {
       const counted = (i) => (spec.chapters ? { numChapters: 100 + i } : { numPages: 10 + i });

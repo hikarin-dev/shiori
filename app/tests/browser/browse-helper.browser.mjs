@@ -153,3 +153,20 @@ test('a helper\'s work read: its gallery made from the item, the reader\'s posit
   assert.deepEqual((await said(page, 'EXT_DOWNLOAD')).map((m) => [m.galleryId, m.source]), [[gid, 'side']]);
   assert.deepEqual((await said(page, 'EXT_BROWSE')).map((m) => m.call).filter((c) => c !== 'item' && c !== 'cover' && c !== 'link'), [], 'nothing asked of it but the item, its cover and its link');
 });
+
+test('a helper\'s source whose site asks the person something first: Open site opens that page in a tab of this browser, and come back to, what failed is read again; a page that is no https address offers nothing', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const fail = (page) => ({ helper: { sources: [SIDE], fail: { 'side:list': { code: 'check', page } } } });
+  const { page: odd } = await open(t, '/browse?source=side&list=latest', fail('javascript:alert(1)'));
+  await until(odd, () => window.__helper.asked.some((m) => m.type === 'EXT_BROWSE'), null, { what: 'the list asked' });
+  await sleep(200);
+  assert.equal(await odd.$('[data-action="open-site"]'), null);
+  const { page } = await open(t, '/browse?source=side&list=latest', fail('https://helper.test/read/1'));
+  await until(page, () => !!document.querySelector('[data-action="open-site"]'), null, { what: 'its button' });
+  await page.evaluate(() => { window.__opened = []; window.open = (...args) => { window.__opened.push(args); return null; }; });
+  await page.click('[data-action="open-site"]');
+  assert.deepEqual(await page.evaluate(() => window.__opened), [['https://helper.test/read/1', '_blank', 'noopener']]);
+  assert.equal(await page.$eval('[data-action="open-site"]', (b) => b.disabled), true, 'till the person is back');
+  await page.evaluate(() => { window.__helper.spec.fail = {}; window.dispatchEvent(new Event('focus')); });
+  await until(page, () => document.querySelectorAll('a.browse-card, .card').length >= 6 && !document.querySelector('[data-action="open-site"]'), null, { what: 'the list, read again' });
+});
