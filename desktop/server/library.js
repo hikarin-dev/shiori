@@ -45,7 +45,7 @@ import { WriteMeter } from './writes.js';
 import * as linked from './linked.js';
 import { folderStands, followUnpacked } from './scan.js';
 
-const { planAttach, planRemove, planReorder, planChapterTitle, planChapterFields, planWrite, planDelete, planDeleteSeries, planRelink } = plans;
+const { planAttach, planRemove, planReorder, planChapterTitle, planChapterFields, planVersions, planWrite, planDelete, planDeleteSeries, planRelink } = plans;
 const { isSeriesMeta, effectiveTagsOf, LANG_NAME_TO_CODE, uploadDateSeconds } = model;
 const { normalizeTitle, migrateTitle } = titles;
 const { medianPage, describePage, headerSize } = pageSize;
@@ -252,7 +252,7 @@ function entityFrom(id, gal, meta) {
     parentId: m.parentId || g.parentId || null,
     seriesTitle: m.seriesTitle || null,
     isSeries: isSeriesMeta(m),
-    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.filter(c => !c?.locked).length : 0),
+    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? members.countOf(m.chapters) : 0),
     aggPages: g.aggPages ?? (g.count || 0),
     aggSize: g.aggSize ?? (g.size || 0),
     aggOrig: g.aggOrig ?? g.aggSize ?? (g.origSize ?? (g.size || 0)),
@@ -1703,7 +1703,7 @@ export class Library {
     // The owner's record as it is now: it may be among its own chapters, read above.
     const current = this._statGet(oid);
     const { aggMedianPage: _, aggThumb: __, ...base } = current;
-    if (!this._statPut({ ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggThumb ? { aggThumb } : {}), ...(aggMedianPage ? { aggMedianPage } : {}) })) return false;
+    if (!this._statPut({ ...base, chapterCount: members.countOf(chapters), aggPages, aggSize, aggOrig, ...(aggThumb ? { aggThumb } : {}), ...(aggMedianPage ? { aggMedianPage } : {}) })) return false;
     this._logIn(oid);
     return true;
   }
@@ -1760,7 +1760,7 @@ export class Library {
     const ownerId = meta.parentId ? String(meta.parentId) : gid;
     const ownerMeta = meta.parentId ? this._metaGet(ownerId) : meta;
     if (!ownerMeta || !Array.isArray(ownerMeta.chapters) || ownerMeta.chapters.length < 2) return null;
-    return { ownerId, chapters: ownerMeta.chapters, seriesTitle: ownerMeta.seriesTitle || '', currentId: gid };
+    return { ownerId, chapters: ownerMeta.chapters, versions: ownerMeta.versions || [], version: this._marks(ownerId)?.version ?? null, seriesTitle: ownerMeta.seriesTitle || '', currentId: gid };
   }
 
   async seriesChapters(ownerId) {
@@ -1774,7 +1774,7 @@ export class Library {
   // A series command (series-plan.js) in one transaction: its plan reads what it needs, then its
   // writes, deletions and the totals of every series it touched commit together, or nothing does.
   async seriesCommand(name, ...args) {
-    const planOf = { attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterFields: planChapterFields,
+    const planOf = { attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterFields: planChapterFields, versions: planVersions,
       write: planWrite, delete: planDelete, deleteSeries: planDeleteSeries, relink: planRelink }[name];
     if (!planOf) throw new BackendError('invalid', `no series command ${name}`);
     const metas = new Map(), stats = new Map(), children = new Map();

@@ -1,5 +1,5 @@
 // personal.js — a person's own marks on a gallery (plan D6, D10, D11): whether they made it a
-// favorite, and how far they read it. Marks stay with the library they were set in — this
+// favorite, which version of it they look at, and how far they read it. Marks stay with the library they were set in — this
 // browser's, or a desktop install's (which a site using it shares) — kept in a store of its own by
 // gallery id (db.js PERSONAL_STORE, the desktop's `personal` table), and are never written to a
 // gallery's folder: a folder another library adds, or the other app takes over, carries none.
@@ -13,10 +13,11 @@
 
 /** A gallery's marks as a library keeps them; each field absent until set.
  * - `favorite`: set by the person (false once unset);
+ * - `version`: the version of a series shown (series-members.js), on its first gallery;
  * - `page`, `pages`: the last page read, and how many pages the gallery had then;
  * - `readAt`: when (ms);
  * - `finished`: whether it was ever read to its last page.
- * @typedef {{ favorite?: boolean, page?: number, pages?: number, readAt?: number, finished?: boolean }} Marks */
+ * @typedef {{ favorite?: boolean, version?: string, page?: number, pages?: number, readAt?: number, finished?: boolean }} Marks */
 
 // The fields an earlier version kept in a gallery's metadata.
 export const PERSONAL_FIELDS = ['favorite'];
@@ -44,20 +45,22 @@ export function marksOf(value) {
   /** @type {Marks} */
   const out = {};
   if (typeof v.favorite === 'boolean') out.favorite = v.favorite;
+  if (typeof v.version === 'string' && v.version && v.version.length <= 1000) out.version = v.version;
   if (_count(v.page) && _count(v.pages)) { out.page = v.page; out.pages = v.pages; }
   if (Number.isFinite(v.readAt) && v.readAt > 0) out.readAt = v.readAt;
   if (v.finished === true) out.finished = true;
   return Object.keys(out).length ? out : null;
 }
 
-// Marks `cur` changed by `change`: { favorite } set or unset, or { read: { page, pages } } — page
+// Marks `cur` changed by `change`: { favorite } set or unset, { version } chosen (null: none), or { read: { page, pages } } — page
 // `page` of the `pages` the gallery has, read at `now`: kept as where the person left off, and the
 // gallery finished once its last page is reached (it stays so). Null when nothing is left.
-/** @param {Marks | null | undefined} cur @param {{ favorite?: boolean, read?: { page: number, pages: number } }} change @param {number} [now] @returns {Marks | null} */
+/** @param {Marks | null | undefined} cur @param {{ favorite?: boolean, version?: string | null, read?: { page: number, pages: number } }} change @param {number} [now] @returns {Marks | null} */
 export function withMarks(cur, change, now = Date.now()) {
   /** @type {Marks} */
   const next = { ...(marksOf(cur) || {}) };
   if (typeof change?.favorite === 'boolean') next.favorite = change.favorite;
+  if (change?.version !== undefined) next.version = change.version ?? undefined;
   const read = change?.read;
   if (read && _count(read.page) && _count(read.pages)) {
     next.page = Math.min(read.page, read.pages);
@@ -77,13 +80,14 @@ export function importMarks(cur, meta) {
   return withMarks(cur, { favorite: true });
 }
 
-// A series' new head taking its favorite over from the old head (series-plan.js `favorite`), as it does
-// the series' title: the marks each has after — null for one that doesn't change.
+// A series' new head taking its favorite and the version shown over from the old head (series-plan.js `favorite`), as it does
+// the series' title: the marks each has after — null for one that doesn't change, none ({}) where it keeps none.
 /** @param {Marks | null | undefined} from @param {Marks | null | undefined} to @returns {{ from: Marks | null, to: Marks | null }} */
 export function favoriteMoved(from, to) {
-  const on = marksOf(from)?.favorite === true;
-  return { from: on ? withMarks(from, { favorite: false }) : null,
-    to: (marksOf(to)?.favorite === true) !== on ? withMarks(to, { favorite: on }) : null };
+  const on = marksOf(from)?.favorite === true, version = marksOf(from)?.version ?? null;
+  const other = (marksOf(to)?.favorite === true) !== on, turned = (marksOf(to)?.version ?? null) !== version;
+  return { from: on || version ? withMarks(from, { ...(on ? { favorite: false } : {}), version: null }) ?? {} : null,
+    to: other || turned ? withMarks(to, { ...(other ? { favorite: on } : {}), version }) : null };
 }
 
 // The page the reader opens a gallery of `count` pages at when none is asked for (D11): where the

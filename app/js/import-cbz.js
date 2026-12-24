@@ -295,7 +295,7 @@ async function _importSeriesZip(entries, manifest, onProgress) {
     let cmeta = null;
     if (metaEntry) { const data = await metaEntry.read(); try { cmeta = JSON.parse(new TextDecoder().decode(data)); } catch {} }
     if (i === 0 && Array.isArray(cmeta?.seriesTags)) embeddedSeriesTags = cmeta.seriesTags;
-    if (cmeta) { delete cmeta.chapters; delete cmeta.parentId; delete cmeta.seriesTitle; delete cmeta.seriesTags; }  // grouping is rebuilt below
+    if (cmeta) { delete cmeta.chapters; delete cmeta.parentId; delete cmeta.seriesTitle; delete cmeta.seriesTags; delete cmeta.versions; }  // grouping is rebuilt below
     const gid = _validEmbeddedId(cmeta?.galleryId) || _validEmbeddedId(c.id) || api.newGalleryId();
     const hasFullPayload = sub.some(en =>
       en.filename === 'image_records.json' ||
@@ -321,6 +321,7 @@ async function _importSeriesZip(entries, manifest, onProgress) {
       seriesTags: Array.isArray(manifest.seriesTags)
         ? manifest.seriesTags
         : (embeddedSeriesTags || unionTags(ownerMeta?.tags, ...tagLists)),
+      versions: Array.isArray(manifest.versions) ? manifest.versions : null,
     });
   }
 

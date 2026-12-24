@@ -170,6 +170,7 @@ export function seriesManifest(meta, { metadataOnly = false, folders = [] } = {}
     ...(metadataOnly ? { metadataOnly: true } : {}),
     seriesTitle: meta.seriesTitle || '',
     seriesTags: Array.isArray(meta.seriesTags) ? meta.seriesTags : (meta.tags || []),
+    ...(meta.versions?.length ? { versions: meta.versions } : {}),
     chapters: meta.chapters.map(/** @param {Meta} c @param {number} i */ (c, i) => ({
       id: String(c.id),
       title: c.title || '',
@@ -389,7 +390,7 @@ export function galleryFiles({ meta, records, covers = {} }, prefix = '', { stri
   const enc = new TextEncoder();
   let m = migrateTitle(meta);
   if (stripSeriesFields) {
-    const { chapters, parentId, seriesTitle, seriesTags, ...plainMeta } = m || {};
+    const { chapters, parentId, seriesTitle, seriesTags, versions, ...plainMeta } = m || {};
     m = plainMeta;
   }
   const pages = [...(records || [])].sort((a, b) => _pageNum(a) - _pageNum(b));

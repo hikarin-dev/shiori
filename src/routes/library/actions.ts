@@ -75,7 +75,7 @@ async function exportMetadataBundle(galleryId: string) {
   const cleanMeta = (raw: unknown, { stripSeriesFields = false } = {}) => {
     const { pageExts: _p, ...base } = migrateTitle((raw || {}) as never) as Record<string, unknown>;
     if (!stripSeriesFields) return base;
-    const { chapters: _c, parentId: _pa, seriesTitle: _s, seriesTags: _st, ...plain } = base;
+    const { chapters: _c, parentId: _pa, seriesTitle: _s, seriesTags: _st, versions: _v, ...plain } = base;
     return plain;
   };
   const meta = await getMeta(gid);

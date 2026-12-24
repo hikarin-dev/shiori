@@ -8,7 +8,7 @@ import { imageToBlob, imageToDataUrl } from './image-util.js';
 import { isSeriesMeta, effectiveTagsOf, LANG_NAME_TO_CODE, DERIVED_FIELDS, GALLERY_FORMAT, outdated, uploadDateSeconds } from './gallery-model.js';
 import { translatedImage } from './page-image.js';
 import { galleryFiles, layoutPath, layoutOf, extOfType, originalExt, galleryName, DESCRIPTION_FILES } from './storage/gallery-files.js';
-import { memberFields } from './storage/series-members.js';
+import { countOf, memberFields } from './storage/series-members.js';
 import { slotFiles, tokenOf, generationOf, published, inFolder, nothingToWrite, parseManifest, foreignEntries } from './storage/gallery-manifest.js';
 import { MISSING, unreadable } from './storage/contract.js';
 import { exportSize } from './gallery-export.js';
@@ -23,7 +23,7 @@ import { createFolderLibrary } from './folder-library.js';
 import { zipEntries } from './zip-read.js';
 import { imageSize, medianPage, describePage } from './page-size.js';
 import { BackendError } from './backend-error.js';
-import { planAttach, planRemove, planReorder, planChapterTitle, planChapterFields, planWrite, planDelete, planDeleteSeries, planRelink } from './series-plan.js';
+import { planAttach, planRemove, planReorder, planChapterTitle, planChapterFields, planVersions, planWrite, planDelete, planDeleteSeries, planRelink } from './series-plan.js';
 
 const DB_NAME = 'shiori-cache';
 const DB_VERSION = 21;
@@ -3315,7 +3315,7 @@ function _entityFrom(id, gal, meta, marks = null, keepFor = null) {
     parentId: m.parentId || g.parentId || null,
     seriesTitle: m.seriesTitle || null,
     isSeries,
-    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? m.chapters.filter(c => !c?.locked).length : 0),
+    chapterCount: g.chapterCount ?? (Array.isArray(m.chapters) ? countOf(m.chapters) : 0),
     aggPages: g.aggPages ?? (g.count || 0),
     aggSize: g.aggSize ?? (g.size || 0),
     aggOrig: g.aggOrig ?? g.aggSize ?? (g.origSize ?? (g.size || 0)),
@@ -4718,7 +4718,7 @@ function _aggregateIn(tx, oid, done = () => {}) {
           ? s.pageSizes.map(([w, h, n]) => ({ w, h, n }))
           : [{ ...s.medianPage, n: s.count }])));
         const { aggMedianPage: _, aggThumb: __, ...base } = owner;
-        const next = { ...base, chapterCount: chapters.filter(c => !c?.locked).length, aggPages, aggSize, aggOrig, ...(aggThumb ? { aggThumb } : {}), ...(aggMedianPage ? { aggMedianPage } : {}) };
+        const next = { ...base, chapterCount: countOf(chapters), aggPages, aggSize, aggOrig, ...(aggThumb ? { aggThumb } : {}), ...(aggMedianPage ? { aggMedianPage } : {}) };
         // Totals that haven't changed aren't written (S40): nothing put, nothing logged.
         if (_sameRecord(next, owner)) { done(false); return; }
         gals.put(next);
@@ -4791,6 +4791,7 @@ function _afterDelete(gid, meta) {
 
 // The series any gallery belongs to: { ownerId, chapters, seriesTitle, currentId } (`currentId` is
 // the gallery asked about), or null for a standalone gallery.
+// The series gallery `galleryId` is in: its owner, its members, the versions listed for it and the one the person chose.
 export async function seriesResolve(galleryId) {
   const gid = String(galleryId);
   const meta = await metaGet(gid);
@@ -4798,7 +4799,7 @@ export async function seriesResolve(galleryId) {
   const ownerId = meta.parentId ? String(meta.parentId) : gid;
   const ownerMeta = meta.parentId ? await metaGet(ownerId) : meta;
   if (!ownerMeta || !Array.isArray(ownerMeta.chapters) || ownerMeta.chapters.length < 2) return null;
-  return { ownerId, chapters: ownerMeta.chapters, seriesTitle: ownerMeta.seriesTitle || '', currentId: gid };
+  return { ownerId, chapters: ownerMeta.chapters, versions: ownerMeta.versions || [], version: (await personalGet(ownerId))?.version ?? null, seriesTitle: ownerMeta.seriesTitle || '', currentId: gid };
 }
 
 // A series' chapters in order, each { id, title, …series-members.js memberFields, entity } — `entity` the chapter's gallery,
@@ -4818,7 +4819,7 @@ export async function seriesChapters(ownerId) {
 // then its writes, its deletions and the totals of every series it touched commit together or not
 // at all. A plan that refuses (a BackendError) changes nothing.
 const _SERIES_PLANS = {
-  attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterFields: planChapterFields, write: planWrite,
+  attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterFields: planChapterFields, versions: planVersions, write: planWrite,
   delete: planDelete, deleteSeries: planDeleteSeries, relink: planRelink,
 };
 export async function seriesCommand(name, ...args) {

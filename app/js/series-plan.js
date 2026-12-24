@@ -16,7 +16,7 @@
 import { pickTitle, normalizeTitle } from './titles.js';
 import { BackendError } from './backend-error.js';
 import { memberKind } from './gallery-model.js';
-import { memberFields, sameFields } from './storage/series-members.js';
+import { memberFields, sameFields, versionKey, withVersions } from './storage/series-members.js';
 
 const _id = (v) => String(v);
 const _tagKey = (t) => `${t.type}:${t.name}`.toLowerCase();
@@ -77,6 +77,8 @@ const _kindOf = (meta) => (memberKind(meta) === 'volume' ? { kind: 'volume' } : 
 // overrides the default chapter title (the child's own gallery title); the rest of `opts` is what the list says of it
 // (series-members.js memberFields: `locked`, a chapter whose source says it can't be read, listed only to keep its place
 // and name, set and cleared by what the source answers, planChapterFields).
+// A child that is a series has each of its members put in the version `opts` names, if any; the versions it lists join
+// the owner's.
 // Several at once, in one command: `childId` a list of { id, title?, … }, each joined as one alone
 // would be, in that order. A gallery attached has joined: its `joinsSeries` mark (browse-read.js) is cleared
 // with the same write.
@@ -108,6 +110,7 @@ export function planAttach(s, ownerId, childId, opts = {}) {
   const chapters = hadSeries ? ownerMeta.chapters.slice() : [{ id: ownerId, title: pickTitle(ownerMeta, 'en') || '', ..._kindOf(ownerMeta) }];
   const present = new Set(chapters.map(c => _id(c.id)));
   const tagLists = [hadSeries ? _seriesTagsOf(ownerMeta) : ownerMeta.tags];
+  let versions = ownerMeta.versions;
 
   for (const kid of kids) {
     const childId = kid.id, childMeta = s.meta(childId);
@@ -119,13 +122,14 @@ export function planAttach(s, ownerId, childId, opts = {}) {
       for (const c of childChapters) {
         const cid = _id(c.id);
         if (present.has(cid)) continue;
-        chapters.push({ id: cid, title: c.title || '', ...memberFields(c) });
+        chapters.push({ id: cid, title: c.title || '', ...memberFields({ ...c, ...(kid.version ? { version: kid.version } : {}) }) });
         present.add(cid);
         if (!childSeriesTags) { const cm = s.meta(cid); if (cm) tagLists.push(cm.tags); }
         if (cid !== childId) plan.write(cid, { parentId: ownerId });
       }
       // The former sub-owner is now a plain chapter: clear its owner-only fields.
       plan.write(childId, { chapters: null, seriesTitle: '', seriesTags: null });
+      if (childMeta.versions) { plan.write(childId, { versions: null }); if (!kid.version) versions = withVersions(versions, childMeta.versions); }
     } else {
       const title = kid.title != null ? kid.title : (pickTitle(childMeta, 'en') || '');
       chapters.push({ id: childId, title, ...memberFields(kid), ..._kindOf(childMeta) });
@@ -135,7 +139,7 @@ export function planAttach(s, ownerId, childId, opts = {}) {
     plan.write(childId, { parentId: ownerId, ...(childMeta.joinsSeries ? { joinsSeries: null } : {}) });
   }
 
-  const patch = { chapters, seriesTags: unionTags(...tagLists) };
+  const patch = { chapters, seriesTags: unionTags(...tagLists), ...(versions !== ownerMeta.versions ? { versions } : {}) };
   // Converting a standalone gallery into a series: seed the series title from the owner's own title
   // so every source language it had (english/japanese/pretty) is preserved and editable.
   if (!hadSeries && !ownerMeta.seriesTitle) patch.seriesTitle = normalizeTitle(ownerMeta);
@@ -149,9 +153,12 @@ export function planAttach(s, ownerId, childId, opts = {}) {
 function _writeSeries(plan, prevMeta, oldOwnerId, newChapters) {
   oldOwnerId = _id(oldOwnerId);
   const owner = newChapters[0] ? _id(newChapters[0].id) : null;
-  // A new head takes over the series' favorite, as it does its title and tags, and the old head
-  // gives it up — the card that stands for the series stays favorited (or not).
-  if (owner && owner !== oldOwnerId) plan.favorite = { from: oldOwnerId, to: owner };
+  // A new head takes over the series' favorite and the version shown of it, as it does its title, tags and versions, and
+  // the old head gives them up — the card that stands for the series stays favorited (or not).
+  if (owner && owner !== oldOwnerId) {
+    plan.favorite = { from: oldOwnerId, to: owner };
+    if (prevMeta?.versions) { plan.write(owner, { versions: prevMeta.versions }); plan.write(oldOwnerId, { versions: null }); }
+  }
 
   if (!owner || newChapters.length < 2) {
     if (owner) plan.write(owner, { chapters: null, seriesTitle: '', seriesTags: null, parentId: null });
@@ -284,18 +291,33 @@ export function planChapterFields(s, ownerId, fields) {
   return plan;
 }
 
+// The versions listed for a series, or for a gallery that may become one (series-members.js: known, with no chapter here
+// yet): `add` joined to them; `remove`, their keys, taken off. Results in whether anything changed.
+export function planVersions(s, ownerId, { add = [], remove = [] } = {}) {
+  ownerId = _id(ownerId);
+  const meta = s.meta(ownerId);
+  if (meta === undefined) return s.need([ownerId]);
+  if (!meta) throw new BackendError('not-found', 'Target gallery not found');
+  if (meta.parentId) throw new BackendError('invalid', 'Target is already a chapter of another series');
+  const was = meta.versions || [], next = withVersions(was, add).filter((v) => !remove.includes(versionKey(v)));
+  const plan = _plan();
+  plan.result = JSON.stringify(was) !== JSON.stringify(next);
+  if (plan.result) plan.write(ownerId, { versions: next.length ? next : null });
+  return plan;
+}
+
 // Make exactly this series, as a series import does: `chapters` (the owner first) with the given
 // title and tags, every chapter linked to the owner, and any former chapter of the owner that isn't
 // listed deleted — a shorter import replaces the series rather than leaving hidden chapters. One
 // chapter makes a standalone gallery.
-export function planWrite(s, ownerId, chapters, { seriesTitle = '', seriesTags = null } = {}) {
+export function planWrite(s, ownerId, chapters, { seriesTitle = '', seriesTags = null, versions = null } = {}) {
   ownerId = _id(ownerId);
   const children = s.children(ownerId);
   if (children === undefined) return s.need([], [ownerId]);
   const plan = _plan();
   const list = (chapters || []).map(c => ({ ...c, id: _id(c.id) }));
   if (list.length >= 2) {
-    plan.write(ownerId, { chapters: list, seriesTitle: seriesTitle || '', seriesTags, parentId: null });
+    plan.write(ownerId, { chapters: list, seriesTitle: seriesTitle || '', seriesTags, parentId: null, ...(versions?.length ? { versions: withVersions([], versions) } : {}) });
     for (const c of list) if (c.id !== ownerId) plan.write(c.id, { parentId: ownerId });
   } else {
     plan.write(ownerId, { chapters: null, seriesTitle: '', seriesTags: null, parentId: null });
