@@ -8,7 +8,7 @@
 // other member's metadata carries `parentId` pointing back at the owner. db.js keeps a denormalized
 // aggregate (chapterCount / aggPages / aggSize) on the owner's stat record for O(1) card rendering.
 // A chapter with no pages is an empty chapter (it can still be downloaded); one whose list entry says
-// `locked` (its source won't let it be read: series-plan.js planChapterLocked) only keeps its place and
+// `locked` (its source won't let it be read: series-plan.js planChapterFields) only keeps its place and
 // name — never read, never downloaded, not counted among the series' chapters.
 //
 // What each change does is planned in series-plan.js and applied by the library in one
@@ -22,7 +22,7 @@ export { RATINGS, unionTags, canDetachChapter } from './series-plan.js';
 const _id = (v) => String(v);
 
 // Resolve the series any gallery belongs to. Returns null for a standalone gallery.
-// { ownerId, chapters:[{id,title,number?,kind?,locked?}], seriesTitle, currentId } — `currentId` is the queried gallery.
+// { ownerId, chapters:[{id,title,…series-members.js memberFields}], seriesTitle, currentId } — `currentId` is the queried gallery.
 export function resolveSeries(galleryId) {
   return api.series.resolve(galleryId);
 }

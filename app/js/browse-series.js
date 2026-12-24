@@ -19,7 +19,8 @@
 //   - else the marked ones make the series, attached to the first in the source's order (its seriesTitle, the
 //     series' title at the source, is the series'; its own chapter titled as the source titles it) and placed as
 //     above: one kept chapter makes its series;
-//   - each chapter of it listed locked as the source says now (api.series.setLocked): a locked one that opened (free
+//   - each chapter of it listed with the number, language and groups the source says, and locked as it says now
+//     (api.series.setFields): a locked one that opened (free
 //     now, or the person signed in) is an empty chapter, an empty one the source now locks is locked; one the library
 //     holds pages of is never locked, and none is dropped because the source no longer lists it.
 // The mark is then cleared, so a chapter taken out of its series by hand (or left alone when its series dissolves)
@@ -44,6 +45,7 @@ import * as browse from './browse.js';
 import { holdAll, open } from './browse-read.js';
 import { request } from './ext-bridge.js';
 import * as platform from './platform.js';
+import { memberFields, sameFields } from './storage/series-members.js';
 import { submitJob } from './submit-job.js';
 
 // How long an item's chapters, once asked, are taken as the source's (as the engine keeps a list's answer).
@@ -120,16 +122,18 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     if (!owner) return;
     const joined = loose.filter((c) => c.gid !== owner);
     // (all in one command: one write of the owner's list, each chapter's own with its mark cleared)
-    if (joined.length) await library.series.attach(owner, joined.map((c) => ({ id: c.gid, title: c.title, ...(locked(c) ? { locked: true } : {}) })));
+    if (joined.length) await library.series.attach(owner, joined.map((c) => ({ id: c.gid, title: c.title, ...memberFields({ ...listed[c.at], locked: locked(c) }) })));
     // The head's own entry, titled as the source titles it, while it still carries the mark: in a series made now, and in
     // one whose making was cut short before its marks were cleared.
     const head = marked.find((c) => c.gid === owner);
     if (head) await library.series.setChapterTitle(owner, owner, head.title);
     // (in place even in a series just made: another page may have attached a chapter to it meanwhile)
     if (joined.length) owner = await place(owner, joined, held);
-    const entries = new Map(((await library.meta.get(owner))?.chapters || []).map((c) => [_id(c.id), !!c.locked]));
-    const changed = held.filter((c) => entries.has(c.gid) && entries.get(c.gid) !== locked(c));
-    if (changed.length) await library.series.setLocked(owner, Object.fromEntries(changed.map((c) => [c.gid, locked(c)])));
+    // (its kind stays: the person may have made a chapter a volume)
+    const said = (c) => { const { kind: _, ...fields } = memberFields(listed[c.at]); return { ...fields, locked: locked(c) }; };
+    const entries = new Map(((await library.meta.get(owner))?.chapters || []).map((c) => [_id(c.id), c]));
+    const changed = held.filter((c) => entries.has(c.gid) && !sameFields(entries.get(c.gid), { ...entries.get(c.gid), ...said(c) }));
+    if (changed.length) await library.series.setFields(owner, Object.fromEntries(changed.map((c) => [c.gid, said(c)])));
     // (the joined ones' marks went with their attach)
     const attached = new Set(joined.map((c) => c.gid));
     for (const c of marked) if (!attached.has(c.gid)) await library.galleries.mutate(c.gid, { joinsSeries: null }, { touch: false, onlyIfExists: true });

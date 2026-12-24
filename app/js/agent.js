@@ -181,7 +181,7 @@ const LIBRARY = {
   },
   'series.attach': (owner, chapters) => api.series.attach(_id(owner), _cap(chapters, MAX_CHAPTERS, 'chapters').map((c) => ({ ...c, id: _id(c?.id) }))),
   'series.reorder': (owner, ids) => api.series.reorder(_id(owner), _cap(ids, MAX_CHAPTERS, 'ids').map(_id)),
-  'series.setLocked': (owner, locked) => { Object.keys(locked || {}).forEach(_id); return api.series.setLocked(_id(owner), locked); },
+  'series.setFields': (owner, fields) => { Object.keys(fields || {}).forEach(_id); return api.series.setFields(_id(owner), fields); },
   'series.setChapterTitle': (owner, gid, title) => api.series.setChapterTitle(_id(owner), _id(gid), String(title ?? '')),
 };
 

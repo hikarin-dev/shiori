@@ -131,6 +131,7 @@ export function createReading({ engine, library = api, signal = (event) => platf
     tags: Array.isArray(item.details?.tags)
       ? item.details.tags.filter((tg) => tg?.type && tg?.name).map((tg) => ({ type: String(tg.type), name: String(tg.name) }))
       : (item.tags || []).map((name) => ({ type: 'tag', name: String(name) })),
+    ...(chapter?.kind === 'volume' ? { kind: 'volume' } : {}),
     ...(!chapter && Number(item.details?.posted) > 0 ? { uploadDate: Number(item.details.posted) } : {}),
     ...(chapter ? { seriesSourceId: String(item.ref), seriesTitle: titleOf(item.title), seriesSourceCover: item.cover ?? null, joinsSeries: true } : {}),
     ...((chapter ?? item).extra !== undefined ? { sourceMetadata: (chapter ?? item).extra } : {}),

@@ -55,7 +55,7 @@ export interface Details { numPages?: number; numChapters?: number; tags?: Tagge
 export interface Entry { ref: string; title: string; cover?: string; details?: Details; short?: string }
 export interface TodayItem extends Entry {
   direction?: string; length?: number; thumbs?: boolean; extra?: Json;
-  chapters?: { ref: string; title: string; locked: boolean; length?: number; thumbs?: boolean; extra?: Json }[];
+  chapters?: { ref: string; title: string; locked: boolean; number?: number; kind?: 'volume'; language?: string; groups?: string[]; length?: number; thumbs?: boolean; extra?: Json }[];
 }
 export interface TodayThumb { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } }
 /** `page`, with the code `check`: the site's page a person passes what it shows them first on. */
@@ -151,8 +151,11 @@ export function cardOf(card: Card, m: Manifest, short?: string): Entry {
   return { ref: card.ref, title: titleOf(card.title), ...(card.cover !== undefined ? { cover: pictureValue(card.cover) } : {}),
     ...(details ? { details } : {}), ...(short !== undefined ? { short } : {}) };
 }
-/** A chapter's row: its number and its title, else its ref; its page count where the list says it, and its `extra`. */
+/** A chapter's row: its number and its title, else its ref; the number alone, its kind, its language
+ * and the groups it is by, where the source says them; its page count where the list says it, and its `extra`. */
 export const chapterOf = (c: Chapter) => ({ ref: c.ref, title: [c.number !== undefined ? `#${c.number}` : '', c.title ?? ''].filter(Boolean).join(' ') || c.ref, locked: !!c.lock,
+  ...(c.number !== undefined ? { number: c.number } : {}), ...(c.kind ? { kind: c.kind } : {}),
+  ...(c.language ? { language: c.language } : {}), ...(c.groups?.length ? { groups: c.groups } : {}),
   ...(c.pages !== undefined ? { length: c.pages } : {}), ...(c.thumbs ? { thumbs: true } : {}), ...(c.extra !== undefined ? { extra: c.extra } : {}) });
 /** An item: a series with its chapters (`chapters` its roster), else a single work (`chapters` null). */
 export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, short?: string): TodayItem {

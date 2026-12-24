@@ -85,10 +85,12 @@ test('an item: a series with its chapters, or a single work with its length and 
   ], m);
   assert.deepEqual(series, {
     ref: 's', title: 'Series', details: { japanese: 'シリーズ' }, direction: 'vertical',
-    chapters: [{ ref: 'c1', title: '#1 Start', locked: false }, { ref: 'c2', title: '#2', locked: false }, { ref: 'c3', title: 'Extra', locked: true }, { ref: 'c4', title: 'c4', locked: false }],
+    chapters: [{ ref: 'c1', title: '#1 Start', locked: false, number: 1 }, { ref: 'c2', title: '#2', locked: false, number: 2 }, { ref: 'c3', title: 'Extra', locked: true }, { ref: 'c4', title: 'c4', locked: false }],
   });
-  assert.deepEqual(chapterOf({ ref: 'v', kind: 'volume', number: 3 }), { ref: 'v', title: '#3', locked: false });
-  assert.deepEqual(chapterOf({ ref: 'p', number: 4, pages: 9, thumbs: true }), { ref: 'p', title: '#4', locked: false, length: 9, thumbs: true });
+  assert.deepEqual(chapterOf({ ref: 'v', kind: 'volume', number: 3 }), { ref: 'v', title: '#3', locked: false, number: 3, kind: 'volume' });
+  assert.deepEqual(chapterOf({ ref: 'r', number: 34, title: 'Home', language: 'en', groups: ['A', 'B'] }),
+    { ref: 'r', title: '#34 Home', locked: false, number: 34, language: 'en', groups: ['A', 'B'] });
+  assert.deepEqual(chapterOf({ ref: 'p', number: 4, pages: 9, thumbs: true }), { ref: 'p', title: '#4', locked: false, number: 4, length: 9, thumbs: true });
   // A Japanese title the same as the one shown says nothing more.
   assert.equal(itemOf({ ref: 'j', title: 'タイトル' }, null, manifest({ defaults: { title: 'ja' } })).details, undefined);
 });

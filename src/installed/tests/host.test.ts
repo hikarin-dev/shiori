@@ -193,7 +193,7 @@ test('details each: a card asked for by its ref is answered alone, from the list
 test('an item: a series with its roster of every part, or a work where a source of both kinds lists no chapters', async () => {
   const series = standIn({ manifests: [manifest()], opens: { example: EXAMPLE } });
   assert.deepEqual(await series.ask('example', 'item', 'one'), { ok: true, value: {
-    ref: 'one', title: 'Item one', short: 'one', chapters: [{ ref: 'c0', title: '#1', locked: false }, { ref: 'c1', title: '#2', locked: false }], versions: { source: '1', spec: '1.1' } } });
+    ref: 'one', title: 'Item one', short: 'one', chapters: [{ ref: 'c0', title: '#1', locked: false, number: 1 }, { ref: 'c1', title: '#2', locked: false, number: 2 }], versions: { source: '1', spec: '1.1' } } });
   const both = standIn({ manifests: [manifest({ kind: 'both' })], opens: { example: (h) => ({ ...(EXAMPLE(h, {}) as object), chapters: undefined }) as never } });
   assert.deepEqual(await both.ask('example', 'item', 'w'), { ok: true, value: { ref: 'w', title: 'Item w', short: 'w', versions: { source: '1', spec: '1.1' } } });
 });
@@ -259,7 +259,7 @@ test('kept handed back: a card\'s, then an item\'s and its chapters\', on item, 
   assert.deepEqual(await k.ask('example', 'link', 'a'), { ok: true, value: 'https://example.org/title/a?t=item' });
   const series = await k.ask('example', 'item', 's');
   assert.deepEqual(series.ok && (series.value as { chapters: unknown[] }).chapters, [
-    { ref: 'c1', title: '#1', locked: false, length: 6, extra: { t: 'c1' } }, { ref: 'c2', title: '#2', locked: true }], 'each chapter\'s count where the list says it, and its extra');
+    { ref: 'c1', title: '#1', locked: false, number: 1, length: 6, extra: { t: 'c1' } }, { ref: 'c2', title: '#2', locked: true, number: 2 }], 'each chapter\'s count where the list says it, and its extra');
   assert.deepEqual(await k.ask('example', 'length', 'c1'), { ok: true, value: 6 });
   assert.equal(paths(k.sent).at(-1), 'pages/c1?t=c1', 'a chapter\'s page list: the chapter\'s own');
   assert.deepEqual(await k.ask('example', 'link', 'c1'), { ok: true, value: 'https://example.org/chapter/c1' }, 'a chapter\'s link by the chapter\'s rule');

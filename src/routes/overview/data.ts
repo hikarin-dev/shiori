@@ -26,6 +26,7 @@
 // (what 1.3 held its whole page back for, _suppressRenderUntil).
 import type { QueryClient } from '@tanstack/react-query';
 import * as api from '@lib/api.js';
+import { memberFields } from '@lib/storage/series-members.js';
 import { SETTLE_MS, galleryKey, readMark, withEdits } from '@/lib/library-query';
 
 export type Ref = { id: string; title: string; number?: unknown; kind?: 'volume'; locked?: true };
@@ -76,7 +77,7 @@ export async function readFrame(client: QueryClient, from: string, key = from): 
   for (const m of members) if (m.id !== ownerId) seed(client, String(m.id), m.entity, started, mark);
   return withFrameEdits(key, {
     found: true, ownerId, isSeries: !!series,
-    refs: members.map((m) => ({ id: String(m.id), title: m.title || '', ...(m.number != null ? { number: m.number } : {}), ...(m.kind === 'volume' ? { kind: 'volume' as const } : {}), ...(m.locked ? { locked: true as const } : {}) })),
+    refs: members.map((m) => ({ id: String(m.id), title: m.title || '', ...memberFields(m) })),
     seriesTitle: meta?.seriesTitle, uploadDate: meta?.uploadDate,
   }, mark);
 }

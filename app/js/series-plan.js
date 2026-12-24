@@ -16,6 +16,7 @@
 import { pickTitle, normalizeTitle } from './titles.js';
 import { BackendError } from './backend-error.js';
 import { memberKind } from './gallery-model.js';
+import { memberFields, sameFields } from './storage/series-members.js';
 
 const _id = (v) => String(v);
 const _tagKey = (t) => `${t.type}:${t.name}`.toLowerCase();
@@ -68,16 +69,15 @@ function _plan() {
 
 // A series list entry's kind, as the gallery it names says (a chapter needs none).
 const _kindOf = (meta) => (memberKind(meta) === 'volume' ? { kind: 'volume' } : {});
-// A series list entry's `locked`: a chapter whose source says it can't be read, listed only to keep its place and
-// name (its gallery has no pages). Set and cleared by what the source answers (planChapterLocked).
-const _lockedOf = (entry) => (entry?.locked ? { locked: true } : {});
 
 // Merge `childId` into the series owned by `ownerId` as its next member (the owner keeps its id),
 // listed as a chapter or a volume as the gallery says. A child that is itself a series is flattened
 // in, its members re-parented. Tags from every absorbed
 // gallery are unioned into the owner's `seriesTags`; chapter `tags` stay chapter-local. `opts.title`
-// overrides the default chapter title (the child's own gallery title); `opts.locked` lists it locked.
-// Several at once, in one command: `childId` a list of { id, title?, locked? }, each joined as one alone
+// overrides the default chapter title (the child's own gallery title); the rest of `opts` is what the list says of it
+// (series-members.js memberFields: `locked`, a chapter whose source says it can't be read, listed only to keep its place
+// and name, set and cleared by what the source answers, planChapterFields).
+// Several at once, in one command: `childId` a list of { id, title?, … }, each joined as one alone
 // would be, in that order. A gallery attached has joined: its `joinsSeries` mark (browse-read.js) is cleared
 // with the same write.
 export function planAttach(s, ownerId, childId, opts = {}) {
@@ -119,7 +119,7 @@ export function planAttach(s, ownerId, childId, opts = {}) {
       for (const c of childChapters) {
         const cid = _id(c.id);
         if (present.has(cid)) continue;
-        chapters.push({ id: cid, title: c.title || '', ...(c.number != null ? { number: c.number } : {}), ..._kindOf(c), ..._lockedOf(c) });
+        chapters.push({ id: cid, title: c.title || '', ...memberFields(c) });
         present.add(cid);
         if (!childSeriesTags) { const cm = s.meta(cid); if (cm) tagLists.push(cm.tags); }
         if (cid !== childId) plan.write(cid, { parentId: ownerId });
@@ -128,7 +128,7 @@ export function planAttach(s, ownerId, childId, opts = {}) {
       plan.write(childId, { chapters: null, seriesTitle: '', seriesTags: null });
     } else {
       const title = kid.title != null ? kid.title : (pickTitle(childMeta, 'en') || '');
-      chapters.push({ id: childId, title, ..._kindOf(childMeta), ..._lockedOf(kid) });
+      chapters.push({ id: childId, title, ...memberFields(kid), ..._kindOf(childMeta) });
       present.add(childId);
       tagLists.push(childMeta.tags);
     }
@@ -261,22 +261,22 @@ export function planChapterTitle(s, ownerId, chapterId, title) {
   return plan;
 }
 
-// Chapters listed locked or not, as their source now says: `locked` maps a chapter's id to whether it is. A locked
-// chapter isn't counted among the series' chapters (its totals). Results in whether anything changed.
-export function planChapterLocked(s, ownerId, locked) {
+// What the source now says of a series' chapters: `fields` maps a chapter's id to what changed (series-members.js
+// memberFields' parts: a number, language or groups it says; `locked` true or false). What it doesn't say stays.
+export function planChapterFields(s, ownerId, fields) {
   ownerId = _id(ownerId);
   const ownerMeta = s.meta(ownerId);
   if (ownerMeta === undefined) return s.need([ownerId]);
   const plan = _plan();
   plan.result = false;
   if (!ownerMeta || !Array.isArray(ownerMeta.chapters)) return plan;
-  const want = new Map(Object.entries(locked || {}).map(([id, on]) => [_id(id), !!on]));
+  const said = new Map(Object.entries(fields || {}).map(([id, f]) => [_id(id), f]));
   const chapters = ownerMeta.chapters.map((c) => {
-    const id = _id(c.id);
-    if (!want.has(id) || want.get(id) === !!c.locked) return c;
+    const { number, kind, locked, language, groups, ...rest } = c;
+    const next = memberFields({ ...c, ...said.get(_id(c.id)) });
+    if (!said.has(_id(c.id)) || sameFields(next, c)) return c;
     plan.result = true;
-    const { locked: _, ...rest } = c;
-    return want.get(id) ? { ...rest, locked: true } : rest;
+    return { ...rest, ...next };
   });
   if (!plan.result) return plan;
   plan.write(ownerId, { chapters });

@@ -37,7 +37,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { plans, model, titles, pageSize, files as galleryFilesModule, galleryExport, lifecycle, linked as linkedSource, personal, manifest as format, temporary, BackendError } from './shared.js';
+import { plans, model, titles, pageSize, files as galleryFilesModule, galleryExport, lifecycle, linked as linkedSource, personal, manifest as format, temporary, members, BackendError } from './shared.js';
 import { disk, folderStore, writeNewIn } from './folder-store.js';
 import { FileLibrary, libraryId, sourceToken } from './files.js';
 import { Folders } from './folders.js';
@@ -45,7 +45,7 @@ import { WriteMeter } from './writes.js';
 import * as linked from './linked.js';
 import { folderStands, followUnpacked } from './scan.js';
 
-const { planAttach, planRemove, planReorder, planChapterTitle, planChapterLocked, planWrite, planDelete, planDeleteSeries, planRelink } = plans;
+const { planAttach, planRemove, planReorder, planChapterTitle, planChapterFields, planWrite, planDelete, planDeleteSeries, planRelink } = plans;
 const { isSeriesMeta, effectiveTagsOf, LANG_NAME_TO_CODE, uploadDateSeconds } = model;
 const { normalizeTitle, migrateTitle } = titles;
 const { medianPage, describePage, headerSize } = pageSize;
@@ -1768,14 +1768,13 @@ export class Library {
     // A chapter whose folder is hidden or removed is out of the library meanwhile: not listed.
     const chapters = (Array.isArray(meta?.chapters) ? meta.chapters : []).filter(c => !this.unmounted(String(c?.id)));
     const entities = await this.getGalleriesByIds(chapters.map(c => c.id));
-    return chapters.map((c, i) => ({ id: String(c.id), title: c.title || '', ...(c.number != null ? { number: c.number } : {}),
-      ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: true } : {}), entity: entities[i] || null }));
+    return chapters.map((c, i) => ({ id: String(c.id), title: c.title || '', ...members.memberFields(c), entity: entities[i] || null }));
   }
 
   // A series command (series-plan.js) in one transaction: its plan reads what it needs, then its
   // writes, deletions and the totals of every series it touched commit together, or nothing does.
   async seriesCommand(name, ...args) {
-    const planOf = { attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterLocked: planChapterLocked,
+    const planOf = { attach: planAttach, remove: planRemove, reorder: planReorder, chapterTitle: planChapterTitle, chapterFields: planChapterFields,
       write: planWrite, delete: planDelete, deleteSeries: planDeleteSeries, relink: planRelink }[name];
     if (!planOf) throw new BackendError('invalid', `no series command ${name}`);
     const metas = new Map(), stats = new Map(), children = new Map();

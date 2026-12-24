@@ -44,24 +44,24 @@ async function until(fn, what) {
 
 // A stand-in engine: source 'alpha', each item a series of `chapters` ("Chapter <i + 1>", ref "<ref>#<i>", `locked`
 // by index), each chapter two pages. fail(true): item() fails as unavailable; list(chapters, locked): the source's
-// list from now on.
+// list from now on; say(fields): what it says of each chapter besides, by index.
 function standIn({ chapters = 5, locked = [] } = {}) {
   const asked = { item: 0, pages: [], cover: 0 };
-  let failing = false;
+  let failing = false, said = {};
   const engine = {
     sources: () => [{ id: 'alpha', name: 'Alpha', lists: [], search: false, signIn: false }],
     item: async (source, ref) => {
       asked.item++;
       if (failing) throw Object.assign(new Error('no answer'), { code: 'unavailable' });
       return { ref, title: `Series ${ref}`, cover: `cover:${ref}`, tags: ['Action'],
-        chapters: Array.from({ length: chapters }, (_, i) => ({ ref: `${ref}#${i}`, title: `Chapter ${i + 1}`, locked: locked.includes(i) })) };
+        chapters: Array.from({ length: chapters }, (_, i) => ({ ref: `${ref}#${i}`, title: `Chapter ${i + 1}`, locked: locked.includes(i), ...said[i] })) };
     },
     pages: async (source, ref) => { asked.pages.push(ref); return [`${ref}|1`, `${ref}|2`]; },
     page: async (source, value) => ({ bytes: new Uint8Array([Number(value.split('|').at(-1)), 7]).buffer, type: 'image/webp' }),
     cover: async () => { asked.cover++; return { bytes: new Uint8Array([9]).buffer, type: 'image/png' }; },
     link: async (source, ref) => `https://example.com/${source}/${ref}`,
   };
-  return { engine, asked, fail: (on) => { failing = on; }, list: (n, l) => { chapters = n; locked = l; } };
+  return { engine, asked, fail: (on) => { failing = on; }, list: (n, l) => { chapters = n; locked = l; }, say: (fields) => { said = fields; } };
 }
 
 // A page's reading and series over `engine`; with `listen`, joining on every keep here (as boot-core.js wires it).
@@ -167,6 +167,30 @@ test('a later settle follows the source: a new chapter at its place, locked ones
   s.list(2, []);
   await p.series.settle('alpha', 'later-on', await s.engine.item('alpha', 'later-on'));
   assert.deepEqual((await inSeries(c0, [all[0], all[3], all[1], all[2], c4])).locked, [1], 'the first opened; what it no longer lists as it was');
+});
+
+test('each chapter carries its number, language and groups into the series, one there already is given them, and nothing said is lost', async (t) => {
+  const s = standIn({ chapters: 2 });
+  const p = page(t, s.engine);
+  const { 0: c0 } = await readAll(p, s.engine, 'released', [0]);
+  await api.galleries.keep(c0);
+  const first = await madeAll('released', [0, 1]);
+  await inSeries(c0, first);
+  const says = async () => (await api.meta.get(c0)).chapters.map(({ id: _, title: __, ...rest }) => rest);
+  assert.deepEqual(await says(), [{}, {}], 'a source that says nothing');
+  const one = { number: 1, language: 'en', groups: ['Alpha Team'] }, two = { number: 2, language: 'ja' }, vol = { number: 1, kind: 'volume', language: 'en' };
+  s.say({ 0: one, 1: two, 2: vol });
+  s.list(3, [1]);
+  await p.series.settle('alpha', 'released', await s.engine.item('alpha', 'released'));
+  assert.deepEqual(await says(), [one, { ...two, locked: true }, vol]);
+  assert.deepEqual((await api.series.chapters(c0)).map((m) => m.groups ?? null), [['Alpha Team'], null, null], 'the members as the overview is given them');
+  const [volume] = await gidsOf('released', [2]);
+  assert.equal((await api.meta.get(volume)).kind, 'volume', 'a volume\'s own gallery is one');
+  // The source says less, and unlocks the second: what it said before stays.
+  s.say({});
+  s.list(3, []);
+  await p.series.settle('alpha', 'released', await s.engine.item('alpha', 'released'));
+  assert.deepEqual(await says(), [one, two, vol]);
 });
 
 test('a series reached by two refs that answer one lasting ref is one series: a chapter kept from each joins it', async (t) => {

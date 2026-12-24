@@ -354,7 +354,7 @@ export const series = _typed({
   setChapterTitle: (ownerId, chapterId, title) => backend.seriesCommand('chapterTitle', ownerId, chapterId, title),
   // Chapters listed locked or not ({ [chapterId]: boolean }): a locked chapter keeps its place and name only, and
   // isn't counted among the series' chapters. Resolves whether anything changed.
-  setLocked: (ownerId, locked) => backend.seriesCommand('chapterLocked', ownerId, locked),
+  setFields: (ownerId, fields) => backend.seriesCommand('chapterFields', ownerId, fields),
   write:    (ownerId, chapters, opts) => backend.seriesCommand('write', ownerId, chapters, opts),
   delete:   (ownerId) => backend.seriesCommand('deleteSeries', ownerId),
   refreshTotals: (ownerId, opts) => backend.refreshSeriesAggregate(ownerId, opts),
