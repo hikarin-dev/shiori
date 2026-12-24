@@ -31,7 +31,6 @@
   },
   "stored": {
     "shiori:libMergeSeries": "false",
-    "shiori:schemaSteps": "[\"countsRepaired\",\"seriesShellStatsRepaired\",\"exportSizes\",\"uploadDateBackfilled\",\"seriesPageSizes\",\"uploadDatesInSeconds\"]",
-    "shiori:storageLayout": "\"done\""
+    "shiori:schemaSteps": "[\"countsRepaired\",\"seriesShellStatsRepaired\",\"exportSizes\",\"uploadDateBackfilled\",\"seriesPageSizes\",\"uploadDatesInSeconds\"]"
   }
 }

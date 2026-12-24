@@ -1,8 +1,8 @@
 // storage-settings.js — Settings → Storage's rules that are not drawing, which every page drawing the
 // panel uses: which of its sections show, the write counter's figure and the tip that splits it by
 // kind (this browser's, and a library kept as files' own count), resetting it, the two resets of the
-// danger zone (what each asks, what each clears and in what order), the library upgrades' rows
-// (what each says, and running it), and the stored page thumbnails (their total, clearing them). Moved as they were from 1.3's Settings page.
+// danger zone (what each asks, what each clears and in what order), the library upgrades' row
+// (what it says, and running it), and the stored page thumbnails (their total, clearing them). Moved as they were from 1.3's Settings page.
 
 import * as api from './api.js';
 import * as platform from './platform.js';
@@ -12,10 +12,9 @@ import { t } from './i18n.js';
 import { formatBytes, formatCount } from './format.js';
 import { confirmDialog, alertDialog } from './notice.js';
 
-// `browserUpgrades`: the upgrades only a library this browser keeps has (how its pictures are stored; category and rating).
 export const storageSections = (caps = api.capabilities) => {
   const shown = !!(caps.browserLibrary || caps.archive);
-  return { upgrades: shown, browserUpgrades: !!caps.browserLibrary, stats: shown };
+  return { upgrades: shown, stats: shown };
 };
 
 // ── Reset (two tiers) ──────────────────────────────────────────────────────
@@ -128,49 +127,19 @@ export async function resetWrites() {
 }
 
 // ── Library upgrades ──────────────────────────────────────────────────────
-// Every gallery to today's form. { text, pending } (how many are left).
+// { text, pending }: what the row says, and whether there is anything to do. (What it is: storage-upgrade.js.)
 export async function upgradeStatus() {
-  const { upgradePending } = await import('./storage-upgrade.js');
-  const pending = (await upgradePending()).length;
-  return { text: pending ? t('set.upgrade_status', { n: formatCount(pending) }) : t('set.upgrade_done'), pending };
+  const { updatePending } = await import('./storage-upgrade.js');
+  const pending = await updatePending();
+  return { text: t(pending ? 'set.upgrade_status' : 'set.upgrade_done'), pending };
 }
 
-export async function upgradeEvery() {
-  const { upgradeAll } = await import('./storage-upgrade.js');
-  await upgradeAll();
-}
-
-// Pages stored before images were kept apart convert as their galleries change, or all at once here.
-
-// { text, remaining }: what the image storage row says, and whether anything is left to convert.
-export async function layoutStatus() {
-  const { storageEstimate } = await import('./storage-upgrade.js');
-  const est = await storageEstimate();
-  return { text: est.remaining
-    ? t('set.layout_status', { converted: formatCount(est.converted), pages: formatCount(est.pages), size: formatBytes(est.bytes) })
-    : t('set.layout_done'), remaining: !!est.remaining };
-}
-
-export async function convertLayout() {
-  const { convertNow } = await import('./storage-upgrade.js');
-  platform.kv.set({ storageLayout: 'now' });
-  await convertNow().catch(() => {});
-}
-
-// Category and rating from each gallery's stored source details — offered only while something
-// answers the bridge. { text, pending } (how many are left), or null while it isn't offered.
-export async function classifyStatus() {
-  const { classifyAvailable, classifyPending } = await import('./storage-upgrade.js');
-  const [ok, pending] = await Promise.all([classifyAvailable(), classifyPending()]);
-  if (!ok) return null;
-  return { text: pending.length
-    ? t('set.classify_status', { n: formatCount(pending.length) })
-    : t('set.classify_done'), pending: pending.length };
-}
-
-export async function classifyAll() {
-  const { classifyNow } = await import('./storage-upgrade.js');
-  await classifyNow().catch(() => {});
+export async function upgradeNow() {
+  const { updateLibrary } = await import('./storage-upgrade.js');
+  await updateLibrary().catch((e) => {
+    console.error('[shiori] the library update stopped:', e);
+    return alertDialog({ title: t('upgrade.fail_title'), body: t('upgrade.fail_body'), detail: e?.message, tone: 'error' });
+  });
 }
 
 // ── Page thumbnails ───────────────────────────────────────────────────────

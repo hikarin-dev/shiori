@@ -98,6 +98,6 @@ test('the sections shown for each kind of library, as 1.3\'s page showed them â€
   for (const browserLibrary of [true, false]) for (const archive of [true, false]) {
     const shown = o.sections({ browserLibrary, archive });
     assert.deepEqual(storageSections({ browserLibrary, archive }),
-      { upgrades: browserLibrary || archive, browserUpgrades: shown.upgradesSection !== 'none', stats: shown.statsSection !== 'none' }, JSON.stringify({ browserLibrary, archive }));
+      { upgrades: browserLibrary || archive, stats: shown.statsSection !== 'none' }, JSON.stringify({ browserLibrary, archive }));
   }
 });

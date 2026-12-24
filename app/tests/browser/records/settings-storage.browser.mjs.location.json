@@ -37,8 +37,7 @@
       "desc": "LocationStoredinthisbrowserandinthefoldersbelow.ThisbrowserShioriDesktop"
     },
     "stored": {
-      "shiori:schemaSteps": "[\"countsRepaired\",\"seriesShellStatsRepaired\",\"exportSizes\",\"uploadDateBackfilled\",\"seriesPageSizes\",\"uploadDatesInSeconds\"]",
-      "shiori:storageLayout": "\"done\""
+      "shiori:schemaSteps": "[\"countsRepaired\",\"seriesShellStatsRepaired\",\"exportSizes\",\"uploadDateBackfilled\",\"seriesPageSizes\",\"uploadDatesInSeconds\"]"
     }
   },
   "asked2": {
@@ -66,8 +65,7 @@
     "desc": "LocationStoredinthisbrowserandinthefoldersbelow.ThisbrowserShioriDesktop"
   },
   "stored": {
-    "shiori:schemaSteps": "[\"countsRepaired\",\"seriesShellStatsRepaired\",\"exportSizes\",\"uploadDateBackfilled\",\"seriesPageSizes\",\"uploadDatesInSeconds\"]",
-    "shiori:storageLayout": "\"done\""
+    "shiori:schemaSteps": "[\"countsRepaired\",\"seriesShellStatsRepaired\",\"exportSizes\",\"uploadDateBackfilled\",\"seriesPageSizes\",\"uploadDatesInSeconds\"]"
   },
   "refused": [
     "127.0.0.1:47153",
