@@ -25,13 +25,13 @@ import { pickTitle, migrateTitle } from '@lib/titles.js';
 import { safeExternalUrl } from '@lib/sanitize.js';
 import { galleryLink, helperAvailable } from '@lib/sites.js';
 import { request as helperRequest } from '@lib/ext-bridge.js';
-import { LANG_NAME_TO_CODE } from '@lib/gallery-model.js';
+import { LANG_NAME_TO_CODE, memberKind } from '@lib/gallery-model.js';
 import { TAG_TYPE_LABEL, langDisplayName, tagPatchFor } from '@lib/tag-editor.js';
 // What a press needs beyond what the page reads is loaded at the press (the page draws none of it).
 const zipping = () => import('@lib/zip.js');
 import type { CardHandlers, CardTagRef } from '@/components/gallery-card';
 import { editGallery } from '@/lib/library-query';
-import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRevert, askTranslate, choose, confirmNotice, galleryDetail, intent, isWhole, promptNotice, rpc, seriesDetail, t, type ShownGallery } from '@/lib/gallery-actions';
+import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRevert, askSeriesDownload, askTranslate, choose, confirmNotice, galleryDetail, intent, isWhole, promptNotice, rpc, seriesDetail, t, type ShownGallery } from '@/lib/gallery-actions';
 import type { LibraryJobs } from '@/lib/library-jobs';
 import { PAGES, TOTALS } from './data';
 
@@ -270,16 +270,30 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
       }))?.ok === true);
     }),
 
-    // Download: a series shown merged forwards one intent for the whole series (what to fetch is the
-    // runner's to work out); asked first only when nothing is missing, which can only mean "again".
+    // Download: a series shown merged asks which of its chapters, as its overview does (askSeriesDownload: the first
+    // or the next one lacking pages, the latest, or all, one intent for the whole series: what to fetch is the
+    // runner's to work out); where nothing is missing it can only mean "again", and asks that.
     download: (id) => shown(id, async (g) => {
       if (series(g)) {
-        const known = ((await api.galleries.byIds((g.chapters || []).filter((c) => !c.locked).map((c) => c.id))) as ShownGallery[]).filter(Boolean);
+        const refs = (g.chapters || []).filter((c) => !c.locked);
+        const known = ((await api.galleries.byIds(refs.map((c) => c.id))) as ShownGallery[]).filter(Boolean);
         if (!known.length || !known.some((x) => deps.canDownload(x))) return;
         const nothingMissing = known.every((x) => (x.numPages ?? 0) > 0 && (x.count ?? 0) >= (x.numPages ?? 0));
         if (nothingMissing && !(await confirmNotice({
           title: t('dlg.redl_series_title'), body: t('dlg.redl_series_body'), detail: seriesDetail(g), cover: deps.cover(g.id), ok: t('dlg.redl_ok'),
         }))) return;
+        if (!nothingMissing) {
+          const can = (x: ShownGallery | undefined): x is ShownGallery => !!x && deps.canDownload(x) && !isWhole(x);
+          const byId = new Map(known.map((x) => [String(x.id), x]));
+          const members = (kind: string) => refs.filter((r) => memberKind(r) === kind).map((r) => byId.get(String(r.id)));
+          // (Its chapters; a series of volumes alone, those.)
+          const chapters = members('chapter'), listed = chapters.length ? chapters : members('volume');
+          const first = listed.find(can), latest = listed[listed.length - 1];
+          const picked = await askSeriesDownload({ counts: { first: !!first, next: !!first && first !== listed[0], latest: can(latest), all: known.filter(can).length }, detail: seriesDetail(g), cover: deps.cover(g.id) });
+          if (!picked) return;
+          const one = picked === 'first' ? first : latest;
+          if (picked !== 'all') { if (can(one)) await intent.download(one, false); return; }
+        }
         await rpc({ type: 'CACHE_ALL_PAGES', galleryId: g.id, source: g.source, series: true, overwrite: nothingMissing });
         return;
       }

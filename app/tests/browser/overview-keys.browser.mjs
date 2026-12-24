@@ -209,7 +209,8 @@ test('the keyboard on the overview: every key 1.3\'s answers, as on 1.3\'s page 
   const now = await facts(NEW);
   const was = record(FILE, 'keys');
   // The view's tabs: one Tab stop, the arrows moving between them (F44's choice).
-  assert.deepEqual(now.order, was.order.filter((n) => n !== 'view:volumes'));
+  // The page's name is a button of its own, before its menu's chevron (2026-12-24).
+  assert.deepEqual(now.order, was.order.filter((n) => n !== 'view:volumes').flatMap((n) => (n === '#pageNav' ? ['header:button:Overview', n] : [n])));
   assert.ok(was.order.includes('view:volumes'));
   assert.deepEqual([was.arrowLeft, was.thenSpace], [{ focus: 'view:volumes', rows: 2 }, 2]);
   assert.deepEqual([now.arrowLeft, now.thenSpace], [{ focus: 'view:chapters', rows: 2 }, 4]);

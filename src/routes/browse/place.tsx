@@ -23,9 +23,10 @@ const HERE = 'browse:here';
 
 // The header's: the page menu's look (a ghost Select at its size), after a "/" of its own. `list`: the grid it is
 // over (none: an item's view, from which every source, its own too, is somewhere to go).
-// The grid's own source picked again starts it afresh: its list with nothing searched, filtered or paged (a new entry
-// where that is somewhere else), and the search box emptied of anything typed (`onReset`).
-export function Trail({ t, source, list, q, onReset }: { t: Translate; source: string; list?: string; q?: string; onReset?: () => void }) {
+// The source's name, a button of its own (Select's split), goes to its grid; pressed over the grid it reads it again:
+// its list with nothing searched, filtered or paged (a new entry where that is somewhere else), asked for anew, and
+// the search box emptied of anything typed (`onAgain`). Its own source picked again in the list does the same.
+export function Trail({ t, source, list, q, onAgain }: { t: Translate; source: string; list?: string; q?: string; onAgain: () => void }) {
   const navigate = useNavigate();
   const { search } = useLocation();
   const listing = sources().filter((s) => s.lists.length);
@@ -35,15 +36,16 @@ export function Trail({ t, source, list, q, onReset }: { t: Translate; source: s
     if (to && (id !== source || !list)) goTo(navigate, addressOf({ kind: 'list', source: id, list: chosenList(to), ...(q && to.search ? { q } : {}) }));
   };
   const afresh = () => {
-    if (!list) return;
-    onReset?.();
+    if (!list) { toSource(source); return; }
+    onAgain();
     const path = addressOf({ kind: 'list', source, list });
     if (`browse${search}` !== path) goTo(navigate, path);
+    scrollTo({ top: 0 });
   };
   return (
     <span className="header-trail">
       <span className="brand-sep">/</span>
-      <Select variant="ghost" id="browseSourceNav" className="trail-menu" aria-label={t('browse.source')} value={list ? source : HERE} onValueChange={toSource} onReselect={afresh}
+      <Select variant="ghost" id="browseSourceNav" className="trail-menu" aria-label={t('browse.source')} value={list ? source : HERE} onValueChange={toSource} onReselect={afresh} onPress={afresh}
         options={list ? options : [...options, { value: HERE, label: sourceName(source), icon: <SourceIcon source={source} />, hidden: true }]} />
     </span>
   );

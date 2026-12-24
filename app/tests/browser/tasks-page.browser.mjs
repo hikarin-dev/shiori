@@ -353,7 +353,7 @@ test('a change of language redraws the page in it', async (t) => {
   const row = `.tk-row[data-key="${G.f}:download"]`;
   await page.waitForSelector(row);
   const words = () => page.evaluate((row) => ({ kind: document.querySelector(`${row} .tk-kind`).textContent, stop: document.querySelector(`${row} .tk-stop`).dataset.tip,
-    running: document.querySelector('[data-slot="stat-label"]').textContent, menu: document.getElementById('pageNav').textContent }), row);
+    running: document.querySelector('[data-slot="stat-label"]').textContent, menu: document.querySelector('.app-header .page-nav').textContent }), row);
   assert.deepEqual(await words(), { kind: 'Download', stop: 'Stop', running: 'Running', menu: 'Tasks' });
   await page.evaluate(async () => (await import('/app/js/i18n.js')).setLang('ja'));
   await until(page, (row) => document.querySelector(`${row} .tk-kind`).textContent === 'ダウンロード', row, { what: 'Japanese' });

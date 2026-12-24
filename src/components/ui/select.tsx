@@ -10,6 +10,11 @@
 // §5.3 S01, S06, S09, S12: Settings' selects 38 → 36, the dialogs' 34 → 36, reader settings' 30 → 36
 // with its 11px text → 12; 10px in at the sides on a 1.4 line, as Input (Settings' were 11px in,
 // reader settings' pointer the hand: it takes Settings' arrow).
+//   split    (`onPress`; the ghost's) two pieces in one frame, as a file manager's address bar has them: the
+//            chosen label, a button of its own that goes where it says, and the chevron, which opens the
+//            list. Nothing is drawn round them until they are pointed at: then one frame with a line
+//            between the two, the piece pointed at raised. The list hangs off the pair. As wide as the ghost's
+//            one box, so nothing beside it moves.
 //   width    fill (its place), widest (held at its widest option, so it never jumps between picks:
 //            every label sits in one grid cell, the others invisible — CSS, no measuring) or content.
 //
@@ -130,6 +135,12 @@ const JOINED_DOWN = 'top-[calc(round(nearest,anchor(bottom),var(--dp))_-_max(var
 const JOINED_UP = 'bottom-[calc(round(up,calc(anchor(top)_-_var(--dp)_/_2),var(--dp))_-_max(var(--dp),round(down,1px,var(--dp))))]!';
 const devicePixel = () => 1 / (globalThis.devicePixelRatio || 1);
 
+// The split pair (Select's `onPress`): one frame, its pieces inside it, a line between them; frame and line drawn while
+// it is pointed at, reached by the keyboard or its list shows.
+const SPLIT = 'group/split inline-flex h-[26px] min-w-0 items-stretch rounded-6 border border-solid border-transparent whitespace-nowrap text-foreground select-none transition-[border-color] duration-fast ease-standard hover:border-border-hover has-focus-visible:border-border-hover has-data-unrolled:border-border-hover';
+const PIECE = 'flex items-center border-0 border-solid bg-transparent p-0 text-left text-foreground cursor-pointer transition-[background-color,border-color] duration-fast ease-standard hover:bg-secondary disabled:cursor-default';
+const SPLIT_LINE = 'shrink-0 border-l border-transparent group-hover/split:border-border-hover group-has-focus-visible/split:border-border-hover group-has-data-unrolled/split:border-border-hover';
+
 // The list's options line up with the box's text: their side padding is the box's.
 // The rows' box at a rounded end of the list: how far the list's corner curves past it (--clear), and
 // the room it keeps inside itself there (--end): 4px, less what the box stands off where it is the box
@@ -153,6 +164,8 @@ type Props = {
   // The option already chosen picked again from the drawn list (no change of value). The system's picker says
   // nothing of it: a native <select> tells only a change.
   onReselect?: (value: string) => void;
+  // Its label is a button of its own that does this, and its chevron alone opens the list (split, above).
+  onPress?: () => void;
   variant?: Variant;
   size?: Size;
   width?: 'fill' | 'widest' | 'content';
@@ -188,7 +201,7 @@ function Label({ options, value, width }: { options: SelectOption[]; value: stri
   );
 }
 
-function Select({ options, value, defaultValue, onValueChange, onReselect, variant = 'field', size, width, disabled, name, id, className, native, ...rest }: Props) {
+function Select({ options, value, defaultValue, onValueChange, onReselect, onPress, variant = 'field', size, width, disabled, name, id, className, native, ...rest }: Props) {
   const s: Size = size ?? (variant === 'toolbar' ? 'toolbar' : variant === 'ghost' ? 'xs' : 'default');
   const w = width ?? (variant === 'toolbar' ? 'widest' : variant === 'ghost' ? 'content' : 'fill');
   const coarse = useSyncExternalStore(subscribe, isCoarse, () => false);
@@ -217,6 +230,29 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, varia
   const cursor = CURSOR[variant];
   const boxClass = cn(box({ variant, size: s, width: w }), TEXT[s], cursor, cursor === 'cursor-pointer' && 'disabled:cursor-default data-disabled:cursor-default', BOX_STATES, OPEN_EDGE[variant], className);
   const trigger = useRef<HTMLButtonElement>(null);
+
+  // The split pair's frame round its two pieces, its label's button in it.
+  const pair = (chevron: ReactNode) => (
+    <span data-slot="select-split" className={cn(SPLIT, TEXT[s], className)} style={{ anchorName: anchor } as CSSProperties}>
+      <button type="button" data-slot="select-press" disabled={disabled} onClick={onPress} className={cn(PIECE, 'min-w-0 shrink rounded-l-[5px] pr-[4px] pl-[6px]')}>
+        <Label options={options} value={current} width={w} />
+      </button>
+      {chevron}
+    </span>
+  );
+
+  if (onPress && (!ANCHORS || (native ?? coarse))) {
+    // The system's picker, over the chevron's piece alone (a finger's 40 tall there, and 8px past its end).
+    return pair(
+      <span className={cn(PIECE, SPLIT_LINE, 'relative w-[18px] justify-center rounded-r-[5px] has-focus-visible:outline-2 has-focus-visible:outline-solid has-focus-visible:outline-ring')}>
+        <Chevron className="ml-0" />
+        <select id={id} name={name} disabled={disabled} value={current} onChange={(e) => choose(e.target.value)}
+          className="absolute left-0 -right-[8px] -inset-y-[8px] w-[calc(100%+8px)] cursor-pointer appearance-none opacity-0" {...rest}>
+          {options.map((o) => <option key={o.value} value={o.value} className={o.className} title={o.title} disabled={o.disabled} hidden={o.hidden}>{o.label}</option>)}
+        </select>
+      </span>,
+    );
+  }
 
   if (!ANCHORS || (native ?? coarse)) {
     // The system's picker, over a box drawn as the other's.
@@ -265,20 +301,30 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, varia
       disabled={disabled}
       name={name}
     >
-      <SelectPrimitive.Trigger
-        id={id}
-        ref={trigger}
-        data-slot="select-trigger"
-        data-variant={variant}
-        data-up={up ? '' : undefined}
-        data-unrolled={unrolled ? '' : undefined}
-        style={{ anchorName: anchor } as CSSProperties}
-        className={cn(boxClass, '[&[data-popup-open]_svg]:[--turn:1] [&:is(:hover,[data-popup-open])_svg]:text-muted-foreground')}
-        {...rest}
-      >
-        <Label options={options} value={current} width={w} />
-        <Chevron />
-      </SelectPrimitive.Trigger>
+      {onPress ? pair(
+        <SelectPrimitive.Trigger
+          id={id} ref={trigger} data-slot="select-trigger" data-variant={variant} data-unrolled={unrolled ? '' : undefined}
+          className={cn(PIECE, SPLIT_LINE, 'w-[18px] justify-center rounded-r-[5px] data-popup-open:bg-secondary [&[data-popup-open]_svg]:[--turn:1] [&:is(:hover,[data-popup-open])_svg]:text-muted-foreground')}
+          {...rest}
+        >
+          <Chevron className="ml-0" />
+        </SelectPrimitive.Trigger>,
+      ) : (
+        <SelectPrimitive.Trigger
+          id={id}
+          ref={trigger}
+          data-slot="select-trigger"
+          data-variant={variant}
+          data-up={up ? '' : undefined}
+          data-unrolled={unrolled ? '' : undefined}
+          style={{ anchorName: anchor } as CSSProperties}
+          className={cn(boxClass, '[&[data-popup-open]_svg]:[--turn:1] [&:is(:hover,[data-popup-open])_svg]:text-muted-foreground')}
+          {...rest}
+        >
+          <Label options={options} value={current} width={w} />
+          <Chevron />
+        </SelectPrimitive.Trigger>
+      )}
       {/* (In a stuck box the portal's own element is no box of its own: it would be an item of the header's row.) */}
       <SelectPrimitive.Portal container={holder ?? undefined} className={holder ? 'contents' : undefined}>
         <SelectPrimitive.Positioner

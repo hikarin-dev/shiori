@@ -81,6 +81,9 @@ export class Source {
 
   // ── Lists ──
 
+  /** The person asked for its lists again: none is answered from what was kept. */
+  refresh(): void { this.lists.clear(); }
+
   list(kind: string, next: Json = null, how?: How, ask: Ask = {}): Promise<Part<Card>> {
     if (!this.manifest.lists.some((list) => (typeof list === 'string' ? list : list.id) === kind)) return Promise.reject(new SourceError('changed', `the manifest names no list "${kind}"`));
     return this.listed('list', [kind, next, ...(how ? [how as unknown as Json] : [])], ask);

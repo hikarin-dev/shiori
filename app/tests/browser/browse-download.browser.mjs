@@ -91,7 +91,9 @@ test('the library card\'s Download, stopped: it ends after the page under way an
   await go(page, '/library');
   const button = `#grid > .card .card-btn-dl[data-id="${gid}"]`;
   await until(page, (b) => !!document.querySelector(b), button, { what: 'its card' });
-  await page.click(button);
+  // (Its series asks which chapters: the first, picked.)
+  const first = async () => { await page.click(button); await until(page, question, true, { what: 'which chapters' }); await pressIn(page, 'Download'); };
+  await first();
   await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length >= 2, gid, { what: 'two pages stored' });
   await until(page, (b) => document.querySelector(b)?.classList.contains('cancelling'), button, { what: 'its Stop' });
   await page.click(button);
@@ -105,7 +107,7 @@ test('the library card\'s Download, stopped: it ends after the page under way an
   assert.deepEqual(await page.evaluate(async (gid) => (await (await import('/app/js/platform.js')).jobsPending.all()).filter((e) => e.key === `${gid}:download`), gid), [], 'not resumed');
   // Download again: the rest.
   await until(page, (b) => !document.querySelector(b)?.classList.contains('cancelling') && !document.querySelector(b)?.disabled, button, { what: 'Download again' });
-  await page.click(button);
+  await first();
   await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 12, gid, { what: 'all twelve' });
   const all = await asked(page, ref);
   assert.deepEqual(all.toSorted((a, b) => a - b), Array.from({ length: 12 }, (_, i) => i + 1), `each page asked once (${all})`);

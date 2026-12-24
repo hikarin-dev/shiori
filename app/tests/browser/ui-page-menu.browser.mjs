@@ -1,7 +1,8 @@
 // ui-page-menu.browser.mjs — PageMenu (src/components/ui/page-menu.tsx) as /components shows it: the
 // pages it offers (a gallery's overview only where the address names a gallery, the reader only in
 // the reader), and choosing one: a route change (no load), every page it offers being drawn by the one
-// page; under a coarse pointer the system's picker (T15), as wide as the drawn box. (Until the overview's
+// page; under a coarse pointer the system's picker (T15), over the chevron's piece. Its name is a button of its own
+// (what it does: browse-afresh.browser.mjs). (Until the overview's
 // switch, 2026-11-25, a gallery's overview was a page it loaded; the reader, offered only in the reader,
 // whose menu is the reader's own, was a page with a file of its own until 2026-11-26.)
 import test, { before, after } from 'node:test';
@@ -31,8 +32,10 @@ async function offered(page, sel) {
 test('the pages it offers, and its box', async (t) => {
   const page = await componentsPage(t, browser, origin);
   if (!page) return;
-  assert.deepEqual(await page.$eval(MENU, (el) => [el.className.includes('page-nav'), el.dataset.page, el.getAttribute('aria-label'), el.getBoundingClientRect().height, el.textContent]),
-    [true, 'library', 'Go to page', 26, 'Library']);
+  assert.deepEqual(await page.$eval(MENU, (el) => {
+    const pair = el.closest('.page-nav');
+    return [el.dataset.page, el.getAttribute('aria-label'), pair.getBoundingClientRect().height, pair.querySelector('[data-slot="select-press"]').textContent];
+  }), ['library', 'Go to page', 26, 'Library']);
   assert.deepEqual(await offered(page, MENU), ['Library', 'Settings', 'Tasks'], 'no overview without a gallery, no reader outside it');
   await page.keyboard.press('Escape');
   // An address naming a gallery: its overview is offered too.
@@ -69,14 +72,14 @@ test('choosing a page the one page draws is a route change, no load', async (t) 
   assert.deepEqual(page.problems, []);
 });
 
-test('under a coarse pointer it is the system\'s picker, as wide as the drawn box (its chosen label), and goes as the other', async (t) => {
+test('under a coarse pointer it is the system\'s picker, a finger\'s 40 tall over the chevron, the pair as wide as its chosen label asks, and goes as the other', async (t) => {
   const page = await componentsPage(t, browser, origin, { width: 390, height: 844, isMobile: true, hasTouch: true });
   if (!page) return;
-  const box = await page.$eval(MENU, (el) => [el.localName, el.getBoundingClientRect().width, el.getBoundingClientRect().height, getComputedStyle(el).paddingRight, [...el.options].map((o) => o.textContent)]);
-  assert.deepEqual([box[0], box[2], box[3], box[4]], ['select', 26, '22px', ['Library', 'Settings', 'Tasks']]);
+  const box = await page.$eval(MENU, (el) => [el.localName, el.closest('.page-nav').getBoundingClientRect().width, el.closest('.page-nav').getBoundingClientRect().height, el.getBoundingClientRect().height, [...el.options].map((o) => o.textContent)]);
+  assert.deepEqual([box[0], box[2], box[3], box[4]], ['select', 26, 40, ['Library', 'Settings', 'Tasks']]);
   const drawn = 6 + 5 + 11 + 6 + await page.$eval(MENU, (el) => {
     const c = document.createElement('canvas').getContext('2d');
-    const s = getComputedStyle(el);
+    const s = getComputedStyle(el.closest('.page-nav').querySelector('[data-slot="select-press"]'));
     c.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
     return c.measureText(el.selectedOptions[0].textContent).width;
   });

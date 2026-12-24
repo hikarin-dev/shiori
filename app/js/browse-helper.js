@@ -29,6 +29,8 @@
 //                        where its item() says `thumbs: true`; asked a part at a time as the grid nears the window)
 //         cover(value) → { dataUrl }  (the picture as served)
 //         link(ref)    → the address of its page at the source, or null
+//         refresh()    → anything: its lists are to be read from its site again (one that keeps none, or doesn't know the
+//                        call, may refuse)
 //         reads(address), with no `source` → { source, ref } of one of its sources, or null
 //       `code` is one of the engine's (browse.js): unavailable, throttled, not-found, sign-in, changed; or check, with
 //       the `page` of the source's site that asks the person something first, which they pass in this browser. No

@@ -78,7 +78,7 @@ test('a source to browse: the button right after the search, Browse in every pag
   await page.waitForSelector('#browseBtn');
   assert.deepEqual(await page.$eval('#browseBtn', (b) => {
     const s = getComputedStyle(b);
-    const m = getComputedStyle(document.getElementById('pageNav'));
+    const m = getComputedStyle(document.querySelector('.page-nav'));
     return [b.previousElementSibling.className.split(' ').includes('search-wrap'), b.localName, new URL(b.href).pathname, b.textContent, b.querySelector('svg'), s.fontSize === m.fontSize, s.fontWeight === m.fontWeight, s.borderTopColor, s.backgroundColor];
   }), [true, 'a', '/browse', 'Browse', null, true, true, 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], 'a link after the search: its word alone, as large and as heavy as the page menu, no frame, no ground at rest');
   assert.deepEqual(await menu(page), ['Library*', 'Settings', 'Tasks', 'Browse']);
@@ -103,7 +103,7 @@ test('a source to browse: the button right after the search, Browse in every pag
 });
 
 // The header's parts (the search box gives way where the button is), and the button.
-const PARTS = ['.app-header', '.app-header .brand-wrap', '.app-header .brand-sep', '#pageNav', '#burgerBtn', '#uploadCbzBtn', '#safeBtn', '#settingsBtn'];
+const PARTS = ['.app-header', '.app-header .brand-wrap', '.app-header .brand-sep', '.page-nav', '#burgerBtn', '#uploadCbzBtn', '#safeBtn', '#settingsBtn'];
 const header = (page) => page.evaluate((parts) => {
   const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return getComputedStyle(el).display === 'none' || !r.width ? 'hidden' : [r.left, r.top, r.width, r.height].map((n) => +n.toFixed(2)); };
   const controls = [...document.querySelectorAll('.app-header :is(a, button, .search-wrap, [data-slot="select"])')].filter((el) => el.getBoundingClientRect().width && !el.closest('.search-wrap button'));
@@ -280,7 +280,7 @@ test('an item: its title, cover, source, tags and chapters in order, a locked on
   assert.equal(await page.evaluate(() => location.search), '?source=alpha&item=alpha-popular-0');
   assert.deepEqual(await page.evaluate(() => ({
     title: document.querySelector('.browse-item h1').textContent,
-    source: document.querySelector('.app-header #browseSourceNav').textContent,
+    source: document.querySelector('.app-header .trail-menu').textContent,
     tags: [...document.querySelectorAll('.browse-info [data-slot="tag"]')].map((e) => [e.localName, e.textContent]),
     heading: document.querySelector('.browse-item h2').textContent,
     chapters: [...document.querySelectorAll('.browse-item li')].map((li) => `${li.textContent}${li.hasAttribute('data-locked') ? ` [${li.querySelector('svg[aria-label]').getAttribute('aria-label')}]` : ''}`),

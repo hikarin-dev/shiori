@@ -389,6 +389,16 @@ export function createBrowse({
       if (!tags.every((tg) => takes.includes(tg.type))) return { items: [], next: null };
       return answered(source, 'search', words, next, details, { ...chosen(filters, sorts, how, 'search'), ...(tags.length ? { tags } : {}) });
     },
+    // The lists and searches of source `id` (null: of every one listed) are asked of it again, not answered from what is
+    // kept here or by who runs it (one that doesn't know the call answers as it would have).
+    async refresh(id = null) {
+      const wanted = all().filter((s) => (id === null ? !isOff(s.id) : s.id === id)).map((s) => s.id);
+      for (const key of [...kept.keys()]) if (wanted.includes(JSON.parse(key)[0])) kept.delete(key);
+      await Promise.all(wanted.filter(theirs).map((s) => ask(s, 'refresh').catch(() => {})));
+    },
+    // Whether pages of what is read from here are fetched by the app (its own sources' here, installed ones' in the
+    // desktop app), and not by a helper: what Settings' preloading is of.
+    fetchesPages: () => here() || installedListed().length > 0,
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
     async item(id, ref) {
       const answer = await ask(id, 'item', ref);
@@ -447,7 +457,8 @@ export function createBrowse({
     // An installed source's: how many pages its item or chapter `ref` has (its page list's); gallery `gid` of it read
     // at page `page`, the desktop app fetching and storing the pages around it from now on; the reader gone from it.
     length: (id, ref) => ask(id, 'length', ref),
-    read: (id, gid, page) => ask(id, 'read', String(gid), Number(page)),
+    // (`ahead`: how many pages each way, or 'all'.)
+    read: (id, gid, page, ahead) => ask(id, 'read', String(gid), Number(page), ahead),
     leave: (id, gid) => ask(id, 'leave', String(gid)),
     // The address of item or chapter `ref`'s own page at the source, or null when its module offers none.
     async link(id, ref) {
@@ -478,4 +489,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, runsInstalled, installedNames, length, read, leave, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });
+export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, runsInstalled, installedNames, length, refresh, fetchesPages, read, leave, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });

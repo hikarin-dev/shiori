@@ -63,11 +63,11 @@ test('a chapter pressed opens in the reader; its pages come around where it is r
   assert.deepEqual(await page.$$eval('.browse-item li', (ls) => ls.map((l) => [!!l.querySelector('button.browse-chapter'), l.querySelector('.browse-held')?.textContent ?? ''])), [[true, ''], [true, ''], [true, '']]);
   await page.click('.browse-item li:first-child button.browse-chapter');
   const gid = await until(page, () => location.pathname === '/reader' && new URLSearchParams(location.search).get('g'), null, { what: 'the reader' });
-  // Its thirty pages laid out from its metadata; the first nine asked for, and no more.
+  // Its thirty pages laid out from its metadata; the first four asked for, and no more.
   await until(page, () => document.querySelectorAll('#stripView .page-wrap').length === 30, null, { what: 'thirty places' });
-  await until(page, async () => (await (await import('/app/js/api.js')).pages.list(new URLSearchParams(location.search).get('g'))).length === 9, null, { what: 'nine pages stored' });
+  await until(page, async () => (await (await import('/app/js/api.js')).pages.list(new URLSearchParams(location.search).get('g'))).length === 4, null, { what: 'four pages stored' });
   await sleep(800);
-  assert.deepEqual(numbers(await asked(page)), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(numbers(await asked(page)), [1, 2, 3, 4]);
   assert.ok((await asked(page)).every((s) => s.startsWith('alpha-popular-0#0 ')), 'the chapter pressed');
   assert.equal(await page.evaluate(() => globalThis.__standIn.requests.filter((u) => u.includes('/pages/')).length), 1, 'its pages listed once');
   await until(page, () => document.querySelector('#stripView .page-wrap[data-page="1"] img')?.naturalWidth > 0, null, { what: 'page 1 drawn' });
@@ -83,8 +83,8 @@ test('a chapter pressed opens in the reader; its pages come around where it is r
   const shown = await page.evaluate(() => [...document.querySelectorAll('#stripView .page-wrap')].findIndex((w) => w.getBoundingClientRect().bottom > innerHeight / 2) + 1);
   const turned = numbers(await asked(page));
   assert.equal(new Set(turned).size, turned.length, 'no page asked for twice');
-  assert.ok(turned.every((n) => n <= 9 || (n >= 13 && n <= shown + 8)), `only pages near where it was read (${turned}; at ${shown})`);
-  for (let n = 15; n <= 22; n++) assert.ok(turned.includes(n), `page ${n} asked for`);
+  assert.ok(turned.every((n) => n <= 4 || (n >= 11 && n <= shown + 3)), `only pages near where it was read (${turned}; at ${shown})`);
+  for (let n = 15; n <= 18; n++) assert.ok(turned.includes(n), `page ${n} asked for`);
   const stored = (await page.evaluate(async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).map((p) => p.pageNum), gid)).sort((a, b) => a - b);
   assert.deepEqual(stored, turned, 'each stored as it came');
   // The library page shows nothing of it.

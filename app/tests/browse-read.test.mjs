@@ -17,7 +17,7 @@ globalThis.location ??= new URL('http://localhost:5500/reader');
 
 const api = await import('../js/api.js');
 const { send } = await import('../js/ext-bridge.js');
-const { createReading, around, BEHIND, AHEAD } = await import('../js/browse-read.js');
+const { createReading, around, preload } = await import('../js/browse-read.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, what) {
@@ -55,12 +55,23 @@ function standIn({ pages = 20 } = {}) {
 const pageNums = (values) => values.map((v) => Number(v.split('|')[1]));
 const item = (ref, extra = {}) => ({ ref, title: `Series ${ref}`, cover: `cover:${ref}`, tags: ['Action'], chapters: [{ ref: `${ref}#1`, title: 'Chapter 1' }], ...extra });
 
-test('the pages a position asks for: the one shown, then nearest first, one before and eight after', () => {
-  assert.deepEqual([BEHIND, AHEAD], [1, 8]);
-  assert.deepEqual(around(1, 20), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.deepEqual(around(5, 20), [5, 6, 4, 7, 8, 9, 10, 11, 12, 13]);
-  assert.deepEqual(around(19, 20), [19, 20, 18]);
-  assert.deepEqual(around(1, 1), [1]);
+test('the pages a position asks for: the one shown, then nearest first, as many each way as chosen, or all of them', () => {
+  assert.deepEqual(around(1, 20, 3), [1, 2, 3, 4]);
+  assert.deepEqual(around(5, 20, 3), [5, 6, 4, 7, 3, 8, 2]);
+  assert.deepEqual(around(19, 20, 3), [19, 20, 18, 17, 16]);
+  assert.deepEqual(around(7, 20, 0), [7]);
+  assert.deepEqual(around(2, 5, 'all'), [2, 3, 1, 4, 5]);
+  assert.deepEqual(around(1, 1, 'all'), [1]);
+});
+
+test('how many each way is Settings\' word: three unless chosen', async () => {
+  const { kv } = await import('../js/platform.js');
+  assert.equal(await preload(), 3);
+  kv.set({ browsePreload: '10' });
+  assert.equal(await preload(), 10);
+  kv.set({ browsePreload: 'all' });
+  assert.equal(await preload(), 'all');
+  kv.set({ browsePreload: '3' });
 });
 
 test('open: a temporary gallery with a source\'s metadata and the item\'s cover; the same item again is the same gallery', async () => {
@@ -161,19 +172,34 @@ test('fetching as read: the pages around the position, nearest first, each store
   const stop = reading.follow();
   try {
     at(gid, 'read-1#1', 5);
-    await until(async () => (await api.pages.list(gid)).length === 10, 'pages 4 to 13 stored');
-    assert.deepEqual(pageNums(s.asked.page), [5, 6, 4, 8, 9, 10, 11, 12, 13], 'nearest first, not the stored one');
-    assert.deepEqual((await api.pages.list(gid)).map((p) => p.pageNum), [4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    await until(async () => (await api.pages.list(gid)).length === 7, 'pages 2 to 8 stored');
+    assert.deepEqual(pageNums(s.asked.page), [5, 6, 4, 3, 8, 2], 'nearest first, not the stored one');
+    assert.deepEqual((await api.pages.list(gid)).map((p) => p.pageNum), [2, 3, 4, 5, 6, 7, 8]);
     assert.deepEqual(signals.map((e) => [e.type, e.galleryId, e.pageNum, e.url]).sort((a, b) => a[2] - b[2]),
-      [4, 5, 6, 8, 9, 10, 11, 12, 13].map((n) => ['PAGE_STORED', gid, n, `local://${gid}/${n}.webp`]));
+      [2, 3, 4, 5, 6, 8].map((n) => ['PAGE_STORED', gid, n, `local://${gid}/${n}.webp`]));
     assert.deepEqual([...new Uint8Array(await (await api.pages.blob(gid, 5)).arrayBuffer())], [5, 7], 'stored as served');
     at(gid, 'read-1#1', 5);
     await sleep(100);
-    assert.equal(s.asked.page.length, 9, 'nothing stored is asked for again');
+    assert.equal(s.asked.page.length, 6, 'nothing stored is asked for again');
     at(gid, 'read-1#1', 7);
-    await until(async () => (await api.pages.list(gid)).length === 12, 'pages 14 and 15');
-    assert.deepEqual(pageNums(s.asked.page.slice(9)), [14, 15]);
+    await until(async () => (await api.pages.list(gid)).length === 9, 'pages 9 and 10');
+    assert.deepEqual(pageNums(s.asked.page.slice(6)), [9, 10]);
     assert.deepEqual(s.asked.pages, ['read-1#1'], 'the chapter\'s pages asked for once');
+  } finally { stop(); }
+});
+
+test('all of them chosen: the whole of the chapter being read, nearest first, and none of another', async () => {
+  const s = standIn({ pages: 12 });
+  const reading = createReading({ engine: s.engine, signal: () => {}, ahead: async () => 'all' });
+  const series = item('all-1', { chapters: [{ ref: 'all-1#1', title: 'Chapter 1' }, { ref: 'all-1#2', title: 'Chapter 2' }] });
+  const gid = await reading.open('alpha', series, series.chapters[0]);
+  const stop = reading.follow();
+  try {
+    at(gid, 'all-1#1', 10);
+    await until(async () => (await api.pages.list(gid)).length === 12, 'every page');
+    await sleep(50);
+    assert.deepEqual(pageNums(s.asked.page), [10, 11, 9, 12, 8, 7, 6, 5, 4, 3, 2, 1]);
+    assert.deepEqual(s.asked.pages, ['all-1#1'], 'the other chapter not asked about');
   } finally { stop(); }
 });
 
@@ -189,18 +215,18 @@ test('the position moving drops what wasn\'t started; stopped, nothing more is a
   at(gid, 'move-1#1', 30);
   await sleep(50);
   s.release();
-  await until(async () => (await api.pages.list(gid)).length === 13, 'the three, then 29 to 38');
-  assert.deepEqual(pageNums(s.asked.page), [1, 2, 3, 30, 31, 29, 32, 33, 34, 35, 36, 37, 38], 'pages 4 to 9 dropped');
+  await until(async () => (await api.pages.list(gid)).length === 10, 'the three, then 27 to 33');
+  assert.deepEqual(pageNums(s.asked.page), [1, 2, 3, 30, 31, 29, 32, 28, 33, 27], 'page 4 dropped');
   // Stopped with pictures under way: none of them stored, nothing more asked.
   s.hold();
   at(gid, 'move-1#1', 20);
-  await until(() => s.asked.page.length === 16, 'three more asked');
+  await until(() => s.asked.page.length === 13, 'three more asked');
   stop();
   s.release();
   at(gid, 'move-1#1', 25);
   await sleep(100);
-  assert.equal(s.asked.page.length, 16);
-  assert.equal((await api.pages.list(gid)).length, 13);
+  assert.equal(s.asked.page.length, 13);
+  assert.equal((await api.pages.list(gid)).length, 10);
 });
 
 test('nothing is fetched for a gallery of a source the engine doesn\'t list, or where it lists none', async () => {
@@ -252,7 +278,7 @@ test('the library\'s own gallery of a source: only the pages it lacks, within it
     at(whole, 'whole-1#1', 1);
     await sleep(100);
     assert.deepEqual([s.asked.pages, s.asked.page], [[], []]);
-    at(part, 'part-1#1', 1);
+    at(part, 'part-1#1', 2);
     await until(async () => (await api.pages.list(part)).length === 5, 'pages 3 to 5');
     await sleep(50);
     assert.deepEqual(pageNums(s.asked.page), [3, 4, 5]);
@@ -265,7 +291,7 @@ test('a source the desktop app runs installed: its gallery keeps what the source
   const told = [];
   const engine = { ...s.engine, runsInstalled: async (source) => source === 'beta',
     length: async (source, ref) => { told.push(['length', ref]); return 7; },
-    read: async (source, gid, page) => { told.push(['read', source, gid, page]); return null; },
+    read: async (source, gid, page, ahead) => { told.push(['read', source, gid, page, ahead]); return null; },
     leave: async (source, gid) => { told.push(['leave', source, gid]); return null; } };
   const reading = createReading({ engine, signal: () => {} });
   const versions = { source: 3, spec: '1.0' };
@@ -287,7 +313,7 @@ test('a source the desktop app runs installed: its gallery keeps what the source
   await until(() => told.length === 3, 'two places told');
   stop();
   await until(() => told.length === 4, 'the leaving told');
-  assert.deepEqual(told.slice(1), [['read', 'beta', first, 1], ['read', 'beta', first, 2], ['leave', 'beta', first]]);
+  assert.deepEqual(told.slice(1), [['read', 'beta', first, 1, 3], ['read', 'beta', first, 2, 3], ['leave', 'beta', first]]);
   assert.deepEqual(s.asked.page, [], 'no page fetched here');
 });
 

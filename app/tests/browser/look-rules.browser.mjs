@@ -66,7 +66,7 @@ test('a list opened from the header is drawn where layout puts it, right after t
   const tab = async (i) => { await (await page.$$('#settingsNav [role="tab"]'))[i].click(); await sleep(400); };
   // The header's menu opened; the picture of where its list begins, and where layout says it is.
   const menu = async () => {
-    await page.click('.app-header .page-nav');
+    await page.click('.app-header .page-nav [data-slot="select-trigger"]');
     await until(page, () => !!document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the header\'s list' });
     await sleep(600);
     const at = await page.evaluate(() => {
@@ -101,7 +101,7 @@ test('a list opened from the header is drawn where layout puts it, right after t
   assert.equal(changed.top, loaded.top, 'layout puts the list at one place either way');
   assert.equal(await differing(page, changed.png, loaded.png), 0, 'and it is drawn at that place: the picture after the change is the picture after a load');
   // Placed in the header, it is still a list to choose from: a page chosen is gone to.
-  await page.click('.app-header .page-nav');
+  await page.click('.app-header .page-nav [data-slot="select-trigger"]');
   await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
   await sleep(300);
   await (await page.evaluateHandle(() => [...document.querySelectorAll('[data-slot="select-list"][data-open] [data-slot="select-option"]')].find((o) => o.textContent.trim() === 'Tasks'))).click();

@@ -358,7 +358,7 @@ export class Queue {
    * Read-ahead (L5.2): stores what's missing around the page on screen, nearest first: that page, then
    * outwards, the page after before the page before. A newer place takes over from an older one, and a page
    * already arriving for an older one isn't asked for again. A locked chapter is never asked for (L5.5). As many pages
-   * away as `ahead`, where the person chose one, else as the source's rates say. Fails as the page on screen did.
+   * away as `ahead`, where the person chose one (Infinity: every page there is), else as the source's rates say. Fails as the page on screen did.
    */
   async readAhead(sourceId: string, unit: Unit, n: number, ahead?: number): Promise<void> {
     const mine = ++this.reading;
@@ -372,7 +372,7 @@ export class Queue {
     const have = await this.host.store.stored(unit.gallery);
     const order = [n];
     let onScreen: { failed: unknown } | null = null;
-    for (let step = 1; step <= (ahead ?? ratesOf(source.manifest.rates).ahead); step++) order.push(n + step, n - step);
+    for (let step = 1; step <= Math.min(ahead ?? ratesOf(source.manifest.rates).ahead, pages.length); step++) order.push(n + step, n - step);
     const rule = source.manifest.refs[unit.of] ?? source.manifest.refs.item;
     const key = (p: number) => `${unit.gallery}\n${p}`;
     await pool(order.filter((p) => p >= 1 && p <= pages.length && !have.has(p) && !arriving.has(key(p))), 2, async (p) => {

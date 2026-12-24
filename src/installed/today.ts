@@ -19,7 +19,9 @@
 //                                            where its site names no one or the source can't say (`account` not offered):
 //                                            { name: '' }, signed in with no name
 //   length(ref)                            → how many pages a work or a chapter has: its page list's
-//   read(gallery, page)                    → null: the library's gallery of the source read at that page (./reading.ts)
+//   refresh()                              → null: its lists and searches are asked of the site again from now on
+//   read(gallery, page, ahead?)            → null: the library's gallery of the source read at that page (./reading.ts),
+//                                            `ahead` pages kept ready each way ('all': the whole of it)
 //   leave(gallery)                         → null: the reader left it
 //   reads(address), of all of them        → { source, ref }, or null
 // A picture (a cover, a thumbnail) is handed out as a value of its own, the model's picture as JSON, and taken back
@@ -249,7 +251,8 @@ async function answer(reading: Reading, source: string | null, call: string, arg
       const who = await installed.use(source, async (s) => (s.has.has('account') ? s.account() : null));
       return who ?? ((await installed.signedIn(source)) ? { name: '' } : null);
     }
-    case 'read': return reading.read(source, text(0), Number(args[1]));
+    case 'refresh': return installed.use(source, async (s) => { s.refresh(); return null; });
+    case 'read': return reading.read(source, text(0), Number(args[1]), args[2] === 'all' ? Infinity : typeof args[2] === 'number' ? args[2] : undefined);
     case 'leave': return reading.leave(source, text(0));
     default: throw new SourceError('not-found', `no call ${call}`);
   }

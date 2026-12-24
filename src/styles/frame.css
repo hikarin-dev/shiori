@@ -45,15 +45,14 @@
     color: var(--primary); font-size: var(--text-15); font-weight: 700; letter-spacing: -0.3px;
     line-height: 20px; white-space: nowrap;
   }
-  /* "/" before the page menu (PageMenu), which stands 5px into its gap (it, or the box round it where
-     it is the system's select). */
+  /* "/" before the page menu (PageMenu), which stands 5px into its gap. */
   .brand-sep { flex-shrink: 0; color: var(--input); font-size: var(--text-13); }
-  .header-left > :is(.page-nav, [data-slot="select"]:has(> .page-nav)) { flex-shrink: 0; margin-left: -5px; }
+  .header-left > .page-nav { flex-shrink: 0; margin-left: -5px; }
   /* A place within the page after its menu (a trail: a menu after a "/" of its own), drawn as the page menu is and
      standing as far into its "/"'s gap. It keeps its width (a search box after it gives way first), a long name cut
      short at 240px. */
   .header-trail { display: flex; flex-shrink: 0; min-width: 0; align-items: center; gap: 10px; }
-  .header-trail > :is(.trail-menu, [data-slot="select"]:has(> .trail-menu)) { min-width: 0; max-width: 240px; margin-left: -5px; }
+  .header-trail > .trail-menu { min-width: 0; max-width: 240px; margin-left: -5px; }
   /* The search box's place (SearchField): up to 670px, giving way first. */
   .app-header .search-wrap { position: relative; width: 670px; flex-shrink: 1; display: flex; align-items: center; }
 

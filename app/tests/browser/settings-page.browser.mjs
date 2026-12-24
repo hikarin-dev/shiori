@@ -221,7 +221,7 @@ test('a change of language redraws the whole page in it at once', async (t) => {
   if (!page) return;
   t.after(() => page.evaluate(() => localStorage.setItem('shiori-lang', 'en')).catch(() => {}));
   const words = () => page.evaluate(() => ({ nav: document.getElementById('navLibrary').textContent, about: document.getElementById('aboutBtn').textContent,
-    menu: document.getElementById('pageNav').textContent, title: document.querySelector('#panelLibrary [data-slot="card-title"]').textContent,
+    menu: document.querySelector('.app-header .page-nav').textContent, title: document.querySelector('#panelLibrary [data-slot="card-title"]').textContent,
     quick: document.getElementById('libQuickActionsMode').textContent, lang: document.documentElement.lang }));
   assert.deepEqual(await words(), { nav: 'Library', about: 'About', menu: 'Settings', title: 'Language', quick: 'Show on hover', lang: 'en' });
   await page.evaluate(async () => (await import('/app/js/i18n.js')).setLang('ja'));

@@ -35,7 +35,9 @@ const bytes = (files, site = builtSite()) => files.reduce((n, f) => n + (existsS
 // 3.5 MB from the appearance rework (2026-12-06): every theme's palettes for both modes and the looks any theme takes
 // filled the last of 3.25 (3.251 MB measured then; 3.245 MB before it). 3.6 MB from the reader's pages at screen size
 // (2026-12-12): its two modules and the reader's part of it took the last of 3.5 (3.510 MB measured then).
-const BOOT_BUDGET = 3.6 * 1024 * 1024;
+// 3.75 MB from the installed sources' pages (2026-12-24): their cards, menus and settings in every language took the
+// last of 3.6 (3.61 MB measured then).
+const BOOT_BUDGET = 3.75 * 1024 * 1024;
 
 test('install blocks on code only, within a sane byte budget', () => {
   // The split the sizes below are taken by is the worker's own.

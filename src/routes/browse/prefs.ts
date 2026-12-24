@@ -13,6 +13,7 @@ const TABLE: Record<string, Pref> = {
   libHideAppLangFlag: S.libHideAppLangFlag,
   libShowCategoryTag: S.libShowCategoryTag,
   libQuickActionsMode: S.libQuickActionsMode,   // a grid card's quick actions: 'hover' | 'always' | 'hidden'
+  browseLiveSearch: S.browseLiveSearch,   // searched as it is typed in
   browsePerPage: S.browsePerPage,   // '25' | '50' | '75' | '100' | 'continuous'
 };
 

@@ -699,7 +699,7 @@ export default function Library() {
 
   return (
     <>
-      <LibraryHeader t={t} query={typed} onQueryChange={onQueryChange} totals={totals.data} showTotals={showTotals} onImportFiles={pickImport} onImportFolder={pickFolder}
+      <LibraryHeader t={t} query={typed} onQueryChange={onQueryChange} onAgain={() => { onQueryChange('', 'cleared'); refreshRef.current(); }} totals={totals.data} showTotals={showTotals} onImportFiles={pickImport} onImportFolder={pickFolder}
         safe={safe} onSafe={toggleSafe} />
       <main className="library-page">
         <div className="toolbar flex items-center justify-center gap-[12px] px-[24px] py-[12px] [@media(max-width:600px)]:px-[12px] [@media(max-width:600px)]:py-[10px]">
