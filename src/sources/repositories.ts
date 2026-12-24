@@ -44,8 +44,8 @@ export interface Offer {
   from: string; by: string;
   /** The version there comes after the one installed, and can run here. */
   update?: true;
-  /** It isn't installed, and can't run in this host. */
-  unavailable?: true;
+  /** It isn't installed, and can't run in this host: whether a newer one may run it (packages.ts `cantRun`). */
+  unavailable?: 'update' | 'here';
   /** It is installed, and has settings to choose. */
   settings?: true;
 }
@@ -152,11 +152,14 @@ export function sourceRepositories(o: {
     const repositories = await added(), here = await installed();
     const offered = repositories.flatMap(({ url, index }) => index.map((entry) => ({ entry, url })));
     const sources = new Map<string, Offer>();
-    const offer = (e: IndexEntry, url: string, own?: Kept): Offer => ({
-      id: e.id, name: e.name, ...(e.names ? { names: e.names } : {}), adult: !!e.adult, site: (e.hosts[0] ?? e.id).replace(/^\*\./, ''),
-      installed: own?.version ?? null, version: e.version, from: url, by: o.addresses.nameOf(url),
-      ...(own ? (isLater(e.version, own.version) && !cantRun(e, o.host) ? { update: true as const } : {}) : cantRun(e, o.host) ? { unavailable: true as const } : {}),
-    });
+    const offer = (e: IndexEntry, url: string, own?: Kept): Offer => {
+      const cant = cantRun(e, o.host);
+      return {
+        id: e.id, name: e.name, ...(e.names ? { names: e.names } : {}), adult: !!e.adult, site: (e.hosts[0] ?? e.id).replace(/^\*\./, ''),
+        installed: own?.version ?? null, version: e.version, from: url, by: o.addresses.nameOf(url),
+        ...(own ? (isLater(e.version, own.version) && !cant ? { update: true as const } : {}) : cant ? { unavailable: cant } : {}),
+      };
+    };
     // (One installed is its own repository's, as that has it now, or as it was installed where that has it no more.)
     for (const own of here) sources.set(own.id, offer(offered.find(({ entry, url }) => entry.id === own.id && url === own.from)?.entry ?? own, own.from, own));
     for (const own of here) if ((await settingsHere(own.id, here)).length) sources.get(own.id)!.settings = true;

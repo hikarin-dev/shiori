@@ -103,9 +103,15 @@ export function readWorking(parts: Parts, host: Host, gives: string[] = []): Omi
   return 'fault' in found ? found : ruled(found, undefined, host, gives);
 }
 
-/** Whether an index's entry already says its package can't run in `host`: by its spec, or a need this host doesn't give. */
-export const cantRun = (entry: { spec?: unknown; needs?: unknown }, host: Host): boolean =>
-  !!specReason(entry.spec, host) || (Array.isArray(entry.needs) && entry.needs.some((need) => !host.gives.includes(String(need))));
+/**
+ * Whether an index's entry already says its package can't run in `host`: `update` where a newer one may run it (a spec or
+ * a need this one doesn't know), `here` for a need it knows it doesn't give.
+ */
+export function cantRun(entry: { spec?: unknown; needs?: unknown }, host: Host): false | 'update' | 'here' {
+  const lacking = (Array.isArray(entry.needs) ? entry.needs.map(String) : []).filter((need) => !host.gives.includes(need));
+  if (specReason(entry.spec, host) || lacking.some((need) => !(need in host.lacks))) return 'update';
+  return lacking.length ? 'here' : false;
+}
 
 interface Parts { manifest: Uint8Array; script: Uint8Array; page?: Uint8Array | undefined; capture?: Uint8Array | undefined }
 interface Found { manifest: Manifest; script: string; page?: string; capture?: string }

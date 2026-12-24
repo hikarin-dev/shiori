@@ -23,7 +23,7 @@ import { Section } from './parts';
 import { SourceIcon } from './source-icon';
 import { SourceSettings, type SourceSetting } from './source-settings';
 
-type Offer = { id: string; name: string; names?: Record<string, string>; adult: boolean; site: string; installed: string | null; version: string; from: string; by: string; update?: true; unavailable?: true; settings?: true };
+type Offer = { id: string; name: string; names?: Record<string, string>; adult: boolean; site: string; installed: string | null; version: string; from: string; by: string; update?: true; unavailable?: 'update' | 'here'; settings?: true };
 type Repository = { url: string; name: string; failed?: true };
 type State = { repositories: Repository[]; sources: Offer[] };
 type Answer = { ok: true; state: State; settings?: SourceSetting[] } | { ok: false; code: string; hosts?: string[] };
@@ -130,7 +130,7 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
               <Badge variant="quiet" size="xs" data-slot="version" className="cursor-default" data-tip={t('repo.added_by', { repository: s.by })}>{`v.${s.installed ?? s.version}`}</Badge>
             </span>
           </span>
-          <span className="min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]">{s.unavailable ? t(helper ? 'repo.unavailable_open' : 'repo.unavailable') : s.site}</span>
+          <span className="min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]">{s.unavailable ? t(!helper && s.unavailable === 'update' ? 'repo.unavailable' : 'repo.unavailable_open') : s.site}</span>
           {line(s.id)}
         </div>
         <div className="ml-auto flex flex-none items-center gap-[8px]">
