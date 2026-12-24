@@ -189,3 +189,65 @@ test('a work its source gives as one file once signed in is had so, its pictures
   account = 'someone';
   assert.deepEqual((await run(window)).asked, ['w.zip'], '…or who is');
 });
+
+// A source whose pictures come in two qualities (S6.4), its site's reader showing the lighter.
+const TWO: Open = (h) => ({ ...WORKS(h, undefined as never),
+  pages: async (ref: string) => { const q = String(await h.setting('quality')); return Array.from({ length: 3 }, (_, i) => ({ picture: `https://img.cdn.example.net/${q}/${ref}/${i + 1}.png` })); } } as never);
+function qualities(chosen: string | null = null) {
+  const m = manifest({ kind: 'works', settings: [{ id: 'quality', name: 'Picture quality', kind: 'one', options: [{ id: 'original', name: 'Original' }, { id: 'light', name: 'Light' }], default: 'light' }] });
+  const state = { chosen };
+  const k = standIn({ manifests: [m], opens: { example: TWO }, body, setting: () => state.chosen, choose: (_id, _setting, value) => { state.chosen = value as string; return true; } });
+  const read = async (gid: string, page: number) => { await (await k.reading.around('example', gid, page, 0))!.arrived; };
+  const asked = () => paths(k.sent.splice(0));
+  k.metas.set('g1', { source: 'example', sourceId: 'w' });
+  return { ...k, state, read, asked, downloads: k.reading.downloads, says: async (...args: unknown[]) => { const r = await k.ask('example', 'quality', ...args); return r.ok && r.value; } };
+}
+
+test('a gallery is read in the quality of the site\'s own reader, and on in the quality its pages have, whatever is chosen later', async () => {
+  const k = qualities();
+  await k.read('g1', 1);
+  assert.deepEqual(k.asked(), ['light/w/1.png']);
+  assert.equal(k.metas.get('g1')!.quality, undefined, 'the reader\'s own needs no mark');
+  k.state.chosen = 'original';
+  await k.read('g1', 2);
+  assert.ok(k.asked().includes('light/w/2.png'), 'one with pages goes on in theirs');
+  k.metas.set('g2', { source: 'example', sourceId: 'v' });
+  await k.read('g2', 1);
+  assert.ok(k.asked().includes('original/v/1.png'), 'one with none is read in the one chosen');
+  assert.equal(k.metas.get('g2')!.quality, 'original');
+});
+
+test('downloaded in another quality than its pages have, every page is stored again and the gallery is then in that one; in the same, only what is missing', async () => {
+  const k = qualities();
+  await k.read('g1', 1);
+  k.asked();
+  await k.downloads.run({ galleryId: 'g1', quality: 'light' });
+  assert.deepEqual(k.asked(), ['light/w/2.png', 'light/w/3.png']);
+  await k.downloads.run({ galleryId: 'g1', quality: 'original' });
+  assert.deepEqual(k.asked(), ['original/w/1.png', 'original/w/2.png', 'original/w/3.png']);
+  assert.equal(k.metas.get('g1')!.quality, 'original');
+  assert.deepEqual(await k.says('g1'), { options: [{ id: 'original', name: 'Original' }, { id: 'light', name: 'Light' }], chosen: null, held: 'original' });
+});
+
+test('one with translations keeps its quality, unless replacing them was agreed to (overwrite)', async () => {
+  const k = qualities();
+  await k.read('g1', 1);
+  k.asked();
+  k.metas.get('g1')!.translated = true;
+  await k.downloads.run({ galleryId: 'g1', quality: 'original' });
+  assert.deepEqual(k.asked(), ['light/w/2.png', 'light/w/3.png']);
+  assert.equal(k.metas.get('g1')!.quality, undefined);
+  await k.downloads.run({ galleryId: 'g1', quality: 'original', overwrite: true });
+  assert.deepEqual(k.asked(), ['original/w/1.png', 'original/w/2.png', 'original/w/3.png']);
+  assert.equal(k.metas.get('g1')!.quality, 'original');
+});
+
+test('a quality remembered is every download\'s from then on; one asked for with a download comes before it', async () => {
+  const k = qualities();
+  assert.deepEqual([(await k.says(null) as { chosen: unknown }).chosen, (await k.says(null, 'original') as { chosen: unknown }).chosen], [null, 'original']);
+  await k.downloads.run({ galleryId: 'g1' });
+  assert.deepEqual([...new Set(k.asked().map((p) => p.split('/')[0]))], ['original']);
+  k.metas.set('g2', { source: 'example', sourceId: 'v' });
+  await k.downloads.run({ galleryId: 'g2', quality: 'light' });
+  assert.deepEqual([...new Set(k.asked().map((p) => p.split('/')[0]))], ['light']);
+});

@@ -29,7 +29,7 @@ export const initFor = (manifest: Pick<Manifest, 'site'>, host: Pick<RunningHost
   shioriSource: 1, site: manifest.site ?? {}, ...(host.hold ? { quiet: true, now: host.clock.now() } : {}),
 });
 
-interface Call { name: CallName; priority: Priority; progress?: Progress; languages?: string[]; plain: boolean; pending: number; think: { cancel(): void } | null; resolve(value: unknown): void; reject(error: SourceError): void }
+interface Call { name: CallName; priority: Priority; progress?: Progress; settings?: Record<string, Json>; plain: boolean; pending: number; think: { cancel(): void } | null; resolve(value: unknown): void; reject(error: SourceError): void }
 
 export class Running {
   /** The calls the source has, once its frame has opened it. */
@@ -67,12 +67,12 @@ export class Running {
   }
 
   /** Asks the frame one call. The requests it makes take their turn at `priority`; `progress` hears of the picture it fetches;
-   * `languages` stands for what the person chose of the setting of that name. */
-  call(name: CallName, args: unknown[], priority: Priority = PRIORITY.asked, progress?: Progress, languages?: string[]): Promise<unknown> {
+   * `settings` stand for what the person chose of the settings of those names. */
+  call(name: CallName, args: unknown[], priority: Priority = PRIORITY.asked, progress?: Progress, settings?: Record<string, Json>): Promise<unknown> {
     if (this.broken) return Promise.reject(this.broken);
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
-      const call: Call = { name, priority, ...(progress ? { progress } : {}), ...(languages ? { languages } : {}), plain: PLAIN_CALLS.includes(name), pending: 0, think: null, resolve, reject };
+      const call: Call = { name, priority, ...(progress ? { progress } : {}), ...(settings ? { settings } : {}), plain: PLAIN_CALLS.includes(name), pending: 0, think: null, resolve, reject };
       this.calls.set(id, call);
       try { this.post({ t: 'call', id, name, args }); } catch (thrown) {
         this.calls.delete(id);
@@ -132,7 +132,7 @@ export class Running {
     if (call && !call.pending && this.calls.get(of) === call) this.thinking(call);
   }
 
-  private async handle(handle: HandleName, args: unknown[], { priority, progress, languages }: Call): Promise<unknown> {
+  private async handle(handle: HandleName, args: unknown[], { priority, progress, settings }: Call): Promise<unknown> {
     const { id } = this.manifest;
     const text = (value: unknown, what: string): string => {
       if (typeof value !== 'string' || !value) throw new SourceError('changed', `${handle} is handed ${what}`);
@@ -159,7 +159,7 @@ export class Running {
         if (!setting) throw new SourceError('changed', `the manifest declares no setting "${String(args[0])}"`);
         // A secret is never answered: the gate sends it where the manifest says (L1.4).
         if (setting.kind === 'secret') throw new SourceError('changed', `"${setting.id}" is a secret, and no source reads one`);
-        if (languages && setting.id === 'languages') return languages;
+        if (settings && setting.id in settings) return settings[setting.id];
         return (await this.host.setting(id, setting.id)) ?? setting.default ?? null;
       }
       default: throw new SourceError('changed', `there is no handle "${String(handle)}"`);

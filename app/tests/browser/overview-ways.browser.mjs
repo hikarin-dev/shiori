@@ -90,6 +90,8 @@ async function open(path, { viewport = { width: 1280, height: 900 } } = {}) {
   await standInHelper(page);
   await page.setViewport(viewport);
   await page.evaluateOnNewDocument(watchCovers);
+  // (The chapters as the records have them: the first first.)
+  await page.evaluateOnNewDocument(() => { if (origin !== 'null') localStorage.setItem('shiori:chapterOrder', '"asc"'); });
   await page.evaluateOnNewDocument((stored) => { for (const [k, v] of Object.entries(stored)) localStorage.setItem(k, v); }, HELPER_STATUS);
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
   return page;

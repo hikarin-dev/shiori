@@ -425,6 +425,7 @@ const installedLibrary = sourceLibrary({
   // The keys entered for installed sources' sign-ins, kept encrypted in the app's data (source-library/keys.ts).
   secret: (id, setting) => sourceKeys(keysDir(), safeStorage).get(id, setting),
   setting: (id, setting) => repositories.setting(id, setting),
+  choose: async (id, setting, value) => (await repositories.ask('set', id, { [setting]: value })).ok,
   // A sign-in kept here counts, whether or not the source's site names the account.
   signedIn: (id, manifest) => storedSignIn({ id, manifest, keys: keysDir(),
     pasted: path.join(app.getPath('userData'), PASTED), notes: sessionsStore(), session: sourcesSessionOf() }),

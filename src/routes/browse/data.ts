@@ -299,17 +299,17 @@ export const useLink = (source: string, ref: string | undefined, on = true) =>
 // Which of a source's refs the library already has a gallery for (its own, or a temporary one: `temp`), whether it
 // holds any page (`pages`: a series' empty chapters are the library's with none) and every page (`whole`): the library's answer, read again whenever a view shows it and on any change of the
 // library (./recent.tsx useLibraryChanges).
-export type Held = { ref: string; gid: string; temp: boolean; pages: boolean; whole: boolean };
-type Shown = { numPages?: number; count?: number } | null;
+export type Held = { ref: string; gid: string; temp: boolean; pages: boolean; whole: boolean; translated: boolean };
+type Shown = { numPages?: number; count?: number; translated?: boolean } | null;
 const library = api as unknown as { galleries: {
-  findSource(refs: string[], source: string): Promise<Omit<Held, 'pages' | 'whole'>[]>; byIds(gids: string[]): Promise<Shown[]>;
+  findSource(refs: string[], source: string): Promise<Omit<Held, 'pages' | 'whole' | 'translated'>[]>; byIds(gids: string[]): Promise<Shown[]>;
 } };
 // (`heldOf`: the same answer read once, at a press: a grid card's Download.)
 export const heldOf = async (source: string, refs: string[]) => {
   if (!refs.length) return new Map<string, Held>();
   const found = await library.galleries.findSource(refs, source);
   const shown = await library.galleries.byIds(found.map((h) => h.gid));
-  return new Map<string, Held>(found.map((h, i) => [h.ref, { ...h, pages: (shown[i]?.count ?? 0) > 0, whole: (shown[i]?.numPages ?? 0) > 0 && (shown[i]?.count ?? 0) >= shown[i]!.numPages! }]));
+  return new Map<string, Held>(found.map((h, i) => [h.ref, { ...h, translated: !!shown[i]?.translated, pages: (shown[i]?.count ?? 0) > 0, whole: (shown[i]?.numPages ?? 0) > 0 && (shown[i]?.count ?? 0) >= shown[i]!.numPages! }]));
 };
 export const useHeld = (source: string, refs: string[] | null) =>
   useQuery<Map<string, Held>>({ queryKey: ['browse', 'held', source, refs], queryFn: () => heldOf(source, refs!), enabled: !!refs?.length, staleTime: 0 });

@@ -3,11 +3,14 @@
 // on the queue read-ahead uses, so downloads and the reader take the source's turns together (L2.4). A series' chapters
 // are each a job of their own, started in the series' order.
 //
-// run({ galleryId, overwrite }) keeps the gallery first (a temporary one becomes the library's), then downloads it; it
+// run({ galleryId, overwrite, quality }) keeps the gallery first (a temporary one becomes the library's), then downloads it; it
 // settles once its job has ended and said so. Started again after a stop or a failure, the queue's job is taken up
 // where it stood (L5.1), the source asked again where a ban or a used-up allowance stopped it (L2.7); with `overwrite`,
 // each page is stored over its old copy, and once every page is, the copies an earlier download stored under other
-// keys go. A gallery made without its page count is given it once the source's page list says it.
+// keys go. A gallery made without its page count is given it once the source's page list says it. `quality`: the one it
+// is to be in, of a source with more than one (./quality.ts); where its pages are in another, it is an overwrite, and
+// the gallery is said to be in the new one once every page is. One with translations, which an overwrite takes with it,
+// keeps its quality unless `overwrite` is said (the person agreed to it: src/lib/gallery-actions.ts askDownload).
 //
 // Said on the jobs channel as any download is (kind 'download'), from the queue's report alone (L5.7), each word after
 // the one before it: started while its page count is still a guess (the words of a download waiting, or starting);
@@ -18,6 +21,7 @@
 import { SourceError, asSourceError } from '../sources/errors.ts';
 import type { Progress, Queue, Unit } from '../sources/queue.ts';
 import type { Installed } from './host.ts';
+import type { Quality } from './quality.ts';
 import type { Library } from './reading.ts';
 import { failureOf } from './today.ts';
 
@@ -32,11 +36,18 @@ export interface News {
 }
 export type Publish = (news: News) => unknown;
 /** What starts a download (app/js/submit-job.js, the runner's payload). */
-export interface Asked { galleryId: string | number; overwrite?: boolean }
+export interface Asked { galleryId: string | number; overwrite?: boolean; quality?: string }
 
+/** A gallery as the queue has it, and the quality it is downloaded in (./reading.ts). */
+interface Units {
+  unit(source: string, gallery: string, quality: Quality | null): Promise<Unit>;
+  quality(source: string, gallery: string, download: { asked?: unknown }): Promise<Quality | null>;
+}
 interface Run {
   gid: string;
   overwrite: boolean;
+  /** The quality its pages change to, by an overwrite. */
+  quality: string | null;
   /** What the job's first report counted stored already. */
   skipped: number | null;
   /** The gallery has its page count. */
@@ -56,19 +67,21 @@ export class Downloads {
   private readonly installed: Installed;
   private readonly library: Library;
   private readonly queue: Queue;
-  private readonly unit: (source: string, gallery: string) => Promise<Unit>;
+  private readonly unit: Units['unit'];
+  private readonly quality: Units['quality'];
   private readonly publish: Publish;
   private readonly running = new Map<string, Run>();
-  /** Whether each gallery's latest queue job was an overwrite. */
-  private readonly overwriting = new Map<string, boolean>();
+  /** What each gallery's latest queue job was: an overwrite or not, and its quality. */
+  private readonly latest = new Map<string, string>();
   /** Settles once the latest run started has its job in the queue (or has ended without one). */
   private line: Promise<void> = Promise.resolve();
 
-  constructor(o: { installed: Installed; library: Library; queue: Queue; unit: (source: string, gallery: string) => Promise<Unit>; publish: Publish }) {
+  constructor(o: Units & { installed: Installed; library: Library; queue: Queue; publish: Publish }) {
     this.installed = o.installed;
     this.library = o.library;
     this.queue = o.queue;
     this.unit = o.unit;
+    this.quality = o.quality;
     this.publish = o.publish;
   }
 
@@ -76,12 +89,12 @@ export class Downloads {
   runs(id: string): Promise<boolean> { return this.installed.find(id).then(() => true, () => false); }
 
   /** Downloads gallery `galleryId`: settles once its job has ended. One already running here is left to run. */
-  async run({ galleryId, overwrite = false }: Asked): Promise<void> {
+  async run({ galleryId, overwrite = false, quality: asked }: Asked): Promise<void> {
     const gid = String(galleryId);
     if (this.running.has(gid)) return;
     let ended = () => {};
     const end = new Promise<void>((resolve) => { ended = resolve; });
-    const run: Run = { gid, overwrite, skipped: null, counted: false, keys: new Map(), stopped: false, over: false, saying: Promise.resolve(), ended };
+    const run: Run = { gid, overwrite, quality: null, skipped: null, counted: false, keys: new Map(), stopped: false, over: false, saying: Promise.resolve(), ended };
     this.running.set(gid, run);
     // Its place taken at once: its job joins the queue after those started before it, whatever each reads first.
     const before = this.line;
@@ -93,16 +106,19 @@ export class Downloads {
       const meta = await this.library.meta.get(gid);
       if (!meta) { this.end(run, { status: 'cancelled' }); return; }   // deleted meanwhile
       const source = String(meta.source ?? '');
-      const unit = await this.unit(source, gid);
+      let quality = await this.quality(source, gid, { asked });
+      if (quality?.held != null && meta.translated && !overwrite) quality = { ...quality, use: quality.held };
+      if (quality?.held != null && quality.held !== quality.use) { run.overwrite = true; run.quality = quality.use; }
+      const unit = await this.unit(source, gid, quality), what = JSON.stringify([run.overwrite, quality?.use ?? null]);
       run.counted = unit.pages !== undefined;
       // The source held open while the job runs, as the reader holds it.
       await this.installed.use(source, async () => {
         if (run.stopped) { this.end(run, { status: 'cancelled' }); return; }
         const was = this.queue.progress(gid);
-        if (was && (was.state === 'stopped' || was.state === 'failed') && this.overwriting.get(gid) === overwrite) await this.queue.resume(gid);
+        if (was && (was.state === 'stopped' || was.state === 'failed') && this.latest.get(gid) === what) await this.queue.resume(gid);
         else {
-          this.overwriting.set(gid, overwrite);
-          await this.queue.download({ id: gid, source, units: [unit], overwrite });
+          this.latest.set(gid, what);
+          await this.queue.download({ id: gid, source, units: [unit], overwrite: run.overwrite });
         }
         joined();
         await end;
@@ -149,7 +165,10 @@ export class Downloads {
         return;
       case 'done':
         // Downloaded whole: after an overwrite, what an earlier download stored under other keys goes first.
-        this.end(run, { status: 'done', ...counts }, () => (run.overwrite ? this.library.pages.prune(run.gid, [...run.keys.values()]) : null));
+        this.end(run, { status: 'done', ...counts }, async () => {
+          if (run.quality) await this.library.galleries.mutate(run.gid, { quality: run.quality }, { touch: false, onlyIfExists: true });
+          if (run.overwrite) await this.library.pages.prune(run.gid, [...run.keys.values()]);
+        });
         return;
       case 'stopped':
         // Stopped by the person, or its gallery gone; a source that stopped it says why.

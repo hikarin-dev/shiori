@@ -26,7 +26,7 @@ import { mergeIntoSeries, removeChapter, reorderChapters, setChapterTitle, setGa
 import { renamedVersion, versionKey, versionsOf, type Version } from '@lib/storage/series-members.js';
 import { TAG_TYPE_LABEL, removeTag } from '@lib/tag-editor.js';
 import { fieldsOf, versionLabel, type MemberFields } from '@/lib/versions';
-import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRerun, askRevert, askSeriesDownload, askTranslate, galleryDetail, intent, promptNotice, isWhole, rpc, t, type About } from '@/lib/gallery-actions';
+import { alertNotice, askDelete, askDownload, askRemoveTag, askRerun, askRevert, askSeriesDownload, askTranslate, galleryDetail, intent, promptNotice, isWhole, rpc, t, type About } from '@/lib/gallery-actions';
 import { editGallery, galleryKey, readAgain } from '@/lib/library-query';
 import { editFrame, overviewKey, type Entity, type Frame, type Ref } from './data';
 import { isEnded, type ChapterJobs } from './jobs';
@@ -211,16 +211,17 @@ export function overviewActions(deps: OverviewDeps) {
       const can = (x: { e: Entity | null } | undefined): x is { ref: Ref; e: Entity } => !!x?.e && deps.canDownload(x.e) && !isWhole(x.e);
       const chapters = open.filter((x) => memberKind(x.ref) === deps.kind());
       const first = chapters.find(can), latest = chapters[chapters.length - 1];
-      const picked = await askSeriesDownload({ counts: { first: !!first, next: !!first && first !== chapters[0], latest: can(latest), all: open.filter(can).length }, detail: deps.heading(), cover: deps.heroCover() });
-      if (!picked) return;
+      const asked = await askSeriesDownload({ source: deps.entity(owner)?.source, counts: { first: !!first, next: !!first && first !== chapters[0], latest: can(latest), all: open.filter(can).length }, detail: deps.heading(), cover: deps.heroCover() });
+      if (!asked) return;
+      const { which: picked, how } = asked, one = picked === 'first' ? first : latest, source = deps.entity(owner)?.source;
+      if (picked !== 'all' && !can(one)) return;
       if (picked === 'all') {
-        await rpc({ type: 'CACHE_ALL_PAGES', galleryId: owner, source: deps.entity(owner)?.source, series: true, chapters: open.map((x) => x.ref.id) });
+        await rpc({ type: 'CACHE_ALL_PAGES', galleryId: owner, source, series: true, chapters: open.map((x) => x.ref.id), ...how });
         return;
       }
-      const one = picked === 'first' ? first : latest;
       if (!can(one)) return;
       jobs.begin(one.ref.id, 'download', t('prog.fetching_meta'));
-      if (notTaken(await answer(intent.download(one.e as never, false)))) jobs.discard(one.ref.id);
+      if (notTaken(await answer(intent.download(one.e as never, false, how)))) jobs.discard(one.ref.id);
     },
 
     // ── A row ──
@@ -251,9 +252,10 @@ export function overviewActions(deps: OverviewDeps) {
       if (running(ch.id, 'upload')) return;
       if (shift || !deps.canDownload(e)) { deps.pickFile(ch.id); return; }
       const whole = isWhole(e);
-      if (whole && !(await askDownloadAgain(e, about(ch, e, label)))) return;
+      const how = await askDownload({ source: e.source, gid: ch.id, about: about(ch, e, label), translated: !!e.translated, ...(whole ? { again: e.numPages } : {}) });
+      if (!how) return;
       jobs.begin(ch.id, 'download', t('prog.fetching_meta'));
-      if (notTaken(await answer(intent.download(e, whole)))) jobs.discard(ch.id);
+      if (notTaken(await answer(intent.download(e, whole, how)))) jobs.discard(ch.id);
     },
 
     // Translate (its Stop while it runs); with Shift, once translated, the originals back.

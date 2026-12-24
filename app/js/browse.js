@@ -462,6 +462,17 @@ export function createBrowse({
     // (`ahead`: how many pages each way, or 'all'.)
     read: (id, gid, page, ahead) => ask(id, 'read', String(gid), Number(page), ahead),
     leave: (id, gid) => ask(id, 'leave', String(gid)),
+    // The qualities source `id`'s pictures come in, for a download of gallery `gid` (null: one not made yet), asked anew:
+    // { options: [{ id, name }], best first, `chosen`: the one for every download (null: asked each time), `held`: the one
+    // the gallery's pages are in (null: it has none) }; null where there is no choice. And one chosen for every download.
+    async quality(id, gid = null) {
+      const source = id ? await described(String(id)).catch(() => null) : null;
+      if (!source?.quality || !theirs(source.id)) return null;
+      const answer = await ask(source.id, 'quality', gid == null ? null : String(gid));
+      const options = (answer?.options ?? []).map((o) => ({ id: String(o.id), name: nameOf(o) }));
+      return options.length > 1 ? { options, chosen: answer.chosen ?? null, held: answer.held ?? null } : null;
+    },
+    chooseQuality: (id, quality) => ask(String(id), 'quality', null, quality),
     // The address of item or chapter `ref`'s own page at the source, or null when its module offers none.
     async link(id, ref) {
       if (theirs((await described(id)).id)) return (await ask(id, 'link', ref)) || null;
@@ -491,4 +502,4 @@ export function createBrowse({
   };
 }
 
-export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, runsInstalled, installedNames, length, refresh, fetchesPages, read, leave, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });
+export const { builtIn, shortId, sources, all, listed, pending, watch, list, search, item, thumbs, account, pages, page, cover, icon, runsInstalled, installedNames, length, refresh, fetchesPages, read, leave, quality, chooseQuality, link, reads } = createBrowse({ registry: SOURCES, transport: windowFetch || servedFetch, fetching: windowFetch ? null : sourceFetching });

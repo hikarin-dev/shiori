@@ -13,7 +13,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { startServer, chromePath, launch, openPage as openAny, until } from './harness.mjs';
 import { record } from './records.mjs';
 import { openRun, nextBase, gid, visit, sleep, publish, NEW } from './overview-drive.mjs';
 
@@ -61,6 +61,13 @@ before(async () => {
   await page.close();
 });
 after(async () => { await browser?.close(); server?.close(); });
+
+// A page that lists chapters from the first, as the measures have them.
+async function openPage(...args) {
+  const page = await openAny(...args);
+  await page.evaluateOnNewDocument(() => { if (origin !== 'null') localStorage.setItem('shiori:chapterOrder', '"asc"'); });
+  return page;
+}
 
 // In every document: the copies asked of the workers (by width), the workers started and ended, the
 // object URLs alive, and the order tiles got their pictures.

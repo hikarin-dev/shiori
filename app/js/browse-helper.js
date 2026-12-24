@@ -3,7 +3,7 @@
 // after its own (browse.js listed), and asks the helper whatever the page asks of one. Two requests, both optional for
 // a helper (one that answers neither adds nothing):
 //
-//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts?, tags?, detailsApart?, installed? }] }
+//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts?, tags?, detailsApart?, quality?, installed? }] }
 //       What it offers now: `lists` as the built-in sources' registry gives them (a kind the page has a word for,
 //       'popular', 'latest', 'ongoing', or { id, name } shown as given), `search` whether it searches, and a search's
 //       `filters`, `sorts` and `tags` (the kinds of tag it takes) as a built-in source's entry declares them
@@ -29,6 +29,9 @@
 //                        where its item() says `thumbs: true`; asked a part at a time as the grid nears the window)
 //         cover(value) → { dataUrl }  (the picture as served)
 //         link(ref)    → the address of its page at the source, or null
+//         quality(gallery?, choose?) → where it is listed with `quality` (its pictures come in more than one): what a
+//                        download asks, { options: [{ id, name, names? }], chosen, held } (browse.js quality); with
+//                        `choose`, that one for every download from now on
 //         refresh()    → anything: its lists are to be read from its site again (one that keeps none, or doesn't know the
 //                        call, may refuse)
 //         reads(address), with no `source` → { source, ref } of one of its sources, or null
@@ -54,7 +57,7 @@ function sourceOf(s) {
   // and tagsOf keep what the page may use.)
   return { id: String(s.id), name: String(s.name ?? s.id), lists, search: !!s.search,
     ...(Array.isArray(s.filters) ? { filters: s.filters } : {}), ...(Array.isArray(s.sorts) ? { sorts: s.sorts } : {}),
-    ...(Array.isArray(s.tags) ? { tags: s.tags } : {}), ...(s.detailsApart === 'each' ? { detailsApart: 'each' } : {}), ...(s.installed === true ? { installed: true } : {}) };
+    ...(Array.isArray(s.tags) ? { tags: s.tags } : {}), ...(s.detailsApart === 'each' ? { detailsApart: 'each' } : {}), ...(s.quality === true ? { quality: true } : {}), ...(s.installed === true ? { installed: true } : {}) };
 }
 const sourcesOf = (list) => {
   const out = [];
