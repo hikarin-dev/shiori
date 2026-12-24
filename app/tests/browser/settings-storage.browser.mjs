@@ -439,7 +439,7 @@ test('a library the desktop app keeps, seen from a site: only the location, ever
   }, { library: false, storage });
   const was = record(FILE, 'desktop-library');
   // (1.3 hid the section here: every gallery's upgrade is for a library kept as files too.)
-  assert.deepEqual(now, { ...was, upgrades: true, upgradeButtons: ['upgradeAllBtn'] });
+  assert.deepEqual(now, { ...was, upgrades: true, upgradeButtons: ['upgradeBtn'] });
   assert.equal(was.rows, false);
 });
 
@@ -651,7 +651,7 @@ test('page thumbnails: the row says what is stored; Clear thumbnails clears them
   assert.equal((await make()).count, 2, 'made again when asked for');
 });
 
-test('Update all: the galleries\' details saved first, each brought to today\'s form behind a progress window, then nothing left to do', async (t) => {
+test('the library upgrade: one button that does all there is to do, a backup of the details saved first, then nothing left', async (t) => {
   if (skip(t)) return;
   // An earlier version's library: no gallery says its form.
   const older = () => run(page, async () => {
@@ -662,45 +662,7 @@ test('Update all: the galleries\' details saved first, each brought to today\'s 
       metas.getAll().onsuccess = (e) => { for (const { format, ...m } of e.target.result) metas.put(m); };
       tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
     });
-    const { maintenance } = await import('/app/js/api.js');
-    return (await maintenance.upgrades.pending()).length;
   });
-  let page;
-  await one(t, async (p) => {
-    page = p;
-    const n = await older();
-    assert.ok(n > 1);
-    await page.reload({ waitUntil: 'load' });
-    await shownStorage(page);
-    await until(page, () => !document.getElementById('upgradeAllBtn')?.disabled, null, { what: 'something to update' });
-    assert.match((await words(page, ['upgradeStatus'])).upgradeStatus.text ?? '', new RegExp(`^${n} galleries need updating`));
-    await run(page, () => {
-      window.__saved = [];
-      const click = HTMLAnchorElement.prototype.click;
-      HTMLAnchorElement.prototype.click = function () { if (this.download) window.__saved.push(this.download); else click.call(this); };
-    });
-    await page.click('#upgradeAllBtn');
-    await until(page, () => document.getElementById('upgradeStatus').textContent === 'Every gallery is up to date.' && !window.__s.dialog(), null, { what: 'done', timeout: 30000 });
-    const saved = await run(page, () => window.__saved);
-    assert.equal(saved.length, 1);
-    assert.match(saved[0], /^shiori-backup-.*\.shi$/);
-    assert.equal((await words(page, ['upgradeAllBtn'])).upgradeAllBtn.disabled, true);
-    assert.equal(await run(page, async () => (await (await import('/app/js/api.js')).maintenance.upgrades.pending()).length), 0);
-    return {};
-  });
-});
-
-test('the library upgrades: the stored layout\'s row, its button off with nothing left; category and rating only while something answers the bridge', async (t) => {
-  if (skip(t)) return;
-  const quiet = await one(t, async (page) => {
-    await until(page, () => document.getElementById('layoutStatus')?.textContent !== '—', null, { what: 'the layout row' });
-    await pause(1800);   // (nothing answers the bridge within 1.5 s)
-    return words(page, ['layoutStatus', 'convertNowBtn', 'classifyRow', 'classifyStatus', 'classifyNowBtn']).then((w) => ({ ...w, classifyRow: !!w.classifyRow }));
-  });
-  const wasQuiet = record(FILE, 'upgrades-quiet');
-  assert.deepEqual(quiet, wasQuiet);
-  assert.equal(wasQuiet.convertNowBtn.disabled, true);
-  assert.equal(wasQuiet.classifyRow, false);
   // A stand-in that answers the bridge: a ping, and category and rating for a gallery that has none.
   const answering = () => window.addEventListener('message', (e) => {
     if (e.source !== window || e.data?.__shiori !== 'to-ext' || e.data.id == null) return;
@@ -708,19 +670,36 @@ test('the library upgrades: the stored layout\'s row, its button off with nothin
     const response = type === 'PING' ? { ok: true } : type === 'EXT_DERIVE_META' ? { ok: true, tags: [{ type: 'rating', name: 'safe' }, { type: 'category', name: 'misc' }] } : null;
     window.postMessage({ __shiori: 'from-ext', replyTo: e.data.id, response }, location.origin);
   });
-  const now = await one(t, async (page) => {
-    const pending = await until(page, () => document.getElementById('classifyRow')?.getClientRects().length > 0 && !document.getElementById('classifyNowBtn').disabled, null, { what: 'the row, something to do' })
-      .then(() => words(page, ['classifyStatus', 'classifyNowBtn']));
-    await page.click('#classifyNowBtn');
-    await until(page, () => document.getElementById('classifyNowBtn').disabled && /0|none|All|all|every/.test(document.getElementById('classifyStatus').textContent) && !window.__s.dialog(), null, { what: 'done', timeout: 20000 }).catch(() => {});
-    await until(page, () => document.getElementById('classifyNowBtn').disabled && !window.__s.dialog(), null, { what: 'done', timeout: 20000 });
-    await pause(300);
-    const meta = await run(page, async () => (await (await import('/app/js/api.js')).meta.get('1790000000004')).tags);
-    return { pending, done: await words(page, ['classifyStatus', 'classifyNowBtn']), meta };
-  }, { library: false, before: answering, seedMore: true });
-  const was = record(FILE, 'upgrades');
-  assert.deepEqual(now, was);
-  assert.ok(was.meta.some((tg) => tg.type === 'rating'));
+  const row = () => words(page, ['upgradeStatus', 'upgradeBtn']).then((w) => [w.upgradeStatus.text, w.upgradeBtn.text, w.upgradeBtn.disabled]);
+  const upToDate = () => until(page, () => document.getElementById('upgradeStatus').textContent === 'Your library is up to date.' && !window.__s.dialog(), null, { what: 'up to date', timeout: 30000 });
+  let page;
+  await one(t, async (p) => {
+    page = p;
+    assert.equal(await run(page, () => document.querySelectorAll('#upgradesSection button').length), 1, 'the one button');
+    await older();
+    await page.reload({ waitUntil: 'load' });
+    await shownStorage(page);
+    await until(page, () => !document.getElementById('upgradeBtn')?.disabled, null, { what: 'something to update' });
+    assert.deepEqual(await row(), ['An update is ready for your library.', 'Update now', false]);
+    await run(page, () => {
+      window.__saved = [];
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { if (this.download) window.__saved.push(this.download); else click.call(this); };
+    });
+    await page.click('#upgradeBtn');
+    await upToDate();
+    const saved = await run(page, () => window.__saved);
+    assert.equal(saved.length, 1);
+    assert.match(saved[0], /^shiori-backup-.*\.shi$/);
+    assert.equal((await row())[2], true);
+    const left = await run(page, async () => {
+      const api = await import('/app/js/api.js');
+      const tags = async (id) => (await api.meta.get(id)).tags.map((tg) => `${tg.type}:${tg.name}`);
+      return { pending: (await api.maintenance.upgrades.pending()).length, delta: await tags('1790000000004'), echo: await tags('1790000000005') };
+    });
+    assert.deepEqual(left, { pending: 0, delta: ['rating:safe', 'category:misc'], echo: [] }, 'category and rating where its details say them, but an installed source\'s');
+    return {};
+  }, { before: answering, seedMore: true });
 });
 
 test('the desktop app\'s window (a stand-in for its bridge): the archiving card, its choices stored; the header\'s check says what the app found', async (t) => {
@@ -805,17 +784,16 @@ test('a change of language redraws the panel in it at once', async (t) => {
     await pause(800);
     return run(page, () => ({
       titles: [...document.querySelectorAll('#panelStorage h2')].filter((h) => h.getClientRects().length).map((h) => h.textContent),
-      buttons: ['exportBackupBtn', 'importBackupBtn', 'checkBackupBtn', 'convertNowBtn', 'resetWritesBtn', 'clearAllBtn', 'factoryResetBtn'].map((id) => document.getElementById(id).textContent.trim()),
+      buttons: ['exportBackupBtn', 'importBackupBtn', 'checkBackupBtn', 'upgradeBtn', 'resetWritesBtn', 'clearAllBtn', 'factoryResetBtn'].map((id) => document.getElementById(id).textContent.trim()),
       rows: window.__s.rows().map((r) => [r.name, r.meta, r.badges.map((b) => b[0])]),
       add: document.getElementById('lfAdd').textContent.trim(), location: [...document.querySelectorAll('[data-loc]')].map((b) => b.textContent.trim()),
-      layout: document.getElementById('layoutStatus').textContent,
+      upgrade: document.getElementById('upgradeStatus').textContent,
     }));
   });
   const was = record(FILE, 'language');
-  // (The image storage row's words: 1.3 kept the language they were first read in; the new page reads
-  // them again in the new one.)
-  assert.equal(now.layout, 'すべてのページが新しい形式です。');
-  delete was.layout; delete now.layout;
+  // (The upgrade's words, read again in the new language.)
+  assert.equal(now.upgrade, 'ライブラリの更新があります。');
+  delete now.upgrade;
   assert.deepEqual(now, was);
   assert.notEqual(was.titles[0], 'Library storage');
 });

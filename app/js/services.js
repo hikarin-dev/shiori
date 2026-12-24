@@ -287,12 +287,13 @@ export const services = {
         const gid = String(msg.galleryId);
         // A gallery the app downloads itself (ownSource): its own job, where this window can fetch for it, or
         // the desktop app runs its source (it keeps the gallery first). A series (`series`): a job for each
-        // chapter of it lacking pages (every one, with `overwrite`), in the series' order, but a locked one —
+        // chapter of it (of `chapters`, where the page says which: a version's) lacking pages (every one, with
+        // `overwrite`), in the series' order, but a locked one —
         // chapters the library doesn't hold are not looked for.
         const own = await ownSource(msg.source ?? (await api.meta.get(gid).catch(() => null))?.source);
         if (own) {
           if (!own.reachable) return { ok: false, started: false };
-          const ids = msg.series ? ((await resolveSeries(gid))?.chapters.filter((c) => !c.locked).map((c) => String(c.id)) ?? [gid]) : [gid];
+          const ids = msg.series ? (msg.chapters ?? (await resolveSeries(gid))?.chapters.filter((c) => !c.locked).map((c) => c.id) ?? [gid]).map(String) : [gid];
           const shown = msg.series ? await api.galleries.byIds(ids) : [];
           let routed = null;
           for (const [i, id] of ids.entries()) {
@@ -307,7 +308,7 @@ export const services = {
         platform.jobs.publish({ gid, kind: 'download', status: 'started', labelKey: 'prog.contacting_helper', runner: { kind: 'helper', host: platform.helperHost } });
         // One forwarded intent. `series` means "this item and whatever belongs with it" — the
         // receiver expands that; the app neither enumerates chapters nor schedules the work.
-        const resp = await extRequest({ type: 'EXT_DOWNLOAD', galleryId: gid, source: msg.source, overwrite: !!msg.overwrite, series: !!msg.series });
+        const resp = await extRequest({ type: 'EXT_DOWNLOAD', galleryId: gid, source: msg.source, overwrite: !!msg.overwrite, series: !!msg.series, ...(msg.series && msg.chapters ? { chapters: msg.chapters.map(String) } : {}) });
         // Any failure to hand off — no helper, no reply, or a refusal — must end the job, or the
         // card would sit on the contacting label forever. Error keys keep the copy generic and
         // localized; a helper-supplied error string passes through as-is.

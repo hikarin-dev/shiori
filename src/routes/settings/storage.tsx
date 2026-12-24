@@ -1,9 +1,8 @@
 // Settings → Storage: where the library is kept (./folders.tsx, and in the desktop app's window the
-// archiving card), the library's backup (Export… asks which, Import…, Check…), the library upgrades
-// (the stored layout; category and rating, only while something answers the bridge), the stored page
-// thumbnails (their total, Clear thumbnails), the total disk writes with its Reset, and the danger zone (Clear All, Factory Reset: each asked twice, never while a backup runs
-// in any window). A library kept by the desktop app has no upgrades,
-// and seen from a site no stats either.
+// archiving card), the library's backup (Export… asks which, Import…, Check…), the library's
+// upgrade (one button for all there is to do), the stored page thumbnails (their total, Clear thumbnails),
+// the total disk writes with its Reset, and the danger zone (Clear All, Factory Reset: each asked twice,
+// never while a backup runs in any window).
 //
 // What each says, asks and does is app/js/storage-settings.js's; a backup is
 // backup-ui.js's (its progress window and questions are notice.js's), called as 1.3's page called it.
@@ -18,8 +17,8 @@ import * as api from '@lib/api.js';
 import * as platform from '@lib/platform.js';
 import { checkBackup, exportBackup, importBackups } from '@lib/backup-ui.js';
 import {
-  DESK_WRITES_EVERY, FACTORY_RELOAD_MS, browserWrites, classifyAll, classifyStatus, clearLibrary, clearThumbnails, convertLayout, desktopWrites,
-  factoryReset, layoutStatus, resetWrites, storageSections, thumbnailsStatus, upgradeEvery, upgradeStatus,
+  DESK_WRITES_EVERY, FACTORY_RELOAD_MS, browserWrites, clearLibrary, clearThumbnails, desktopWrites,
+  factoryReset, resetWrites, storageSections, thumbnailsStatus, upgradeNow, upgradeStatus,
 } from '@lib/storage-settings.js';
 import { StatusText } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -35,7 +34,7 @@ import { Section, SectionStatus, useStatus } from './parts';
 const BACKUP_FILES = '.shi,.shioridb,.crdownload,.crswap,application/octet-stream,application/json';
 
 export function StoragePanel() {
-  const [sections] = useState(() => storageSections() as { upgrades: boolean; browserUpgrades: boolean; stats: boolean });
+  const [sections] = useState(() => storageSections() as { upgrades: boolean; stats: boolean });
   // A backup the desktop app's window left by a reload: followed again, once a document.
   useEffect(attachNativeBackupOnce, []);
   return (
@@ -43,7 +42,7 @@ export function StoragePanel() {
       <FoldersSection />
       <ArchiveSection />
       <BackupSection />
-      <UpgradesSection shown={sections.upgrades} browser={sections.browserUpgrades} />
+      <UpgradesSection shown={sections.upgrades} />
       <StatsSection shown={sections.stats} />
       <DangerSection />
     </>
@@ -99,45 +98,22 @@ function BackupSection() {
 
 // ── Library upgrades ───────────────────────────────────────────────────────────────────────────
 
-type Layout = { text: string; remaining: boolean };
-type Classify = { text: string; pending: number } | null;
-
-function UpgradesSection({ shown, browser }: { shown: boolean; browser: boolean }) {
+function UpgradesSection({ shown }: { shown: boolean }) {
   const t = useT();
-  const [upgrade, setUpgrade] = useState<Classify>(null);
+  const [upgrade, setUpgrade] = useState<{ text: string; pending: boolean } | null>(null);
   const [upgrading, setUpgrading] = useState(false);
-  const [layout, setLayout] = useState<Layout | null>(null);
-  const [classify, setClassify] = useState<Classify>(null);
-  const [converting, setConverting] = useState(false);
-  const [classifying, setClassifying] = useState(false);
   const live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
-  const readUpgrade = () => (upgradeStatus() as Promise<Classify>).then((v) => { if (live.current) setUpgrade(v); }).catch(() => {});
-  const readLayout = () => (layoutStatus() as Promise<Layout>).then((v) => { if (live.current) setLayout(v); }).catch(() => {});
-  const readClassify = () => (classifyStatus() as Promise<Classify>).then((v) => { if (live.current) setClassify(v); }).catch(() => {});
-  // Read as the panel is drawn, and again in another language (what each says is worded as it is read).
-  useEffect(() => { live.current = true; if (shown) readUpgrade(); if (browser) { readLayout(); readClassify(); } }, [t]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const read = () => upgradeStatus().then((v) => { if (live.current) setUpgrade(v); }).catch(() => {});
+  // Read as the panel is drawn, and again in another language (it is worded as it is read).
+  useEffect(() => { live.current = true; if (shown) read(); }, [t]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Section id="upgradesSection" title={t('set.layout')} hidden={!shown}>
       <SettingRow kind="action" label={t('set.upgrade_name')} description={<span id="upgradeStatus">{upgrade?.text ?? '—'}</span>}
         control={(
-          <Button id="upgradeAllBtn" variant="solid" disabled={!upgrade?.pending || upgrading}
-            onClick={async () => { setUpgrading(true); try { await upgradeEvery(); } finally { await readUpgrade(); if (live.current) setUpgrading(false); } }}>{t('set.upgrade_all')}</Button>
+          <Button id="upgradeBtn" variant="solid" disabled={!upgrade?.pending || upgrading}
+            onClick={async () => { setUpgrading(true); try { await upgradeNow(); } finally { await read(); if (live.current) setUpgrading(false); } }}>{t('set.upgrade_now')}</Button>
         )} />
-      {browser && (
-        <SettingRow kind="action" label={t('set.layout_name')} description={<span id="layoutStatus">{layout?.text ?? '—'}</span>}
-          control={(
-            <Button id="convertNowBtn" variant="solid" disabled={!layout?.remaining || converting}
-              onClick={async () => { setConverting(true); try { await convertLayout(); await readLayout(); } finally { setConverting(false); } }}>{t('storage.now')}</Button>
-          )} />
-      )}
-      {classify && (
-        <SettingRow kind="action" id="classifyRow" label={t('set.classify_name')} description={<span id="classifyStatus">{classify.text}</span>}
-          control={(
-            <Button id="classifyNowBtn" variant="solid" disabled={!classify.pending || classifying}
-              onClick={async () => { setClassifying(true); try { await classifyAll(); await readClassify(); } finally { setClassifying(false); } }}>{t('set.classify_now')}</Button>
-          )} />
-      )}
     </Section>
   );
 }

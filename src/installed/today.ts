@@ -55,7 +55,8 @@ export interface Details { numPages?: number; numChapters?: number; tags?: Tagge
 export interface Entry { ref: string; title: string; cover?: string; details?: Details; short?: string }
 export interface TodayItem extends Entry {
   direction?: string; length?: number; thumbs?: boolean; extra?: Json;
-  chapters?: { ref: string; title: string; locked: boolean; length?: number; thumbs?: boolean; extra?: Json }[];
+  languages?: string[];
+  chapters?: { ref: string; title: string; locked: boolean; number?: number; kind?: 'volume'; language?: string; groups?: string[]; posted?: number; length?: number; thumbs?: boolean; extra?: Json }[];
 }
 export interface TodayThumb { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } }
 /** `page`, with the code `check`: the site's page a person passes what it shows them first on. */
@@ -151,15 +152,21 @@ export function cardOf(card: Card, m: Manifest, short?: string): Entry {
   return { ref: card.ref, title: titleOf(card.title), ...(card.cover !== undefined ? { cover: pictureValue(card.cover) } : {}),
     ...(details ? { details } : {}), ...(short !== undefined ? { short } : {}) };
 }
-/** A chapter's row: its number and its title, else its ref; its page count where the list says it, and its `extra`. */
+/** A chapter's row: its number and its title, else its ref; the number alone, its kind, its language, the groups it is by
+ * and when it was posted, where the source says them; its page count where the list says it, and its `extra`. */
 export const chapterOf = (c: Chapter) => ({ ref: c.ref, title: [c.number !== undefined ? `#${c.number}` : '', c.title ?? ''].filter(Boolean).join(' ') || c.ref, locked: !!c.lock,
+  ...(c.number !== undefined ? { number: c.number } : {}), ...(c.kind ? { kind: c.kind } : {}),
+  ...(c.language ? { language: c.language } : {}), ...(c.groups?.length ? { groups: c.groups } : {}), ...(c.posted !== undefined ? { posted: c.posted } : {}),
   ...(c.pages !== undefined ? { length: c.pages } : {}), ...(c.thumbs ? { thumbs: true } : {}), ...(c.extra !== undefined ? { extra: c.extra } : {}) });
 /** An item: a series with its chapters (`chapters` its roster), else a single work (`chapters` null). */
 export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, short?: string): TodayItem {
+  // The languages it has chapters in that its list can be asked in (S2.5).
+  const offered = m.settings?.find((s) => s.id === 'languages' && s.kind === 'many')?.options?.map((o) => (typeof o === 'string' ? o : o.id)) ?? [];
+  const languages = chapters ? item.languages?.filter((l) => offered.includes(l)) ?? [] : [];
   const direction = item.direction ?? m.defaults?.direction, details = detailsOf(item, m, true);
   const { details: _card, ...card } = cardOf(item, m, short);
   return {
-    ...card, ...(details ? { details } : {}), ...(direction ? { direction } : {}), ...(item.extra !== undefined ? { extra: item.extra } : {}),
+    ...card, ...(details ? { details } : {}), ...(direction ? { direction } : {}), ...(item.extra !== undefined ? { extra: item.extra } : {}), ...(languages.length ? { languages } : {}),
     ...(chapters ? { chapters: chapters.map(chapterOf) }
       : { ...(item.counts?.pages !== undefined ? { length: item.counts.pages } : {}), ...(item.thumbs ? { thumbs: true } : {}) }),
   };
@@ -228,8 +235,10 @@ async function answer(reading: Reading, source: string | null, call: string, arg
       return how === null ? { items: [], next: null } : installed.use(source, (s) => part(s, s.search(text(0), next, how)));
     }
     case 'item': return installed.use(source, async (s) => {
-      const item = await s.item(text(0), (await known()).kept);
-      const roster = m.kind === 'works' ? [] : await s.roster(item);
+      const { language } = (args[1] ?? {}) as { language?: string };
+      const ask = language ? { languages: [language] } : {};
+      const item = await s.item(text(0), (await known()).kept, ask);
+      const roster = m.kind === 'works' ? [] : await s.roster(item, ask);
       reading.item(source, item, roster);
       return { ...itemOf(item, m.kind === 'series' || roster.length ? roster : null, m, await short(s, item.ref)), versions: { source: version, spec: SPEC } };
     });

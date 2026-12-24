@@ -193,9 +193,22 @@ test('details each: a card asked for by its ref is answered alone, from the list
 test('an item: a series with its roster of every part, or a work where a source of both kinds lists no chapters', async () => {
   const series = standIn({ manifests: [manifest()], opens: { example: EXAMPLE } });
   assert.deepEqual(await series.ask('example', 'item', 'one'), { ok: true, value: {
-    ref: 'one', title: 'Item one', short: 'one', chapters: [{ ref: 'c0', title: '#1', locked: false }, { ref: 'c1', title: '#2', locked: false }], versions: { source: '1', spec: '1.1' } } });
+    ref: 'one', title: 'Item one', short: 'one', chapters: [{ ref: 'c0', title: '#1', locked: false, number: 1 }, { ref: 'c1', title: '#2', locked: false, number: 2 }], versions: { source: '1', spec: '1.1' } } });
   const both = standIn({ manifests: [manifest({ kind: 'both' })], opens: { example: (h) => ({ ...(EXAMPLE(h, {}) as object), chapters: undefined }) as never } });
   assert.deepEqual(await both.ask('example', 'item', 'w'), { ok: true, value: { ref: 'w', title: 'Item w', short: 'w', versions: { source: '1', spec: '1.1' } } });
+});
+
+test('a series\' languages are the ones its list can be asked in; asked in one, its chapters there, whatever was chosen', async () => {
+  const m = manifest({ settings: [{ id: 'languages', name: 'Languages', kind: 'many', options: ['en', 'fr'], default: ['en'] }] });
+  const SAYS: Open = (h) => ({ ...EXAMPLE(h, m as never), item: async (ref: string) => ({ ref, title: 'T', languages: ['en', 'fr', 'de'] }),
+    chapters: async () => ({ items: (await h.setting('languages') as string[]).map((language) => ({ ref: `c-${language}`, number: 1, language, groups: ['G'], posted: 1700000000 })), next: null }) }) as never;
+  const k = standIn({ manifests: [m], opens: { example: SAYS } });
+  const said = async (...how: unknown[]) => { const r = await k.ask('example', 'item', 'one', ...how); return r.ok && r.value as { languages?: string[]; chapters: unknown[] }; };
+  const chosen = await said();
+  assert.deepEqual(chosen && chosen.languages, ['en', 'fr'], 'one its list can\'t be asked in is left out');
+  assert.deepEqual(chosen && chosen.chapters, [{ ref: 'c-en', title: '#1', locked: false, number: 1, language: 'en', groups: ['G'], posted: 1700000000 }]);
+  const french = await said({ language: 'fr' });
+  assert.deepEqual(french && french.chapters, [{ ref: 'c-fr', title: '#1', locked: false, number: 1, language: 'fr', groups: ['G'], posted: 1700000000 }]);
 });
 
 test('a pasted address read by a source\'s templates opens no frame; the link from its template; what isn\'t there, not found', async () => {
@@ -259,7 +272,7 @@ test('kept handed back: a card\'s, then an item\'s and its chapters\', on item, 
   assert.deepEqual(await k.ask('example', 'link', 'a'), { ok: true, value: 'https://example.org/title/a?t=item' });
   const series = await k.ask('example', 'item', 's');
   assert.deepEqual(series.ok && (series.value as { chapters: unknown[] }).chapters, [
-    { ref: 'c1', title: '#1', locked: false, length: 6, extra: { t: 'c1' } }, { ref: 'c2', title: '#2', locked: true }], 'each chapter\'s count where the list says it, and its extra');
+    { ref: 'c1', title: '#1', locked: false, number: 1, length: 6, extra: { t: 'c1' } }, { ref: 'c2', title: '#2', locked: true, number: 2 }], 'each chapter\'s count where the list says it, and its extra');
   assert.deepEqual(await k.ask('example', 'length', 'c1'), { ok: true, value: 6 });
   assert.equal(paths(k.sent).at(-1), 'pages/c1?t=c1', 'a chapter\'s page list: the chapter\'s own');
   assert.deepEqual(await k.ask('example', 'link', 'c1'), { ok: true, value: 'https://example.org/chapter/c1' }, 'a chapter\'s link by the chapter\'s rule');

@@ -399,9 +399,10 @@ export function createBrowse({
     // Whether pages of what is read from here are fetched by the app (its own sources' here, installed ones' in the
     // desktop app), and not by a helper: what Settings' preloading is of.
     fetchesPages: () => here() || installedListed().length > 0,
-    // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by.
-    async item(id, ref) {
-      const answer = await ask(id, 'item', ref);
+    // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by. With
+    // `language` (one of the item's `languages`), a series' chapters in that language, not the ones chosen.
+    async item(id, ref, { language = null } = {}) {
+      const answer = await ask(id, 'item', ref, ...(language ? [{ language }] : []));
       return { ...answer, ref: String(answer?.ref ?? ref) };
     },
     // A single work's pages' thumbnails, a part at a time (`next` from the part before; null: the first), kept as a list

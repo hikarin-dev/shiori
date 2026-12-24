@@ -8,7 +8,7 @@
 // other member's metadata carries `parentId` pointing back at the owner. db.js keeps a denormalized
 // aggregate (chapterCount / aggPages / aggSize) on the owner's stat record for O(1) card rendering.
 // A chapter with no pages is an empty chapter (it can still be downloaded); one whose list entry says
-// `locked` (its source won't let it be read: series-plan.js planChapterLocked) only keeps its place and
+// `locked` (its source won't let it be read: series-plan.js planChapterFields) only keeps its place and
 // name — never read, never downloaded, not counted among the series' chapters.
 //
 // What each change does is planned in series-plan.js and applied by the library in one
@@ -16,13 +16,14 @@
 
 import * as api from './api.js';
 import { memberKind } from './gallery-model.js';
+import { membersOf, shownVersion, versionKey, versionsOf } from './storage/series-members.js';
 import { normalizeTitle, seriesTitleObject, editKeyForLang } from './titles.js';
 export { RATINGS, unionTags, canDetachChapter } from './series-plan.js';
 
 const _id = (v) => String(v);
 
 // Resolve the series any gallery belongs to. Returns null for a standalone gallery.
-// { ownerId, chapters:[{id,title,number?,kind?,locked?}], seriesTitle, currentId } — `currentId` is the queried gallery.
+// { ownerId, chapters:[{id,title,…series-members.js memberFields}], versions, version, seriesTitle, currentId } — `currentId` is the queried gallery.
 export function resolveSeries(galleryId) {
   return api.series.resolve(galleryId);
 }
@@ -39,18 +40,28 @@ export function chapterNumberLabel(chapter) {
 
 // How many chapters a series has, counted as readers count them: each whole-numbered chapter once,
 // the extras apart — the decimal ones (23.5) and a chapter 0 (a prologue or one-shot ahead of the
-// story). A chapter without a number counts as a chapter; volumes and locked chapters aren't chapters.
+// story). A chapter without a number counts as a chapter (of the version with the most of them, where there are several:
+// storage/series-members.js); volumes and locked chapters aren't chapters.
 export function chapterTally(chapters) {
-  const wholes = new Set();
-  let unnumbered = 0, extras = 0;
+  const wholes = new Set(), extras = new Set(), unnumbered = new Map();
   for (const c of chapters || []) {
     if (memberKind(c) === 'volume' || c?.locked) continue;
     const n = c?.number == null || c.number === '' ? NaN : Number(c.number);
-    if (!Number.isFinite(n)) unnumbered++;
+    if (!Number.isFinite(n)) unnumbered.set(versionKey(c), (unnumbered.get(versionKey(c)) || 0) + 1);
     else if (Number.isInteger(n) && n !== 0) wholes.add(n);
-    else extras++;
+    else extras.add(n);
   }
-  return { chapters: wholes.size + unnumbered, extras };
+  return { chapters: wholes.size + Math.max(0, ...unnumbered.values()), extras: extras.size };
+}
+
+// The members of `series` (resolveSeries) that are read, downloaded or listed together: those of the version the person
+// chose of it, else of its first, in the language `lang` where there is one. With `gid`, a member another version has: that
+// version's.
+export function shownMembers(series, lang, gid = null) {
+  const order = [lang], versions = versionsOf(series.chapters, series.versions, order);
+  const shown = membersOf(series.chapters, shownVersion(versions.filter((v) => !v.empty), series.version), order);
+  if (gid == null || shown.some((c) => _id(c.id) === _id(gid))) return shown;
+  return versions.filter((v) => !v.every).map((v) => membersOf(series.chapters, v, order)).find((list) => list.some((c) => _id(c.id) === _id(gid))) ?? shown;
 }
 
 // Merge `childId` into the series owned by `ownerId` as its next chapter (the owner keeps its id).

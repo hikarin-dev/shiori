@@ -64,6 +64,8 @@ export interface Item {
   updated?: Seconds;
   language?: Lang;
   original?: Lang;
+  /** The languages a series has chapters in, whichever were chosen. */
+  languages?: Lang[];
   counts?: { pages?: number; chapters?: number; volumes?: number };
   direction?: Direction;
   schedule?: Weekday[];

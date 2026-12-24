@@ -23,8 +23,10 @@ import { getLang } from '@lib/i18n.js';
 import { editKeyForLang, normalizeTitle, seriesTitleObject } from '@lib/titles.js';
 import { memberKind } from '@lib/gallery-model.js';
 import { mergeIntoSeries, removeChapter, reorderChapters, setChapterTitle, setGalleryTitle, setSeriesTitle } from '@lib/series.js';
+import { versionKey, versionsOf, type Version } from '@lib/storage/series-members.js';
 import { TAG_TYPE_LABEL, removeTag } from '@lib/tag-editor.js';
-import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRerun, askRevert, askSeriesDownload, askTranslate, galleryDetail, intent, isWhole, rpc, t, type About } from '@/lib/gallery-actions';
+import { versionLabel, type MemberFields } from '@/lib/versions';
+import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRerun, askRevert, askSeriesDownload, askTranslate, galleryDetail, intent, promptNotice, isWhole, rpc, t, type About } from '@/lib/gallery-actions';
 import { editGallery, galleryKey, readAgain } from '@/lib/library-query';
 import { editFrame, overviewKey, type Entity, type Frame, type Ref } from './data';
 import { isEnded, type ChapterJobs } from './jobs';
@@ -40,6 +42,8 @@ export type OverviewDeps = {
   ownerId: () => string | null;                   // the series' owner, as the page knows it now
   setOwner: (id: string) => void;                 // the owner the frame is read from from now on
   kind: () => 'chapter' | 'volume';               // which members the list shows
+  shown: () => Ref[];                             // the members of the version shown, of either kind
+  release: () => MemberFields;                    // what a gallery joined to that version is said to be
   entity: (id: string) => Entity | null;          // a member's gallery, as the page shows it
   cover: (id: string) => string;                  // its row's cover ('' for none)
   heroCover: () => string;                        // the hero's cover, as shown
@@ -56,13 +60,17 @@ const notTaken = (resp: { ok?: boolean; started?: boolean } | null) => !resp || 
 const answer = <T,>(sent: Promise<T>) => sent.catch(() => null);
 const sameOrder = (a: string[], b: string[]) => a.length === b.length && a.every((id, i) => String(id) === String(b[i]));
 
-// The frame with the members of `kind` in the order `shown` (the other kind keeps its places).
-export function withShownOrder(frame: Found, kind: string, shown: string[]): Found {
-  const slots = frame.refs.filter((r) => memberKind(r) === kind);
-  const byId = new Map(slots.map((r) => [r.id, r]));
-  if (slots.length !== shown.length || !shown.every((id) => byId.has(id))) return frame;
+// `ids` with those of `shown` in that order, in the places they hold among them; null where one isn't there.
+function reordered(ids: string[], shown: string[]): string[] | null {
+  const moved = new Set(shown);
+  if (ids.filter((id) => moved.has(id)).length !== shown.length) return null;
   let k = 0;
-  return { ...frame, refs: frame.refs.map((r) => (memberKind(r) === kind ? byId.get(shown[k++])! : r)) };
+  return ids.map((id) => (moved.has(id) ? shown[k++] : id));
+}
+// The frame with the members shown in the order `shown` (the others, another kind's or version's, keep their places).
+export function withShownOrder(frame: Found, shown: string[]): Found {
+  const next = reordered(frame.refs.map((r) => r.id), shown), byId = new Map(frame.refs.map((r) => [r.id, r]));
+  return next ? { ...frame, refs: next.map((id) => byId.get(id)!) } : frame;
 }
 
 export function overviewActions(deps: OverviewDeps) {
@@ -73,30 +81,23 @@ export function overviewActions(deps: OverviewDeps) {
   const failed = (err: unknown) => console.error(err);
 
   // ── The order ── Saves run one after another, each reading the list as the page shows it by then;
-  // the places the shown kind holds in the series' order take its rows in turn.
+  // the places its rows hold in the series' order take them in turn.
   let orderSave: Promise<unknown> = Promise.resolve();
   const saveShownOrder = () => (orderSave = orderSave.then(async () => {
     const frame = deps.frame(), owner = deps.ownerId();
     if (!frame || !owner) return;
-    const kind = deps.kind();
-    const refs = ((await api.meta.get(owner)) as { chapters?: Ref[] } | null)?.chapters || [];
-    const order = refs.map((c) => String(c.id));
-    const shown = frame.refs.filter((r) => memberKind(r) === kind).map((r) => r.id);
-    const slots = order.filter((_, i) => memberKind(refs[i]) === kind);
-    const shownSet = new Set(shown);
-    if (shown.length !== slots.length || !slots.every((id) => shownSet.has(id))) return;   // the list is stale: its read redoes it
-    let k = 0;
-    const next = refs.map((c, i) => (memberKind(c) === kind ? shown[k++] : order[i]));
-    if (sameOrder(next, order)) return;
+    const order = (((await api.meta.get(owner)) as { chapters?: Ref[] } | null)?.chapters || []).map((c) => String(c.id));
+    const members = new Set(order);
+    const next = reordered(order, frame.refs.map((r) => r.id).filter((id) => members.has(id)));
+    if (!next || sameOrder(next, order)) return;
     await reorderChapters(owner, next);
     deps.setOwner(next[0]);   // the head may have changed: ownership moved
     // (A save the library refuses is told to no one, as 1.3's: the order drawn is dropped, and the page
     // shows the series as the library has it.)
   }).catch(() => false));
-  // The shown kind's rows in the order `shown`, drawn at once (the frame), then saved.
+  // The rows shown in the order `shown`, drawn at once (the frame), then saved.
   const place = (shown: string[]) => {
-    const kind = deps.kind();
-    editFrame(client, deps.key(), (f) => withShownOrder(f, kind, shown), saveShownOrder).catch(failed);
+    editFrame(client, deps.key(), (f) => withShownOrder(f, shown), saveShownOrder).catch(failed);
   };
 
   // A chapter removed from the series (its gallery deleted, or kept as a gallery of its own): a refusal
@@ -201,19 +202,19 @@ export function overviewActions(deps: OverviewDeps) {
 
     // The series' Download (askSeriesDownload). A locked chapter is never one of them. First (Next where
     // the chapters before it are saved: the first with something to download) and Latest start that
-    // chapter as its row's Download does; All is the library card's series Download (every chapter
-    // lacking pages).
+    // chapter as its row's Download does; All is the library card's series Download (every chapter of the
+    // version shown lacking pages).
     async downloadSeries() {
       const frame = deps.frame(), owner = deps.ownerId();
       if (!frame || !owner) return;
-      const open = frame.refs.filter((r) => !r.locked).map((r) => ({ ref: r, e: deps.entity(r.id) }));
+      const open = deps.shown().filter((r) => !r.locked).map((r) => ({ ref: r, e: deps.entity(r.id) }));
       const can = (x: { e: Entity | null } | undefined): x is { ref: Ref; e: Entity } => !!x?.e && deps.canDownload(x.e) && !isWhole(x.e);
       const chapters = open.filter((x) => memberKind(x.ref) === deps.kind());
       const first = chapters.find(can), latest = chapters[chapters.length - 1];
       const picked = await askSeriesDownload({ counts: { first: !!first, next: !!first && first !== chapters[0], latest: can(latest), all: open.filter(can).length }, detail: deps.heading(), cover: deps.heroCover() });
       if (!picked) return;
       if (picked === 'all') {
-        await rpc({ type: 'CACHE_ALL_PAGES', galleryId: owner, source: deps.entity(owner)?.source, series: true });
+        await rpc({ type: 'CACHE_ALL_PAGES', galleryId: owner, source: deps.entity(owner)?.source, series: true, chapters: open.map((x) => x.ref.id) });
         return;
       }
       const one = picked === 'first' ? first : latest;
@@ -227,8 +228,7 @@ export function overviewActions(deps: OverviewDeps) {
     step(chapterId: string, delta: number) {
       const frame = deps.frame();
       if (!frame) return;
-      const kind = deps.kind();
-      const shown = frame.refs.filter((r) => memberKind(r) === kind).map((r) => r.id);
+      const shown = deps.shown().filter((r) => memberKind(r) === deps.kind()).map((r) => r.id);
       const at = shown.indexOf(chapterId), to = at + delta;
       if (at < 0 || to < 0 || to >= shown.length) return;
       [shown[at], shown[to]] = [shown[to], shown[at]];
@@ -309,14 +309,51 @@ export function overviewActions(deps: OverviewDeps) {
       if (!owner) return;
       const id = String(g.id);
       if (client.getQueryData(galleryKey(id)) === undefined) client.setQueryData(galleryKey(id), g);
-      const ref: Ref = { id, title: '', ...(memberKind(g) === 'volume' ? { kind: 'volume' as const } : {}) };
+      const ref: Ref = { id, title: '', ...(memberKind(g) === 'volume' ? { kind: 'volume' as const } : {}), ...deps.release() };
       try {
         await editFrame(client, deps.key(), (f) => (f.refs.some((r) => r.id === id) ? f : { ...f, isSeries: true, refs: [...f.refs, ref] }),
-          () => mergeIntoSeries(owner, id));
+          () => mergeIntoSeries(owner, id, deps.release()));
       } catch (err) {
         const { refusalText } = await import('@lib/library-folders.js');
         alertNotice({ title: t('dlg.chapter_fail_title'), detail: (refusalText(err) as string | null) ?? (err as Error).message, tone: 'error' });
       }
+    },
+
+    // ── Versions ──
+    // Version `v` shown from now on: drawn at once, then kept as the person's. A language its source has with no chapter
+    // here yet is asked of the source first (`busy` meanwhile), its chapters listed empty; one that can't be had is told,
+    // and the version shown before stays.
+    async pickVersion(v: Version, busy: (on: boolean) => void) {
+      const owner = deps.ownerId();
+      if (!owner) return;
+      const choose = (key: string) => editFrame(client, deps.key(), (f) => ({ ...f, version: key }), () => api.personal.version(owner, key));
+      if (!v.empty || !v.language) { await choose(v.key); return; }
+      busy(true);
+      try {
+        const { load } = await import('@lib/browse-series.js');
+        const loaded = await load(owner, v.language).catch((err: unknown) => { console.error(err); return false; });
+        const series = loaded ? await api.series.resolve(owner) as { ownerId: string; chapters: Ref[] } | null : null;
+        const now = series && versionsOf(series.chapters, [], [getLang()]).find((x) => x.language === v.language);
+        if (now) await choose(now.key);
+        else alertNotice({ title: t('ver.fail_title'), body: t('ver.fail_body'), detail: versionLabel(t, v), tone: 'error' });
+      } finally { busy(false); }
+    },
+    // One more, by the name given it, and shown (or the one there already by that name): the galleries added next are in it.
+    async addVersion(versions: Version[]) {
+      const owner = deps.ownerId();
+      const name = owner && (await promptNotice({ title: t('ver.add_title'), body: t('ver.add_body'), value: '', placeholder: t('ver.add_ph'), ok: t('common.add') }))?.trim().slice(0, 200);
+      if (!owner || !name) return;
+      const same = versions.find((v) => versionLabel(t, v).toLowerCase() === name.toLowerCase());
+      if (!same && (await api.series.setVersions(owner, { add: [{ version: name }] }).catch((err: unknown) => { failed(err); return null; })) === null) return;
+      const key = same?.key ?? versionKey({ version: name });
+      await editFrame(client, deps.key(), (f) => ({ ...f, ...(same ? {} : { versions: [...f.versions, { version: name }] }), version: key }), () => api.personal.version(owner, key));
+    },
+    // One made by hand, with nothing in it, taken off the list.
+    async removeVersion(v: Version) {
+      const owner = deps.ownerId();
+      if (!owner) return;
+      await editFrame(client, deps.key(), (f) => ({ ...f, versions: f.versions.filter((x) => versionKey(x) !== v.key), version: null }),
+        async () => { await api.personal.version(owner, null); return api.series.setVersions(owner, { remove: [v.key] }); });
     },
 
     // Replace's file picked: its pages from it, as a library card's Replace does (the desktop app's

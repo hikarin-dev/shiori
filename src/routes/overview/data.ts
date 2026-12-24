@@ -3,7 +3,8 @@
 //   - the page's frame (['overview', g]): which gallery the address names (?g=; a chapter's id shows its
 //     series, as 1.3's render() resolved it), whether it is a series, its members in order (id, own
 //     title, number, kind, locked: its source won't let it be read, its place and name only), and what
-//     the owner's record says of the series (its title, when it was posted). A series' members are read
+//     the owner's record says of the series (its title, when it was posted, the versions listed for it with
+//     nothing here yet), with the version of it the person looks at (their mark). A series' members are read
 //     as 1.3 read them (api.series.chapters: a member whose library folder is hidden or removed is not
 //     listed), and each member's gallery goes into its own entry
 //     (lib/gallery.ts's key), where the library's change feed keeps it up to date: a row and the hero
@@ -26,9 +27,10 @@
 // (what 1.3 held its whole page back for, _suppressRenderUntil).
 import type { QueryClient } from '@tanstack/react-query';
 import * as api from '@lib/api.js';
+import { memberFields, type MemberFields } from '@lib/storage/series-members.js';
 import { SETTLE_MS, galleryKey, readMark, withEdits } from '@/lib/library-query';
 
-export type Ref = { id: string; title: string; number?: unknown; kind?: 'volume'; locked?: true };
+export type Ref = { id: string; title: string } & MemberFields;
 export type Entity = {
   id: string;
   count?: number; numPages?: number; size?: number; origSize?: number; thumbSize?: number;
@@ -40,7 +42,7 @@ export type Entity = {
 };
 export type Frame =
   | { found: false }
-  | { found: true; ownerId: string; isSeries: boolean; refs: Ref[]; seriesTitle: unknown; uploadDate: unknown };
+  | { found: true; ownerId: string; isSeries: boolean; refs: Ref[]; versions: MemberFields[]; version: string | null; seriesTitle: unknown; uploadDate: unknown };
 
 export const overviewKey = (g: string) => ['overview', g] as const;
 
@@ -57,7 +59,7 @@ function seed(client: QueryClient, gid: string, g: Entity | null, started: numbe
 // `key`: the address's gallery (the frame's query), whose edits are laid over the read.
 // Read in two steps, each one's reads side by side: `from`'s series, record and meta (`from` is mostly
 // the owner itself), then what the owner found needs that was not read with them.
-type Meta = { seriesTitle?: unknown; uploadDate?: unknown } | null;
+type Meta = { seriesTitle?: unknown; uploadDate?: unknown; versions?: MemberFields[] } | null;
 export async function readFrame(client: QueryClient, from: string, key = from): Promise<Frame> {
   const started = Date.now(), mark = readMark();
   const [series, fromRecord, fromMeta] = await Promise.all([
@@ -65,10 +67,11 @@ export async function readFrame(client: QueryClient, from: string, key = from): 
   ]);
   const ownerId = series ? String(series.ownerId) : from;
   const own = ownerId === from;
-  const [owner, chapters, meta] = await Promise.all([
+  const [owner, chapters, meta, marks] = await Promise.all([
     own ? fromRecord : api.galleries.get(ownerId) as Promise<Entity | null>,
     series ? api.series.chapters(ownerId) as Promise<Member[]> : null,
     own ? fromMeta : api.meta.get(ownerId) as Promise<Meta>,
+    api.personal.get(ownerId) as Promise<{ version?: string } | null>,
   ]);
   if (!owner && !series) return { found: false };
   const members: Member[] = chapters ?? [{ id: ownerId, title: '', entity: owner }];
@@ -76,8 +79,8 @@ export async function readFrame(client: QueryClient, from: string, key = from): 
   for (const m of members) if (m.id !== ownerId) seed(client, String(m.id), m.entity, started, mark);
   return withFrameEdits(key, {
     found: true, ownerId, isSeries: !!series,
-    refs: members.map((m) => ({ id: String(m.id), title: m.title || '', ...(m.number != null ? { number: m.number } : {}), ...(m.kind === 'volume' ? { kind: 'volume' as const } : {}), ...(m.locked ? { locked: true as const } : {}) })),
-    seriesTitle: meta?.seriesTitle, uploadDate: meta?.uploadDate,
+    refs: members.map((m) => ({ id: String(m.id), title: m.title || '', ...memberFields(m) })),
+    versions: meta?.versions ?? [], version: marks?.version ?? null, seriesTitle: meta?.seriesTitle, uploadDate: meta?.uploadDate,
   }, mark);
 }
 

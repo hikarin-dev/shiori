@@ -42,6 +42,7 @@ import { tagKey } from '@lib/tag-editor.js';
 import { HeaderSlot } from '@/components/header-slot';
 import type { RerunAsk } from '@/components/rerun-menu';
 import { ImportTracker } from '@/components/import-tracker';
+import { VersionSelect } from '@/components/version-select';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageMenu } from '@/components/ui/page-menu';
@@ -55,6 +56,7 @@ import { goTo, warmOnRest } from '@/lib/links';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
 import { useShiftHeld } from '@/lib/modifiers';
 import { useTitle } from '@/lib/title';
+import { fieldsOf, releaseLabel, releaseOf, versionView } from '@/lib/versions';
 import { overviewActions, type TagRef } from './overview/actions';
 import { coverKey, createOverviewCovers, HERO_WIDTH, ROW_WIDTH } from './overview/covers';
 import { shownCover } from '@/lib/covers';
@@ -153,13 +155,20 @@ export default function Overview() {
   const ownerEntity = ownerId ? entityOf.get(ownerId) ?? null : null;
   const members: Member[] = useMemo(() => refs.map((r) => ({ ...r, entity: entityOf.get(r.id) ?? null })), [refs, entityOf]);
 
+  // ── The version shown ── (a gallery alone has one too: another can be made for it, and galleries added there)
+  const version = useMemo(() => versionView(refs, frame?.found ? frame.versions : [], frame?.found ? frame.version : null), [refs, frame]);
+  const own = useMemo(() => releaseOf(ownerEntity?.tags), [ownerEntity?.tags]);
+  const [loading, setLoading] = useState(false);
+
   // ── Chapters or volumes ──
   const view = useSeriesView();
   const [forced, setForced] = useState<string | null>(null);
   useEffect(() => setForced(null), [g]);
   const isSeries = !!(frame?.found && frame.isSeries);
-  const kind = isSeries ? shownKind(refs, view, forced, memberKind) : 'chapter';
-  const chapters = useMemo(() => (isSeries ? refs.filter((r) => memberKind(r) === kind) : refs), [isSeries, refs, kind]);
+  // A gallery alone in its own version is its pages; in another, that version's list.
+  const listed = isSeries || !!version.shown?.empty;
+  const kind = isSeries ? shownKind(version.members, view, forced, memberKind) : 'chapter';
+  const chapters = useMemo(() => (isSeries ? version.members.filter((r) => memberKind(r) === kind) : version.members), [isSeries, version, kind]);
   const chooseView = (next: string) => {
     if (next === (kind === 'volume' ? 'volumes' : 'chapters')) return;
     setForced(next);
@@ -223,8 +232,8 @@ export default function Overview() {
 
   // ── What the buttons do ──
   // What the handlers read when they run: the page as it shows now.
-  const now = useRef({ g, frame, kind, entityOf, hero: null as HeroView | null, heroCover: null as string | null });
-  now.current = { ...now.current, g, frame, kind, entityOf, heroCover };
+  const now = useRef({ g, frame, kind, version, entityOf, hero: null as HeroView | null, heroCover: null as string | null });
+  now.current = { ...now.current, g, frame, kind, version, entityOf, heroCover };
   const [rerun, setRerun] = useState<RerunAsk | null>(null);
   const [tagging, setTagging] = useState<{ edit: TagRef | null } | null>(null);
   // Which of them has been opened: drawn from then on (closed, it keeps its place to close from).
@@ -243,6 +252,8 @@ export default function Overview() {
       ownerId: () => owner.current.id ?? found()?.ownerId ?? null,
       setOwner: (id) => { owner.current.id = id; },
       kind: () => now.current.kind,
+      shown: () => now.current.version.members,
+      release: () => fieldsOf(now.current.version.shown),
       entity: (id) => now.current.entityOf.get(id) ?? null,
       cover: (id) => covers.get(coverKey(id, false, ROW_WIDTH)) ?? '',
       heroCover: () => now.current.heroCover ?? '',
@@ -318,16 +329,16 @@ export default function Overview() {
     return {
       t, covers, owner: ownerOf,
       onPick: (g) => { actions.addChapter(g).catch((err) => console.error(err)); },
-      onDrop: (items) => { import('./overview/add-drop').then((m) => m.dropChapters(items, ownerOf, () => now.current.kind)).catch((err) => console.error(err)); },
+      onDrop: (items) => { import('./overview/add-drop').then((m) => m.dropChapters(items, ownerOf, () => now.current.kind, () => fieldsOf(now.current.version.shown))).catch((err) => console.error(err)); },
     };
   }, [t, covers, actions]);
 
   const rowDeps = useMemo<RowDeps>(() => ({
     t, covers, jobs, grids, opened: openRows, on: rowOn,
-    view: (ch, idx, e) => rowView(ch, idx, e, { pickTitle: pickTitle as never, chapterNumberLabel: chapterNumberLabel as never, memberKind, safeExternalUrl: safeExternalUrl as never, readerHref, shownId: galleryShownId as never }, formats),
+    view: (ch, idx, e) => rowView(ch, idx, e, { pickTitle: pickTitle as never, chapterNumberLabel: chapterNumberLabel as never, memberKind, safeExternalUrl: safeExternalUrl as never, readerHref, shownId: galleryShownId as never, release: (c) => releaseLabel(c, version.shown) }, formats),
     actions: (e, job, held) => rowActions(e, job, !!e && (canDownload(e as never) as boolean), canDetachChapter(e as never) as boolean, formats, held),
     jobView: (job) => chapterJob(job, formats),
-  }), [t, covers, jobs, grids, openRows, rowOn, formats, sites]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }), [t, covers, jobs, grids, openRows, rowOn, formats, sites, version.shown?.key]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Keyboard use: a row's buttons stay up while one of them has keyboard focus ──
   // Not the focus a click leaves behind: the clicked row may slide away from the pointer (an arrow
@@ -380,8 +391,9 @@ export default function Overview() {
             : (
               <>
                 <Hero t={t} view={hero} cover={heroCover} editing={editing} on={heroOn} />
-                <Eyebrow as="h2" size="md" className="ov-section-title m-0 mb-[12px] flex items-baseline gap-[8px]" id="ovSection">
-                  {isSeries ? (
+                <div className="ov-list-head mb-[12px] flex flex-wrap items-center gap-x-[16px] gap-y-[8px]">
+                <Eyebrow as="h2" size="md" className="ov-section-title m-0 flex grow items-baseline gap-[8px]" id="ovSection">
+                  {listed ? (
                     <Tabs variant="underline" className="contents" value={kind === 'volume' ? 'volumes' : 'chapters'} onValueChange={chooseView}>
                       <TabsList className="ov-view-toggle">
                         <TabsTab value="chapters" className="ov-view" data-view="chapters">{t('ov.chapters')}</TabsTab>
@@ -389,10 +401,19 @@ export default function Overview() {
                       </TabsList>
                     </Tabs>
                   ) : t('card.pages')}
-                  <span className="ov-count">{formatCount(isSeries ? chapters.filter((r) => !r.locked).length : totalPages)}</span>
+                  <span className="ov-count">{formatCount(listed ? chapters.filter((r) => !r.locked).length : totalPages)}</span>
                 </Eyebrow>
+                <VersionSelect t={t} versions={version.versions} shown={version.shown} own={own} busy={loading}
+                  onPick={(v) => { actions.pickVersion(v, setLoading).catch((err) => console.error(err)); }}
+                  onAdd={() => { actions.addVersion(version.versions).catch((err) => console.error(err)); }} />
+                </div>
                 <div id="ovBody">
-                  {isSeries ? (
+                  {version.shown?.empty ? (
+                    <EmptyState variant="inline" size="md" id="versionEmpty" className="flex flex-col items-center gap-[12px]">
+                      {t('ver.nothing')}
+                      {version.shown.version && <Button variant="secondary" size="md" onClick={() => { actions.removeVersion(version.shown!).catch((err) => console.error(err)); }}>{t('ver.remove')}</Button>}
+                    </EmptyState>
+                  ) : isSeries ? (
                     <ChapterList order={chapters.map((c) => `${c.id}:${!!entityOf.get(c.id)}`).join(',')} numChars={numChars}>
                       {chapters.map((c, i) => {
                         const e = entityOf.get(c.id) ?? null;

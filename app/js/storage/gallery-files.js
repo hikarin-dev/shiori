@@ -16,6 +16,7 @@
 // seriesName, memberName).
 
 import { migrateTitle, pickTitle, pickSeriesTitle } from '../titles.js';
+import { memberFields } from './series-members.js';
 
 /** @typedef {import('../titles.js').Meta} Meta */
 /** A picture as the library hands it over: a Blob, a stored picture's reference (StoredRef), bytes,
@@ -150,7 +151,7 @@ export function sourceBytes(src) {
 }
 
 // A series' series.json for the owner's `meta`: the members in order, each with its id, title,
-// number, kind (a volume says so) and folder, plus the series title and tags. The importer rebuilds
+// what the list says of it (series-members.js memberFields) and folder, plus the series title and tags. The importer rebuilds
 // the series from it. `folders`: the members' folders where they already have one (the desktop
 // library's), else each is named by memberName — no two alike.
 /** @param {Meta} meta @param {{ metadataOnly?: boolean, folders?: string[] }} [options] */
@@ -169,12 +170,11 @@ export function seriesManifest(meta, { metadataOnly = false, folders = [] } = {}
     ...(metadataOnly ? { metadataOnly: true } : {}),
     seriesTitle: meta.seriesTitle || '',
     seriesTags: Array.isArray(meta.seriesTags) ? meta.seriesTags : (meta.tags || []),
+    ...(meta.versions?.length ? { versions: meta.versions } : {}),
     chapters: meta.chapters.map(/** @param {Meta} c @param {number} i */ (c, i) => ({
       id: String(c.id),
       title: c.title || '',
-      ...(c.number != null ? { number: c.number } : {}),
-      ...(c.kind === 'volume' ? { kind: 'volume' } : {}),
-      ...(c.locked ? { locked: true } : {}),
+      ...memberFields(c),
       folder: unique(folders[i] || memberName(meta, c, i)),
     })),
   };
@@ -390,7 +390,7 @@ export function galleryFiles({ meta, records, covers = {} }, prefix = '', { stri
   const enc = new TextEncoder();
   let m = migrateTitle(meta);
   if (stripSeriesFields) {
-    const { chapters, parentId, seriesTitle, seriesTags, ...plainMeta } = m || {};
+    const { chapters, parentId, seriesTitle, seriesTags, versions, ...plainMeta } = m || {};
     m = plainMeta;
   }
   const pages = [...(records || [])].sort((a, b) => _pageNum(a) - _pageNum(b));

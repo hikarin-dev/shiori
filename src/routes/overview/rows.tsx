@@ -148,6 +148,7 @@ export const ChapterRow = memo(function ChapterRow({ chapter, idx, entity, last,
           <div className="ch-meta">
             {view.id.href && !locked ? <a className="ch-id" href={view.id.href} target="_blank" rel="noopener noreferrer">{view.id.text}</a> : <span>{view.id.text}</span>}
             <span>{view.pages}</span>
+            {view.release && <span className="ch-release">{view.release}</span>}
             {view.translated && <span className="done">{t('ov.translated')}</span>}
             {view.missing && <span className="missing">{t('card.files_missing')}</span>}
           </div>

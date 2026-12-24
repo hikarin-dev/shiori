@@ -51,6 +51,7 @@ function watch() {
     for (const r of records) {
       // (A row's slide, and the list's rows moved or added: not a change inside a row.)
       if (r.type === 'attributes' && r.attributeName === 'style' && r.target.matches?.('.ch-row')) continue;
+      if ((r.target.closest ? r.target : r.target.parentElement)?.closest('.version-pick')) continue;   // (after 1.3: overview-drive.mjs visit)
       if (r.type === 'childList' && r.target.matches?.('.ch-list')) { for (const n of r.addedNodes) if (!n.__was) window.__touched.add(`new ${n.dataset?.chapterId}`); continue; }
       window.__touched.add(where(r.target));
     }

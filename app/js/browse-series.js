@@ -19,9 +19,12 @@
 //   - else the marked ones make the series, attached to the first in the source's order (its seriesTitle, the
 //     series' title at the source, is the series'; its own chapter titled as the source titles it) and placed as
 //     above: one kept chapter makes its series;
-//   - each chapter of it listed locked as the source says now (api.series.setLocked): a locked one that opened (free
+//   - each chapter of it listed with the number, language and groups the source says, and locked as it says now
+//     (api.series.setFields): a locked one that opened (free
 //     now, or the person signed in) is an empty chapter, an empty one the source now locks is locked; one the library
 //     holds pages of is never locked, and none is dropped because the source no longer lists it.
+// The languages the source has it in (item.languages) are listed as its versions (api.series.setVersions). Its list is the
+// chapters in the languages chosen; a marked chapter in another has that language's list joined to it (join).
 // The mark is then cleared, so a chapter taken out of its series by hand (or left alone when its series dissolves)
 // stays out. A series whose head is one of its chapters and has no cover of its own is given the source's (the
 // engine's cover, stored as served, role 'series'). Settles of one series run one at a time in this page; a series
@@ -34,6 +37,10 @@
 // source this window reaches neither way has its keep told to whoever supplies that source (EXT_KEPT: which gallery, of
 // which source), who may settle it from what they know of the series.
 //
+// load(owner, language) — the chapters the source has in `language` of the series `owner` is the first gallery of, joined to
+// it as a settle joins any: listed empty, no page asked. Resolves whether the source could be asked: here, or by whoever
+// supplies it (EXT_VERSION).
+//
 // download(source, item, chapters?) — chapters of `item` (every one not locked, unless given) made the library's
 // (browse-read.js holdAll: those not read yet made as library galleries in one write, temporary ones kept), its series settled, and
 // the app's own download job started for each that lacks pages, in the source's order (they run one at a time per
@@ -44,32 +51,39 @@ import * as browse from './browse.js';
 import { holdAll, open } from './browse-read.js';
 import { request } from './ext-bridge.js';
 import * as platform from './platform.js';
+import { memberFields, sameFields } from './storage/series-members.js';
 import { submitJob } from './submit-job.js';
 
 // How long an item's chapters, once asked, are taken as the source's (as the engine keeps a list's answer).
 const KEPT = 5 * 60_000;
 const TRIES = 3;
+// How long whoever supplies a source has to list a series in one more language.
+const LOAD = 120_000;
 
 const _id = (v) => String(v);
-const keyOf = (source, ref) => JSON.stringify([_id(source), _id(ref)]);
+const keyOf = (source, ref, language = null) => JSON.stringify([_id(source), _id(ref), ...(language ? [language] : [])]);
+// Item `item` with the chapters of `more` it doesn't list after its own.
+export const joinedItem = (item, more) => { const has = new Set((item.chapters || []).map((c) => _id(c.ref))); return { ...item, chapters: [...(item.chapters || []), ...(more.chapters || []).filter((c) => !has.has(_id(c.ref)))] }; };
 const owns = (meta) => Array.isArray(meta?.chapters) && meta.chapters.length > 1;
 // A gallery with every page it should have.
 const whole = (g) => Number(g?.numPages) > 0 && (Number(g?.count) || 0) >= Number(g.numPages);
 
 export function createSeries({ engine, reading, library = api, start = (gid, source) => submitJob('download', { galleryId: gid, source }),
   forward = (gid, source) => platform.rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source }),
-  tell = (gid, source) => request({ type: 'EXT_KEPT', galleryId: gid, source }), now = Date.now }) {
+  tell = (gid, source) => request({ type: 'EXT_KEPT', galleryId: gid, source }),
+  loadElsewhere = (gid, source, language) => request({ type: 'EXT_VERSION', galleryId: gid, source, language }, LOAD), now = Date.now }) {
   const known = new Map();   // keyOf(source, ref) → { at, item }
   const lines = new Map();   // keyOf(source, ref) → the end of its settles (a promise)
 
   // Whether this window's engine reads source `id` itself: one of the app's own, or one the desktop app runs installed.
   const reached = async (id) => engine.sources().some((s) => s.id === _id(id)) || !!await engine.runsInstalled(id);
-  const remember = (source, ref, item) => { known.set(keyOf(source, ref), { at: now(), item }); };
-  async function itemOf(source, ref) {
-    const kept = known.get(keyOf(source, ref));
+  const remember = (source, ref, item, language = null) => { known.set(keyOf(source, ref, language), { at: now(), item }); };
+  // The item, its chapters in `language` after its own where one is asked.
+  async function itemOf(source, ref, language = null) {
+    const kept = known.get(keyOf(source, ref, language));
     if (kept && now() - kept.at < KEPT) return kept.item;
-    const item = await engine.item(source, ref);
-    remember(source, ref, item);
+    const item = language ? joinedItem(await itemOf(source, ref), await engine.item(source, ref, { language })) : await engine.item(source, ref);
+    remember(source, ref, item, language);
     return item;
   }
 
@@ -120,16 +134,20 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     if (!owner) return;
     const joined = loose.filter((c) => c.gid !== owner);
     // (all in one command: one write of the owner's list, each chapter's own with its mark cleared)
-    if (joined.length) await library.series.attach(owner, joined.map((c) => ({ id: c.gid, title: c.title, ...(locked(c) ? { locked: true } : {}) })));
+    if (joined.length) await library.series.attach(owner, joined.map((c) => ({ id: c.gid, title: c.title, ...memberFields({ ...listed[c.at], locked: locked(c) }) })));
+    if (item.languages?.length) await library.series.setVersions(owner, { add: item.languages.map((language) => ({ language })) });
     // The head's own entry, titled as the source titles it, while it still carries the mark: in a series made now, and in
     // one whose making was cut short before its marks were cleared.
     const head = marked.find((c) => c.gid === owner);
     if (head) await library.series.setChapterTitle(owner, owner, head.title);
     // (in place even in a series just made: another page may have attached a chapter to it meanwhile)
     if (joined.length) owner = await place(owner, joined, held);
-    const entries = new Map(((await library.meta.get(owner))?.chapters || []).map((c) => [_id(c.id), !!c.locked]));
-    const changed = held.filter((c) => entries.has(c.gid) && entries.get(c.gid) !== locked(c));
-    if (changed.length) await library.series.setLocked(owner, Object.fromEntries(changed.map((c) => [c.gid, locked(c)])));
+    // (its kind stays: the person may have made a chapter a volume)
+    // (when it was posted too, once said: a site that says "3 hours ago" says another time each time)
+    const said = (c) => { const { kind: _, posted, ...fields } = memberFields(listed[c.at]); return { ...fields, ...(posted && !entries.get(c.gid)?.posted ? { posted } : {}), locked: locked(c) }; };
+    const entries = new Map(((await library.meta.get(owner))?.chapters || []).map((c) => [_id(c.id), c]));
+    const changed = held.filter((c) => entries.has(c.gid) && !sameFields(entries.get(c.gid), { ...entries.get(c.gid), ...said(c) }));
+    if (changed.length) await library.series.setFields(owner, Object.fromEntries(changed.map((c) => [c.gid, said(c)])));
     // (the joined ones' marks went with their attach)
     const attached = new Set(joined.map((c) => c.gid));
     for (const c of marked) if (!attached.has(c.gid)) await library.galleries.mutate(c.gid, { joinsSeries: null }, { touch: false, onlyIfExists: true });
@@ -139,13 +157,13 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     }
   }
 
-  function settle(source, ref, item = null) {
+  function settle(source, ref, item = null, language = null) {
     source = _id(source); ref = _id(ref);
     if (item) remember(source, ref, item);
     const key = keyOf(source, ref);
     const mine = (lines.get(key) || Promise.resolve()).catch(() => {}).then(async () => {
       if (!await reached(source)) return;   // nothing reaches the source here: later
-      const chapters = await itemOf(source, ref);
+      const chapters = item && !language ? item : await itemOf(source, ref, language);
       for (let tries = 1; ; tries++) {
         try { return await settleNow(source, ref, chapters); } catch (e) {
           if (e?.code !== 'invalid' || tries >= TRIES) throw e;
@@ -160,8 +178,22 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
   async function join(gid) {
     const meta = await library.meta.get(gid);
     if (!meta?.joinsSeries || !meta.seriesSourceId) return;
-    if (await reached(meta.source)) await settle(meta.source, meta.seriesSourceId);
+    if (await reached(meta.source)) {
+      const listed = await itemOf(meta.source, meta.seriesSourceId);
+      const other = meta.seriesSourceLanguage && !listed.chapters?.some((c) => _id(c.ref) === _id(meta.sourceId));
+      await settle(meta.source, meta.seriesSourceId, null, other ? meta.seriesSourceLanguage : null);
+    }
     else await tell(_id(gid), _id(meta.source));
+  }
+
+  async function load(owner, language) {
+    const list = (await library.series.resolve(owner))?.chapters ?? [{ id: owner }];
+    const metas = await Promise.all(list.map((c) => library.meta.get(c.id)));
+    const of = metas.find((m) => m?.seriesSourceId != null);
+    if (!of) return false;
+    if (!await reached(of.source)) return !!(await loadElsewhere(_id(owner), _id(of.source), language))?.ok;
+    await settle(of.source, of.seriesSourceId, null, language);
+    return true;
   }
 
   async function download(source, item, chapters = (item.chapters || []).filter((c) => !c.locked)) {
@@ -186,7 +218,7 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     return started;
   }
 
-  return { settle, join, download };
+  return { settle, join, load, download };
 }
 
-export const { settle, join, download } = createSeries({ engine: browse, reading: { holdAll, open } });
+export const { settle, join, load, download } = createSeries({ engine: browse, reading: { holdAll, open } });

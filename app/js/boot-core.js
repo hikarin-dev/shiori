@@ -82,9 +82,6 @@ if (capabilities.browserLibrary) maintenanceReady.then(async () => {
   const { runMigrations, runMaintenance } = await import('./migrations.js');
   await runMigrations(undefined, _updateReport());
   await runMaintenance();
-  // After an update, once: how pages stored the old way should move to the new storage layout.
-  const { offerStorageUpgrade } = await import('./storage-upgrade.js');
-  await offerStorageUpgrade().catch(() => {});
 });
 // Then hourly while the page stays open, its temporary galleries that expired swept (migrations.js sweepTemporary; the
 // first is runMaintenance's): one timer for the page's life, set as it starts, which loads nothing until it fires.

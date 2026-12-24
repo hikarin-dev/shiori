@@ -47,12 +47,13 @@ async function _imported() {
 }
 
 // Import `groups` (import-files.js groupImports), in order. `name`: what the batch is called (the
-// folder dropped, or how many files). `attachTo`: a series each new title joins as its next chapter;
+// folder dropped, or how many files). `attachTo`: a series each new title joins as its next chapter
+// (`attachAs`: what its list says of each, storage/series-members.js memberFields);
 // `meta`: what each new gallery starts with besides its title. `report`: tell of it as a batch even
 // with one title (it was shown waiting); `between()`: run before each title after the first (the
 // desktop runner's small imports, waiting meanwhile). Resolves with the tally:
 // { imported, skipped, failed, stopped, titles: [{ name, status, gid, error }] }.
-export async function runImportBatch({ id = `import-${Date.now()}`, name, groups, attachTo = null, meta = {}, report = false, between = null }) {
+export async function runImportBatch({ id = `import-${Date.now()}`, name, groups, attachTo = null, attachAs = {}, meta = {}, report = false, between = null }) {
   id = String(id);
   const many = groups.length > 1 || report;
   const titles = groups.map((g) => ({ name: titleOf(g), status: 'waiting' }));
@@ -91,7 +92,7 @@ export async function runImportBatch({ id = `import-${Date.now()}`, name, groups
       job.current = { name: title.name, done: 0, total: 0, bytes: _bytes(group) };
       job.movedAt = Date.now();
       publish(true);
-      const outcome = await _importTitle(group, { known, attachTo, meta, batch: many ? id : null,
+      const outcome = await _importTitle(group, { known, attachTo, attachAs, meta, batch: many ? id : null,
         onGallery: (gid) => { currentGid = gid; title.gid = gid; },
         onProgress: (p) => {
           if (p.total == null) return;
@@ -130,7 +131,7 @@ export async function runImportBatch({ id = `import-${Date.now()}`, name, groups
 // is, the one it was cut short in, or a new one — made here, so its card shows now, and dropped
 // again should the import fail before storing anything. Resolves { status: done|skipped|failed|
 // stopped, gid, error }.
-async function _importTitle(group, { known, attachTo, meta, batch, onGallery, onProgress }) {
+async function _importTitle(group, { known, attachTo, attachAs, meta, batch, onGallery, onProgress }) {
   let gid = null, made = false;
   try {
     const unreadable = unreadableError(group);
@@ -144,7 +145,7 @@ async function _importTitle(group, { known, attachTo, meta, batch, onGallery, on
       const title = titleOf(group);
       await api.galleries.create(gid, { title: { english: title, japanese: '', pretty: '' }, isLocalImport: true, ...meta });
       made = true;
-      if (attachTo) await mergeIntoSeries(attachTo, gid, { title });
+      if (attachTo) await mergeIntoSeries(attachTo, gid, { title, ...attachAs });
     }
     const buffer = await importBytes(group);
     const result = await startImport({ galleryId: gid, buffer, filename: group.name, skipExisting: true, inPlace: true, importHash: hash, batch, onProgress });

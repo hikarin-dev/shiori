@@ -72,12 +72,12 @@ async function allOrThrow(promises) {
   return settled.map(result => result.value);
 }
 
-// Series grouping (chapters / parentId / seriesTitle / seriesTags) is an app-only concept the
+// Series grouping (chapters / parentId / seriesTitle / seriesTags / versions) is an app-only concept the
 // embedding side knows nothing about. metaPut replaces the whole record, so a generic per-gallery
 // meta — which never carries these fields — would dissolve a series (wiping the owner's chapter
 // list) or orphan a chapter (wiping its parentId) just by backfilling its metadata. Carry across
 // any grouping field the incoming meta didn't set so a metadata write can't destroy grouping.
-const GROUPING_FIELDS = ['chapters', 'parentId', 'seriesTitle', 'seriesTags'];
+const GROUPING_FIELDS = ['chapters', 'parentId', 'seriesTitle', 'seriesTags', 'versions'];
 // The record of which configs translated the gallery's pages is app-only too.
 const APP_ONLY_FIELDS = [...GROUPING_FIELDS, 'translations'];
 async function withAppOnlyFields(meta) {
@@ -181,7 +181,7 @@ const LIBRARY = {
   },
   'series.attach': (owner, chapters) => api.series.attach(_id(owner), _cap(chapters, MAX_CHAPTERS, 'chapters').map((c) => ({ ...c, id: _id(c?.id) }))),
   'series.reorder': (owner, ids) => api.series.reorder(_id(owner), _cap(ids, MAX_CHAPTERS, 'ids').map(_id)),
-  'series.setLocked': (owner, locked) => { Object.keys(locked || {}).forEach(_id); return api.series.setLocked(_id(owner), locked); },
+  'series.setFields': (owner, fields) => { Object.keys(fields || {}).forEach(_id); return api.series.setFields(_id(owner), fields); },
   'series.setChapterTitle': (owner, gid, title) => api.series.setChapterTitle(_id(owner), _id(gid), String(title ?? '')),
 };
 

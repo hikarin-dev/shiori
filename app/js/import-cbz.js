@@ -5,6 +5,7 @@ import * as platform from './platform.js';
 import * as api from './api.js';
 import { BUBBLE_EXTRA_FIELDS } from './storage/gallery-files.js';
 import { isValidGalleryId } from './sanitize.js';
+import { memberFields } from './storage/series-members.js';
 import { unionTags } from './series-plan.js';
 import { CbzImportError, zipEntries, sha256Hex, sortImageEntries } from './zip-read.js';
 
@@ -294,7 +295,7 @@ async function _importSeriesZip(entries, manifest, onProgress) {
     let cmeta = null;
     if (metaEntry) { const data = await metaEntry.read(); try { cmeta = JSON.parse(new TextDecoder().decode(data)); } catch {} }
     if (i === 0 && Array.isArray(cmeta?.seriesTags)) embeddedSeriesTags = cmeta.seriesTags;
-    if (cmeta) { delete cmeta.chapters; delete cmeta.parentId; delete cmeta.seriesTitle; delete cmeta.seriesTags; }  // grouping is rebuilt below
+    if (cmeta) { delete cmeta.chapters; delete cmeta.parentId; delete cmeta.seriesTitle; delete cmeta.seriesTags; delete cmeta.versions; }  // grouping is rebuilt below
     const gid = _validEmbeddedId(cmeta?.galleryId) || _validEmbeddedId(c.id) || api.newGalleryId();
     const hasFullPayload = sub.some(en =>
       en.filename === 'image_records.json' ||
@@ -306,7 +307,7 @@ async function _importSeriesZip(entries, manifest, onProgress) {
       api.events.announce(gid);
     }
     const number = c.number == null || c.number === '' ? NaN : Number(c.number);
-    chapters.push({ id: gid, title: c.title || '', ...(Number.isFinite(number) ? { number } : {}), ...(c.kind === 'volume' ? { kind: 'volume' } : {}), ...(c.locked ? { locked: true } : {}) });
+    chapters.push({ id: gid, title: c.title || '', ...memberFields({ ...c, number: Number.isFinite(number) ? number : null }) });
     if (cmeta?.tags) tagLists.push(cmeta.tags);
   }
 
@@ -320,6 +321,7 @@ async function _importSeriesZip(entries, manifest, onProgress) {
       seriesTags: Array.isArray(manifest.seriesTags)
         ? manifest.seriesTags
         : (embeddedSeriesTags || unionTags(ownerMeta?.tags, ...tagLists)),
+      versions: Array.isArray(manifest.versions) ? manifest.versions : null,
     });
   }
 

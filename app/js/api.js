@@ -324,7 +324,7 @@ export const temporary = _typed({
 });
 
 // ── The person's own marks ──
-// What the person marked on a gallery for themselves (storage/personal.js): { favorite?, page?,
+// What the person marked on a gallery for themselves (storage/personal.js): { favorite?, version?, page?,
 // pages?, readAt?, finished? }. Kept by this library alone — never in a gallery's folder, so a folder
 // another library adds carries none — and carried by backups, a library's move and an export. A
 // gallery's entity shows its favorite; a favorite's change is announced as the gallery's, reading
@@ -339,6 +339,8 @@ export const personal = _typed({
     if (temp) _told(gid);
     return marks;
   },
+  // The version of series `gid` shown (storage/series-members.js versionKey, or an "every" key); null: its first.
+  version: (gid, key) => backend.personalSet(_gid(gid), { version: key }),
   // Page `page` of the `pages` it has read now — where the person left off (the reader resumes there).
   read: (gid, page, pages) => backend.personalSet(_gid(gid), { read: { page: Number(page), pages: Number(pages) } }),
 });
@@ -347,14 +349,16 @@ export const personal = _typed({
 export const series = _typed({
   resolve:  (gid) => backend.seriesResolve(gid),
   chapters: (ownerId) => backend.seriesChapters(ownerId),
-  // `childId` one gallery (`opts`: { title, locked }), or several in one command: [{ id, title?, locked? }].
+  // `childId` one gallery (`opts`: its title and storage/series-members.js memberFields), or several in one command: [{ id, title?, … }].
   attach:   (ownerId, childId, opts) => backend.seriesCommand('attach', ownerId, childId, opts),
   remove:   (ownerId, childId, opts) => backend.seriesCommand('remove', ownerId, childId, opts),
   reorder:  (ownerId, ids) => backend.seriesCommand('reorder', ownerId, ids),
   setChapterTitle: (ownerId, chapterId, title) => backend.seriesCommand('chapterTitle', ownerId, chapterId, title),
-  // Chapters listed locked or not ({ [chapterId]: boolean }): a locked chapter keeps its place and name only, and
+  // What chapters are said to be ({ [chapterId]: memberFields' parts }): a locked one keeps its place and name only, and
   // isn't counted among the series' chapters. Resolves whether anything changed.
-  setLocked: (ownerId, locked) => backend.seriesCommand('chapterLocked', ownerId, locked),
+  setFields: (ownerId, fields) => backend.seriesCommand('chapterFields', ownerId, fields),
+  // Versions listed with no chapter here yet, joined ({ add: [memberFields' parts] }) or taken off ({ remove: [keys] }).
+  setVersions: (ownerId, change) => backend.seriesCommand('versions', ownerId, change),
   write:    (ownerId, chapters, opts) => backend.seriesCommand('write', ownerId, chapters, opts),
   delete:   (ownerId) => backend.seriesCommand('deleteSeries', ownerId),
   refreshTotals: (ownerId, opts) => backend.refreshSeriesAggregate(ownerId, opts),

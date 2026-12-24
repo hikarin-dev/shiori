@@ -28,6 +28,8 @@ export interface Ask {
   fresh?: boolean;
   /** Hears the part of a picture that has arrived, from 0 to 1. */
   progress?: Progress;
+  /** The languages a series' chapters are asked in, in place of the ones chosen (its setting `languages`, S2.5). */
+  languages?: string[];
 }
 /** How long a list's, a search's and a page list's answer is kept. */
 export const KEEP = 5 * 60_000;
@@ -209,7 +211,7 @@ export class Source {
   }
 
   private ask(call: CallName, args: unknown[], ask: Ask): Promise<unknown> {
-    return this.running.call(call, args, ask.priority ?? PRIORITY.asked, ask.progress);
+    return this.running.call(call, args, ask.priority ?? PRIORITY.asked, ask.progress, ask.languages);
   }
   private checked<T>(call: CallName, reading: Reading<T>): T {
     if (this.host.finding) for (const finding of reading.findings) this.host.finding(this.manifest.id, call, finding);

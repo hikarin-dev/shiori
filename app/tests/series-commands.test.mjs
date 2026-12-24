@@ -154,3 +154,42 @@ test('volumes are not chapters when a series counts its chapters', async () => {
   const { chapterTally } = await import('../js/series.js');
   assert.deepEqual(chapterTally([{ number: 1 }, { number: 2 }, { number: 1, kind: 'volume' }]), { chapters: 2, extras: 0 });
 });
+
+test('versions: listed for a gallery alone, joined into, counted once a number, following a new head and its mark with them', async () => {
+  const [o, a, b, c] = [await gallery('O'), await gallery('A'), await gallery('B'), await gallery('C')];
+  assert.equal(await api.series.setVersions(o, { add: [{ version: 'Mine' }, { language: 'ja' }, { version: 'Mine' }, {}] }), true);
+  assert.deepEqual((await api.meta.get(o)).versions, [{ version: 'Mine' }, { language: 'ja' }], 'a gallery alone may list them');
+  assert.equal(await api.series.setVersions(o, { add: [{ language: 'ja' }] }), false, 'listed already');
+  await api.series.attach(o, [{ id: a, number: 1, language: 'en', groups: ['One'] }, { id: b, number: 1, language: 'en', groups: ['Two'] }]);
+  await mergeIntoSeries(o, c, { version: 'Mine' });
+  assert.deepEqual((await api.meta.get(o)).chapters.map(({ title: _, ...m }) => m),
+    [{ id: o }, { id: a, number: 1, language: 'en', groups: ['One'] }, { id: b, number: 1, language: 'en', groups: ['Two'] }, { id: c, version: 'Mine' }]);
+  assert.equal((await entryOf(o)).chapterCount, 2, 'the number once, and one with none');
+  await api.personal.version(o, 'own:Mine');
+  const series = await api.series.resolve(b);
+  assert.deepEqual([series.versions, series.version], [[{ version: 'Mine' }, { language: 'ja' }], 'own:Mine']);
+  // Another first: the versions and the one shown go with the series.
+  await api.series.reorder(o, [a, o, b, c]);
+  const moved = await api.series.resolve(o);
+  assert.deepEqual([moved.ownerId, moved.versions.length, moved.version], [a, 2, 'own:Mine']);
+  assert.deepEqual([(await api.meta.get(o)).versions ?? null, (await api.personal.get(o))?.version ?? null], [null, null]);
+  await api.personal.version(a, null);
+  assert.equal((await api.series.resolve(o)).version, null);
+  assert.equal(await api.series.setVersions(a, { remove: ['own:Mine'] }), true);
+  assert.deepEqual((await api.series.resolve(o)).versions, [{ language: 'ja' }]);
+  await assert.rejects(api.series.setVersions(o, { add: [{ version: 'x' }] }), { code: 'invalid' }, 'a chapter lists none');
+  await whole();
+});
+
+test('a series joined into a version puts every chapter of it there, and its own versions are dropped; joined plainly, they come along', async () => {
+  const [o] = await series('O'), [p, q] = await series('P', 'Q'), [r, s] = await series('R', 'S');
+  await api.series.setVersions(p, { add: [{ language: 'fr' }] });
+  await api.series.setVersions(r, { add: [{ language: 'de' }] });
+  await mergeIntoSeries(o, p, { version: 'Mine' });
+  await mergeIntoSeries(o, r);
+  const meta = await api.meta.get(o);
+  assert.deepEqual(meta.chapters.map((m) => [m.id, m.version ?? null]), [[o, null], [p, 'Mine'], [q, 'Mine'], [r, null], [s, null]]);
+  assert.deepEqual(meta.versions, [{ language: 'de' }]);
+  assert.deepEqual([(await api.meta.get(p)).versions ?? null, (await api.meta.get(r)).versions ?? null], [null, null]);
+  await whole();
+});
