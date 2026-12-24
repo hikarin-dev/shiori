@@ -1237,6 +1237,7 @@ export default {
   'repo.added_by': '由 {repository} 新增',
   'repo.none': '在下方新增儲存庫即可取得來源。',
   'repo.unavailable': '需要較新版本的 Shiori Desktop。',
+  'repo.only_extension': '僅可在瀏覽器擴充功能中使用。',
   'repo.hosts_title': '更新 {source}？',
   'repo.hosts_body': '新版本也會連線到以下網站：',
   'repo.uninstall': '解除安裝',

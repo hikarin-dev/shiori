@@ -1237,6 +1237,7 @@ export default {
   'repo.added_by': '由 {repository} 添加',
   'repo.none': '在下方添加仓库即可获取来源。',
   'repo.unavailable': '需要更新版本的 Shiori Desktop。',
+  'repo.only_extension': '仅可在浏览器扩展程序中使用。',
   'repo.hosts_title': '更新 {source}？',
   'repo.hosts_body': '新版本还会连接以下网站：',
   'repo.uninstall': '卸载',

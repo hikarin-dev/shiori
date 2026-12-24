@@ -13,10 +13,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { onReady, request } from '@lib/ext-bridge.js';
 import { sourceRepositories } from '@lib/platform.js';
 import { getLang } from '@lib/i18n.js';
-import { Settings2 } from 'lucide-react';
+import { EllipsisVertical, Settings2, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { confirmNotice } from '@/lib/gallery-actions';
 import { useT } from '@/lib/i18n';
 import { Section } from './parts';
@@ -130,19 +131,24 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
               <Badge variant="quiet" size="xs" data-slot="version" className="cursor-default" data-tip={t('repo.added_by', { repository: s.by })}>{`v.${s.installed ?? s.version}`}</Badge>
             </span>
           </span>
-          <span className="min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]">{s.unavailable ? t(!helper && s.unavailable === 'update' ? 'repo.unavailable' : 'repo.unavailable_open') : s.site}</span>
+          <span className="min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]">{s.unavailable ? t(helper ? 'repo.unavailable_open' : s.unavailable === 'update' ? 'repo.unavailable' : 'repo.only_extension') : s.site}</span>
           {line(s.id)}
         </div>
         <div className="ml-auto flex flex-none items-center gap-[8px]">
-          {s.settings && <Button variant="ghost" size="icon" coarse="40" data-action="settings" data-tip={t('nav.settings')} aria-label={t('repo.settings_of', { source: name })} disabled={!!busy}
-            onClick={() => tune(s)}><Settings2 /></Button>}
           {(here ? s.update : !s.unavailable) && (
             <Button variant={here ? 'solid' : 'subtle'} size="sm" coarse="40" data-action={here ? 'update' : 'install'} data-tip={here ? `v.${s.version}` : undefined}
               aria-label={`${t(here ? 'repo.update' : 'repo.install')}: ${name}`} disabled={!!busy} aria-busy={busy === s.id || undefined}
               onClick={() => install(s)}>{t(here ? 'repo.update' : 'repo.install')}</Button>
           )}
-          {here && <Button variant="subtle" size="sm" coarse="40" data-action="uninstall" aria-label={`${t('repo.uninstall')}: ${name}`} disabled={!!busy}
-            onClick={() => uninstall(s)}>{t('repo.uninstall')}</Button>}
+          {here && (
+            <Menu>
+              <MenuTrigger render={<Button variant="ghost" size="icon" coarse="40" data-action="more" data-tip={t('lf.more')} aria-label={`${t('lf.more')}: ${name}`} disabled={!!busy} />}><EllipsisVertical aria-hidden /></MenuTrigger>
+              <MenuContent align="end" className="min-w-[150px]">
+                {s.settings && <><MenuItem data-action="settings" icon={<Settings2 />} onClick={() => tune(s)}>{t('nav.settings')}</MenuItem><MenuSeparator /></>}
+                <MenuItem danger data-action="uninstall" icon={<Trash2 />} onClick={() => uninstall(s)}>{t('repo.uninstall')}</MenuItem>
+              </MenuContent>
+            </Menu>
+          )}
         </div>
       </div>
     );
