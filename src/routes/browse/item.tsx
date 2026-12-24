@@ -19,6 +19,10 @@
 // holds as its own with pages is marked In library (the library's lookup, @lib/api.js galleries.findSource; a series'
 // empty chapters are the library's too), and one it holds at all opens the library's copy. A locked chapter is not pressable.
 //
+// A series in several versions (its languages, their groups: @/lib/versions) shows one of them, chosen at the end of its
+// chapters' heading as on the overview; a language not read yet is asked of the source as it is picked (./data.ts
+// loadLanguage).
+//
 // A chapter's pages open under its row as the overview's do (its arrow, ../overview/gallery.css .ch-expand, .ch-pages; the
 // ones left open, open again on Back): their thumbnails where its source gives a chapter's (`thumbs`: ./thumbs.tsx), else
 // those of its pages the library holds, a temporary gallery's too (the overview's own page grid). With neither, the row
@@ -36,6 +40,7 @@
 // Where the source answers that its site wants something of the person themselves (the item, a chapter, a download),
 // the button for it stands beside the line (./asked.tsx: Sign in, or Open site).
 import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { Download, Lock } from 'lucide-react';
 import { formatBytes, formatCount } from '@lib/format.js';
@@ -48,12 +53,14 @@ import { InlineEdit } from '@/components/ui/inline-edit';
 import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
 import { Eyebrow } from '@/components/ui/text';
-import { intent, rpc } from '@/lib/gallery-actions';
+import { VersionSelect } from '@/components/version-select';
+import { alertNotice, intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
 import { jobView, type JobNews, type JobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { tagToken } from '@/lib/library-search';
 import { cn } from '@/lib/utils';
+import { releaseLabel, versionLabel, type Version } from '@/lib/versions';
 import { Backdrop } from '../overview/backdrop';
 import { MetaLine, TagTable } from '../overview/details';
 import { rowsOpenedAt, usePageGrids } from '../overview/grids';
@@ -61,7 +68,7 @@ import { DownIcon, DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
 import { isEnded, type ChapterJobs } from '../overview/jobs';
 import { PageGrid, type GridEngine } from '../overview/parts';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
-import { addressOf, failureLine, lacks, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
+import { addressOf, failureLine, lacks, loadLanguage, searchIn, sourceName, sources, useHeld, useItem, useLink, useVersion, versionOf, type Chapter, type Held, type Item, type Tagged } from './data';
 import { Asked } from './asked';
 import { askSeries, downloader, opener, seriesLines } from './download';
 import { useChapterJobs, useJob } from './jobs';
@@ -74,15 +81,15 @@ type Act = 'read' | 'download';
 type Opening = { ref: string | null; what?: Act; failed: { ref: string; what: Act; chapter?: Chapter; error: unknown } | null; made: Record<string, string> };
 
 // Opening a chapter (or the work itself: its own ref) in the reader (at page `page`, where one is said), or downloading
-// the work, a chapter or the whole series (its own ref), one at a time.
-function useOpen(source: string, item: Item | undefined, held: Map<string, Held> | undefined) {
+// the work, a chapter or all of a series' `chapters` (its own ref), one at a time.
+function useOpen(source: string, item: Item | undefined, chapters: Chapter[], held: Map<string, Held> | undefined) {
   const navigate = useNavigate();
   const [state, setState] = useState<Opening>({ ref: null, failed: null, made: {} });
   const act = (what: Act) => async (ref: string, chapter?: Chapter, page?: number) => {
     if (!item || state.ref != null) return;
     setState((was) => ({ ...was, ref, what, failed: null }));
     try {
-      if (what === 'download' && item.chapters) await downloader(source, item, chapter ? [chapter] : undefined);
+      if (what === 'download' && item.chapters) await downloader(source, item, chapter ? [chapter] : chapters);
       else {
         // (the cover the page shows, not asked for again)
         const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter, { cover: heldCover(source, item.cover) });
@@ -178,15 +185,20 @@ function InLibrary({ t }: { t: Translate }) {
   return <Badge variant="quiet" size="xs" className="browse-held">{t('browse.in_library')}</Badge>;
 }
 
-function ChapterRow({ t, source, chapter, held, jobs, grids, opened, busy, downloading, idle, failed, onRead, onDownload, onRetry }: {
-  t: Translate; source: string; chapter: Chapter; held?: Held; jobs: ChapterJobs; grids: GridEngine; opened: ReturnType<typeof rowsOpenedAt>;
+function ChapterRow({ t, source, chapter, release, held, jobs, grids, opened, busy, downloading, idle, failed, onRead, onDownload, onRetry }: {
+  t: Translate; source: string; chapter: Chapter; release: string; held?: Held; jobs: ChapterJobs; grids: GridEngine; opened: ReturnType<typeof rowsOpenedAt>;
   busy: boolean; downloading: boolean; idle: boolean; failed: unknown; onRead: (page?: number) => void; onDownload: () => void; onRetry: () => void;
 }) {
   const [open, setOpen] = useState(() => opened.has(chapter.ref));
   const toggle = () => { opened.set(chapter.ref, !open); setOpen(!open); };
   const owned = !!held && !held.temp && held.pages;
   const { view, running } = downloadOf(t, useJob(jobs, held?.gid));
-  const words = <span className="min-w-0 flex-1 truncate text-13 leading-[1.25]">{chapter.title}</span>;
+  const words = (
+    <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-[10px] gap-y-[2px] leading-[1.25]">
+      <span className="max-w-full truncate text-13">{chapter.title}</span>
+      {release && <span className="browse-release max-w-full truncate text-11 text-muted-foreground">{release}</span>}
+    </span>
+  );
   if (chapter.locked) {
     return (
       <li data-ref={chapter.ref} data-locked="">
@@ -241,7 +253,23 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   }, [item, itemRef, source, navigate]);
   const refs = item ? (item.chapters ? item.chapters.filter((c) => !c.locked).map((c) => c.ref) : [item.ref]) : null;
   const { data: held } = useHeld(source, refs);
-  const opening = useOpen(source, item, held);
+  // The version of a series shown: its chapters are the ones listed, read from the start and downloaded.
+  const client = useQueryClient();
+  const [choice, choose] = useVersion(source, item?.ref ?? itemRef);
+  const [loading, setLoading] = useState(false);
+  const { versions, shown, members } = useMemo(() => (item ? versionOf(item, choice) : { versions: [], shown: null, members: [] }), [item, choice, t]);
+  const unlocked = members.filter((c) => !c.locked);
+  const pick = async (v: Version) => {
+    if (!item || !v.empty) { choose(v.key); return; }
+    setLoading(true);
+    try {
+      const now = (await loadLanguage(client, source, item.ref, v.language).catch((err: unknown) => { console.error(err); return undefined; }));
+      const of = now && versionOf(now).versions.find((x) => !x.empty && x.language === v.language);
+      if (of) choose(of.key);
+      else alertNotice({ title: t('ver.fail_title'), body: t('ver.fail_body'), detail: versionLabel(t, v), tone: 'error' });
+    } finally { setLoading(false); }
+  };
+  const opening = useOpen(source, item, unlocked, held);
   const jobs = useChapterJobs();
   const grids = usePageGrids(t);
   const { key: entry } = useLocation();
@@ -253,12 +281,11 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   // A series' Download, asked as the overview's (./download.ts askSeries): its first chapter not locked the library
   // lacks (First, or Next), its latest, or all it lacks; First and Latest as that row's Download. The question names
   // it by its cover as the page shows it, its title and its chapters' count.
-  const unlocked = item?.chapters?.filter((c) => !c.locked) ?? [];
   const wanted = unlocked.filter((c) => lacks(held, c.ref));
   const cover = useCover(source, item?.cover, true);
   const downloadSeries = async () => {
     if (!item || opening.ref != null || !wanted.length) return;
-    const picked = await askSeries({ item, held }, seriesLines(item.title, unlocked.length), cover?.src ?? '');
+    const picked = await askSeries({ item, held, choice }, seriesLines(item.title, unlocked.length), cover?.src ?? '');
     if (picked === 'all') await opening.download(item.ref);
     else if (picked) await opening.download(picked.ref, picked);
   };
@@ -330,13 +357,16 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
       )}
       {item?.chapters && (
         <>
-          <Eyebrow as="h2" size="md" className="m-0 mb-[12px] flex items-baseline gap-[8px]">
-            {t('browse.chapters')}
-            <span className="font-normal tracking-normal text-muted-dim tabular-nums">{formatCount(item.chapters.length)}</span>
-          </Eyebrow>
+          <div className="mb-[12px] flex flex-wrap items-center gap-x-[16px] gap-y-[8px]">
+            <Eyebrow as="h2" size="md" className="m-0 flex grow items-baseline gap-[8px]">
+              {t('browse.chapters')}
+              <span className="font-normal tracking-normal text-muted-dim tabular-nums">{formatCount(members.length)}</span>
+            </Eyebrow>
+            {versions.length > 1 && <VersionSelect t={t} versions={versions} shown={shown} busy={loading} onPick={(v) => { pick(v).catch((err) => console.error(err)); }} />}
+          </div>
           <ol className="m-0 flex list-none flex-col gap-[6px] p-0">
-            {item.chapters.map((c, i) => (
-              <ChapterRow key={`${i}:${c.ref}`} t={t} source={source} chapter={c} held={held?.get(c.ref)} jobs={jobs} grids={grids} opened={opened} busy={opening.ref === c.ref && opening.what === 'read'}
+            {members.map((c, i) => (
+              <ChapterRow key={`${i}:${c.ref}`} t={t} source={source} chapter={c} release={releaseLabel(c, shown)} held={held?.get(c.ref)} jobs={jobs} grids={grids} opened={opened} busy={opening.ref === c.ref && opening.what === 'read'}
                 downloading={opening.ref === c.ref && opening.what === 'download'} idle={opening.ref == null} failed={failedOf(c.ref)}
                 onRead={(page) => opening.read(c.ref, c, page)} onDownload={() => opening.download(c.ref, c)} onRetry={opening.retry} />
             ))}

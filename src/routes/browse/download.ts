@@ -11,16 +11,17 @@ import { download } from '@lib/browse-series.js';
 import { formatCount } from '@lib/format.js';
 import { askSeriesDownload, rpc, t } from '@/lib/gallery-actions';
 import { heldCover } from './covers';
-import { heldOf, itemQuery, lacks, type Chapter, type Held, type Item } from './data';
+import { heldOf, itemQuery, lacks, versionOf, type Chapter, type Held, type Item } from './data';
 
 export const opener = open as unknown as (source: string, item: Item, chapter?: Chapter, given?: { cover: Promise<Blob | null> | null }) => Promise<string>;
 export const downloader = download as unknown as (source: string, item: Item, chapters?: Chapter[]) => Promise<number>;
 
-type Asked = { item: Item; held: Map<string, Held> | undefined };
-const unlocked = (item: Item) => item.chapters?.filter((c) => !c.locked) ?? [];
-// What a series' question offers: the first chapter the library lacks, the latest, and how many it lacks.
-function plan({ item, held }: Asked) {
-  const open = unlocked(item), lacking = open.filter((c) => lacks(held, c.ref));
+type Asked = { item: Item; held: Map<string, Held> | undefined; choice?: string | null };
+// (Of the version `choice` shows of it, as its view does: none, its first.)
+export const unlocked = (item: Item, choice: string | null = null) => versionOf(item, choice).members.filter((c) => !c.locked);
+// What a series' question offers, of the version shown: the first chapter the library lacks, the latest, and how many it lacks.
+function plan({ item, held, choice }: Asked) {
+  const open = unlocked(item, choice), lacking = open.filter((c) => lacks(held, c.ref));
   const first = lacking[0], latest = open[open.length - 1];
   return { first, latest, counts: { first: !!first, next: !!first && first !== open[0], latest: !!latest && lacks(held, latest.ref), all: lacking.length } };
 }
@@ -75,7 +76,8 @@ export async function downloadFromCard(client: QueryClient, source: string, ref:
   if (!picked) return [];
   working();
   const { item } = await asked;
-  await downloader(source, item, picked === 'all' ? undefined : [picked]);
-  const refs = (picked === 'all' ? unlocked(item) : [picked]).map((c) => c.ref);
+  const wanted = picked === 'all' ? unlocked(item) : [picked];
+  await downloader(source, item, wanted);
+  const refs = wanted.map((c) => c.ref);
   return [...(await heldOf(source, refs)).values()].map((h) => h.gid);
 }

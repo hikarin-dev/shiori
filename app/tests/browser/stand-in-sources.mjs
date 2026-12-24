@@ -25,6 +25,8 @@
 // its genres as tags: "writer one", "artist two", Drama, Healing).
 // spec.sources[].manyTags: [index…]: those of its lists' detailed items carry 30 more tags ("theme <k>").
 // spec.sources[].ratings: { <index>: rating }: those of its lists' detailed items carry that rating as a tag.
+// spec.sources[].versions: { <language>: { <group>: [chapter number…] } }, its series' versions: the first language's
+// chapters are the item's (ref "<item ref>#<language>-<group>-<number>"), another's are asked for by its language.
 // spec.sources[].chapterThumbs: its series' chapters answer `thumbs` too (with `thumbs` below).
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
@@ -107,6 +109,10 @@ function install(spec) {
         next: to < total ? part + 1 : null,
       });
     }
+    const versioned = (source, own, language) => ({ languages: Object.keys(source.versions),
+      chapters: Object.entries(source.versions[language ?? Object.keys(source.versions)[0]]).flatMap(([group, numbers]) => numbers.map((n) => (
+        { ref: `${own}#${language ?? Object.keys(source.versions)[0]}-${group}-${n}`, title: `Chapter ${n}`, number: n, language: language ?? Object.keys(source.versions)[0], groups: [group] })))
+        .sort((a, b) => a.number - b.number) });
     if (what === 'item') {
       const own = arg.split('~')[0], single = own.startsWith('single');
       return json(url, {
@@ -117,7 +123,7 @@ function install(spec) {
           japanese: `${own}の題`, posted: 1700000000 } } : {}),
         ...(!single && source.seriesDetails ? { details: { tags: [{ type: 'artist', name: 'writer one' }, { type: 'artist', name: 'artist two' },
           { type: 'tag', name: 'Drama' }, { type: 'tag', name: 'Healing' }] } } : {}),
-        ...(single ? {} : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${own}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i), ...(source.chapterThumbs ? { thumbs: true, length: source.pages ?? 12 } : {}) })) }),
+        ...(single ? {} : source.versions ? versioned(source, own, new URL(url).searchParams.get('language')) : { chapters: Array.from({ length: source.chapters ?? 5 }, (_, i) => ({ ref: `${own}#${i}`, title: `Chapter ${i + 1}`, locked: (source.locked || []).includes(i), ...(source.chapterThumbs ? { thumbs: true, length: source.pages ?? 12 } : {}) })) }),
       });
     }
     return { status: 404, url, headers: {}, body: new ArrayBuffer(0) };
@@ -133,7 +139,7 @@ function install(spec) {
     return {
       list: (kind, next, how) => read(`${at('list', kind, next)}${how ? `${next ? '&' : '?'}how=${encodeURIComponent(JSON.stringify(how))}` : ''}`),
       search: (query, next, how) => read(`${at('search', query, next)}${how ? `${next ? '&' : '?'}how=${encodeURIComponent(JSON.stringify(how))}` : ''}`),
-      item: (ref) => read(at('item', ref)),
+      item: (ref, { language } = {}) => read(at('item', ref) + (language ? `?language=${language}` : '')),
       ...(spec.sources.find((s) => s.id === id).thumbs ? { thumbs: (ref, next) => read(at('thumbs', ref, next)) } : {}),
       pages: async (ref) => (await read(at('pages', ref))).values,
       page: (value) => fetch(value, { image: true }),

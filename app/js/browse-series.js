@@ -63,7 +63,7 @@ const LOAD = 120_000;
 const _id = (v) => String(v);
 const keyOf = (source, ref, language = null) => JSON.stringify([_id(source), _id(ref), ...(language ? [language] : [])]);
 // Item `item` with the chapters of `more` it doesn't list after its own.
-const joinedItem = (item, more) => { const has = new Set((item.chapters || []).map((c) => _id(c.ref))); return { ...item, chapters: [...(item.chapters || []), ...(more.chapters || []).filter((c) => !has.has(_id(c.ref)))] }; };
+export const joinedItem = (item, more) => { const has = new Set((item.chapters || []).map((c) => _id(c.ref))); return { ...item, chapters: [...(item.chapters || []), ...(more.chapters || []).filter((c) => !has.has(_id(c.ref)))] }; };
 const owns = (meta) => Array.isArray(meta?.chapters) && meta.chapters.length > 1;
 // A gallery with every page it should have.
 const whole = (g) => Number(g?.numPages) > 0 && (Number(g?.count) || 0) >= Number(g.numPages);

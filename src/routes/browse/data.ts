@@ -20,6 +20,7 @@ import { useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryClien
 import * as api from '@lib/api.js';
 import * as browse from '@lib/browse.js';
 import type { Translate } from '@/lib/i18n';
+import { versionView, type MemberFields } from '@/lib/versions';
 
 // A filter (of the search, `on` 'search', or of the lists `on` names) and the search's order as the source declares
 // them (app/js/browse.js filtersOf and sortsOf); a name null, the page's own word for it (./filters.tsx).
@@ -36,10 +37,10 @@ export type Tagged = { type: string; name: string };
 export type Details = { numPages?: number; numChapters?: number; tags?: Tagged[]; japanese?: string; posted?: number };
 export type Entry = { ref: string; title: string; cover?: string | null; details?: Details };
 export type Part = { items: Entry[]; next: unknown };
-export type Chapter = { ref: string; title: string; locked?: boolean; length?: number; thumbs?: boolean };
+export type Chapter = { ref: string; title: string; locked?: boolean; length?: number; thumbs?: boolean } & MemberFields;
 // `thumbs`: the source gives its pages' thumbnails (a single work's, or a chapter's: thumbs(ref, next)).
 export type Item = { ref: string; title: string; cover?: string | null; tags?: string[]; details?: Details; length?: number; thumbs?: boolean;
-  direction?: string; chapters?: Chapter[] };
+  direction?: string; chapters?: Chapter[]; languages?: string[] };
 // A page's thumbnail: its picture (a cover's value), or the part of a larger one (a sheet of several) it is.
 export type Thumb = { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } };
 
@@ -50,7 +51,7 @@ export const engine = browse as unknown as {
   list(id: string, kind: string, next?: unknown, details?: boolean | string, how?: How): Promise<Part>;
   search(id: string, query: string, next?: unknown, details?: boolean | string, how?: How): Promise<Part>;
   refresh(id: string | null): Promise<void>;
-  item(id: string, ref: string): Promise<Item>;
+  item(id: string, ref: string, how?: { language?: string }): Promise<Item>;
   shortId(source: string, ref: string): string;
   thumbs(id: string, ref: string, next?: unknown): Promise<{ items: Thumb[]; next: unknown }>;
   cover(id: string, value: string): Promise<{ bytes: ArrayBuffer; type: string }>;
@@ -263,6 +264,26 @@ export const itemQuery = (client: QueryClient, source: string, ref: string) => (
   staleTime: KEPT, gcTime: KEPT,
 });
 export const useItem = (source: string, ref: string) => useQuery<Item>(itemQuery(useQueryClient(), source, ref));
+
+// A series' versions, the one of them shown (`choice`, a key; none: the first) and its chapters (@/lib/versions). The
+// source's other languages are listed empty until asked for (loadLanguage).
+export function versionOf(item: Item, choice: string | null = null) {
+  const members = (item.chapters ?? []).map((c) => ({ ...c, id: c.ref }));
+  return versionView(members, (item.languages ?? []).map((language) => ({ language })), choice);
+}
+// The version picked of an item, kept as long as what was read of it: Back finds it as it was left.
+const choiceKey = (source: string, ref: string) => ['browse', 'version', source, ref];
+export function useVersion(source: string, ref: string) {
+  const client = useQueryClient();
+  const { data } = useQuery<string | null>({ queryKey: choiceKey(source, ref), queryFn: () => null, staleTime: Infinity, gcTime: KEPT });
+  return [data ?? null, (key: string) => { client.setQueryData(choiceKey(source, ref), key); }] as const;
+}
+// The item with its chapters in `language` read too, into what its view and its card's Download read.
+export async function loadLanguage(client: QueryClient, source: string, ref: string, language: string) {
+  const { joinedItem } = await import('@lib/browse-series.js') as unknown as { joinedItem(item: Item, more: Item): Item };
+  const more = await engine.item(source, ref, { language });
+  return client.setQueryData<Item>(itemQuery(client, source, ref).queryKey, (was) => (was ? joinedItem(was, more) : was));
+}
 
 // The address of an item's own page at its source (engine.link), or null where the source gives none; asked while
 // `on` (a grid card's id: once the card nears the window).
