@@ -11,7 +11,7 @@
 //   - One table of actions on the library's card: after each, the library, the stored keys and the
 //     words on the card (rows, marks, tasks, menus, questions, status) as 1.3's page left them.
 //   - The location choice as far as it goes without the desktop app; a library kept by the desktop app
-//     seen from a site (only the location, no upgrades, its own write count); a browser that can't pick
+//     seen from a site (only the location, every gallery's upgrade alone, its own write count); a browser that can't pick
 //     folders; the desktop app's window by a stand-in for its bridge (the archiving card, its check).
 //   - Backup: the export choice (focus, Escape, focus back, each choice starting what 1.3 starts), Import
 //     and Check; a backup running in another window holding both resets back.
@@ -420,7 +420,7 @@ test('continuing in this browser for now: the location says so, and Retry says t
   assert.deepEqual(now, was);
 });
 
-test('a library the desktop app keeps, seen from a site: only the location, no upgrades, its own write count', async (t) => {
+test('a library the desktop app keeps, seen from a site: only the location, every gallery\'s upgrade alone, its own write count', async (t) => {
   if (skip(t)) return;
   const storage = { 'shiori:libraryLocation': JSON.stringify({ kind: 'desktop', url: AWAY, token: 't' }) };
   const now = await one(t, async (page) => {
@@ -430,6 +430,7 @@ test('a library the desktop app keeps, seen from a site: only the location, no u
       card: document.getElementById('foldersSection').textContent.replace(/\s+/g, ''),
       rows: !!document.getElementById('lfRows'), add: !!document.getElementById('lfAdd'), rescan: !!document.getElementById('lfRescan'),
       upgrades: document.getElementById('upgradesSection').getClientRects().length > 0,
+      upgradeButtons: [...document.querySelectorAll('#upgradesSection button')].map((b) => b.id),
       stats: document.getElementById('statsSection').getClientRects().length > 0,
       statsText: document.getElementById('statsSection').textContent.replace(/\s+/g, ''),
       // (The app's own question while the desktop app can't be reached, over the page.)
@@ -437,8 +438,8 @@ test('a library the desktop app keeps, seen from a site: only the location, no u
     }));
   }, { library: false, storage });
   const was = record(FILE, 'desktop-library');
-  assert.deepEqual(now, was);
-  assert.equal(was.upgrades, false);
+  // (1.3 hid the section here: every gallery's upgrade is for a library kept as files too.)
+  assert.deepEqual(now, { ...was, upgrades: true, upgradeButtons: ['upgradeAllBtn'] });
   assert.equal(was.rows, false);
 });
 
@@ -648,6 +649,45 @@ test('page thumbnails: the row says what is stored; Clear thumbnails clears them
   await until(page, () => document.getElementById('thumbsStatus').textContent === 'None stored' && document.getElementById('clearThumbsBtn').disabled, null, { what: 'cleared' });
   assert.deepEqual(await run(page, async () => (await import('/app/js/api.js')).maintenance.thumbnails.total()), { count: 0, bytes: 0 });
   assert.equal((await make()).count, 2, 'made again when asked for');
+});
+
+test('Update all: the galleries\' details saved first, each brought to today\'s form behind a progress window, then nothing left to do', async (t) => {
+  if (skip(t)) return;
+  // An earlier version's library: no gallery says its form.
+  const older = () => run(page, async () => {
+    const { openDB } = await import('/app/js/db.js');
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('metadata', 'readwrite'), metas = tx.objectStore('metadata');
+      metas.getAll().onsuccess = (e) => { for (const { format, ...m } of e.target.result) metas.put(m); };
+      tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+    const { maintenance } = await import('/app/js/api.js');
+    return (await maintenance.upgrades.pending()).length;
+  });
+  let page;
+  await one(t, async (p) => {
+    page = p;
+    const n = await older();
+    assert.ok(n > 1);
+    await page.reload({ waitUntil: 'load' });
+    await shownStorage(page);
+    await until(page, () => !document.getElementById('upgradeAllBtn')?.disabled, null, { what: 'something to update' });
+    assert.match((await words(page, ['upgradeStatus'])).upgradeStatus.text ?? '', new RegExp(`^${n} galleries need updating`));
+    await run(page, () => {
+      window.__saved = [];
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { if (this.download) window.__saved.push(this.download); else click.call(this); };
+    });
+    await page.click('#upgradeAllBtn');
+    await until(page, () => document.getElementById('upgradeStatus').textContent === 'Every gallery is up to date.' && !window.__s.dialog(), null, { what: 'done', timeout: 30000 });
+    const saved = await run(page, () => window.__saved);
+    assert.equal(saved.length, 1);
+    assert.match(saved[0], /^shiori-backup-.*\.shi$/);
+    assert.equal((await words(page, ['upgradeAllBtn'])).upgradeAllBtn.disabled, true);
+    assert.equal(await run(page, async () => (await (await import('/app/js/api.js')).maintenance.upgrades.pending()).length), 0);
+    return {};
+  });
 });
 
 test('the library upgrades: the stored layout\'s row, its button off with nothing left; category and rating only while something answers the bridge', async (t) => {

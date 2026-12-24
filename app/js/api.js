@@ -508,6 +508,11 @@ export const maintenance = _typed({
     status:  () => backend.storageLayoutStatus(),
     convert: (opts) => backend.convertStorage(opts),
   },
+  // The galleries not in today's form (gallery-model.js GALLERY_FORMAT), and one brought to it: whether nothing of it is left.
+  upgrades: {
+    pending: () => backend.upgradePending(),
+    run: (galleryId) => backend.upgradeGallery(String(galleryId)),
+  },
   // Every stored page thumbnail: { count, bytes }; and all of them deleted (they are made again as needed),
   // resolving what was let go.
   thumbnails: {

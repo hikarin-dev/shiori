@@ -370,8 +370,9 @@ export class Library {
   // left alone, when nothing settles it sooner, before its folder's descriptions are rewritten;
   // `archiveAfter` and `archiveFormat`: when and how it is archived (files.js). `hide(dir)` hides a
   // library folder's own .shiori folder (the desktop app's, on Windows). `sweepAfter` and `sweepEvery`: when
-  // it sweeps its expired temporary galleries by itself, after it opens and from then on (ms).
-  constructor({ dataDir, libraryDir, remove, placeDelay, describeDelay, archiveAfter, archiveFormat, hide, sweepAfter = SWEEP_AFTER, sweepEvery = SWEEP_EVERY } = {}) {
+  // it sweeps its expired temporary galleries by itself, after it opens and from then on (ms); `measureAfter`: how long
+  // after the last page read from a folder the ones with no size are measured (ms).
+  constructor({ dataDir, libraryDir, remove, placeDelay, describeDelay, archiveAfter, archiveFormat, hide, sweepAfter = SWEEP_AFTER, sweepEvery = SWEEP_EVERY, measureAfter = 5000 } = {}) {
     this.dataDir = path.resolve(dataDir);
     this.libraryDir = path.resolve(libraryDir);
     this._hide = hide || (() => {});
@@ -400,6 +401,7 @@ export class Library {
     this._stagingOut = new Map();   // a folder in staging → its removal under way, a promise (_clearStaging)
     this.reading = new Map();   // gid → how many readers show it (server.js 'reading'): never archived meanwhile
     this._sweepAt = { after: sweepAfter, every: sweepEvery };
+    this._measureAt = measureAfter;
     this._transfers = new Map();   // a gallery arriving in parts: transfer id → what its parts wrote so far (transferWrite)
     this.writes = new WriteMeter(path.join(this.dataDir, 'writes.json'));
     this.files = new FileLibrary(this, Object.fromEntries(Object.entries({ placeDelay, describeDelay, archiveAfter, archiveFormat })
@@ -451,6 +453,8 @@ export class Library {
   }
 
   close() {
+    this._closed = true;
+    clearTimeout(this._measureTimer);
     clearInterval(this._meterTimer);
     clearTimeout(this._sweepFirst);
     clearInterval(this._sweepTimer);
@@ -860,6 +864,7 @@ export class Library {
     this._s(`INSERT INTO pages (gid, n, key, w, h, orig, record) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gid, n) DO UPDATE SET key = excluded.key, w = excluded.w, h = excluded.h, orig = excluded.orig, record = excluded.record`)
       .run(String(gid), Number(n), String(key), w ?? null, h ?? null, JSON.stringify(orig), JSON.stringify(record));
+    if (w == null) this._measureLater(gid);   // (read from a folder, which says no size)
   }
   // A page's record as db.js returns it before its images are read: its number, references in place.
   _rowRecord(row) { return { ...parse(row.record), pageNum: row.n }; }
@@ -1109,6 +1114,89 @@ export class Library {
     if (!this._statPut(next)) return null;
     this._logIn(gid);
     return cur;
+  }
+
+  // ── Library upgrades (gallery-model.js GALLERY_FORMAT) ──
+  // The galleries of the library not in today's form, or with a page never measured, oldest first.
+  async upgradePending() {
+    return this._s(`SELECT m.gid FROM meta m JOIN stats s ON s.gid = m.gid
+      WHERE m.is_stub = 0 AND s.temp = 0 AND m.gid NOT IN (SELECT gid FROM unmounted)
+        AND m.gid NOT IN (SELECT gid FROM files WHERE state = 'missing')
+        AND (coalesce(json_extract(m.record, '$.format'), 1) < ? OR EXISTS (SELECT 1 FROM pages p WHERE p.gid = m.gid AND p.w IS NULL))
+      ORDER BY s.added_at, m.gid`).all(model.GALLERY_FORMAT).map(r => String(r.gid));
+  }
+  // Gallery `galleryId` brought to today's form: its pages measured, then its metadata marked and its folder's
+  // description written. No picture is written, and it keeps its place in every order. Refused while its folder
+  // can't be changed (the commit gate). Resolves whether nothing of it is left to do.
+  async upgradeGallery(galleryId) {
+    const gid = String(galleryId);
+    const measured = await this.measurePages(gid);
+    const done = this._tx(() => {
+      const meta = this._metaGet(gid);
+      if (!meta || meta.isStub || !model.outdated(meta)) return true;
+      if (!measured) return false;
+      this._metaPutRaw({ ...meta, format: model.GALLERY_FORMAT });
+      this._logIn(gid);
+      return true;
+    });
+    if (!done) return false;
+    await this.files.settle(gid).catch(() => {});   // (one that couldn't be written now waits, and is tried again by itself)
+    return measured && !this.files._row(gid)?.pending;
+  }
+  // Gallery `galleryId`'s pages with no size kept (read from a folder, which says none) measured from their
+  // first bytes; one that isn't a picture this can read is kept as 0x0, so it isn't asked again. Resolves
+  // whether every page has been looked at: one that can't be read now is left for another time.
+  async measurePages(galleryId) {
+    const gid = String(galleryId), found = [];
+    let whole = true;
+    for (const r of this._s('SELECT n, orig FROM pages WHERE gid = ? AND w IS NULL ORDER BY n').all(gid)) {
+      if (this._closed) return false;
+      const dims = await this._sizeOf(gid, r.n, parse(r.orig)).catch(() => null);
+      if (dims) found.push({ ...r, w: dims.w || 0, h: dims.h || 0 }); else whole = false;
+    }
+    if (!found.length || this._closed) return whole;
+    const was = this._tx(() => {
+      for (const p of found) this._s('UPDATE pages SET w = ?, h = ? WHERE gid = ? AND n = ? AND orig = ? AND w IS NULL').run(p.w, p.h, gid, p.n, p.orig);
+      const { medianPage: _, ...stat } = this._statGet(gid) || {};
+      if (!stat.galleryId) return null;
+      this._statPut(stat);
+      return this._sizeIn(gid);
+    });
+    if (was?.parentId) this.scheduleSeriesAggregate(was.parentId);
+    if (was && was.chapterCount != null) this.scheduleSeriesAggregate(gid);
+    if (was) this.publishFeed(gid);
+    return whole;
+  }
+  // A page's pixel size from the first bytes of its picture ({ w: 0, h: 0 }: none it can say), or null when it can't
+  // be read now. Its file is closed before this resolves: one left open can't be moved or let go with its drive.
+  async _sizeOf(gid, n, orig) {
+    const dir = orig?.at === 'p' ? await this.files.folderToRead(gid) : null;
+    const file = dir ? path.join(dir, ...String(orig.entry).split('/')) : await this.files.sourceFile(gid, orig);
+    const open = file && await disk.open(file, 'r').catch(() => null);
+    if (!open) {
+      const blob = await this._readOrig(gid, n, orig);
+      return blob && (measure(new Uint8Array(await blob.arrayBuffer())) ?? { w: 0, h: 0 });
+    }
+    try {
+      for (const most of [1 << 16, 1 << 20]) {
+        const { buffer, bytesRead } = await open.read(Buffer.alloc(most), 0, most, 0);
+        const size = measure(buffer.subarray(0, bytesRead));
+        if (size) return size;
+        if (bytesRead < most) break;
+      }
+      return { w: 0, h: 0 };
+    } finally { await open.close(); }
+  }
+  // Gallery `gid` measured once no more have come for a while (_measureAt: a check done, a folder just added left alone),
+  // after the others waiting, one at a time.
+  _measureLater(gid) {
+    (this._toMeasure ??= new Set()).add(String(gid));
+    clearTimeout(this._measureTimer);
+    this._measureTimer = setTimeout(() => { this._measuring = (this._measuring || Promise.resolve()).then(() => this._measureWaiting()); }, this._measureAt);
+    this._measureTimer.unref?.();
+  }
+  async _measureWaiting() {
+    for (const gid of this._toMeasure) { this._toMeasure.delete(gid); if (!this._closed) await this.measurePages(gid).catch(() => {}); }
   }
 
   // ── Library folders (folders.js) ──
@@ -1438,7 +1526,9 @@ export class Library {
     const record = canonicalMeta(meta);
     const gid = String(record.galleryId);
     const written = this._tx(() => {
-      if (onlyIfExists && !this._metaGet(gid)) return false;
+      const had = this._metaGet(gid);
+      if (onlyIfExists && !had) return false;
+      if (record.format == null && had?.format != null) record.format = had.format;
       this._metaPutRaw(record);
       this._importMarks(gid, record);   // an earlier version's record (an export imported, say)
       this._logIn(gid);
@@ -1511,7 +1601,8 @@ export class Library {
     if (!hasMeta && !hasGal) return { written: false };
     const curMeta = this._metaGet(gid);
     if (onlyIfExists && !curMeta) return { written: false };
-    let merged = curMeta || { galleryId: gid };
+    // (Metadata made here is in today's form; what is read from a folder, an archive or a backup says its own.)
+    let merged = curMeta && !curMeta.isStub ? curMeta : { ...(curMeta || { galleryId: gid }), format: model.GALLERY_FORMAT };
     if (hasMeta) {
       merged = migrateTitle({ ...merged, ...metaPatch, galleryId: gid });
       if (merged.uploadDate != null) merged.uploadDate = uploadDateSeconds(merged.uploadDate);
@@ -2007,7 +2098,7 @@ export class Library {
       // The page this one replaces: the same key, or (stored under another key) the same number.
       const replaced = [prev, atN && atN.key !== url ? atN : null].filter(Boolean);
       for (const row of replaced) this._pageDrop(row);
-      this._pagePutRow({ gid, n, key: url, w: dims?.w, h: dims?.h, orig,
+      this._pagePutRow({ gid, n, key: url, w: dims?.w ?? 0, h: dims?.h ?? 0, orig,
         record: { url, blob: { $orig: 1, size, type }, mediaId: String(mediaId), galleryId: gid, cachedAt, size } });
       this._logIn(gid);
       if (prev && !sameGallery) {
@@ -2433,7 +2524,7 @@ export class Library {
           if (prev) this._pageDrop(prev);
           const atN = this._pageRow(gid, p.n);
           if (atN) this._pageDrop(atN);
-          this._pagePutRow({ gid, n: p.n, key: p.key, w: p.dims?.w, h: p.dims?.h, orig: p.orig, record: p.record });
+          this._pagePutRow({ gid, n: p.n, key: p.key, w: p.dims?.w ?? 0, h: p.dims?.h ?? 0, orig: p.orig, record: p.record });
         }
         if (Object.keys(coverPatch).length) this._coverPatchIn(gid, coverPatch);
         // After the replaced pages' pictures went: staged ones are recorded to settle in with the

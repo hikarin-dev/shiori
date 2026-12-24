@@ -5,7 +5,7 @@
 import * as platform from './platform.js';
 import { normalizeTitle, migrateTitle } from './titles.js';
 import { imageToBlob, imageToDataUrl } from './image-util.js';
-import { isSeriesMeta, effectiveTagsOf, LANG_NAME_TO_CODE, DERIVED_FIELDS, uploadDateSeconds } from './gallery-model.js';
+import { isSeriesMeta, effectiveTagsOf, LANG_NAME_TO_CODE, DERIVED_FIELDS, GALLERY_FORMAT, outdated, uploadDateSeconds } from './gallery-model.js';
 import { translatedImage } from './page-image.js';
 import { galleryFiles, layoutPath, layoutOf, extOfType, originalExt, galleryName, DESCRIPTION_FILES } from './storage/gallery-files.js';
 import { slotFiles, tokenOf, generationOf, published, inFolder, nothingToWrite, parseManifest, foreignEntries } from './storage/gallery-manifest.js';
@@ -278,6 +278,30 @@ export async function backfillMedianPages() {
   const pending = (await galleryGetAll()).filter(g => g.count > 0 && !g.medianPage).map(g => String(g.galleryId));
   for (const gid of pending) if (await refreshMedianPage(gid)) publishFeed(gid);
   return pending.length;
+}
+
+// ── Library upgrades (gallery-model.js GALLERY_FORMAT) ──
+// The galleries of the library not in today's form, oldest first. One kept in an archive is left as it is: a change
+// of it here unpacks it (its pictures written again).
+export async function upgradePending() {
+  const metas = await metaGetAllMap();
+  return (await galleryGetAll())
+    .filter(g => { const m = metas.get(String(g.galleryId)); return m && !m.isStub && !g.packed && outdated(m); })
+    .sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0)).map(g => String(g.galleryId));
+}
+// Gallery `galleryId` brought to today's form: its typical page measured where it has none, then its metadata
+// marked, which its folder's description follows in due course. No picture is written, and it keeps its place in every
+// order. Refused while its folder can't be changed. Resolves whether nothing of it is left to do.
+export async function upgradeGallery(galleryId) {
+  const gid = String(galleryId);
+  const stat = await galleryGet(gid);
+  if (stat?.count > 0 && !(stat.medianPage?.w > 0)) {
+    const [first] = await pageList(gid);
+    if (first && !(await getPageBlob(gid, first.pageNum))) return false;   // its pictures can't be read now
+    if (await refreshMedianPage(gid)) publishFeed(gid);
+  }
+  if (outdated(await metaGet(gid))) await mutateGallery(gid, { format: GALLERY_FORMAT }, { touch: false, onlyIfExists: true });
+  return true;
 }
 
 // Lower-cased `type:name` strings for the metadata.tagNames multiEntry index, so
@@ -2851,6 +2875,7 @@ export async function metaPut(meta, opts = {}) {
       if (onlyIfExists && !prevReq.result) return;
       written = true;
       prevSourceId = prevReq.result?.sourceId || null;
+      if (record.format == null && prevReq.result?.format != null) record.format = prevReq.result.format;
       mstore.put(record);
       _importMarksIn(tx, gid, meta);   // an earlier version's record (an export imported, say)
       _logIn(tx, gid);
@@ -4463,7 +4488,8 @@ function _mutateIn(tx, gid, patch, { touch = true, onlyIfExists = false, ensureS
   metaReq.onsuccess = () => {
     const curMeta = metaReq.result || null;
     if (onlyIfExists && !curMeta) { done({ written: false }); return; }
-    let merged = curMeta || { galleryId: gid };
+    // (Metadata made here is in today's form; what is read from a folder, an archive or a backup says its own.)
+    let merged = curMeta && !curMeta.isStub ? curMeta : { ...(curMeta || { galleryId: gid }), format: GALLERY_FORMAT };
     if (hasMeta) {
       prevSourceId = curMeta?.sourceId || null;
       // Same canonicalization metaPut applies: title format + tagNames index kept in sync.

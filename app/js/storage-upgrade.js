@@ -3,14 +3,16 @@
 //   · image storage: moving a library stored before images were kept apart (db.js) to the new
 //     layout — a one-time prompt after the update (convert gradually, as galleries change, or all
 //     now) and the conversion with its progress;
+//   · the form each gallery is kept in (gallery-model.js GALLERY_FORMAT): every one below today's brought to it;
 //   · category and rating: filled in from the source details a gallery already holds.
 
 import * as platform from './platform.js';
 import { t } from './i18n.js';
 import { formatBytes, formatCount } from './format.js';
-import { ask, showProgress } from './notice.js';
+import { ask, showProgress, alertDialog } from './notice.js';
 import * as api from './api.js';
 import { refusedForNow } from './backend-error.js';
+import { pickTitle } from './titles.js';
 
 // { pages, converted, remaining, bytes }: bytes estimates what converting the rest writes.
 export async function storageEstimate() {
@@ -59,6 +61,37 @@ export async function offerStorageUpgrade() {
   };
   const locks = globalThis.navigator?.locks;
   return locks ? locks.request('shiori-storage-upgrade', { ifAvailable: true }, (lock) => lock && ask1()) : ask1();
+}
+
+// ── Every gallery to today's form ──
+export const upgradePending = () => api.maintenance.upgrades.pending();
+
+// Every pending gallery updated behind a progress modal, their details saved to a file first; Stop keeps what's
+// done. One that can't be changed or read now (its folder in use by another app, still being scanned, or away) is
+// passed over and named at the end: still pending, a later run updates it.
+export async function upgradeAll() {
+  const pending = await upgradePending();
+  if (!pending.length) return;
+  let stop = false, done = 0;
+  const left = [];
+  const modal = showProgress({ title: t('upgrade.title'), body: t('upgrade.body'),
+    stopLabel: t('storage.stop'), onStop: () => { stop = true; } });
+  try {
+    const { saveDetails } = await import('./backup-ui.js');
+    await saveDetails();
+    for (const id of pending) {
+      if (stop) break;
+      const ok = await api.maintenance.upgrades.run(id).catch((e) => { console.warn(`[shiori] gallery ${id} wasn't updated:`, e); return false; });
+      if (!ok) left.push(id);
+      modal.update(++done, pending.length, t('classify.progress', { done: formatCount(done), total: formatCount(pending.length) }));
+    }
+  } finally {
+    modal.close();
+  }
+  if (!left.length) return;
+  const names = await Promise.all(left.slice(0, 20).map(async (id) => pickTitle((await api.meta.get(id).catch(() => null)) || {}, 'en') || id));
+  await alertDialog({ title: t('upgrade.left_title'), body: t('upgrade.left_body', { n: formatCount(left.length) }),
+    detail: [...names, ...(left.length > names.length ? ['…'] : [])].join('\n') });
 }
 
 // ── Category and rating ──

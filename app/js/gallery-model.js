@@ -37,6 +37,13 @@ export function uploadDateSeconds(value) {
 // What the library works out for itself and keeps on a gallery's stat record: page count and sizes,
 // sort times, the cover page, series totals, the typical page and the page-size tally. Never written through a metadata
 // change; everything else a change names is metadata, kept as given.
+// The form a gallery is kept in, a whole number in its metadata (`format`), so it goes with its folder and
+// its backups; none is 1. A gallery below GALLERY_FORMAT is brought up to it by Settings → Storage →
+// Library upgrades (upgradeGallery in each library).
+//   2: every page's size measured; its folder described by a manifest (storage/gallery-manifest.js).
+export const GALLERY_FORMAT = 2;
+export const outdated = (meta) => !((Number(meta?.format) || 1) >= GALLERY_FORMAT);
+
 export const DERIVED_FIELDS = new Set([
   'count', 'size', 'origSize', 'latestAt', 'addedAt', 'coverPage',
   'chapterCount', 'aggPages', 'aggSize', 'aggOrig', 'medianPage', 'pageSizes', 'aggMedianPage', 'thumbSize', 'aggThumb',

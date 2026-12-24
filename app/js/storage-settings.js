@@ -12,9 +12,11 @@ import { t } from './i18n.js';
 import { formatBytes, formatCount } from './format.js';
 import { confirmDialog, alertDialog } from './notice.js';
 
-// Library upgrades are about the library this browser keeps; a library kept by the desktop app has
-// none (its disk writes it counts itself: desktopWrites), and seen from a site it has no stats either.
-export const storageSections = (caps = api.capabilities) => ({ upgrades: !!caps.browserLibrary, stats: !!(caps.browserLibrary || caps.archive) });
+// `browserUpgrades`: the upgrades only a library this browser keeps has (how its pictures are stored; category and rating).
+export const storageSections = (caps = api.capabilities) => {
+  const shown = !!(caps.browserLibrary || caps.archive);
+  return { upgrades: shown, browserUpgrades: !!caps.browserLibrary, stats: shown };
+};
 
 // ── Reset (two tiers) ──────────────────────────────────────────────────────
 // Clear Library removes committed library content, durable job state and staged import files
@@ -126,6 +128,18 @@ export async function resetWrites() {
 }
 
 // ── Library upgrades ──────────────────────────────────────────────────────
+// Every gallery to today's form. { text, pending } (how many are left).
+export async function upgradeStatus() {
+  const { upgradePending } = await import('./storage-upgrade.js');
+  const pending = (await upgradePending()).length;
+  return { text: pending ? t('set.upgrade_status', { n: formatCount(pending) }) : t('set.upgrade_done'), pending };
+}
+
+export async function upgradeEvery() {
+  const { upgradeAll } = await import('./storage-upgrade.js');
+  await upgradeAll();
+}
+
 // Pages stored before images were kept apart convert as their galleries change, or all at once here.
 
 // { text, remaining }: what the image storage row says, and whether anything is left to convert.
