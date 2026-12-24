@@ -44,7 +44,7 @@ import { useTitle } from '@/lib/title';
 import { addressOf, askAgain, chooseList, chosenList, engine, kept, whereOf, listName, sources, tagKeys, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
-import { Failure, Grid, Row, RUN_CARDS, SafeWords, TagSearch, useNear, useRunDrag, type TagSearchOf } from './browse/parts';
+import { Failure, Grid, Row, RUN_CARDS, SafeWords, SourceIcon, TagSearch, useNear, useRunDrag, type TagSearchOf } from './browse/parts';
 import { Toolbar, Trail } from './browse/place';
 import { prefs, usePref } from './browse/prefs';
 
@@ -135,13 +135,30 @@ function SourceRow({ t, source }: { t: Translate; source: Source }) {
   );
 }
 
+// Every source at the front's top, its icon over its name: a way to its grid (the list its row shows) with no scrolling
+// down to it. None for one source alone: its row is right there.
+function Shortcuts({ t, listing }: { t: Translate; listing: Source[] }) {
+  if (listing.length < 2) return null;
+  return (
+    <nav className="browse-shortcuts" aria-label={t('set.browse_sources')}>
+      {listing.map((s) => (
+        <a key={s.id} className="browse-shortcut" href={addressOf({ kind: 'list', source: s.id, list: chosenList(s) })} draggable={false}>
+          <SourceIcon source={s.id} /><span>{s.name}</span>
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 function Front({ t, swept }: { t: Translate; swept: Promise<unknown> }) {
   const recent = useRecent(swept);
   if (recent.isPending) return null;
+  const listing = sources().filter((s) => s.lists.length);
   return (
     <>
+      <Shortcuts t={t} listing={listing} />
       <RecentRow t={t} list={recent.data ?? []} />
-      {sources().filter((s) => s.lists.length).map((s) => <SourceRow key={s.id} t={t} source={s} />)}
+      {listing.map((s) => <SourceRow key={s.id} t={t} source={s} />)}
     </>
   );
 }

@@ -261,6 +261,39 @@ test("a row's bar shows only while the pointer is over that row or drags it, its
   }
 });
 
+// Shortcuts to every source at the front's top (the owner, 2026-12-24): reached without scrolling down the rows.
+test('the front\'s shortcuts: every source\'s icon over its name, centred, above the rows; a press opens its list with no load; one source alone has none', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  for (const width of [1280, 390, 320]) {
+    const page = await open(t, '/browse', { sources: MANY }, { width, height: 900 });
+    await until(page, () => document.querySelectorAll('.browse-row a.browse-card').length >= 20, null, { what: 'the front' });
+    const got = await page.evaluate(() => {
+      const box = (el) => el.getBoundingClientRect(), mid = (el) => (box(el).left + box(el).right) / 2;
+      const all = [...document.querySelectorAll('.browse-shortcut')], bar = box(document.querySelector('.browse-shortcuts')), row = box(document.querySelector('.browse-row'));
+      const parts = all.map((a) => ({ a: box(a), at: mid(a), icon: box(a.firstElementChild), name: box(a.lastElementChild), iconAt: mid(a.firstElementChild), nameAt: mid(a.lastElementChild) }));
+      return {
+        names: all.map((a) => a.textContent),
+        icons: [...new Set(parts.map((p) => `${p.icon.width}x${p.icon.height}`))],
+        off: parts.filter((p) => Math.abs(p.at - p.iconAt) > 0.5 || Math.abs(p.at - p.nameAt) > 0.5 || p.name.top < p.icon.bottom).length,
+        past: parts.filter((p) => p.name.right > p.a.right + 0.5 || p.a.right > bar.right + 0.5).length,
+        lines: Math.max(...all.map((a) => Math.round(box(a.lastElementChild).height / parseFloat(getComputedStyle(a).lineHeight)))),
+        above: bar.bottom <= row.top, aligned: bar.left === row.left, small: parts.filter((p) => p.a.height < 44).length,
+      };
+    });
+    assert.deepEqual(got, { names: MANY.map((s) => s.name), icons: ['32x32'], off: 0, past: 0, lines: 2, above: true, aligned: true, small: 0 }, `at ${width}`);
+    assert.equal(await page.evaluate(() => window.__seen.shifts), 0, `at ${width}: nothing moved`);
+  }
+  const page = await open(t, '/browse');
+  await until(page, () => document.querySelectorAll('.browse-shortcut').length === 13, null, { what: 'the shortcuts' });
+  await page.evaluate(() => { window.__same = true; });
+  await (await page.$$('.browse-shortcut'))[11].click();
+  await until(page, () => location.search === '?source=sl&list=ongoing' && !!document.querySelector('.browse-grid .browse-card:not(.browse-placeholder)'), null, { what: 'the twelfth source\'s list' });
+  assert.equal(await page.evaluate(() => window.__same), true, 'with no load');
+  const alone = await open(t, '/browse', { sources: MANY.slice(0, 1) });
+  await until(alone, () => !!document.querySelector('.browse-row a.browse-card'), null, { what: 'its row' });
+  assert.equal(await alone.$('.browse-shortcuts'), null);
+});
+
 test('a search asks each source once, its rows as they answer; a search left shows none of its late answers', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse', { sources: MANY, holds: ['sa:search'] });
