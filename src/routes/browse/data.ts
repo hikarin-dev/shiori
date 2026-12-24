@@ -40,7 +40,9 @@ export type Part = { items: Entry[]; next: unknown };
 export type Chapter = { ref: string; title: string; locked?: boolean; length?: number; thumbs?: boolean } & MemberFields;
 // `thumbs`: the source gives its pages' thumbnails (a single work's, or a chapter's: thumbs(ref, next)).
 export type Item = { ref: string; title: string; cover?: string | null; tags?: string[]; details?: Details; length?: number; thumbs?: boolean;
-  direction?: string; chapters?: Chapter[]; languages?: string[] };
+  direction?: string; chapters?: Chapter[]; languages?: string[]; language?: string; others?: Other[] };
+// Another version of a single work, a work of its own at the source.
+export type Other = { ref: string; title?: string; language?: string };
 // A page's thumbnail: its picture (a cover's value), or the part of a larger one (a sheet of several) it is.
 export type Thumb = { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } };
 

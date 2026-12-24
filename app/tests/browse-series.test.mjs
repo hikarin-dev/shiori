@@ -228,6 +228,24 @@ test('a series\' other languages are listed as versions, and one is loaded when 
   assert.equal((await api.meta.get(kept)).joinsSeries ?? null, null);
 });
 
+test('a single work\'s versions, works of their own at the source: its other languages listed, one loaded when picked, the work said in its own', async (t) => {
+  const works = { w1: ['ja', 'japanese', 24], w2: ['en', 'english', 21], w3: ['en', 'english', 20] };
+  const engine = { ...standIn().engine, pages: async (source, ref) => Array.from({ length: works[ref][2] }, (_, i) => `${ref}|${i + 1}`),
+    item: async (source, ref) => ({ ref, title: `Work ${ref}`, cover: null, language: works[ref][0], details: { tags: [{ type: 'language', name: works[ref][1] }] },
+      others: Object.keys(works).filter((o) => o !== ref).map((o) => ({ ref: o, language: works[o][0] })) }) };
+  const p = page(t, engine);
+  const w1 = await p.reading.open('alpha', await engine.item('alpha', 'w1'));
+  await api.galleries.keep(w1);
+  assert.deepEqual((await api.meta.get(w1)).versions, [{ language: 'en' }], 'each other language once');
+  assert.equal(await p.series.load(w1, 'fr'), false, 'one its source has not');
+  assert.equal(await p.series.load(w1, 'en'), true);
+  const [w2] = await api.galleries.findSource(['w2'], 'alpha');
+  const series = await api.series.resolve(w1);
+  assert.deepEqual(series.chapters.map((c) => [c.id, c.language]), [[w1, 'ja'], [w2.gid, 'en']]);
+  const [shown] = await api.galleries.byIds([w2.gid]);
+  assert.deepEqual([w2.temp, shown.numPages, Number(shown.count) || 0], [false, 21, 0], 'the library\'s, with no page asked');
+});
+
 test('a gallery no source gave has no other language to load', async () => {
   await api.meta.put({ galleryId: '1791111111111', title: { english: 'x', japanese: '', pretty: '' }, tags: [] });
   assert.equal(await createSeries({ engine: standIn().engine, reading: {} }).load('1791111111111', 'ja'), false);

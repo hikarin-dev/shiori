@@ -121,6 +121,8 @@ function install(spec) {
         ...(own !== arg ? { ref: own } : {}), title: own, cover: cover(own), tags: ['Action', 'Drama'],
         ...(single ? { length: source.pages ?? 12 } : {}),
         ...(single && source.thumbs ? { thumbs: true } : {}),
+        // (`works`: a single work's versions, each a work of its own: { ref: language })
+        ...(source.works?.[own] ? { language: source.works[own], details: { numPages: source.pages, tags: [{ type: 'language', name: { ja: 'japanese', en: 'english' }[source.works[own]] }] }, others: Object.entries(source.works).filter(([ref]) => ref !== own).map(([ref, language]) => ({ ref, language })) } : {}),
         ...(single && source.details ? { details: { ...DETAILS(0), numPages: source.pages ?? 12, tags: [...DETAILS(0).tags, { type: 'rating', name: '4.5' }, { type: 'tag:female', name: 'glasses' }],
           japanese: `${own}の題`, posted: 1700000000 } } : {}),
         ...(!single && source.seriesDetails ? { details: { tags: [{ type: 'artist', name: 'writer one' }, { type: 'artist', name: 'artist two' },

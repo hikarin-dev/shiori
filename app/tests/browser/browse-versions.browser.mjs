@@ -1,7 +1,8 @@
 // browse-versions.browser.mjs — a series of a source in several versions, on Browse (made-up sources: stand-in-sources.mjs):
 // the overview's dropdown at the end of its chapters' heading; its other languages listed as not loaded, and asked of the
 // source only as one is picked; the version picked is what is listed, read from the start and downloaded, and kept on Back;
-// a chapter kept from it puts the series in the library with its versions. A series of one version has no dropdown.
+// a chapter kept from it puts the series in the library with its versions. A series of one version has no dropdown. A single
+// work's versions, works of their own at the source, are chosen at the end of its pages' heading, on its own overview too.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -19,10 +20,11 @@ const L = { popular: { total: 4, part: 4 } };
 const SPEC = { sources: [
   { id: 'alpha', name: 'Alpha', lists: L, pages: 2, versions: { en: { North: [1, 2, 3], South: [2, 3] }, fr: { Est: [1] } } },
   { id: 'beta', name: 'Beta', lists: L, pages: 2, chapters: 3 },
+  { id: 'gamma', name: 'Gamma', lists: L, pages: 4, thumbs: { part: 4 }, works: { 'single-1': 'ja', 'single-2': 'en', 'single-3': 'en' } },
 ] };
 const SHOWN = "#versionPick [aria-hidden='false']";
 
-async function open(t, path, viewport = { width: 1280, height: 900 }, fail) {
+async function open(t, path, viewport = { width: 1280, height: 900 }, fail, ready = 'li[data-ref]') {
   if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return null; }
   const context = await browser.createBrowserContext();
   t.after(() => context.close().catch(() => {}));
@@ -30,7 +32,7 @@ async function open(t, path, viewport = { width: 1280, height: 900 }, fail) {
   await standIn(page, { ...SPEC, ...(fail ? { fail } : {}) });
   await page.setViewport(viewport);
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
-  await until(page, () => document.querySelectorAll('li[data-ref]').length > 0, null, { what: 'its chapters' });
+  await until(page, (r) => document.querySelectorAll(r).length > 0, ready, { what: 'its chapters or pages' });
   return page;
 }
 const state = (page) => page.evaluate((s) => ({ shown: document.querySelector(s)?.textContent.trim() ?? null,
@@ -102,4 +104,31 @@ test('a series of one version has no dropdown; on a phone the dropdown keeps to 
   const box = await page.evaluate(() => { const p = document.getElementById('versionPick').getBoundingClientRect(), row = document.querySelector('li[data-ref]').getBoundingClientRect();
     return { inside: p.left >= row.left - 0.5 && p.right <= row.right + 0.5, above: p.bottom <= row.top, sideways: document.documentElement.scrollWidth > innerWidth }; });
   assert.deepEqual(box, { inside: true, above: true, sideways: false });
+});
+
+test('a single work\'s versions: listed by language, the one picked shown in its place, Back past it; kept, its overview lists and loads them', async (t) => {
+  const page = await open(t, '/browse?source=gamma&item=single-1', undefined, undefined, '#versionPick');
+  if (!page) return;
+  assert.equal((await state(page)).shown, 'Japanese');
+  const heading = await page.evaluate(() => { const h = document.querySelector('.browse-thumbs').previousElementSibling, a = h.querySelector('h2').getBoundingClientRect(), b = document.getElementById('versionPick').getBoundingClientRect(), g = document.querySelector('.browse-thumbs').getBoundingClientRect();
+    return { inLine: Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) <= 1, atEnd: Math.abs(b.right - g.right) <= 1 }; });
+  assert.deepEqual(heading, { inLine: true, atEnd: true });
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/browse-work-versions.png` });
+  const entries = await page.evaluate(() => history.length);
+  assert.deepEqual(await pick(page, 'English (2)'), ['English', 'English (2)', 'Japanese']);
+  await shows(page, 'English (2)');
+  assert.deepEqual(await page.evaluate(() => [new URLSearchParams(location.search).get('item'), history.length]), ['single-3', entries]);
+  await pick(page, 'Japanese');
+  await shows(page, 'Japanese');
+  await page.click('#browseRead');
+  await until(page, () => location.pathname === '/reader', null, { what: 'the reader' });
+  const gid = await page.evaluate(async () => { const g = new URLSearchParams(location.search).get('g'), api = await import('/app/js/api.js'); await api.galleries.keep(g); return g; });
+  await page.goto(`${origin}/overview?g=${gid}`, { waitUntil: 'load' });
+  await until(page, () => !!document.getElementById('versionPick'), null, { what: 'its versions on its overview' });
+  assert.deepEqual(await pick(page, 'Englishnot loaded'), ['Japanese', 'Englishnot loaded']);
+  await shows(page, 'English');
+  const kept = await page.evaluate(async (g) => (await (await import('/app/js/api.js')).series.resolve(g)).chapters.map((c) => c.language), gid);
+  assert.deepEqual(kept, ['ja', 'en']);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/overview-work-versions.png` });
+  assert.deepEqual(page.problems, []);
 });

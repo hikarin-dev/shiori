@@ -38,7 +38,8 @@
 // which source), who may settle it from what they know of the series.
 //
 // load(owner, language) — the chapters the source has in `language` of the series `owner` is the first gallery of, joined to
-// it as a settle joins any: listed empty, no page asked. Resolves whether the source could be asked: here, or by whoever
+// it as a settle joins any: listed empty, no page asked. A single work's version is a work of its own at the source
+// (item.others): its gallery made as Read makes it (its cover and page count, no page), kept, and joined. Resolves whether the source could be asked: here, or by whoever
 // supplies it (EXT_VERSION).
 //
 // download(source, item, chapters?) — chapters of `item` (every one not locked, unless given) made the library's
@@ -190,8 +191,18 @@ export function createSeries({ engine, reading, library = api, start = (gid, sou
     const list = (await library.series.resolve(owner))?.chapters ?? [{ id: owner }];
     const metas = await Promise.all(list.map((c) => library.meta.get(c.id)));
     const of = metas.find((m) => m?.seriesSourceId != null);
-    if (!of) return false;
-    if (!await reached(of.source)) return !!(await loadElsewhere(_id(owner), _id(of.source), language))?.ok;
+    const work = of ? null : metas.find((m) => m?.source && m.sourceId != null);
+    if (!of && !work) return false;
+    const source = _id((of ?? work).source);
+    if (!await reached(source)) return !!(await loadElsewhere(_id(owner), source, language))?.ok;
+    if (work) {
+      const other = (await itemOf(source, _id(work.sourceId))).others?.find((o) => o.language === language);
+      if (!other) return false;
+      const version = await itemOf(source, _id(other.ref)), gid = _id(await reading.open(source, version));
+      await library.galleries.keep(gid);
+      await library.series.attach(owner, [{ id: gid, title: version.title, language }]);
+      return true;
+    }
     await settle(of.source, of.seriesSourceId, null, language);
     return true;
   }

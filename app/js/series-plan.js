@@ -70,12 +70,17 @@ function _plan() {
 // A series list entry's kind, as the gallery it names says (a chapter needs none).
 const _kindOf = (meta) => (memberKind(meta) === 'volume' ? { kind: 'volume' } : {});
 
+// The one language `tags` name, by its code.
+function _languageOf(tags) {
+  const codes = (tags || []).filter((t) => t?.type === 'language').map((t) => LANG_NAME_TO_CODE[String(t.name).toLowerCase()]).filter(Boolean);
+  return codes.length === 1 ? codes[0] : null;
+}
+
 // The folders of a series' versions (series-members.js versionFolders), for the write that lists `chapters` for the owner
 // whose record is `meta`: { versionFolders }, or nothing where they stay as they are. Decided here, with the command that
 // makes the second version, so both apps and every copy of the record say the same.
 function _versionFolders(meta, chapters, versions = meta?.versions, tags = _seriesTagsOf(meta)) {
-  const codes = (tags || []).filter((t) => t?.type === 'language').map((t) => LANG_NAME_TO_CODE[String(t.name).toLowerCase()]).filter(Boolean);
-  const had = meta?.versionFolders ?? null, next = versionFolders(chapters, versions, had, codes.length === 1 ? { language: codes[0] } : {});
+  const language = _languageOf(tags), had = meta?.versionFolders ?? null, next = versionFolders(chapters, versions, had, language ? { language } : {});
   return JSON.stringify(next) === JSON.stringify(had) ? {} : { versionFolders: next };
 }
 
@@ -116,7 +121,9 @@ export function planAttach(s, ownerId, childId, opts = {}) {
   // Chapter one is titled the same way every other chapter is — from its own gallery title — so it
   // still reads as a chapter once it is no longer the head (reorder, or absorbed into another
   // series) and so surfaces that show the stored titles verbatim don't leave it blank.
-  const chapters = hadSeries ? ownerMeta.chapters.slice() : [{ id: ownerId, title: pickTitle(ownerMeta, 'en') || '', ..._kindOf(ownerMeta) }];
+  // (Joined by a gallery that says its language, it says its own: silent, it would count as in that one.)
+  const own = kids.some(k => k.language) && _languageOf(ownerMeta.tags);
+  const chapters = hadSeries ? ownerMeta.chapters.slice() : [{ id: ownerId, title: pickTitle(ownerMeta, 'en') || '', ...(own ? { language: own } : {}), ..._kindOf(ownerMeta) }];
   const present = new Set(chapters.map(c => _id(c.id)));
   const tagLists = [hadSeries ? _seriesTagsOf(ownerMeta) : ownerMeta.tags];
   let versions = ownerMeta.versions;

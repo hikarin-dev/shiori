@@ -80,6 +80,10 @@ test('an item: a series with its chapters, or a single work with its length and 
     ref: 'w', title: 'Work', cover: '"https://img.cdn.example.net/w.png"', short: 'W',
     details: { numPages: 12, japanese: '作品', posted: 100 }, direction: 'rtl', length: 12, thumbs: true,
   });
+  // The other versions its source links, each with its language, and its own; a series' are its chapters'.
+  const versions: Item = { ref: 'w', title: 'Work', language: 'ja', related: [{ ref: 'x', relation: 'translation', title: 'Work EN', language: 'en' }, { ref: 'y', relation: 'similar' }] };
+  assert.deepEqual(itemOf(versions, null, m), { ref: 'w', title: 'Work', details: { tags: [{ type: 'language', name: 'japanese' }] }, direction: 'rtl', language: 'ja', others: [{ ref: 'x', title: 'Work EN', language: 'en' }] });
+  assert.equal(itemOf(versions, [], m).others, undefined);
   const series = itemOf({ ref: 's', title: 'Series', direction: 'vertical', altTitles: [{ lang: 'ja', text: 'シリーズ' }] }, [
     { ref: 'c1', number: 1, title: 'Start' }, { ref: 'c2', number: 2 }, { ref: 'c3', title: 'Extra', lock: { kind: 'paid' } }, { ref: 'c4' },
   ], m);

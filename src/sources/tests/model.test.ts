@@ -19,7 +19,7 @@ const full: Item = {
   posted: 1_700_000_000, updated: 1_750_000_000, language: 'en', original: 'ja',
   counts: { chapters: 2 }, direction: 'rtl', schedule: ['mon', 'thu'],
   links: [{ site: 'tracker', id: '1', url: 'https://tracker.example/manga/1' }],
-  related: [{ ref: 'def', relation: 'sequel', title: 'Part two' }],
+  related: [{ ref: 'def', relation: 'sequel', title: 'Part two' }, { ref: 'ghi', relation: 'translation', language: 'fr' }],
   uploader: 'someone',
   chapters: [
     { ref: 'abc~1', number: 1, volume: 1, title: 'Start', posted: 1_700_000_100, groups: ['Group'], language: 'en', pages: 20 },
