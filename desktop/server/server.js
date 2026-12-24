@@ -44,7 +44,7 @@ export const OPS = new Set([
   'sourceIconGet', 'sourceIconsAll', 'sourceIconPut',
   'transferIds', 'transferRead', 'transferWrite',
   'publishFeed', 'changeRevision', 'changesSince', 'integritySnapshot', 'clearAll', 'archiveGallery',
-  'diskWrites', 'resetDiskWrites', 'upgradePending', 'upgradeGallery',
+  'diskWrites', 'resetDiskWrites', 'upgradePending', 'upgradeBackup', 'upgradeGallery',
   'foldersList', 'folderAdd', 'folderRemove', 'folderSetDefault', 'folderHide', 'folderShow', 'folderClaim', 'folderScan', 'folderDismiss', 'moveGallery', 'pdfsWaiting', 'pdfSource', 'addRendered',
   'pdfFailed',
 ]);

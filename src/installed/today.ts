@@ -35,6 +35,7 @@
 // the source's own: its `extra` (a chapter's, and its series' item's), as the source gave it, and `versions`, the
 // source's version (null: a working folder's, which has none) and the spec's that read it (L6.2).
 import { LANG_NAME_TO_CODE } from '../../app/js/gallery-model.js';
+import { firstLanguage } from '../../app/js/storage/series-members.js';
 import { asSourceError, SourceError } from '../sources/errors.ts';
 import type { Source } from '../sources/source.ts';
 import { readAddress } from '../sources/templates.ts';
@@ -158,11 +159,13 @@ export const chapterOf = (c: Chapter) => ({ ref: c.ref, title: [c.number !== und
   ...(c.number !== undefined ? { number: c.number } : {}), ...(c.kind ? { kind: c.kind } : {}),
   ...(c.language ? { language: c.language } : {}), ...(c.groups?.length ? { groups: c.groups } : {}), ...(c.posted !== undefined ? { posted: c.posted } : {}),
   ...(c.pages !== undefined ? { length: c.pages } : {}), ...(c.thumbs ? { thumbs: true } : {}), ...(c.extra !== undefined ? { extra: c.extra } : {}) });
+// The options of a source's setting `languages`, and the one of them a language is (their ids are in small letters).
+const languageOptions = (m: Manifest) => m.settings?.find((s) => s.id === 'languages' && s.kind === 'many')?.options?.map((o) => (typeof o === 'string' ? o : o.id)) ?? [];
+const optionFor = (m: Manifest, language: string) => languageOptions(m).find((o) => o.toLowerCase() === language.toLowerCase());
 /** An item: a series with its chapters (`chapters` its roster), else a single work (`chapters` null). */
 export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, short?: string): TodayItem {
   // The languages it has chapters in that its list can be asked in (S2.5).
-  const offered = m.settings?.find((s) => s.id === 'languages' && s.kind === 'many')?.options?.map((o) => (typeof o === 'string' ? o : o.id)) ?? [];
-  const languages = chapters ? item.languages?.filter((l) => offered.includes(l)) ?? [] : [];
+  const languages = chapters ? item.languages?.filter((l) => optionFor(m, l)) ?? [] : [];
   const direction = item.direction ?? m.defaults?.direction, details = detailsOf(item, m, true);
   const { details: _card, ...card } = cardOf(item, m, short);
   return {
@@ -235,10 +238,13 @@ async function answer(reading: Reading, source: string | null, call: string, arg
       return how === null ? { items: [], next: null } : installed.use(source, (s) => part(s, s.search(text(0), next, how)));
     }
     case 'item': return installed.use(source, async (s) => {
-      const { language } = (args[1] ?? {}) as { language?: string };
-      const ask = language ? { languages: [language] } : {};
-      const item = await s.item(text(0), (await known()).kept, ask);
-      const roster = m.kind === 'works' ? [] : await s.roster(item, ask);
+      const { language, first } = (args[1] ?? {}) as { language?: string; first?: string };
+      const item = await s.item(text(0), (await known()).kept, language ? { languages: [optionFor(m, language) ?? language] } : {});
+      // None chosen, every language: the chapters then come in the one read first (`first`, the app's own, before English and
+      // Japanese), the others listed, each asked for as it is picked.
+      const every = !language && languageOptions(m).length > 0 && !(await installed.chosen(source, 'languages') as string[] | null)?.length;
+      const one = language ?? (every ? firstLanguage((item.languages ?? languageOptions(m)).filter((l) => optionFor(m, l)), first ? [first] : []) : undefined);
+      const roster = m.kind === 'works' ? [] : await s.roster(item, one ? { languages: [optionFor(m, one) ?? one] } : {});
       reading.item(source, item, roster);
       return { ...itemOf(item, m.kind === 'series' || roster.length ? roster : null, m, await short(s, item.ref)), versions: { source: version, spec: SPEC } };
     });

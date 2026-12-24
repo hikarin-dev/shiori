@@ -54,6 +54,9 @@ export class Installed {
     return found;
   }
 
+  /** What the person chose of setting `setting` of source `id`, or what it stands at. */
+  chosen(id: string, setting: string) { return this.surface.setting(id, setting).catch(() => null); }
+
   /**
    * Source `id` was signed in to or out of, or its settings changed: its open instance lets go of what it had before,
    * and it keeps to the limits it declares for the person as they are now.

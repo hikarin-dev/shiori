@@ -107,7 +107,7 @@ test('a series overview lists its chapters by their own numbers', async (t) => {
   const page = await visit(`/overview?g=${G.a}`, t);
   if (!page) return;
   const nums = await until(page, () => (document.querySelectorAll('.ch-row').length === 3 ? [...document.querySelectorAll('.ch-row .ch-num')].map(n => n.textContent) : 0), null, { what: 'three chapter rows' });
-  assert.deepEqual(nums, ['1', '2', '2.5']);
+  assert.deepEqual(nums, ['2.5', '2', '1'], 'the last first');
   await finish(page);
 });
 
@@ -191,7 +191,7 @@ test('a series lists its volumes apart, the choice is remembered, and a volume r
   await until(page, () => document.querySelectorAll('.ch-row').length === 3, null, { what: 'the chapters listed first' });
   await page.click('[data-view="volumes"]');
   assert.deepEqual(await until(page, () => (document.querySelectorAll('.ch-row').length === 2 ? [...document.querySelectorAll('.ch-row')].map(r => r.querySelector('[data-slot="inline-edit"]').value) : 0), null, { what: 'the two volumes' }),
-    ['Volume One', 'Volume Two']);
+    ['Volume Two', 'Volume One']);
   await page.reload({ waitUntil: 'load' });
   await until(page, () => document.querySelectorAll('.ch-row').length === 2 && document.querySelector('[data-view="volumes"]')?.getAttribute('aria-selected') === 'true', null, { what: 'the volume view, remembered' });
   assert.equal(page.problems.length, 0, page.problems.join('\n'));

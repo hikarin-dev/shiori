@@ -10,6 +10,9 @@
 // §5.3 S01, S06, S09, S12: Settings' selects 38 → 36, the dialogs' 34 → 36, reader settings' 30 → 36
 // with its 11px text → 12; 10px in at the sides on a 1.4 line, as Input (Settings' were 11px in,
 // reader settings' pointer the hand: it takes Settings' arrow).
+//   stand    where its list stands on its own, as a menu's does (dropdown.ts), rather than hung off its box: from the
+//            box's start (the ghost's always) or its end (the versions' dropdown, at a row's end). As wide as its
+//            longest row, inside the window.
 //   split    (`onPress`; the ghost's) two pieces in one frame, as a file manager's address bar has them: the
 //            chosen label, a button of its own that goes where it says, and the chevron, which opens the
 //            list. Nothing is drawn round them until they are pointed at: then one frame with a line
@@ -69,9 +72,9 @@ type Size = 'default' | 'toolbar' | 'xs';
 const ROW = 28;        // an option's row, roughly: only to judge whether the list fits below
 const MAX_ROWS = 8;    // the list shows at most this many and scrolls the rest
 
-// The box. Its ground at rest is also its joined list's (they read as one); the ghost's list stands on its own
+// The box. Its ground at rest is also its joined list's (they read as one); one that stands on its own has the menus'
 // (dropdown.ts).
-const GROUND: Record<Variant, string> = { field: 'bg-surface-subtle', inset: 'bg-background', toolbar: 'bg-card', ghost: STANDING };
+const GROUND: Record<Variant, string> = { field: 'bg-surface-subtle', inset: 'bg-background', toolbar: 'bg-card', ghost: '' };
 // The pointer over it, as each had it: Settings' and the dialogs' the arrow, the toolbar's and the
 // header's the hand. Its list's options take the same.
 const CURSOR: Record<Variant, string> = { field: 'cursor-auto', inset: 'cursor-auto', toolbar: 'cursor-pointer', ghost: 'cursor-pointer' };
@@ -113,12 +116,8 @@ const TEXT: Record<Size, string> = { default: 'text-12 leading-[1.4]', toolbar: 
 // the box takes the joined look at once, nothing of it eased (a press in the first moments of a hover
 // would otherwise show its frame still on its way to the list's): it eases back once the list is gone.
 const BOX_STATES = cn('hover:bg-secondary hover:border-border-hover data-unrolled:transition-none', JOINED_BOX);
-const OPEN_EDGE: Record<Variant, string> = {
-  field: 'data-unrolled:not-data-up:rounded-b-none data-unrolled:data-up:rounded-t-none',
-  inset: 'data-unrolled:not-data-up:rounded-b-none data-unrolled:data-up:rounded-t-none',
-  toolbar: 'data-unrolled:not-data-up:rounded-b-none data-unrolled:data-up:rounded-t-none',
-  ghost: '',   // its list stands 4px off it, with corners of its own
-};
+// (A standing list is 4px off it, with corners of its own.)
+const JOINED_EDGE = 'data-unrolled:not-data-up:rounded-b-none data-unrolled:data-up:rounded-t-none';
 
 // A joined list's place, on the box's own device pixels. The browser paints the box's edges at whole
 // device pixels (each edge rounded: left, then left + width), and paints the list, a layer of its own,
@@ -171,6 +170,7 @@ type Props = {
   variant?: Variant;
   size?: Size;
   width?: 'fill' | 'widest' | 'content';
+  stand?: 'start' | 'end';
   disabled?: boolean;
   name?: string;
   id?: string;
@@ -203,7 +203,7 @@ function Label({ options, value, width }: { options: SelectOption[]; value: stri
   );
 }
 
-function Select({ options, value, defaultValue, onValueChange, onReselect, onPress, variant = 'field', size, width, disabled, name, id, className, native, ...rest }: Props) {
+function Select({ options, value, defaultValue, onValueChange, onReselect, onPress, variant = 'field', stand = variant === 'ghost' ? 'start' : undefined, size, width, disabled, name, id, className, native, ...rest }: Props) {
   const s: Size = size ?? (variant === 'toolbar' ? 'toolbar' : variant === 'ghost' ? 'xs' : 'default');
   const w = width ?? (variant === 'toolbar' ? 'widest' : variant === 'ghost' ? 'content' : 'fill');
   const coarse = useSyncExternalStore(subscribe, isCoarse, () => false);
@@ -230,7 +230,7 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
     return () => query.removeEventListener('change', changed);
   }, [unrolled, dp]);
   const cursor = CURSOR[variant];
-  const boxClass = cn(box({ variant, size: s, width: w }), TEXT[s], cursor, cursor === 'cursor-pointer' && 'disabled:cursor-default data-disabled:cursor-default', BOX_STATES, OPEN_EDGE[variant], className);
+  const boxClass = cn(box({ variant, size: s, width: w }), TEXT[s], cursor, cursor === 'cursor-pointer' && 'disabled:cursor-default data-disabled:cursor-default', BOX_STATES, !stand && JOINED_EDGE, className);
   const trigger = useRef<HTMLButtonElement>(null);
 
   // The split pair's frame round its two pieces, its label's button in it.
@@ -275,7 +275,8 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
   return (
     <SelectPrimitive.Root
       value={current}
-      onValueChange={(v) => { if (typeof v === 'string') choose(v); }}
+      // (Base UI says the option already chosen too, pressed again.)
+      onValueChange={(v) => { if (typeof v === 'string') (onReselect && v === current ? onReselect : choose)(v); }}
       onOpenChange={(open) => {
         if (!open) return;
         setUnrolled(true);
@@ -338,8 +339,9 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
             // Placed by CSS against the box, whatever the positioner computed.
             holder ? 'absolute!' : 'fixed!', 'inset-auto! m-0! transform-none!',
             inPage ? 'z-page-popup' : 'z-select',
-            variant === 'ghost'
-              ? 'top-[calc(anchor(bottom)+var(--stand-off))]! left-[anchor(left)]! w-max! min-w-[anchor-size(width)]!'
+            stand
+              ? cn('min-w-[anchor-size(width)]!', up ? 'bottom-[calc(anchor(top)+var(--stand-off))]!' : 'top-[calc(anchor(bottom)+var(--stand-off))]!',
+                stand === 'end' ? 'left-[8px]! right-[anchor(right)]! w-fit! justify-self-end' : 'left-[anchor(left)]! w-max!')
               : cn(JOINED_SIDES, up ? JOINED_UP : JOINED_DOWN),
           )}
         >
@@ -352,10 +354,10 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
               FRAME,
               // (The one list look: lists.css. Its rows follow this rounding.)
               '[--list-radius:var(--radius-6)]',
-              GROUND[variant],
+              stand ? STANDING : GROUND[variant],
               TEXT[s],
               // (Cut at its corners: a row scrolled to a rounded end would stand out of them.)
-              'overflow-hidden', variant !== 'ghost' && (up ? 'rounded-t-6 border-b-0' : 'rounded-b-6 border-t-0'),
+              'overflow-hidden', !stand && (up ? 'rounded-t-6 border-b-0' : 'rounded-b-6 border-t-0'),
               // It unrolls away from the box.
               UNROLL, up ? UNROLL_UP : UNROLL_DOWN,
             )}
@@ -368,8 +370,8 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
                 // list's rounded corners (corner-clear: scroll-box.css). The list is drawn as a menu is (the
                 // owner, 2026-12-05; lists.css): its rows as far in from its sides, each a rounded block.
                 'corner-clear box-border overflow-y-auto max-h-[calc(8*(1lh+12px)+var(--end-t)+var(--end-b)+var(--seam))] px-[4px] pt-(--end-t) pb-(--end-b)',
-                variant === 'ghost' ? '[--seam:0px]' : cn('[--seam:1px] border-0 border-solid border-border', up ? 'border-b' : 'border-t'),
-                variant === 'ghost' || up ? ROUND_TOP : '[--end-t:4px]', variant === 'ghost' || !up ? ROUND_BOTTOM : '[--end-b:4px]',
+                stand ? '[--seam:0px]' : cn('[--seam:1px] border-0 border-solid border-border', up ? 'border-b' : 'border-t'),
+                stand || up ? ROUND_TOP : '[--end-t:4px]', stand || !up ? ROUND_BOTTOM : '[--end-b:4px]',
               )}
             >
               {options.filter((o) => !o.hidden).map((o) => (
@@ -378,7 +380,6 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
                   value={o.value}
                   title={o.title}
                   disabled={o.disabled}
-                  onClick={onReselect && o.value === current ? () => onReselect(o.value) : undefined}
                   data-slot="select-option"
                   className={cn(
                     LIST_ROW, 'py-[6px] whitespace-normal text-muted-foreground', cursor,

@@ -57,6 +57,7 @@ const CASES = {
   browseLiveSearch: { none: false, shows: [['true', true], ['false', false], ['"true"', false]], stores: [[true, 'true'], [false, 'false']] },
   browsePreload: { none: '3', shows: [['"0"', '0'], ['"25"', '25'], ['"all"', 'all'], ['5', '3'], ['"26"', '3']],
     stores: [['10', '"10"'], ['all', '"all"'], ['99', '"3"']] },
+  chapterOrder: { none: 'desc', shows: [['"asc"', 'asc'], ['"desc"', 'desc'], ['"up"', 'desc']], stores: [['asc', '"asc"'], ['desc', '"desc"']] },
   libExportFormat: { none: 'ask', shows: [['"zip"', 'zip'], ['"cbz"', 'cbz'], ['"ask"', 'ask'], ['"rar"', 'ask']],
     stores: [['zip', '"zip"'], ['cbz', '"cbz"'], ['ask', '"ask"'], ['rar', '"ask"']] },
   libExportTranslations: { none: true, shows: [['false', false], ['true', true]], stores: [[false, 'false'], [true, 'true']] },

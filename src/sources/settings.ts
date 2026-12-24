@@ -19,22 +19,14 @@ type Files = { read(path: string): Promise<Uint8Array | null>; write(path: strin
 const SECRET_MOST = 1000;
 const fileOf = (id: string) => `settings/${id}.json`;
 
-// The languages a source's chapters are listed in, never chosen: the app's own, where the source has it.
-const NEAR: Record<string, string> = { 'zh-cn': 'zh', 'zh-tw': 'zh-hk' };
-function inLanguage(setting: Setting, language: string): Json | undefined {
-  if (setting.id !== 'languages' || setting.kind !== 'many') return undefined;
-  const mine = language.toLowerCase(), ids = (setting.options ?? []).map((o) => (typeof o === 'string' ? o : o.id));
-  const found = [mine, NEAR[mine], mine.split('-')[0]].find((code) => code && ids.includes(code));
-  return found ? [found] : undefined;
-}
+// What a setting never touched stands at. Languages: none chosen, which is every one, whatever the source declares.
+const untouched = (setting: Setting): Json | undefined => (setting.id === 'languages' && setting.kind === 'many' ? [] : setting.default);
 
-/** `language`: the app's. */
-export function sourceSettings(o: { store: Files; secrets: Secrets; language(): string | Promise<string> }) {
+export function sourceSettings(o: { store: Files; secrets: Secrets }) {
   const chosen = async (id: string): Promise<Record<string, Json>> => {
     const bytes = await o.store.read(fileOf(id));
     try { return bytes ? JSON.parse(new TextDecoder().decode(bytes)) as Record<string, Json> : {}; } catch { return {}; }
   };
-  const untouched = async (setting: Setting) => inLanguage(setting, await o.language()) ?? setting.default;
   /** What setting `setting` of source `id` stands at; undefined where nothing says. */
   const value = async (id: string, setting: Setting): Promise<Json | undefined> => {
     const was = (await chosen(id))[setting.id];
@@ -43,7 +35,7 @@ export function sourceSettings(o: { store: Files; secrets: Secrets; language(): 
   return {
     value,
     shown: (id: string, settings: Setting[]): Promise<Shown[]> => Promise.all(settings.map(async (setting) => (setting.kind === 'secret'
-      ? { setting, value: await o.secrets.has(id, setting.id), default: false } : { setting, value: await value(id, setting) ?? null, default: await untouched(setting) ?? null }))),
+      ? { setting, value: await o.secrets.has(id, setting.id), default: false } : { setting, value: await value(id, setting) ?? null, default: untouched(setting) ?? null }))),
     /** Keeps `values`, by setting, each in place of any before (null: back to its default, or no key). False, and nothing
      * kept, where one doesn't fit its setting. */
     async set(id: string, settings: Setting[], values: Record<string, Json>): Promise<boolean> {

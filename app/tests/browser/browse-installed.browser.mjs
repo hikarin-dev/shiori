@@ -218,7 +218,7 @@ test('installed sources on Browse: listed before a helper\'s, one of the same id
     title: document.querySelector('.browse-item h1').textContent, japanese: document.querySelector('.ov-subtitle')?.textContent,
     read: !!document.getElementById('browseRead'), download: !!document.getElementById('browseDownload'),
     rows: [...document.querySelectorAll('.browse-item li[data-ref]')].map((li) => [li.textContent, li.hasAttribute('data-locked'), li.querySelector('button.browse-chapter')?.disabled ?? null]),
-  })), { title: 'One', japanese: 'ワン', read: true, download: true, rows: [['#1 Start', false, false], ['#2', true, null]] });
+  })), { title: 'One', japanese: 'ワン', read: true, download: true, rows: [['#2', true, null], ['#1 Start', false, false]] });
   assert.deepEqual(await page.evaluate(() => globalThis.__installed.opened), ['inst'], 'one frame for each source asked, opened once in this page');
 
   // Settings lists it by its name, as it lists every source.

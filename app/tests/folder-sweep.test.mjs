@@ -870,6 +870,29 @@ const SCENARIOS = [
     ],
   },
   {
+    // A series' second version made (series-members.js versionFolders): the chapters it had go into their version's
+    // folder once the command is published (desktop); the website keeps them where they are.
+    name: 'a second version made in a series, chapters added to both, and one deleted',
+    moves: true,
+    sample: 0,
+    async setup(c) {
+      for (const [key, title, n] of [['one', 'One', 1], ['two', 'Two', 2], ['uno', 'Uno', 3], ['three', 'Three', 4]]) c.g[/** @type {string} */ (key)] = await made(c, /** @type {string} */ (title), [png(/** @type {number} */ (n))]);
+      plant(c, 'A/mine.txt', 'the person\'s own file');
+      c.series = [c.g.one];
+      await c.lib.raw.seriesCommand('write', c.g.one, [{ id: c.g.one, title: 'One', language: 'en' }, { id: c.g.two, title: 'Two', language: 'en' }],
+        { seriesTitle: { english: 'Saga', japanese: '', pretty: '' } });
+    },
+    state: (c) => withChapters({ aIn: true, galleries: { [c.g.one]: G('A', 'One', [png(1)]), [c.g.two]: G('A', 'Two', [png(2)]), [c.g.uno]: G('A', 'Uno', [png(3)]), [c.g.three]: G('A', 'Three', [png(4)]) } }, c.g.one, [c.g.one, c.g.two]),
+    ops: [
+      op('a second version', (c) => c.lib.raw.seriesCommand('attach', c.g.one, c.g.uno, { version: 'Spanish' }), (s, c) => withChapters(s, c.g.one, [c.g.one, c.g.two, c.g.uno])),
+      FLUSH, FLUSH,
+      op('a chapter of the first', (c) => c.lib.raw.seriesCommand('attach', c.g.one, c.g.three, { language: 'en' }), (s, c) => withChapters(s, c.g.one, [c.g.one, c.g.two, c.g.uno, c.g.three])),
+      FLUSH,
+      op('the second\'s deleted', (c) => c.lib.raw.deleteGallery(c.g.uno), (s, c) => { const t = withChapters(s, c.g.one, [c.g.one, c.g.two, c.g.three]); delete t.galleries[c.g.uno]; return t; }, 'uno'),
+      FLUSH, SETTLE,
+    ],
+  },
+  {
     name: 'a first check of a series export',
     sample: 0,
     async setup(c) {

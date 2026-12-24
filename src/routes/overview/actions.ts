@@ -23,9 +23,9 @@ import { getLang } from '@lib/i18n.js';
 import { editKeyForLang, normalizeTitle, seriesTitleObject } from '@lib/titles.js';
 import { memberKind } from '@lib/gallery-model.js';
 import { mergeIntoSeries, removeChapter, reorderChapters, setChapterTitle, setGalleryTitle, setSeriesTitle } from '@lib/series.js';
-import { versionKey, versionsOf, type Version } from '@lib/storage/series-members.js';
+import { renamedVersion, versionKey, versionsOf, type Version } from '@lib/storage/series-members.js';
 import { TAG_TYPE_LABEL, removeTag } from '@lib/tag-editor.js';
-import { versionLabel, type MemberFields } from '@/lib/versions';
+import { fieldsOf, versionLabel, type MemberFields } from '@/lib/versions';
 import { alertNotice, askDelete, askDownloadAgain, askRemoveTag, askRerun, askRevert, askSeriesDownload, askTranslate, galleryDetail, intent, promptNotice, isWhole, rpc, t, type About } from '@/lib/gallery-actions';
 import { editGallery, galleryKey, readAgain } from '@/lib/library-query';
 import { editFrame, overviewKey, type Entity, type Frame, type Ref } from './data';
@@ -347,6 +347,18 @@ export function overviewActions(deps: OverviewDeps) {
       if (!same && (await api.series.setVersions(owner, { add: [{ version: name }] }).catch((err: unknown) => { failed(err); return null; })) === null) return;
       const key = same?.key ?? versionKey({ version: name });
       await editFrame(client, deps.key(), (f) => ({ ...f, ...(same ? {} : { versions: [...f.versions, { version: name }] }), version: key }), () => api.personal.version(owner, key));
+    },
+    // Version `v` of `versions` renamed (edit mode); emptied, it is named by what it is again (`own`: what the series' tags say).
+    async renameVersion(v: Version, versions: Version[], own: MemberFields) {
+      const owner = deps.ownerId();
+      const now = versionLabel(t, v, own), plain = versionLabel(t, { ...v, name: '' }, own);
+      const typed = owner && await promptNotice({ title: t('ver.rename_title'), value: now, placeholder: plain, ok: t('common.save') });
+      if (!owner || typeof typed !== 'string') return;
+      const name = typed.trim().slice(0, 200) === plain ? '' : typed.trim().slice(0, 200);
+      if ((name || plain) === now) return;
+      if (versions.some((x) => x.key !== v.key && versionLabel(t, x, own).toLowerCase() === (name || plain).toLowerCase())) { alertNotice({ title: t('ver.taken'), detail: name || plain, tone: 'error' }); return; }
+      const of = fieldsOf(v);
+      await editFrame(client, deps.key(), (f) => ({ ...f, versions: renamedVersion(f.versions, of, name) }), () => api.series.setVersions(owner, { rename: { of, name } }));
     },
     // One made by hand, with nothing in it, taken off the list.
     async removeVersion(v: Version) {

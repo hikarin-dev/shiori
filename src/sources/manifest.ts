@@ -117,7 +117,7 @@ const schema = object({
 /** The model's fields a manifest's `gives` may name. `ref` and `title` are always there, and `extra` is the source's own. */
 export const GIVES = [
   'altTitles', 'description', 'cover', 'people', 'tags', 'category', 'rating', 'status', 'years', 'posted', 'updated',
-  'language', 'original', 'counts.pages', 'counts.chapters', 'counts.volumes', 'direction', 'schedule', 'links', 'related',
+  'language', 'languages', 'original', 'counts.pages', 'counts.chapters', 'counts.volumes', 'direction', 'schedule', 'links', 'related',
   'uploader', 'chapters', 'pageHints', 'thumbs', 'stats.score', 'stats.votes', 'stats.favourites', 'stats.views', 'stats.rank',
   'chapter.kind', 'chapter.number', 'chapter.volume', 'chapter.title', 'chapter.posted', 'chapter.groups', 'chapter.language',
   'chapter.pages', 'chapter.lock', 'chapter.thumbnail', 'chapter.thumbs',

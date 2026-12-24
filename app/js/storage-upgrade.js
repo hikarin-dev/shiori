@@ -20,9 +20,10 @@ export async function updatePending() {
   return !!(pages || galleries.length);
 }
 
-// Everything there is to do, behind one progress window: the galleries' details saved to a file first; Stop keeps what's
-// done, and the next run goes on from there. A gallery that can't be changed or read now (its folder in use by another
-// app, still being scanned, or away) is passed over and named at the end: a later run updates it.
+// Everything there is to do, behind one progress window; Stop keeps what's done, and the next run goes on from there.
+// The desktop app first keeps a copy of every gallery's details in its own folder, without a word (desktop/server/
+// library.js upgradeBackup). A gallery that can't be changed or read now (its folder in use by another app, still being
+// scanned, or away) is passed over and named at the end: a later run updates it.
 export async function updateLibrary() {
   let stop = false, step = 0;
   const left = [], stopped = () => stop;
@@ -36,8 +37,7 @@ export async function updateLibrary() {
   // `part`: how much of the running step is done, 0–1.
   const progress = (part) => { const pct = Math.floor(100 * (step + part) / steps.length); modal.update(pct, 100, `${pct}%`); };
   try {
-    const { saveDetails } = await import('./backup-ui.js');
-    await saveDetails();
+    await api.maintenance.upgrades.backup();
     for (const run of steps) {
       if (stop) break;
       await run({ stopped, progress });

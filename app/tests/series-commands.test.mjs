@@ -181,6 +181,24 @@ test('versions: listed for a gallery alone, joined into, counted once a number, 
   await whole();
 });
 
+test('a series\' versions get folders from its second on; a new head takes them along, and what is no series any more has none', async () => {
+  const [o, a, b] = [await gallery('O'), await gallery('A'), await gallery('B')];
+  const folders = async (id) => (await api.meta.get(id))?.versionFolders ?? null;
+  await mergeIntoSeries(o, a);
+  assert.equal(await folders(o), null, 'one version: none');
+  await api.series.setVersions(o, { add: [{ version: 'Mine' }] });
+  assert.equal(await folders(o), null, 'one with nothing in it yet: none');
+  await mergeIntoSeries(o, b, { version: 'Mine' });
+  const had = await folders(o);
+  assert.deepEqual(Object.values(had), ['1', 'Mine']);
+  await api.galleries.delete(o);
+  assert.deepEqual([await folders(a), await folders(b)], [had, null]);
+  await whole();
+  await api.galleries.delete(b);
+  assert.equal(await folders(a), null, 'a gallery alone');
+  await whole();
+});
+
 test('a series joined into a version puts every chapter of it there, and its own versions are dropped; joined plainly, they come along', async () => {
   const [o] = await series('O'), [p, q] = await series('P', 'Q'), [r, s] = await series('R', 'S');
   await api.series.setVersions(p, { add: [{ language: 'fr' }] });

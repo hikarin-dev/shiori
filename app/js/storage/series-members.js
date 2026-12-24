@@ -3,10 +3,12 @@
 // they gave it: the same words for its folder and for its place in the overview's list. Pure.
 //
 // The owner's `chapters` holds every chapter of every version, and its `versions` lists those known with no chapter here
-// yet: a language the source has the series in ({ language }), one made by hand ({ version }).
+// yet: a language the source has the series in ({ language }), one made by hand ({ version }); and, for any version the person
+// renamed, their `name` for it: a label on the version, so chapters its source adds later are in it too.
 
 /** @typedef {{ number?: number | string, kind?: 'volume', locked?: true, language?: string, groups?: string[], version?: string, posted?: number }} MemberFields */
 /** @typedef {MemberFields & { id: string, title?: string }} Member */
+/** @typedef {MemberFields & { name?: string }} ListedVersion */
 
 /** What the list says of a member beside its id and title: its number and kind, whether it is locked, its release (the
  * language, a code, the groups it is by, when it was posted, in seconds) and the version the person put it in. Every copy of an entry is made with this, so none loses a part.
@@ -33,6 +35,14 @@ export function languageName(code, inLang = 'en') {
   try { return _names.get(inLang).of(code) || code; } catch { return code; }
 }
 
+/** A name Windows (and every other system) accepts for a file or folder, `max` characters at most; '' where nothing is left.
+ * @param {unknown} value @param {number} [max] @returns {string} */
+export function safeName(value, max = 100) {
+  let name = String(value || '').replace(/[\u0000-\u001f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim();
+  name = name.slice(0, max).trim().replace(/[. ]+$/, '');
+  return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name) ? `_${name}` : name;
+}
+
 /** What tells one version from another: the person's own name for it, else its language and groups, whatever the order
  * these are named in.
  * @param {MemberFields | null | undefined} entry @returns {string} */
@@ -40,15 +50,22 @@ export const versionKey = (entry) => (entry?.version ? `own:${entry.version}`
   : JSON.stringify([entry?.language ?? '', (entry?.groups ?? []).map((g) => g.trim().toLowerCase()).sort()]));
 
 /** The versions a list of `listed` ones is with `more` added, each once, as it came first.
- * @param {MemberFields[] | null | undefined} listed @param {MemberFields[]} more @returns {MemberFields[]} */
+ * @param {ListedVersion[] | null | undefined} listed @param {ListedVersion[]} more @returns {ListedVersion[]} */
 export function withVersions(listed, more) {
-  /** @type {Map<string, MemberFields>} */
+  /** @type {Map<string, ListedVersion>} */
   const out = new Map();
   for (const v of [...(listed ?? []), ...more]) {
-    const { number: _, kind: __, locked: ___, posted: ____, ...said } = memberFields(v);
-    if (Object.keys(said).length && !out.has(versionKey(said))) out.set(versionKey(said), said);
+    const { number: _, kind: __, locked: ___, posted: ____, ...said } = memberFields(v), key = versionKey(said), name = out.get(key)?.name ?? v.name;
+    if (name || Object.keys(said).length) out.set(key, { ...said, ...(name ? { name: String(name) } : {}) });
   }
   return [...out.values()];
+}
+
+/** The versions `listed` with the one `entry` is of named `name` ('': by what it is again).
+ * @param {ListedVersion[] | null | undefined} listed @param {MemberFields} entry @param {string} name @returns {ListedVersion[]} */
+export function renamedVersion(listed, entry, name) {
+  const key = versionKey(entry), has = (listed ?? []).some((v) => versionKey(v) === key);
+  return withVersions([], [...(listed ?? []), ...(has ? [] : [entry])].map((v) => (versionKey(v) === key ? { ...v, name } : v)));
 }
 
 /** A version's name: the person's own for it, else "English - Home Hero Scans", its groups all named ("English - A, B"); the
@@ -57,8 +74,8 @@ export function withVersions(listed, more) {
 export const versionName = (entry, inLang = 'en') => entry?.version
   || [entry?.language ? languageName(entry.language, inLang) : '', (entry?.groups ?? []).join(', ')].filter(Boolean).join(' - ');
 
-/** `every`: a language's releases together, each number once. `empty`: known, with no chapter here.
- * @typedef {{ key: string, every: boolean, empty: boolean, language: string, groups: string[], version: string, count: number }} Version */
+/** `every`: a language's releases together, each number once. `empty`: known, with no chapter here. `name`: the person's for it.
+ * @typedef {{ key: string, name: string, every: boolean, empty: boolean, language: string, groups: string[], version: string, count: number }} Version */
 
 const EVERY = 'every:';
 const _number = (/** @type {MemberFields} */ m) => (m.number == null || m.number === '' || !Number.isFinite(Number(m.number)) ? null : Number(m.number));
@@ -68,11 +85,20 @@ const _slot = (/** @type {MemberFields} */ m) => (_number(m) === null ? null : `
 // (es-419) stands for its language where that isn't there itself.
 /** @param {string[]} order @returns {(language: string) => number} */
 function _rank(order) {
-  const all = [...order, 'en', 'ja'], base = (/** @type {string} */ l) => l.toLowerCase().split('-')[0];
+  const all = [...order, 'en', 'ja'].map(_plain), base = (/** @type {string} */ l) => l.split('-')[0];
   return (language) => {
-    const at = all.indexOf(language), near = at < 0 ? all.findIndex((l) => base(l) === base(language)) : at;
-    return near < 0 ? all.length : near;
+    const of = _plain(language), near = all.findIndex((l) => base(l) === base(of));
+    return near < 0 ? 2 * all.length : 2 * near + Number(!all.includes(of));
   };
+}
+const _SCRIPTS = /** @type {Record<string, string>} */ ({ 'zh-cn': 'zh-hans', 'zh-tw': 'zh-hant' });
+const _plain = (/** @type {string} */ l) => _SCRIPTS[l.toLowerCase()] ?? l.toLowerCase();
+
+/** The one of `languages` read first: by `order`, English, Japanese, then as they come.
+ * @param {string[]} languages @param {string[]} [order] @returns {string | undefined} */
+export function firstLanguage(languages, order = []) {
+  const rank = _rank(order);
+  return languages.length ? languages.reduce((best, l) => (rank(l) < rank(best) ? l : best)) : undefined;
 }
 
 // Each member with its language: a member that says neither a language nor a version is in the series' first.
@@ -85,16 +111,16 @@ function _spoken(members, order) {
 
 /** A series' versions, as its list shows them: by language (as preferred: `order`, English, Japanese, then as they come), a
  * language of several releases with all of them first, and those with no chapter here after the ones that have some.
- * @param {Member[]} members @param {MemberFields[]} [listed] the owner's `versions` @param {string[]} [order] @returns {Version[]} */
+ * @param {Member[]} members @param {ListedVersion[]} [listed] the owner's `versions` @param {string[]} [order] @returns {Version[]} */
 export function versionsOf(members, listed = [], order = []) {
-  const rank = _rank(order);
+  const rank = _rank(order), names = new Map(listed.map((v) => [versionKey(v), v.name]));
   /** @type {Map<string, Version>} */
   const found = new Map();
   /** @param {MemberFields} m @param {boolean} empty */
   const add = (m, empty) => {
     const key = versionKey(m), was = found.get(key);
     if (was) { if (!empty) was.count++; return; }
-    found.set(key, { key, every: false, empty, language: m.version ? '' : m.language ?? '', groups: m.version ? [] : m.groups ?? [], version: m.version ?? '', count: empty ? 0 : 1 });
+    found.set(key, { key, name: names.get(key) ?? '', every: false, empty, language: m.version ? '' : m.language ?? '', groups: m.version ? [] : m.groups ?? [], version: m.version ?? '', count: empty ? 0 : 1 });
   };
   for (const m of _spoken(members, order)) add(m, false);
   const loaded = [...found.values()], has = new Set(loaded.map((v) => v.language));
@@ -102,7 +128,7 @@ export function versionsOf(members, listed = [], order = []) {
   const out = [...found.values()];
   for (const language of has) {
     const of = loaded.filter((v) => !v.version && v.language === language);
-    if (language && of.length > 1) out.push({ key: EVERY + language, every: true, empty: false, language, groups: [], version: '', count: of.reduce((n, v) => n + v.count, 0) });
+    if (language && of.length > 1) out.push({ key: EVERY + language, name: '', every: true, empty: false, language, groups: [], version: '', count: of.reduce((n, v) => n + v.count, 0) });
   }
   // (Each part keeps the order it was met in: sorting is stable.)
   return out.sort((a, b) => Number(a.empty) - Number(b.empty) || Number(!!a.version) - Number(!!b.version)
@@ -148,6 +174,44 @@ export function membersOf(members, shown, order = []) {
     out.splice(at >= 0 ? at + 1 : same >= 0 ? same : out.length, 0, m);
   });
   return out;
+}
+
+/** The folder each version's chapters are kept in, within their series' folder: version key → name. None while the series
+ * has one version (its chapters are in the series' folder itself); from its second on, one each, a name once given kept,
+ * whatever the version is called later (a folder is never renamed by a changed name). The owner keeps it as its
+ * `versionFolders`: having it is what tells a series whose folder holds versions from one whose folder holds chapters.
+ * `own`: what the series' tags say of a version that says nothing of itself.
+ * @param {Member[]} members @param {ListedVersion[] | null | undefined} listed @param {Record<string, string> | null | undefined} had @param {MemberFields} [own]
+ * @returns {Record<string, string> | null} */
+export function versionFolders(members, listed, had, own = {}) {
+  const versions = versionsOf(members, listed ?? []).filter((v) => !v.every && !v.empty);
+  if (!had && versions.length < 2) return null;
+  const out = { ...had }, taken = new Set(Object.values(out).map((n) => n.toLowerCase()));
+  for (const v of versions) {
+    if (out[v.key]) continue;
+    const base = safeName(v.name || versionName(v) || versionName(own), 60) || '1';
+    let name = base;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base} (${i})`;
+    taken.add(name.toLowerCase());
+    out[v.key] = name;
+  }
+  return out;
+}
+
+/** Where each member of series `owner` goes in its series' folder: its version's folder ('' for none), its place among
+ * the chapters it is with and in the whole list, and its entry there.
+ * @param {{ chapters?: Member[] | null, versionFolders?: Record<string, string> | null } | null | undefined} owner
+ * @returns {Map<string, { folder: string, index: number, at: number, entry: Member }>} */
+export function memberPlaces(owner) {
+  const all = owner?.chapters ?? [], folders = owner?.versionFolders, spoken = folders ? _spoken(all, []) : all;
+  /** @type {Map<string, number>} */
+  const count = new Map();
+  return new Map(all.map((entry, i) => {
+    // (One that says no language is in its own version's folder, once that has one, whatever languages join the series.)
+    const folder = folders ? folders[versionKey(entry)] ?? folders[versionKey(spoken[i])] ?? '' : '', index = count.get(folder) ?? 0;
+    count.set(folder, index + 1);
+    return [String(entry.id), { folder, index, at: i, entry }];
+  }));
 }
 
 /** How many chapters and volumes a series has: each number once, whatever its versions, and those with no number as many as

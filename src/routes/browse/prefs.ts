@@ -14,6 +14,7 @@ const TABLE: Record<string, Pref> = {
   libShowCategoryTag: S.libShowCategoryTag,
   libQuickActionsMode: S.libQuickActionsMode,   // a grid card's quick actions: 'hover' | 'always' | 'hidden'
   browseLiveSearch: S.browseLiveSearch,   // searched as it is typed in
+  chapterOrder: S.chapterOrder,   // which way a series' chapters are listed, one choice with the overview's
   browsePerPage: S.browsePerPage,   // '25' | '50' | '75' | '100' | 'continuous'
 };
 

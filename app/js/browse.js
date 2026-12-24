@@ -400,9 +400,10 @@ export function createBrowse({
     // desktop app), and not by a helper: what Settings' preloading is of.
     fetchesPages: () => here() || installedListed().length > 0,
     // An item, with its `ref`: the module's own lasting one where it answers one, else the one it was asked by. With
-    // `language` (one of the item's `languages`), a series' chapters in that language, not the ones chosen.
+    // `language` (one of the item's `languages`), a series' chapters in that language, not the ones chosen; with none chosen,
+    // those of the one read first, the app's own before others.
     async item(id, ref, { language = null } = {}) {
-      const answer = await ask(id, 'item', ref, ...(language ? [{ language }] : []));
+      const answer = await ask(id, 'item', ref, language ? { language } : { first: lang() });
       return { ...answer, ref: String(answer?.ref ?? ref) };
     },
     // A single work's pages' thumbnails, a part at a time (`next` from the part before; null: the first), kept as a list

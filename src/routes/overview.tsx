@@ -42,6 +42,7 @@ import { tagKey } from '@lib/tag-editor.js';
 import { HeaderSlot } from '@/components/header-slot';
 import type { RerunAsk } from '@/components/rerun-menu';
 import { ImportTracker } from '@/components/import-tracker';
+import { OrderButton } from '@/components/order-button';
 import { VersionSelect } from '@/components/version-select';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -67,7 +68,7 @@ import { createChapterJobs } from './overview/jobs';
 import type { RowDrag } from '@/lib/row-drag';
 import { readerHref, rowsOpenedAt, usePageGrids } from './overview/grids';
 import { PageGrid, useCover } from './overview/parts';
-import { prefs, useSeriesView } from './overview/prefs';
+import { prefs, useChapterOrder, useSeriesView } from './overview/prefs';
 import { ChapterList, ChapterRow, type RowDeps, type RowOn } from './overview/rows';
 import { useRunners } from './overview/runners';
 import { altTitle, chapterJob, heroMeta, rowActions, rowView, shownKind, tableTags, tagRows, type Formats, type Member } from './overview/view';
@@ -169,6 +170,9 @@ export default function Overview() {
   const listed = isSeries || !!version.shown?.empty;
   const kind = isSeries ? shownKind(version.members, view, forced, memberKind) : 'chapter';
   const chapters = useMemo(() => (isSeries ? version.members.filter((r) => memberKind(r) === kind) : version.members), [isSeries, version, kind]);
+  // The list as it is shown: the last first, unless turned round. (Reading, and what a row's place saves, go by the series'.)
+  const order = useChapterOrder();
+  const rows = useMemo(() => (order === 'desc' ? chapters.toReversed() : chapters), [order, chapters]);
   const chooseView = (next: string) => {
     if (next === (kind === 'volume' ? 'volumes' : 'chapters')) return;
     setForced(next);
@@ -232,8 +236,8 @@ export default function Overview() {
 
   // ── What the buttons do ──
   // What the handlers read when they run: the page as it shows now.
-  const now = useRef({ g, frame, kind, version, entityOf, hero: null as HeroView | null, heroCover: null as string | null });
-  now.current = { ...now.current, g, frame, kind, version, entityOf, heroCover };
+  const now = useRef({ g, frame, kind, version, order, entityOf, hero: null as HeroView | null, heroCover: null as string | null });
+  now.current = { ...now.current, g, frame, kind, version, order, entityOf, heroCover };
   const [rerun, setRerun] = useState<RerunAsk | null>(null);
   const [tagging, setTagging] = useState<{ edit: TagRef | null } | null>(null);
   // Which of them has been opened: drawn from then on (closed, it keeps its place to close from).
@@ -310,7 +314,7 @@ export default function Overview() {
       d.pressed = false;
       if (d.left || !row.isConnected) return;
       d.current = beginRowDrag(press, handle, row, {
-        onDrop: (order) => actions.drop(order),
+        onDrop: (shown) => actions.drop(now.current.order === 'desc' ? shown.toReversed() : shown),
         idOf: (r) => r.dataset.chapterId ?? '',
         bodyClass: 'ch-dragging',
         onEnd: () => { d.current = null; setHeld(null); },
@@ -319,7 +323,7 @@ export default function Overview() {
     }, (err) => { d.pressed = false; console.error(err); });
   }, [actions]);
   const rowOn = useMemo<RowOn>(() => ({
-    grip, step: actions.step, download: actions.download, translate: actions.translate, rerun: actions.rerun,
+    grip, step: (id, delta) => actions.step(id, now.current.order === 'desc' ? -delta : delta), download: actions.download, translate: actions.translate, rerun: actions.rerun,
     detach: actions.detach, delete: actions.delete, saveChapterTitle: actions.saveChapterTitle,
   }), [actions, grip]);
 
@@ -403,9 +407,11 @@ export default function Overview() {
                   ) : t('card.pages')}
                   <span className="ov-count">{formatCount(listed ? chapters.filter((r) => !r.locked).length : totalPages)}</span>
                 </Eyebrow>
+                {chapters.length > 1 && <OrderButton t={t} order={order} onChange={(next) => prefs.set('chapterOrder', next)} />}
                 <VersionSelect t={t} versions={version.versions} shown={version.shown} own={own} busy={loading}
                   onPick={(v) => { actions.pickVersion(v, setLoading).catch((err) => console.error(err)); }}
-                  onAdd={() => { actions.addVersion(version.versions).catch((err) => console.error(err)); }} />
+                  onRename={editing ? (v) => { actions.renameVersion(v, version.versions, own).catch((err) => console.error(err)); } : undefined}
+                  onAdd={editing ? () => { actions.addVersion(version.versions).catch((err) => console.error(err)); } : undefined} />
                 </div>
                 <div id="ovBody">
                   {version.shown?.empty ? (
@@ -414,10 +420,10 @@ export default function Overview() {
                       {version.shown.version && <Button variant="secondary" size="md" onClick={() => { actions.removeVersion(version.shown!).catch((err) => console.error(err)); }}>{t('ver.remove')}</Button>}
                     </EmptyState>
                   ) : isSeries ? (
-                    <ChapterList order={chapters.map((c) => `${c.id}:${!!entityOf.get(c.id)}`).join(',')} numChars={numChars}>
-                      {chapters.map((c, i) => {
+                    <ChapterList way={order} order={rows.map((c) => `${c.id}:${!!entityOf.get(c.id)}`).join(',')} numChars={numChars}>
+                      {rows.map((c, i) => {
                         const e = entityOf.get(c.id) ?? null;
-                        return <ChapterRow key={`${c.id}:${!!e}`} chapter={c} idx={i} entity={e} last={i === chapters.length - 1} editing={editing} deps={rowDeps} />;
+                        return <ChapterRow key={`${c.id}:${!!e}`} chapter={c} idx={order === 'desc' ? rows.length - 1 - i : i} entity={e} first={i === 0} last={i === rows.length - 1} editing={editing} deps={rowDeps} />;
                       })}
                     </ChapterList>
                   ) : <PageGrid key={ownerId} engine={grids} gid={ownerId!} version={ownerEntity} className="ov-pages" id="ovPages" />}

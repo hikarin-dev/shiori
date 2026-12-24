@@ -89,6 +89,7 @@ export const PLACE_WRITERS = {
     'library.js _tx': { free: `${OWN}: what a transaction made, or let go` },
     'library.js _mkdir': { free: OWN },
     'library.js _writeOwn': { after: 'files.js home' },
+    'library.js upgradeBackup': { free: 'a copy of the details in the app\'s own data folder, which no library folder holds' },
     'library.js _externalize': { free: MADE },
     'library.js _writeStaged': { free: OWN },
     'library.js _clearStaging': { free: OWN },

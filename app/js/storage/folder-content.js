@@ -69,8 +69,9 @@ export function galleryIdOf(text) {
 
 // The series a series.json's text describes, when it is Shiori's (gallery-files.js seriesManifest):
 // the manifest, its chapters each { id, folder, … } — `folder` the member's folder in the series'
-// folder or archive (chapter-NN when an early export left it out) — else null. A chapter without a
-// gallery id, or whose folder isn't a plain name, makes it not Shiori's.
+// folder or archive (chapter-NN when an early export left it out; from version 2 also "English/Ch. 001", in its
+// version's folder: series-members.js versionFolders) — else null. A chapter without a
+// gallery id, or whose folder isn't such a name, makes it not Shiori's.
 /** @param {unknown} text @returns {Series | null} */
 export function seriesOf(text) {
   const s = _json(text);
@@ -80,10 +81,18 @@ export function seriesOf(text) {
   for (const [i, c] of s.chapters.entries()) {
     const id = _object(c) ? _id(c.id) : null;
     const folder = String(c?.folder || `chapter-${String(i + 1).padStart(2, '0')}`).replace(/\/+$/, '');
-    if (!id || folder.includes('/') || !safeRelPath(folder)) return null;
+    if (!id || folder.split('/').length > (Number(s.version) >= 2 ? 2 : 1) || !safeRelPath(folder)) return null;
     chapters.push({ ...c, id, folder });
   }
   return { ...s, chapters };
+}
+
+// Whether folder `name` of a series' folder is one Shiori keeps a version's chapters in, as its series.json's text says.
+/** @param {unknown} text @param {string} name @returns {boolean} */
+export function isVersionFolder(text, name) {
+  const series = seriesOf(text), at = name.toLowerCase();
+  return !!series && ((Array.isArray(series.versionFolders) && series.versionFolders.some((f) => String(f).toLowerCase() === at))
+    || series.chapters.some((c) => c.folder.toLowerCase().startsWith(`${at}/`)));
 }
 
 // The gallery an earlier desktop version's shiori.json describes ({ format: 'shiori-gallery', id,

@@ -7,7 +7,7 @@
 // archive entry names, so both apps name an archive's chapters alike (A08).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OWN_FILES, TEMPORARY, galleryIdOf, seriesOf, classifyFolder, classifyArchive, galleryAt, zipName } from '../js/storage/folder-content.js';
+import { OWN_FILES, TEMPORARY, galleryIdOf, isVersionFolder, seriesOf, classifyFolder, classifyArchive, galleryAt, zipName } from '../js/storage/folder-content.js';
 import { firstGeneration } from '../js/storage/gallery-manifest.js';
 import { galleryFiles, seriesManifest } from '../js/storage/gallery-files.js';
 import { zipTitles, sourceKey } from '../js/storage/linked-source.js';
@@ -63,6 +63,21 @@ test('every series.json Shiori has written is a series; one that isn\'t, or name
     chapters({ id: '1790000000010', folder: 'C:' }), chapters({ id: '1790000000010', folder: '..' }),
     'not json', null,
   ]) assert.equal(seriesOf(text), null, String(text));
+});
+
+test('a series.json with its versions\' folders: one level further in, from version 2 alone, and which folders those are', () => {
+  const owner = { galleryId: '1790000000010', seriesTitle: 'Saga', tags: [], versionFolders: { a: 'English', b: 'Japanese' },
+    chapters: [{ id: '1790000000010', number: 1, language: 'en' }, { id: '1790000000011', number: 1, language: 'ja' }] };
+  const text = JSON.stringify(seriesManifest(owner, { folders: ['English/Ch. 001', 'Saga Ch. 002'] }));
+  assert.equal(JSON.parse(text).version, 2);
+  assert.deepEqual(seriesOf(text).chapters.map(c => c.folder), ['English/Ch. 001', 'Saga Ch. 002']);
+  assert.deepEqual(['English', 'japanese', 'Saga Ch. 002', 'Mine'].map(name => isVersionFolder(text, name)), [true, true, false, false]);
+  const flat = JSON.stringify(seriesManifest(owner));
+  assert.equal(JSON.parse(flat).version, 1, 'an export has its chapters side by side, as it always did');
+  assert.equal(isVersionFolder(flat, 'English'), false);
+  const nested = (version, folder) => seriesOf(JSON.stringify({ format: 'shiori-series', version, chapters: [{ id: '1790000000010', folder }] }));
+  for (const [version, folder] of [[1, 'a/b'], [2, 'a/b/c'], [2, 'a/../b'], [2, '../b']]) assert.equal(nested(version, folder), null, `${version} ${folder}`);
+  assert.equal(isVersionFolder('not json', 'English'), false);
 });
 
 test('a folder is Shiori\'s by what its descriptions say, never by its file or folder names (R01)', () => {

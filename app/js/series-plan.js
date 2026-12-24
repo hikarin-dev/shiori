@@ -15,8 +15,8 @@
 
 import { pickTitle, normalizeTitle } from './titles.js';
 import { BackendError } from './backend-error.js';
-import { memberKind } from './gallery-model.js';
-import { memberFields, sameFields, versionKey, withVersions } from './storage/series-members.js';
+import { LANG_NAME_TO_CODE, memberKind } from './gallery-model.js';
+import { memberFields, sameFields, versionKey, renamedVersion, versionFolders, withVersions } from './storage/series-members.js';
 
 const _id = (v) => String(v);
 const _tagKey = (t) => `${t.type}:${t.name}`.toLowerCase();
@@ -69,6 +69,15 @@ function _plan() {
 
 // A series list entry's kind, as the gallery it names says (a chapter needs none).
 const _kindOf = (meta) => (memberKind(meta) === 'volume' ? { kind: 'volume' } : {});
+
+// The folders of a series' versions (series-members.js versionFolders), for the write that lists `chapters` for the owner
+// whose record is `meta`: { versionFolders }, or nothing where they stay as they are. Decided here, with the command that
+// makes the second version, so both apps and every copy of the record say the same.
+function _versionFolders(meta, chapters, versions = meta?.versions, tags = _seriesTagsOf(meta)) {
+  const codes = (tags || []).filter((t) => t?.type === 'language').map((t) => LANG_NAME_TO_CODE[String(t.name).toLowerCase()]).filter(Boolean);
+  const had = meta?.versionFolders ?? null, next = versionFolders(chapters, versions, had, codes.length === 1 ? { language: codes[0] } : {});
+  return JSON.stringify(next) === JSON.stringify(had) ? {} : { versionFolders: next };
+}
 
 // Merge `childId` into the series owned by `ownerId` as its next member (the owner keeps its id),
 // listed as a chapter or a volume as the gallery says. A child that is itself a series is flattened
@@ -129,6 +138,7 @@ export function planAttach(s, ownerId, childId, opts = {}) {
       }
       // The former sub-owner is now a plain chapter: clear its owner-only fields.
       plan.write(childId, { chapters: null, seriesTitle: '', seriesTags: null });
+      if (childMeta.versionFolders) plan.write(childId, { versionFolders: null });
       if (childMeta.versions) { plan.write(childId, { versions: null }); if (!kid.version) versions = withVersions(versions, childMeta.versions); }
     } else {
       const title = kid.title != null ? kid.title : (pickTitle(childMeta, 'en') || '');
@@ -139,7 +149,8 @@ export function planAttach(s, ownerId, childId, opts = {}) {
     plan.write(childId, { parentId: ownerId, ...(childMeta.joinsSeries ? { joinsSeries: null } : {}) });
   }
 
-  const patch = { chapters, seriesTags: unionTags(...tagLists), ...(versions !== ownerMeta.versions ? { versions } : {}) };
+  const patch = { chapters, seriesTags: unionTags(...tagLists), ...(versions !== ownerMeta.versions ? { versions } : {}),
+    ..._versionFolders(ownerMeta, chapters, versions, hadSeries ? undefined : ownerMeta.tags) };
   // Converting a standalone gallery into a series: seed the series title from the owner's own title
   // so every source language it had (english/japanese/pretty) is preserved and editable.
   if (!hadSeries && !ownerMeta.seriesTitle) patch.seriesTitle = normalizeTitle(ownerMeta);
@@ -160,6 +171,7 @@ function _writeSeries(plan, prevMeta, oldOwnerId, newChapters) {
     if (prevMeta?.versions) { plan.write(owner, { versions: prevMeta.versions }); plan.write(oldOwnerId, { versions: null }); }
   }
 
+  if (prevMeta?.versionFolders && (oldOwnerId !== owner || newChapters.length < 2)) plan.write(oldOwnerId, { versionFolders: null });
   if (!owner || newChapters.length < 2) {
     if (owner) plan.write(owner, { chapters: null, seriesTitle: '', seriesTags: null, parentId: null });
     if (oldOwnerId !== owner) {
@@ -175,6 +187,7 @@ function _writeSeries(plan, prevMeta, oldOwnerId, newChapters) {
     seriesTitle: prevMeta?.seriesTitle || '',
     seriesTags: _seriesTagsOf(prevMeta),
     parentId: null,
+    ...(prevMeta?.versionFolders && oldOwnerId !== owner ? { versionFolders: prevMeta.versionFolders } : {}),
   });
   for (const c of newChapters) {
     if (_id(c.id) !== owner) plan.write(c.id, { parentId: owner });
@@ -286,20 +299,21 @@ export function planChapterFields(s, ownerId, fields) {
     return { ...rest, ...next };
   });
   if (!plan.result) return plan;
-  plan.write(ownerId, { chapters });
+  plan.write(ownerId, { chapters, ..._versionFolders(ownerMeta, chapters) });
   plan.totals.push(ownerId);
   return plan;
 }
 
 // The versions listed for a series, or for a gallery that may become one (series-members.js: known, with no chapter here
-// yet): `add` joined to them; `remove`, their keys, taken off. Results in whether anything changed.
-export function planVersions(s, ownerId, { add = [], remove = [] } = {}) {
+// yet): `add` joined to them; `remove`, their keys, taken off; `rename`, { of: a version's fields, name }, named so. Results in whether anything changed.
+export function planVersions(s, ownerId, { add = [], remove = [], rename = null } = {}) {
   ownerId = _id(ownerId);
   const meta = s.meta(ownerId);
   if (meta === undefined) return s.need([ownerId]);
   if (!meta) throw new BackendError('not-found', 'Target gallery not found');
   if (meta.parentId) throw new BackendError('invalid', 'Target is already a chapter of another series');
-  const was = meta.versions || [], next = withVersions(was, add).filter((v) => !remove.includes(versionKey(v)));
+  const was = meta.versions || [], joined = withVersions(was, add).filter((v) => !remove.includes(versionKey(v)));
+  const next = rename ? renamedVersion(joined, rename.of || {}, String(rename.name || '')) : joined;
   const plan = _plan();
   plan.result = JSON.stringify(was) !== JSON.stringify(next);
   if (plan.result) plan.write(ownerId, { versions: next.length ? next : null });
@@ -312,15 +326,16 @@ export function planVersions(s, ownerId, { add = [], remove = [] } = {}) {
 // chapter makes a standalone gallery.
 export function planWrite(s, ownerId, chapters, { seriesTitle = '', seriesTags = null, versions = null } = {}) {
   ownerId = _id(ownerId);
-  const children = s.children(ownerId);
-  if (children === undefined) return s.need([], [ownerId]);
+  const children = s.children(ownerId), meta = s.meta(ownerId);
+  if (children === undefined || meta === undefined) return s.need([ownerId], [ownerId]);
   const plan = _plan();
   const list = (chapters || []).map(c => ({ ...c, id: _id(c.id) }));
   if (list.length >= 2) {
-    plan.write(ownerId, { chapters: list, seriesTitle: seriesTitle || '', seriesTags, parentId: null, ...(versions?.length ? { versions: withVersions([], versions) } : {}) });
+    plan.write(ownerId, { chapters: list, seriesTitle: seriesTitle || '', seriesTags, parentId: null, ...(versions?.length ? { versions: withVersions([], versions) } : {}),
+      ..._versionFolders(meta, list, versions ?? meta?.versions, seriesTags) });
     for (const c of list) if (c.id !== ownerId) plan.write(c.id, { parentId: ownerId });
   } else {
-    plan.write(ownerId, { chapters: null, seriesTitle: '', seriesTags: null, parentId: null });
+    plan.write(ownerId, { chapters: null, seriesTitle: '', seriesTags: null, parentId: null, ...(meta?.versionFolders ? { versionFolders: null } : {}) });
   }
   const keep = new Set([ownerId, ...(list.length >= 2 ? list.map(c => c.id) : [])]);
   for (const gid of children) if (!keep.has(_id(gid))) plan.deletes.push(_id(gid));
@@ -372,16 +387,18 @@ export function planRelink(s, gid, patch, { touch = true, onlyIfExists = false, 
   plan.silent = silent;
   plan.result = !(onlyIfExists && !meta);
   if (!plan.result) return plan;
-  plan.write(gid, patch, { touch, onlyIfExists });
+  const listed = Array.isArray(patch.chapters) && patch.chapters.length > 1 ? patch.chapters : null;
+  plan.write(gid, { ...patch, ...(listed ? _versionFolders(meta, listed, patch.versions ?? meta?.versions, _seriesTagsOf({ ...meta, ...patch }))
+    : 'chapters' in patch && meta?.versionFolders ? { versionFolders: null } : {}) }, { touch, onlyIfExists });
 
   const oldParent = meta?.parentId ? _id(meta.parentId) : null;
   const newParent = 'parentId' in patch ? (patch.parentId ? _id(patch.parentId) : null) : oldParent;
   if (oldParent && oldParent !== newParent) {
     const parentMeta = s.meta(oldParent);
     if (parentMeta === undefined) return s.need([oldParent]);
-    const listed = Array.isArray(parentMeta?.chapters) ? parentMeta.chapters : [];
-    if (listed.some(c => _id(c.id) === gid)) {
-      const remaining = listed.filter(c => _id(c.id) !== gid);
+    const members = Array.isArray(parentMeta?.chapters) ? parentMeta.chapters : [];
+    if (members.some(c => _id(c.id) === gid)) {
+      const remaining = members.filter(c => _id(c.id) !== gid);
       if (remaining.length < 2) _writeSeries(plan, parentMeta, oldParent, remaining);
       else { plan.write(oldParent, { chapters: remaining }); plan.totals.push(oldParent); }
     }

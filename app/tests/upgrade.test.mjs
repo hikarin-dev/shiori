@@ -20,15 +20,14 @@ if (process.env.SHIORI_IDB_FIXTURE) {
   if (process.env.SHIORI_WHOLE_UPDATE) {
     const { setNoticeHost } = await import('../js/notice.js');
     const { updatePending, updateLibrary } = await import('../js/storage-upgrade.js');
-    const shown = [], saved = [];
+    const shown = [];
     globalThis.window ??= globalThis; globalThis.addEventListener ??= () => {}; globalThis.removeEventListener ??= () => {};
     globalThis.location = { origin: 'http://localhost' }; globalThis.postMessage = () => {};
-    globalThis.document = { createElement: () => ({ click() { saved.push(this.download); }, remove() {} }), body: { appendChild() {} }, addEventListener() {}, documentElement: {} };
     setNoticeHost({ progress: () => ({ update: (done) => shown.push(done), close: () => shown.push('closed') }), dialog: async (d) => { throw new Error(`asked: ${d.title}`); } });
     const layout = () => api.maintenance.storageLayout.status(), ids = await pending();
     const pictures = await Promise.all(ids.map(picturesOf)), was = { pending: await updatePending(), pages: (await layout()).remaining };
     await updateLibrary();
-    process.stdout.write(JSON.stringify({ was, now: { pending: await updatePending(), pages: (await layout()).remaining }, shown, saved,
+    process.stdout.write(JSON.stringify({ was, now: { pending: await updatePending(), pages: (await layout()).remaining }, shown,
       kept: JSON.stringify(await Promise.all(ids.map(picturesOf))) === JSON.stringify(pictures) }));
     process.exit(0);
   }
@@ -70,7 +69,6 @@ for (const name of INDEXEDDB_FIXTURES) {
     assert.equal(r.shown.pop(), 'closed');
     assert.deepEqual(r.shown, [...r.shown].sort((a, b) => a - b), 'the bar never goes back');
     assert.equal(r.shown.at(-1), 100);
-    assert.equal(r.saved.length, 1);
     assert.ok(r.kept);
   });
 }

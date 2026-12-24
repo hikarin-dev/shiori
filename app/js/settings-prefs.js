@@ -35,6 +35,8 @@ export const SETTINGS_PREFS = Object.freeze({
   browsePerPage: { read: browsePerPage, write: browsePerPage },
   // Browse searched as it is typed in, not on Enter alone: off unless turned on.
   browseLiveSearch: { read: (value) => value === true, write: Boolean },
+  // A series' chapters as every list of them shows them: the last first, unless turned round.
+  chapterOrder: { read: (value) => (value === 'asc' ? 'asc' : 'desc'), write: same },
   // Pages kept ready each way of the one being read, where the app fetches them: a number, or the whole gallery.
   browsePreload: { read: browsePreload, write: browsePreload },
   // ZIP, CBZ, or asked at each export (the default); either holds the translations unless turned off.

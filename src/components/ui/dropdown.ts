@@ -4,7 +4,7 @@
 //   joined    a list hung straight off its box, the two one outline with a seam between (Select's field,
 //             inset and toolbar);
 //   standing  a list of its own, STAND_OFF px off what opened it, rounded all round as the header's page
-//             menu is (Select's ghost; Menu and ContextMenu; the suggestions under a text box, Listbox).
+//             menu is (Select's ghost, and any with `stand`: the versions'; Menu and ContextMenu; the suggestions under a text box, Listbox).
 //
 // Both are drawn with these pieces and nothing else: the frame (the lists' one line colour, the popover's
 // shadow); rows 4px inside it all round, each rounded with its corners (lists.css); a row under the pointer

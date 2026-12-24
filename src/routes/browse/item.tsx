@@ -4,7 +4,7 @@
 // the overview's order: the title (its title in Japanese under it), the buttons, the details (the category, rating,
 // pages, In library where the library holds it, as the overview says Translated; when it was posted), the tags (from
 // its `details` in the library's terms, or its tags as plain tags; one its source's search takes, a link to that
-// search of it); then its chapters in the source's order, a locked
+// search of it); then its chapters, the last first unless turned round (order-button.tsx), a locked
 // one marked. The buttons are the overview's: Read from start (a series': its first chapter not locked), Download,
 // and Source, which opens its page at the source in a new tab. A single work (no chapters) shows the same less the
 // list, and its pages' thumbnails where its source gives them (./thumbs.tsx: a tile pressed reads from that page).
@@ -53,6 +53,7 @@ import { InlineEdit } from '@/components/ui/inline-edit';
 import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
 import { Eyebrow } from '@/components/ui/text';
+import { OrderButton, type ChapterOrder } from '@/components/order-button';
 import { VersionSelect } from '@/components/version-select';
 import { alertNotice, intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
@@ -73,6 +74,7 @@ import { Asked } from './asked';
 import { askSeries, downloader, opener, seriesLines } from './download';
 import { useChapterJobs, useJob } from './jobs';
 import { heldCover, useCover } from './covers';
+import { prefs, usePref } from './prefs';
 import { Failure } from './parts';
 import { ThumbGrid, Thumbs } from './thumbs';
 
@@ -259,6 +261,8 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const [loading, setLoading] = useState(false);
   const { versions, shown, members } = useMemo(() => (item ? versionOf(item, choice) : { versions: [], shown: null, members: [] }), [item, choice, t]);
   const unlocked = members.filter((c) => !c.locked);
+  const order = usePref<ChapterOrder>('chapterOrder');
+  const rows = order === 'desc' ? members.toReversed() : members;
   const pick = async (v: Version) => {
     if (!item || !v.empty) { choose(v.key); return; }
     setLoading(true);
@@ -362,11 +366,12 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
               {t('browse.chapters')}
               <span className="font-normal tracking-normal text-muted-dim tabular-nums">{formatCount(members.length)}</span>
             </Eyebrow>
-            {versions.length > 1 && <VersionSelect t={t} versions={versions} shown={shown} busy={loading} onPick={(v) => { pick(v).catch((err) => console.error(err)); }} />}
+            {members.length > 1 && <OrderButton t={t} order={order} onChange={(next) => prefs.set('chapterOrder', next)} />}
+            <VersionSelect t={t} versions={versions} shown={shown} busy={loading} onPick={(v) => { pick(v).catch((err) => console.error(err)); }} />
           </div>
           <ol className="m-0 flex list-none flex-col gap-[6px] p-0">
-            {members.map((c, i) => (
-              <ChapterRow key={`${i}:${c.ref}`} t={t} source={source} chapter={c} release={releaseLabel(c, shown)} held={held?.get(c.ref)} jobs={jobs} grids={grids} opened={opened} busy={opening.ref === c.ref && opening.what === 'read'}
+            {rows.map((c) => (
+              <ChapterRow key={c.ref} t={t} source={source} chapter={c} release={releaseLabel(c, shown)} held={held?.get(c.ref)} jobs={jobs} grids={grids} opened={opened} busy={opening.ref === c.ref && opening.what === 'read'}
                 downloading={opening.ref === c.ref && opening.what === 'download'} idle={opening.ref == null} failed={failedOf(c.ref)}
                 onRead={(page) => opening.read(c.ref, c, page)} onDownload={() => opening.download(c.ref, c)} onRetry={opening.retry} />
             ))}

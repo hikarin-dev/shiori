@@ -38,7 +38,7 @@ import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { plans, model, titles, pageSize, files as galleryFilesModule, galleryExport, lifecycle, linked as linkedSource, personal, manifest as format, temporary, members, BackendError } from './shared.js';
-import { disk, folderStore, writeNewIn } from './folder-store.js';
+import { disk, folderStore, replaceFile, writeNewIn } from './folder-store.js';
 import { FileLibrary, libraryId, sourceToken } from './files.js';
 import { Folders } from './folders.js';
 import { WriteMeter } from './writes.js';
@@ -1124,6 +1124,24 @@ export class Library {
         AND m.gid NOT IN (SELECT gid FROM files WHERE state = 'missing')
         AND (coalesce(json_extract(m.record, '$.format'), 1) < ? OR EXISTS (SELECT 1 FROM pages p WHERE p.gid = m.gid AND p.w IS NULL))
       ORDER BY s.added_at, m.gid`).all(model.GALLERY_FORMAT).map(r => String(r.gid));
+  }
+  // Every gallery's details as they are before an upgrade, kept in the app's own folder: a .shi as Export backup makes
+  // (app/js/backup.js exportMetadata), which Import backup reads. The last three stay. Resolves its path.
+  async upgradeBackup() {
+    const dir = path.join(this.dataDir, 'migration-backup');
+    const galleries = this._s(`SELECT m.gid FROM meta m JOIN stats s ON s.gid = m.gid WHERE s.temp = 0 ORDER BY m.gid`).all().map(({ gid }) => {
+      const { pageExts, ...meta } = this._metaGet(gid), favorite = this._marks(gid)?.favorite;
+      return typeof favorite === 'boolean' ? { ...meta, favorite } : meta;
+    });
+    const data = Buffer.from(JSON.stringify(galleries));
+    const now = new Date(), local = new Date(now - now.getTimezoneOffset() * 60_000);
+    const file = path.join(dir, `shiori-backup-${local.toISOString().slice(0, 19).replace('T', '-').replaceAll(':', '')}.shi`);
+    await disk.mkdir(dir, { recursive: true });
+    await replaceFile(file, data);
+    this.writes.add('exports', data.length);
+    const kept = (await disk.readdir(dir)).filter(name => /^shiori-backup-[\d-]+\.shi$/.test(name)).sort();
+    for (const name of kept.slice(0, -3)) await disk.rm(path.join(dir, name), { force: true });
+    return file;
   }
   // Gallery `galleryId` brought to today's form: its pages measured, then its metadata marked and its folder's
   // description written. No picture is written, and it keeps its place in every order. Refused while its folder

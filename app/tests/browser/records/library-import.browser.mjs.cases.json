@@ -33,7 +33,7 @@
       "[\"Paper\",1,0,null,[]]"
     ],
     "cards": [
-      "Paper | 1 pages · 1.4KB"
+      "Paper | 1 pages · 1.5KB"
     ],
     "totals": "1",
     "tracker": [],
@@ -88,7 +88,7 @@
       "[\"Two\",1,0,null,[]]"
     ],
     "cards": [
-      "Two | 1 pages · 1,018B",
+      "Two | 1 pages · 1KB",
       "Three | 3 pages · 1.8KB"
     ],
     "totals": "2",
@@ -337,7 +337,7 @@
       "[\"Two\",1,0,null,[]]"
     ],
     "cards": [
-      "Two | 1 pages · 1,018B",
+      "Two | 1 pages · 1KB",
       "Three | 3 pages · 1.8KB"
     ],
     "totals": "2",
@@ -369,7 +369,7 @@
     ],
     "cards": [
       "Beta | 2 pages · 1.4KB",
-      "Alpha | 1 pages · 1,022B"
+      "Alpha | 1 pages · 1KB"
     ],
     "totals": "2",
     "tracker": [
@@ -417,7 +417,7 @@
       "[\"Two\",1,0,null,[]]"
     ],
     "cards": [
-      "Two | 1 pages · 1,018B",
+      "Two | 1 pages · 1KB",
       "From the backup | 0 / 2 pages · 517B"
     ],
     "totals": "2",
