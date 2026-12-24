@@ -1270,6 +1270,8 @@ export default {
   'repo.installed': '설치됨',
   'repo.available': '설치 가능',
   'repo.search': '소스 검색',
+  'repo.settings_of': '{source} 설정',
+  'repo.key_kept': '저장됨. 새로 붙여 넣으면 바뀝니다.',
   'repo.added_by': '추가한 저장소: {repository}',
   'repo.none': '아래에서 저장소를 추가하면 소스가 표시됩니다.',
   'repo.unavailable': '더 새로운 버전의 Shiori Desktop이 필요합니다.',

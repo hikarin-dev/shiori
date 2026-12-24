@@ -155,6 +155,10 @@ export class Source {
   async archive(ref: string, kept?: Json, ask: Ask = {}): Promise<{ url: Address }> {
     return this.checked('archive', readArchive(await this.ask('archive', withKept([ref], kept), ask), this.ctx));
   }
+  /** The file `archive` answered, whole. */
+  archiveFile(url: Address, o: { progress?: Progress; signal?: AbortSignal }, ask: Ask = {}): Promise<ArrayBuffer> {
+    return this.gate.file(url, o, ask.priority ?? PRIORITY.asked);
+  }
   /** Who is signed in, or null. */
   async account(ask: Ask = {}): Promise<{ name: string } | null> {
     const who = this.checked('account', readAccount(await this.ask('account', [], ask)));

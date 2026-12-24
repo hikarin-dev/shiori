@@ -7,7 +7,7 @@
 // hidden windows (a page that asks for it, or earns it a token; not one that earns a pass by a check, which no source
 // that needs it is run for); pictures put back together, drawn in a worker and encoded without loss (./arrange.ts);
 // the real clock; and the key a person entered for a source's sign-in, kept by the main process (where it keeps one).
-// No setting has been chosen (each is its manifest's default).
+// And what the person chose of a source's settings, asked of the host each time the source reads one.
 import { Budgets, PictureCap, type Budget } from '../sources/budget.ts';
 import { realClock, type Clock } from '../sources/clock.ts';
 import { SourceError } from '../sources/errors.ts';
@@ -54,8 +54,21 @@ export class Installed {
     return found;
   }
 
-  /** Source `id` was signed in to or out of: its open instance lets go of what it had through the session before. */
-  signed(id: string): void { this.opened.get(id)?.source?.forget(); }
+  /**
+   * Source `id` was signed in to or out of, or its settings changed: its open instance lets go of what it had before,
+   * and it keeps to the limits it declares for the person as they are now.
+   */
+  signed(id: string): void {
+    const source = this.opened.get(id)?.source;
+    source?.forget();
+    if (source) void this.limits(source.manifest);
+  }
+  // The limits a source declares for a person signed in are kept to while a sign-in is known to be kept (L2.2).
+  private async limits(m: Manifest) { if (signedInOf(m.auth)) this.budgetOf(m).signed(m.id, !!await this.holds(m)); }
+  // Whether the person is signed in to source `m`; null where this host can't tell.
+  private holds({ id, auth }: Manifest): Promise<boolean | null> {
+    return auth?.key ? this.surface.secret(id, auth.key.setting).then((key) => !!key, () => false) : this.surface.signedIn(id).catch(() => false);
+  }
   /**
    * Sources `ids` were installed, updated or removed: the list is read afresh, and the open ones are closed (what they
    * were asked fails), the next call opening the version installed now, at its own pace.
@@ -69,7 +82,14 @@ export class Installed {
     }
   }
   /** Whether a sign-in to source `id` is kept, whether or not its site names the account. */
-  signedIn(id: string): Promise<boolean> { return this.surface.signedIn(id).catch(() => false); }
+  async signedIn(id: string): Promise<boolean> { return (await this.surface.signedIn(id).catch(() => false)) ?? false; }
+  /** Whether `source` gives a work as one file now: always, or once the person has signed in where a sign-in unlocks it.
+   * Where the host can't tell, the site is asked who is signed in. */
+  async givesArchive(source: Source): Promise<boolean> {
+    const { auth } = source.manifest;
+    if (!auth || !(auth.unlocks.includes('archive') || auth.unlocks.includes('all'))) return true;
+    return await this.holds(source.manifest) ?? !!await source.account().catch(() => null);
+  }
 
   /** `run` with source `id`, open. */
   async use<T>(id: string, run: (source: Source) => Promise<T>): Promise<T> {
@@ -91,6 +111,7 @@ export class Installed {
     open.ready = (async () => {
       const { manifest } = await this.find(id);
       open.frame = await this.surface.open(id);
+      await this.limits(manifest);
       open.source = await Source.open(manifest, await this.port(open.frame), this.budgetOf(manifest), this.hostOf(id));
       return open.source;
     })();
@@ -128,7 +149,7 @@ export class Installed {
       sender: senderFor(this.surface, id), clock: this.clock,
       // The key the main process keeps for the source's sign-in, asked afresh for each request the gate attaches it to.
       secret: async (source, setting) => (await this.surface.secret(source, setting).catch(() => null)) ?? undefined,
-      setting: async () => undefined,
+      setting: async (source, setting) => (await this.surface.setting(source, setting).catch(() => null)) ?? undefined,
       arrange: this.arrange,
       page: pageFor(this.surface),
       pass: passFor(this.surface),

@@ -1270,6 +1270,8 @@ export default {
   'repo.installed': 'インストール済み',
   'repo.available': '利用可能',
   'repo.search': 'ソースを検索',
+  'repo.settings_of': '{source}の設定',
+  'repo.key_kept': '保存済み。新しいものを貼り付けると置き換わります。',
   'repo.added_by': '追加元: {repository}',
   'repo.none': '下でリポジトリを追加すると、ソースが表示されます。',
   'repo.unavailable': '新しいバージョンの Shiori Desktop が必要です。',

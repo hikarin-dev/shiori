@@ -259,7 +259,7 @@ export function createBrowse({
     }
   }
   const failure = (id, name, e) => (e instanceof BackendError ? e
-    : Object.assign(new BackendError(CODES.has(e?.code) ? e.code : 'changed', `${id} ${name}: ${e?.message || e}`), e?.page ? { page: e.page } : {}));
+    : Object.assign(new BackendError(CODES.has(e?.code) ? e.code : 'changed', `${id} ${name}: ${e?.message || e}`), e?.page ? { page: e.page, ...(e.inBrowser ? { inBrowser: true } : {}) } : {}));
   // A call for source `id`: of its module, or of the desktop app or the helper for one of their sources.
   async function ask(id, name, ...args) {
     const provider = providerOf((await described(id)).id);

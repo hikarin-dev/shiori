@@ -1270,6 +1270,8 @@ export default {
   'repo.installed': 'Terpasang',
   'repo.available': 'Tersedia',
   'repo.search': 'Cari sumber',
+  'repo.settings_of': 'Setelan {source}',
+  'repo.key_kept': 'Tersimpan. Tempel yang baru untuk menggantinya.',
   'repo.added_by': 'Ditambahkan oleh {repository}',
   'repo.none': 'Tambahkan repositori di bawah untuk mendapatkan sumber.',
   'repo.unavailable': 'Memerlukan versi Shiori Desktop yang lebih baru.',

@@ -57,15 +57,15 @@ export interface GateHost {
   pass(source: string, name: string): Promise<void>;
 }
 
-export const CAP = { text: 16 * 2 ** 20, picture: 64 * 2 ** 20 } as const;
-export const TIMEOUT = { text: 20_000, picture: 60_000 } as const;
+export const CAP = { text: 16 * 2 ** 20, picture: 64 * 2 ** 20, file: 300 * 2 ** 20 } as const;
+export const TIMEOUT = { text: 20_000, picture: 60_000, file: 20 * 60_000 } as const;
 export const TRIES = 3;          // a failure of the network, a timeout and a 5xx
 export const BACKOFF = 2000;     // then doubled
 export const HOPS = 5;
 const MAY_READ = ['content-type', 'content-length', 'content-range', 'last-modified', 'retry-after'];
 
-type Kind = 'text' | 'picture';
-/** Hears the part of a picture that has arrived, from 0 to 1. */
+type Kind = 'text' | 'picture' | 'file';
+/** Hears the part of a picture or a file that has arrived, from 0 to 1. */
 export type Progress = (part: number) => void;
 type Earner = SitePage & { earns: Token };
 interface Raw {
@@ -124,6 +124,11 @@ export class Gate {
       if (raw.incoming.status < 200 || raw.incoming.status >= 300) throw new SourceError('unavailable', `the picture's address answered ${raw.incoming.status}`, { status: raw.incoming.status });
       return readPicture(raw.bytes!, this.mayRead(raw.incoming.headers, raw.rule), raw.took);
     }, o.progress) as Promise<PictureAnswer>;
+  }
+
+  /** The file at an address `archive` answered, whole, through the picture slots. Aborted, it fails at once. */
+  async file(address: string, o: { progress?: Progress; signal?: AbortSignal } = {}, priority: Priority = PRIORITY.asked): Promise<ArrayBuffer> {
+    return (await this.ask('file', address, {}, priority, (raw): Answer => ({ url: raw.url.href, status: raw.incoming.status, headers: {}, bytes: raw.bytes! }), o.progress, o.signal) as Answer).bytes!;
   }
 
   /**
@@ -253,7 +258,7 @@ export class Gate {
     };
   }
 
-  private async ask(kind: Kind, address: string, o: FetchOptions, priority: Priority, finish: (raw: Raw) => Answer | PictureAnswer, progress?: Progress): Promise<Answer | PictureAnswer> {
+  private async ask(kind: Kind, address: string, o: FetchOptions, priority: Priority, finish: (raw: Raw) => Answer | PictureAnswer, progress?: Progress, signal?: AbortSignal): Promise<Answer | PictureAnswer> {
     const first = this.declared(address);
     const method = o.method ?? 'GET';
     if (method !== 'GET' && method !== 'POST') throw new SourceError('changed', 'a request is a GET or a POST');
@@ -274,10 +279,10 @@ export class Gate {
       // A token the request needs is earned before its own turn: earning takes a turn of its own.
       const earner = this.earner(first.url, method);
       if (earner) await this.earned(earner, priority);
-      const release = await this.budget.turn(first.url, { priority, picture: kind === 'picture', method });
+      const release = await this.budget.turn(first.url, { priority, picture: kind !== 'text', method });
       const asked = clock.now();
       let raw: Raw | typeof FAILED;
-      try { raw = await this.once(kind, first, method, headers, body, o.see, progress); } finally { release(); }
+      try { raw = await this.once(kind, first, method, headers, body, o.see, progress, signal); } finally { release(); }
 
       // A refused token is dropped and earned once more, for one more try. Refused again, the site wants a check.
       if (raw !== FAILED && raw.refused) {
@@ -320,7 +325,7 @@ export class Gate {
   }
 
   // One try: the request, each redirect it is led through, and its body, all within the time a request has.
-  private async once(kind: Kind, first: { url: URL; rule: HostRule }, method: 'GET' | 'POST', headers: Record<string, string>, body: string | undefined, see: number[] | undefined, progress?: Progress): Promise<Raw | typeof FAILED> {
+  private async once(kind: Kind, first: { url: URL; rule: HostRule }, method: 'GET' | 'POST', headers: Record<string, string>, body: string | undefined, see: number[] | undefined, progress?: Progress, signal?: AbortSignal): Promise<Raw | typeof FAILED> {
     const { clock, sender } = this.host;
     const abort = new AbortController();
     const limit = clock.wait(TIMEOUT[kind]);
@@ -369,9 +374,13 @@ export class Gate {
     };
     const working = work();
     working.catch(() => {});   // one that fails after its time is up has no one waiting
+    let stopped = () => {};
+    const stop = new Promise<never>((_resolve, reject) => { stopped = () => { abort.abort(); reject(new SourceError('unavailable', 'it was stopped')); }; });
+    stop.catch(() => {});
+    if (signal?.aborted) stopped(); else signal?.addEventListener('abort', stopped, { once: true });
     try {
-      return await Promise.race([working, limit.done.then((): typeof FAILED => { abort.abort(); return FAILED; })]);
-    } finally { limit.cancel(); }
+      return await Promise.race([working, stop, limit.done.then((): typeof FAILED => { abort.abort(); return FAILED; })]);
+    } finally { limit.cancel(); signal?.removeEventListener('abort', stopped); }
   }
 
   // A key the person entered and a token a site page earned (the one held when the request goes: a step of a

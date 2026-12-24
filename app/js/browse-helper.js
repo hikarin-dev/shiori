@@ -11,7 +11,7 @@
 //       time the page lists sources and again whenever the bridge says it is ready; the last answer is kept in this
 //       browser (`shiori-helper-sources`) so the next page load shows the same at once, and replaced by the next
 //       (an answer of none is not kept: where no helper answers, nothing is written).
-//   EXT_BROWSE { source, call, args }   → { ok: true, answer } | { ok: false, code }
+//   EXT_BROWSE { source, call, args }   → { ok: true, answer } | { ok: false, code, page? }
 //       One call of the page's, the person's own action forwarded as it is (a search's text as typed):
 //         list(kind, next) / search(query, next)  → { items: [{ ref, title, cover, details? }], next }
 //                      (a search with filters or an order chosen, or tags: search(query, next, details,
@@ -29,8 +29,9 @@
 //         cover(value) → { dataUrl }  (the picture as served)
 //         link(ref)    → the address of its page at the source, or null
 //         reads(address), with no `source` → { source, ref } of one of its sources, or null
-//       `code` is one of the engine's (browse.js): unavailable, throttled, not-found, sign-in, changed. No answer at
-//       all is `unavailable`.
+//       `code` is one of the engine's (browse.js): unavailable, throttled, not-found, sign-in, changed; or check, with
+//       the `page` of the source's site that asks the person something first, which they pass in this browser. No
+//       answer at all is `unavailable`.
 //
 // Nothing else is asked of a helper for its sources. Reading one of its items makes the gallery from what item() said
 // (browse-read.js); its pages are the helper's to supply, as for any gallery of a source that isn't the app's: the
@@ -113,7 +114,8 @@ export function createHelper({ request, onReady, store = null }) {
       const answer = await request({ type: 'EXT_BROWSE', ...(source == null ? {} : { source }), call, args }, CALL).catch(() => null);
       if (!answer) throw Object.assign(new Error('no answer'), { code: 'unavailable' });
       if (answer.ok) return answer.answer ?? null;
-      throw Object.assign(new Error(String(answer.error || 'refused')), { code: answer.code });
+      throw Object.assign(new Error(String(answer.error || 'refused')), { code: answer.code,
+        ...(typeof answer.page === 'string' && answer.page.startsWith('https://') ? { page: answer.page, inBrowser: true } : {}) });
     },
   };
 }

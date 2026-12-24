@@ -42,7 +42,7 @@ const { onSession } = await import('./source-library/sender.ts');
 const { sourceLibrary } = await import('./source-library/surface.ts');
 const { sitePages } = await import('./source-library/site-pages.ts');
 const { askingInstalled } = await import('./source-library/asking.ts');
-const { KEYS, PASTED, pastedCookies, sourceKeys } = await import('./source-library/keys.ts');
+const { KEYS, PASTED, forgetKey, hasKey, pastedCookies, sourceKeys } = await import('./source-library/keys.ts');
 const { sessionNotes, storedSignIn } = await import('./source-library/sessions.ts');
 
 // The library folder's .shiori (its id, pages on their way in) hidden in Explorer, as .git is.
@@ -385,16 +385,25 @@ const pastedStore = () => pastedCookies(path.join(app.getPath('userData'), PASTE
 // What an installed source's sign-in window set, noted by name: its session (source-library/sessions.ts).
 const sessionsStore = () => sessionNotes(path.join(app.getPath('userData'), 'source-sessions'));
 let restorePasted = null;
+// The keys a person entered for sources (source-library/keys.ts).
+const keysDir = () => path.join(app.getPath('userData'), KEYS);
+const toldInstalled = () => { for (const { view } of windows.values()) if (!view.webContents.isDestroyed()) view.webContents.send('installed:changed'); };
 const repositories = sourceRepositories({
   dir: path.join(app.getPath('userData'), 'sources'),
   // (On a session of its own, kept nowhere: a repository is sent no cookies.)
   fetch: (url, init) => session.fromPartition('source-repositories').fetch(url, init),
   changed: (ids) => {
     installedLibrary.changed(ids);
-    for (const { view } of windows.values()) if (!view.webContents.isDestroyed()) view.webContents.send('installed:changed');
+    toldInstalled();
   },
   // (Refused for a source with no sign-in.)
   removing: (id) => signWindows().signOut(id).then(() => {}, () => {}),
+  secrets: {
+    has: async (id, setting) => hasKey(keysDir(), id, setting),
+    set: async (id, setting, key) => { if (key === null) forgetKey(keysDir(), id, setting); else await sourceKeys(keysDir(), safeStorage).set(id, setting, key); },
+  },
+  language: () => lang,
+  tuned: (id) => { installedLibrary.signed(id); toldInstalled(); },
 });
 ipcMain.handle('shiori:repositories', (event, action, ...args) => {
   if (!fromApp(event)) throw new Error('not available');
@@ -415,9 +424,10 @@ const installedLibrary = sourceLibrary({
   network: () => onSession(net, sourcesSessionOf()),
   pages: () => sitePages({ session: sourcesSessionOf(), BrowserWindow }),
   // The keys entered for installed sources' sign-ins, kept encrypted in the app's data (source-library/keys.ts).
-  secret: (id, setting) => sourceKeys(path.join(app.getPath('userData'), KEYS), safeStorage).get(id, setting),
+  secret: (id, setting) => sourceKeys(keysDir(), safeStorage).get(id, setting),
+  setting: (id, setting) => repositories.setting(id, setting),
   // A sign-in kept here counts, whether or not the source's site names the account.
-  signedIn: (id, manifest) => storedSignIn({ id, manifest, keys: path.join(app.getPath('userData'), KEYS),
+  signedIn: (id, manifest) => storedSignIn({ id, manifest, keys: keysDir(),
     pasted: path.join(app.getPath('userData'), PASTED), notes: sessionsStore(), session: sourcesSessionOf() }),
 });
 // They run in the runner page, one instance for every page of the app: its windows ask here, any other page of the

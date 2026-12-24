@@ -1270,6 +1270,8 @@ export default {
   'repo.installed': 'Đã cài',
   'repo.available': 'Có sẵn',
   'repo.search': 'Tìm nguồn',
+  'repo.settings_of': 'Cài đặt {source}',
+  'repo.key_kept': 'Đã lưu. Dán khóa mới để thay thế.',
   'repo.added_by': 'Được thêm bởi {repository}',
   'repo.none': 'Thêm một kho bên dưới để có nguồn.',
   'repo.unavailable': 'Cần phiên bản Shiori Desktop mới hơn.',

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Outgoing } from '../gate.ts';
-import { Queue, type Job, type Progress, type Unit } from '../queue.ts';
+import { Queue, type Job, type Progress, type QueueHost, type Unit } from '../queue.ts';
 import type { Chapter, Item, Manifest, Open, PictureAnswer } from '../types.ts';
 import { png, sourceOver, type Reply } from './kit.ts';
 
@@ -27,8 +27,8 @@ const site = (counts: Record<string, number>, more: (request: Outgoing, n: numbe
   return { body: png(), headers: { 'content-length': String(png().length) }, took: 10 };
 };
 
-async function queueOver(script: (request: Outgoing, n: number) => Reply, more: Partial<Manifest> = {}) {
-  const k = await sourceOver(open, script, { refs: { item: { link: '{home}/title/{ref}' }, chapter: {} }, ...more });
+async function queueOver(script: (request: Outgoing, n: number) => Reply, more: Partial<Manifest> = {}, archive?: QueueHost['archive'], opens = open) {
+  const k = await sourceOver(opens, script, { refs: { item: { link: '{home}/title/{ref}' }, chapter: {} }, ...more });
   const shelves = new Map<string, Map<number, string>>();
   const reports: Progress[] = [];
   const roster: { written: Chapter[][]; counted: [string, number][]; gone: boolean } = { written: [], counted: [], gone: false };
@@ -45,6 +45,7 @@ async function queueOver(script: (request: Outgoing, n: number) => Reply, more: 
       counted: async (_gallery, chapter, pages) => { roster.counted.push([chapter, pages]); },
       exists: async () => !roster.gone,
     },
+    ...(archive ? { archive } : {}),
     report: (progress) => reports.push(progress),
   });
   const ended = (id: string) => new Promise<Progress>((resolve) => {
@@ -260,5 +261,67 @@ test('L5.3 a series\' roster is written whole first, then the page counts the li
   await k.clock.wait(60_000).done;
   assert.deepEqual(k.listed(), ['c5', 'c4', 'c1'], 'nearest first; one with a count and a locked one are never asked');
   assert.deepEqual(k.roster.counted, [['c5', 7], ['c1', 3]], 'a chapter that fails is skipped');
+  k.close();
+});
+
+// A source of works that gives each as one file: what is in it, by the work's ref, in the order of the names.
+const files: Open = (h, manifest) => ({ ...open(h, manifest), archive: async (ref) => ({ url: `https://a.cdn.example.net/${ref}.zip` }) });
+const NOTE = new TextEncoder().encode('{"title":"a text beside the pictures"}');
+const work = (ref: string): Unit => ({ gallery: ref, ref, of: 'item' });
+const holding = (inside: Uint8Array[], given = true): NonNullable<QueueHost['archive']> => ({
+  given: async () => given, unpack: async () => inside.map((bytes) => ({ read: async () => bytes })),
+});
+
+test('L5.4 a work none of whose pages are stored is had as one file, its pictures its pages in order, whatever is beside them skipped', async () => {
+  const k = await queueOver(site({ w: 3 }), {}, holding([NOTE, png(10, 1), png(20, 1), NOTE, png(30, 1)]), files);
+  await k.queue.download(job('j', [work('w')]));
+  const last = await k.ended('j');
+  assert.deepEqual(k.fetched(), ['w.zip'], 'one request, and no page asked for');
+  assert.deepEqual([last.state, last.pages], ['done', { done: 3, of: 3, sure: true }]);
+  assert.deepEqual([...k.shelves.get('w')!], [[1, 'example://w/1.png'], [2, 'example://w/2.png'], [3, 'example://w/3.png']]);
+  const fill = k.reports.map((r) => r.fraction);
+  assert.ok(fill.some((f) => f > 0.4 && f < 1) && fill.every((f, i) => !i || f >= fill[i - 1]!), `the bar moves while the file arrives, never back: ${fill.join(', ')}`);
+  k.close();
+});
+
+test('L5.4 a file that is not the whole work, that fails, or that a sign-in no longer gives, is left for the pages one by one', async () => {
+  const pages = ['w/1.png', 'w/2.png', 'w/3.png'];
+  for (const [why, script, inside] of [
+    ['too few pictures', site({ w: 3 }), [png(), png()]],
+    ['gone', site({ w: 3 }, (r) => (r.url.endsWith('.zip') ? { status: 404 } : undefined)), [png(), png(), png()]],
+    ['signed out', site({ w: 3 }, (r) => (r.url.endsWith('.zip') ? { status: 401 } : undefined)), [png(), png(), png()]],
+  ] as const) {
+    const k = await queueOver(script, { signs: [{ status: 401, is: 'sign-in' }] }, holding([...inside]), files);
+    await k.queue.download(job('j', [work('w')]));
+    const last = await k.ended('j');
+    assert.deepEqual([last.state, last.pages.done, k.fetched()], ['done', 3, ['w.zip', ...pages]], why);
+    k.close();
+  }
+});
+
+test('L5.4 no file is asked for where it is not given now, for a chapter, for a work partly stored, or by read-ahead', async () => {
+  const whole = [png(), png(), png()];
+  const asked = async (given: boolean, run: (k: Awaited<ReturnType<typeof queueOver>>) => Promise<unknown>) => {
+    const k = await queueOver(site({ w: 3 }), {}, holding(whole, given), files);
+    await run(k);
+    k.close();
+    return k.fetched().includes('w.zip');
+  };
+  const download = (unit: Unit) => async (k: Awaited<ReturnType<typeof queueOver>>) => { await k.queue.download(job('j', [unit])); await k.ended('j'); };
+  assert.equal(await asked(false, download(work('w'))), false, 'not given');
+  assert.equal(await asked(true, download(chapter('w'))), false, 'a chapter');
+  assert.equal(await asked(true, async (k) => { k.shelves.set('w', new Map([[2, 'old']])); await download(work('w'))(k); }), false, 'partly stored');
+  assert.equal(await asked(true, (k) => k.queue.readAhead('example', work('w'), 1)), false, 'read-ahead');
+  assert.equal(await asked(true, download(work('w'))), true);
+});
+
+test('L5.4 a job stopped while its file arrives stores nothing of it', async () => {
+  let stop = () => {};
+  const k = await queueOver(site({ w: 3 }, (r) => (r.url.endsWith('.zip') ? (stop(), { took: 1000 }) : undefined)), {}, holding([png(), png(), png()]), files);
+  stop = () => k.queue.stop('j');
+  await k.queue.download(job('j', [work('w')]));
+  await k.ended('j');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual([k.fetched(), k.shelves.get('w')?.size ?? 0, k.reports.filter((r) => r.state === 'stopped').length], [['w.zip'], 0, 1]);
   k.close();
 });

@@ -40,15 +40,6 @@
   /* A source's one list, named where its lists' Select would stand. */
   .browse-list-name { overflow: hidden; color: var(--muted-foreground); font-size: var(--text-12); text-overflow: ellipsis; white-space: nowrap; }
   @media (max-width: 600px) { .browse-toolbar { margin: -2px 0 10px; } }
-  /* The Filters dialog: a many-of's options as the library's filter options (36 tall, a frame that comes to the
-     muted foreground under the pointer, nothing darker), a toggle's row its name then its switch. */
-  .browse-filter-option {
-    display: flex; min-width: 0; min-height: 36px; align-items: center; gap: 8px; padding: 8px 10px;
-    border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--background);
-    color: var(--muted-foreground); font-size: var(--text-12); cursor: pointer;
-  }
-  .browse-filter-option:hover, .browse-filter-option:has([data-checked]) { border-color: var(--muted-foreground); color: var(--foreground); }
-  .browse-filter-toggle { display: flex; min-height: 36px; align-items: center; gap: 12px; color: var(--foreground); font-size: var(--text-12); cursor: pointer; }
   /* A run of cards, scrolling sideways (a swipe past its end goes no further: not taken as Back). 2px out on each
      side and in again: room for a card's keyboard ring (it reaches 1px past the card, and what scrolls clips). */
   .browse-run { position: relative; display: flex; align-items: flex-start; gap: 12px; margin: -2px; padding: 2px; overflow-x: auto; overscroll-behavior-x: contain; }

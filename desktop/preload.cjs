@@ -42,6 +42,7 @@ if (config) {
       page: (id, name, route, value) => ipcRenderer.invoke('sources:page', id, name, route, value),
       pass: (id, name) => ipcRenderer.invoke('sources:pass', id, name),
       secret: (id, setting) => ipcRenderer.invoke('sources:secret', id, setting),
+      setting: (id, setting) => ipcRenderer.invoke('sources:setting', id, setting),
       signedIn: (id) => ipcRenderer.invoke('sources:signed-in', id),
       serve: (answer) => {
         ipcRenderer.on('installed:ask', async (_event, n, source, call, args) => ipcRenderer.send('installed:answered', n, await answer(source, call, args)));

@@ -344,3 +344,38 @@ test('a key the main process keeps for a source\'s sign-in goes with its request
   assert.deepEqual(k.sent.map((r) => r.headers.authorization ?? null), ['Key made-up-key', null], 'asked afresh for each request');
   assert.deepEqual(asked, ['example key', 'example key'], 'by the setting `auth.key` names');
 });
+
+test('what the person chose of a source\'s settings is asked of the host as the source reads it; changed, what it kept of before is let go', async () => {
+  const m = manifest({ settings: [{ id: 'languages', name: 'Languages', kind: 'many', options: ['en', 'fr'], default: ['en'] }] });
+  const SAYS: Open = (h) => ({ ...EXAMPLE(h, m as never), list: async () => { const { json } = await h.fetch(`https://api.example.org/list/${(await h.setting('languages') as string[]).join('+')}`, { as: 'json' }); return { items: json as never, next: null }; } });
+  let chosen: string[] | null = null;
+  const k = standIn({ manifests: [m], opens: { example: SAYS }, setting: () => chosen });
+  const list = () => k.ask('example', 'list', 'popular', null);
+  await list(); await list();
+  chosen = ['fr', 'en'];
+  k.installed.signed('example');
+  await list();
+  assert.deepEqual(paths(k.sent), ['list/en', 'list/fr+en']);
+});
+
+test('L2.2 a source keeps to the limits it declares for a person signed in once a sign-in is kept, and to its own once it goes', async () => {
+  const basis = { from: 'published' as const, url: 'https://example.org/limits' };
+  const auth: Auth = { kind: 'key', unlocks: ['limits'], key: { setting: 'key', header: 'authorization', on: ['api.example.org'] }, pace: { interval: 100, basis } };
+  let key: string | null = null;
+  const k = standIn({ manifests: [manifest({ pace: { interval: 5000, jitter: 0, images: 3, basis }, auth, settings: [{ id: 'key', name: 'API key', kind: 'secret' }] })], opens: { example: EXAMPLE }, secret: () => key });
+  let kinds = 0;
+  const gap = async () => {
+    const from = k.sent.length;
+    await k.ask('example', 'search', `q${++kinds}`, null); await k.ask('example', 'search', `q${++kinds}`, null);
+    return k.sent[from + 1]!.at - k.sent[from]!.at;
+  };
+  const tuned = async () => { k.installed.signed('example'); await new Promise((resolve) => setTimeout(resolve, 5)); };
+  assert.ok(await gap() >= 5000);
+  key = 'made-up-key';
+  await tuned();
+  await k.ask('example', 'search', 'between', null);
+  assert.ok(await gap() < 5000, 'its higher limits');
+  key = null;
+  await tuned();
+  assert.ok(await gap() >= 5000);
+});

@@ -35,6 +35,9 @@ export function keyFile(dir: string, id: string, setting: string): string {
 /** Whether a key is kept for source `id`'s `setting`. */
 export const hasKey = (dir: string, id: string, setting: string): boolean => existsSync(keyFile(dir, id, setting));
 
+/** Removes the key kept for source `id`'s `setting`, if there is one. */
+export const forgetKey = (dir: string, id: string, setting: string): void => rmSync(keyFile(dir, id, setting), { force: true });
+
 /** Removes every key kept for source `id`. Whether there was one. */
 export function forgetKeys(dir: string, id: string): boolean {
   const folder = join(dir, id);

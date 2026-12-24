@@ -5,7 +5,7 @@ import { PRIORITY } from './budget.ts';
 import type { Clock } from './clock.ts';
 import { SourceError, asSourceError } from './errors.ts';
 import { ratesOf } from './manifest.ts';
-import { EXT, type PictureType } from './pictures.ts';
+import { EXT, readPicture, type PictureType } from './pictures.ts';
 import type { Source } from './source.ts';
 import { pageKey } from './templates.ts';
 import type { Chapter, Code, Item, Json, Page, PictureAnswer } from './types.ts';
@@ -73,6 +73,13 @@ export interface QueueHost {
     counted(gallery: string, chapter: string, pages: number): Promise<void>;
     exists(gallery: string): Promise<boolean>;
   };
+  /** A whole work as one file (L5.4); left out where this host doesn't fetch one. */
+  archive?: {
+    /** Whether the source gives it now: always, or while the person is signed in where a sign-in unlocks it. */
+    given(source: Source): Promise<boolean>;
+    /** What the file holds, in the natural order of the names. */
+    unpack(file: ArrayBuffer): Promise<{ read(): Promise<Uint8Array> }[]>;
+  };
   report(progress: Progress): void;
 }
 
@@ -110,6 +117,8 @@ interface Doing {
   holds: number;
   /** A unit of it is in hand: pages of it may still be arriving. */
   busy: boolean;
+  /** Ends the whole-work file arriving for it, which is no page to store. */
+  unhand?: AbortController;
 }
 interface Lane { jobs: Doing[]; last: Doing | null; running: boolean }
 
@@ -152,6 +161,7 @@ export class Queue {
     if (!d || d.state === 'done') return;
     d.state = 'stopped';
     delete d.code;
+    d.unhand?.abort();
     this.tell(d);
   }
   /** The person takes a job up again: what failed or was left is done, and a stopped source is asked again (L2.7). */
@@ -220,13 +230,14 @@ export class Queue {
 
       const rule = source.manifest.refs[unit.of] ?? source.manifest.refs.item;
       const { pages: atOnce } = ratesOf(source.manifest.rates);
+      const whole = todo.length === pages.length ? await this.wholeWork(source, d, i) : null;
       const fetchAll = async (list: Page[], numbers: number[]): Promise<{ failed: number[]; stale: number[] }> => {
         const failed: number[] = [], stale: number[] = [];
         await pool(numbers, atOnce, async (n) => {
           if (d.state !== 'running') { failed.push(n); return; }
           const arriving = `${i}:${n}`;
           try {
-            const picture = storable(await source.pagePicture(list[n - 1]!, { ...ask, progress: (part) => { d.arriving.set(arriving, part); this.tell(d, true); } }));
+            const picture = storable(whole?.[n - 1] ?? await source.pagePicture(list[n - 1]!, { ...ask, progress: (part) => { d.arriving.set(arriving, part); this.tell(d, true); } }));
             await this.host.store.store(unit.gallery, n, pageKey(source.manifest, rule, unit.ref, n, EXT[picture.type as PictureType], unit.kept), picture);
             d.arriving.delete(arriving);
             d.stored[i]!++;
@@ -279,6 +290,35 @@ export class Queue {
       d.busy = false;
       if ((d.state as Progress['state']) === 'stopped') this.tell(d);   // stopped meanwhile, by stop()
     }
+  }
+
+  /**
+   * The pages of a work none of which are stored, had as one file where its source gives one (L5.4). Null where there is
+   * none, or it isn't the whole work: its pages are then fetched one by one.
+   */
+  private async wholeWork(source: Source, d: Doing, i: number): Promise<PictureAnswer[] | null> {
+    const unit = d.job.units[i]!, count = d.counts[i]!, { archive } = this.host, arriving = `${i}:file`;
+    if (!archive || unit.of !== 'item' || !source.has.has('archive') || !await archive.given(source)) return null;
+    const ask = { priority: PRIORITY.download };
+    d.unhand = new AbortController();
+    try {
+      const { url } = await source.archive(unit.ref, unit.kept, ask);
+      const progress = (part: number) => { d.arriving.set(arriving, part * count); this.tell(d, true); };
+      const pictures: PictureAnswer[] = [];
+      for (const entry of await archive.unpack(await source.archiveFile(url, { progress, signal: d.unhand.signal }, ask))) {
+        // (What is no picture by its bytes, a text beside them, is skipped, and takes no number.)
+        const bytes = await entry.read();
+        try { pictures.push(readPicture(bytes.slice().buffer as ArrayBuffer, {}, 0)); } catch { /* skipped */ }
+      }
+      if (pictures.length !== count) return null;
+      for (let n = 1; n <= count; n++) d.arriving.set(`${i}:${n}`, 1);   // arrived, each till it is stored
+      return pictures;
+    } catch (thrown) {
+      // (A sign-in it wants that has ended stops nothing the pages may still be had without.)
+      const { code } = asSourceError(thrown);
+      if (code === 'throttled' || code === 'check' || SOURCE_STOPS.includes(code)) throw thrown;
+      return null;
+    } finally { d.arriving.delete(arriving); delete d.unhand; }
   }
 
   private over(d: Doing, state: 'done' | 'failed' | 'stopped', code?: Code) {
