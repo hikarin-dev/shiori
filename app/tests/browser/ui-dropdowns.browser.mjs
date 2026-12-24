@@ -89,6 +89,24 @@ async function measure(page, { show, list, row, first = row, opener = null, unro
 const pick = (m, keys) => Object.fromEntries(keys.map((k) => [k, m[k]]));
 const LOOK = ['line', 'shadow', 'ground', 'corners', 'inset', 'row', 'lit'];
 
+// The header's menu in two pieces: the ground each takes under the pointer fills its end of the outline, so
+// its corners are the outline's inner ones, whatever a look rounds them to (the owner, 2026-12-24).
+for (const look of LOOKS) {
+  test(`the page menu's two pieces keep the outline's corners (${look.join(' ')})`, { skip: !chromePath() }, async () => {
+    const page = await open('/settings', look);
+    await until(page, () => !!document.querySelector('.app-header .page-nav [data-slot="select-trigger"]'), null, { what: 'the page menu' });
+    const [outline, name, chevron] = await page.$eval('.app-header .page-nav', (el) => {
+      // (A corner as drawn: two of one side share its height.)
+      const drawn = (box, side) => { const s = getComputedStyle(box); return ['Top', 'Bottom'].map((v) => Math.min(parseFloat(s[`border${v}${side}Radius`]), box.getBoundingClientRect().height / 2)); };
+      const line = parseFloat(getComputedStyle(el).borderLeftWidth);
+      return [['Left', 'Right'].map((side) => drawn(el, side).map((r) => r - line)), drawn(el.querySelector('[data-slot="select-press"]'), 'Left'), drawn(el.querySelector('[data-slot="select-trigger"]'), 'Right')];
+    });
+    assert.deepEqual([name, chevron], outline);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+  });
+}
+
 for (const look of LOOKS) {
   test(`every dropdown is the page menu's list: one frame, rows, lit row, distance and unrolling (${look.join(' ')})`, { skip: !chromePath() }, async () => {
     // The reference, and Settings' joined list.

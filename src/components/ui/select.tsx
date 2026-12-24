@@ -139,6 +139,8 @@ const devicePixel = () => 1 / (globalThis.devicePixelRatio || 1);
 // it is pointed at, reached by the keyboard or its list shows.
 const SPLIT = 'group/split inline-flex h-[26px] min-w-0 items-stretch rounded-6 border border-solid border-transparent whitespace-nowrap text-foreground select-none transition-[border-color] duration-fast ease-standard hover:border-border-hover has-focus-visible:border-border-hover has-data-unrolled:border-border-hover';
 const PIECE = 'flex items-center border-0 border-solid bg-transparent p-0 text-left text-foreground cursor-pointer transition-[background-color,border-color] duration-fast ease-standard hover:bg-secondary disabled:cursor-default';
+// (A piece's outer corners are the frame's inner ones: its radius less its line, whatever a look makes it.)
+const SPLIT_START = 'rounded-l-[calc(var(--radius-6)-1px)]', SPLIT_END = 'rounded-r-[calc(var(--radius-6)-1px)]';
 const SPLIT_LINE = 'shrink-0 border-l border-transparent group-hover/split:border-border-hover group-has-focus-visible/split:border-border-hover group-has-data-unrolled/split:border-border-hover';
 
 // The list's options line up with the box's text: their side padding is the box's.
@@ -234,7 +236,7 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
   // The split pair's frame round its two pieces, its label's button in it.
   const pair = (chevron: ReactNode) => (
     <span data-slot="select-split" className={cn(SPLIT, TEXT[s], className)} style={{ anchorName: anchor } as CSSProperties}>
-      <button type="button" data-slot="select-press" disabled={disabled} onClick={onPress} className={cn(PIECE, 'min-w-0 shrink rounded-l-[5px] pr-[4px] pl-[6px]')}>
+      <button type="button" data-slot="select-press" disabled={disabled} onClick={onPress} className={cn(PIECE, SPLIT_START, 'min-w-0 shrink pr-[4px] pl-[6px]')}>
         <Label options={options} value={current} width={w} />
       </button>
       {chevron}
@@ -244,7 +246,7 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
   if (onPress && (!ANCHORS || (native ?? coarse))) {
     // The system's picker, over the chevron's piece alone (a finger's 40 tall there, and 8px past its end).
     return pair(
-      <span className={cn(PIECE, SPLIT_LINE, 'relative w-[18px] justify-center rounded-r-[5px] has-focus-visible:outline-2 has-focus-visible:outline-solid has-focus-visible:outline-ring')}>
+      <span className={cn(PIECE, SPLIT_LINE, SPLIT_END, 'relative w-[18px] justify-center has-focus-visible:outline-2 has-focus-visible:outline-solid has-focus-visible:outline-ring')}>
         <Chevron className="ml-0" />
         <select id={id} name={name} disabled={disabled} value={current} onChange={(e) => choose(e.target.value)}
           className="absolute left-0 -right-[8px] -inset-y-[8px] w-[calc(100%+8px)] cursor-pointer appearance-none opacity-0" {...rest}>
@@ -304,7 +306,7 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
       {onPress ? pair(
         <SelectPrimitive.Trigger
           id={id} ref={trigger} data-slot="select-trigger" data-variant={variant} data-unrolled={unrolled ? '' : undefined}
-          className={cn(PIECE, SPLIT_LINE, 'w-[18px] justify-center rounded-r-[5px] data-popup-open:bg-secondary [&[data-popup-open]_svg]:[--turn:1] [&:is(:hover,[data-popup-open])_svg]:text-muted-foreground')}
+          className={cn(PIECE, SPLIT_LINE, SPLIT_END, 'w-[18px] justify-center data-popup-open:bg-secondary [&[data-popup-open]_svg]:[--turn:1] [&:is(:hover,[data-popup-open])_svg]:text-muted-foreground')}
           {...rest}
         >
           <Chevron className="ml-0" />
