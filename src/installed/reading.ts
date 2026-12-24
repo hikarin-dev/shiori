@@ -17,6 +17,7 @@ import { Kept } from '../sources/kept.ts';
 import { Queue, type Unit } from '../sources/queue.ts';
 import { KEEP } from '../sources/source.ts';
 import type { Card, Chapter, Item, Json } from '../sources/types.ts';
+import { sortImageEntries, zipEntries } from '../../app/js/zip-read.js';
 import { Downloads, type Publish } from './downloads.ts';
 import type { Installed } from './host.ts';
 
@@ -83,6 +84,7 @@ export class Reading {
         counted: async (gallery, pages) => { await library.galleries.mutate(gallery, { numPages: pages }, { touch: false, onlyIfExists: true }); },
       },
       series: { write: later, counted: later, exists: later },
+      archive: { given: (source) => o.installed.givesArchive(source), unpack: async (file) => sortImageEntries(await zipEntries(file)) },
       report: (progress) => this.downloads.report(progress),
     });
     this.downloads = new Downloads({ installed: o.installed, library, queue: this.queue, unit: (source, gallery) => this.unit(source, gallery),

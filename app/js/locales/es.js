@@ -1232,6 +1232,8 @@ export default {
   'repo.installed': 'Instaladas',
   'repo.available': 'Disponibles',
   'repo.search': 'Buscar fuentes',
+  'repo.settings_of': 'Ajustes de {source}',
+  'repo.key_kept': 'Guardada. Pega una nueva para reemplazarla.',
   'repo.added_by': 'Añadida por {repository}',
   'repo.none': 'Añade un repositorio abajo para obtener fuentes.',
   'repo.unavailable': 'Necesita una versión más reciente de Shiori Desktop.',

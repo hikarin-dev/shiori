@@ -13,7 +13,8 @@
 import { declaredHosts, httpsAddress } from './hosts.ts';
 import { ID } from './manifest.ts';
 import { cantRun, readIndex, type Files, type Host } from './packages.ts';
-import type { Index, IndexEntry } from './types.ts';
+import { settingsOf, sourceSettings, type Secrets, type Shown } from './settings.ts';
+import type { Index, IndexEntry, Json, Manifest } from './types.ts';
 import { isLater, versionIn } from './version.ts';
 
 /** Where a host keeps what is installed: files by path, `/` between folders. */
@@ -29,7 +30,7 @@ export interface Store extends Files {
 /** What an ask is told where it can't be done. `hosts`: the update also reaches `hosts`, for the person to accept. */
 export type Refusal = { ok: false; code: 'address' | 'unreachable' | 'no-index' | 'already' | 'failed'; message: string }
   | { ok: false; code: 'hosts'; hosts: string[] };
-export type Answer = { ok: true; state: State } | Refusal;
+export type Answer = { ok: true; state: State; /** Those asked for. */ settings?: Shown[] } | Refusal;
 
 /** A source as Settings lists it: once, whichever repositories have it. */
 export interface Offer {
@@ -45,6 +46,8 @@ export interface Offer {
   update?: true;
   /** It isn't installed, and can't run in this host. */
   unavailable?: true;
+  /** It is installed, and has settings to choose. */
+  settings?: true;
 }
 export interface State {
   repositories: { url: string; name: string; /** Its index couldn't be read the last time it was asked. */ failed?: true }[];
@@ -100,6 +103,12 @@ export function sourceRepositories(o: {
   changed(ids: string[]): void;
   /** Before source `id` is removed: its sign-in goes. */
   removing(id: string): Promise<void>;
+  /** Where the host keeps the keys a person enters. */
+  secrets: Secrets;
+  /** The app's language. */
+  language(): string | Promise<string>;
+  /** Told once the person changed settings of source `id`. */
+  tuned(id: string): void;
 }) {
   const read = async <T>(file: string, none: T): Promise<T> => {
     const bytes = await o.store.read(file);
@@ -112,6 +121,12 @@ export function sourceRepositories(o: {
   const keep = (repositories: Added[]) => write(LIST, { format: 1, repositories });
   const installed = async () => said((await read<{ packages: Kept[] }>(INDEX, { packages: [] })).packages);
   const install = (packages: Kept[]) => write(INDEX, { format: 1, spec: '1', made: new Date().toISOString(), packages });
+
+  const settings = sourceSettings(o);
+  const settingsHere = async (id: unknown, packages?: Kept[]) => {
+    const own = (packages ?? await installed()).find((p) => p.id === id);
+    return own ? settingsOf(await read<Partial<Manifest> | null>(`${own.path}manifest.json`, null)) : [];
+  };
 
   // What `url` answers: its bytes, or why there are none (`missing`: there is no such file).
   async function get(url: string, most: number, redirect: RequestRedirect = 'follow'): Promise<Uint8Array | { missing: boolean; message: string }> {
@@ -144,6 +159,7 @@ export function sourceRepositories(o: {
     });
     // (One installed is its own repository's, as that has it now, or as it was installed where that has it no more.)
     for (const own of here) sources.set(own.id, offer(offered.find(({ entry, url }) => entry.id === own.id && url === own.from)?.entry ?? own, own.from, own));
+    for (const own of here) if ((await settingsHere(own.id, here)).length) sources.get(own.id)!.settings = true;
     for (const { entry, url } of offered) {
       const had = sources.get(entry.id);
       if (!had || (had.installed === null && isLater(entry.version, had.version))) sources.set(entry.id, offer(entry, url));
@@ -223,9 +239,22 @@ export function sourceRepositories(o: {
       const packages = await installed();
       if (typeof id !== 'string' || !packages.some((p) => p.id === id)) return now();
       await o.removing(id);
+      await settings.forget(id, await settingsHere(id, packages));
       await install(packages.filter((p) => p.id !== id));
       await o.store.remove(`${FOLDER}/${id}/`).catch(() => {});
       o.changed([id]);
+      return now();
+    },
+    /** The settings of installed source `id`, each with what it stands at. */
+    async settings(id: unknown): Promise<Answer> {
+      return { ok: true, state: await state(), settings: typeof id === 'string' ? await settings.shown(id, await settingsHere(id)) : [] };
+    },
+    /** Keeps what the person chose of source `id`'s settings, by setting (settings.ts set). */
+    async set(id: unknown, values: unknown): Promise<Answer> {
+      const its = await settingsHere(id);
+      if (typeof id !== 'string' || !its.length || !values || typeof values !== 'object') return failed('it has no such settings');
+      try { if (!await settings.set(id, its, values as Record<string, Json>)) return failed('a setting can\'t stand at that'); } catch (e) { return failed((e as Error).message); }
+      o.tuned(id);
       return now();
     },
   };
@@ -245,6 +274,11 @@ export function sourceRepositories(o: {
   let last: Promise<unknown> = Promise.resolve();
   return {
     icon,
+    /** What the person chose for setting `setting` of installed source `id`, or its default; undefined where it has none. */
+    async setting(id: string, setting: string): Promise<Json | undefined> {
+      const found = (await settingsHere(id)).find((s) => s.id === setting && s.kind !== 'secret');
+      return found && settings.value(id, found);
+    },
     /** The sources installed, as the host runs them. */
     installed: async () => ((await installed()).length ? readIndex(o.store, o.host) : []),
     /** One call of the above, after those before it. */

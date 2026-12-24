@@ -1,7 +1,8 @@
 // Settings → Extension: two cards, for whatever installs sources here: in the desktop app's window the desktop app
 // (@lib/platform.js sourceRepositories), elsewhere a helper that answers for its own over the bridge.
 //   - Sources: every source the added repositories have, in one list whichever has it, by name: those installed on top
-//     (Update where its repository has a later version, and Uninstall), the rest under them (Install), one uninstalled among them again. A box above narrows
+//     (Update where its repository has a later version, and Uninstall), the rest under them (Install), one uninstalled among them again. One with settings
+//     to choose has a gear that opens them (source-settings.tsx). A box above narrows
 //     the list as it is typed in, by name or site. A source's version tag says, under the pointer, which repository
 //     added it; one whose repository was removed stays among the installed.
 //   - Repositories: a box to paste a repository's address into, and each one added, to be removed.
@@ -12,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { onReady, request } from '@lib/ext-bridge.js';
 import { sourceRepositories } from '@lib/platform.js';
 import { getLang } from '@lib/i18n.js';
+import { Settings2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,11 +21,12 @@ import { confirmNotice } from '@/lib/gallery-actions';
 import { useT } from '@/lib/i18n';
 import { Section } from './parts';
 import { SourceIcon } from './source-icon';
+import { SourceSettings, type SourceSetting } from './source-settings';
 
-type Offer = { id: string; name: string; names?: Record<string, string>; adult: boolean; site: string; installed: string | null; version: string; from: string; by: string; update?: true; unavailable?: true };
+type Offer = { id: string; name: string; names?: Record<string, string>; adult: boolean; site: string; installed: string | null; version: string; from: string; by: string; update?: true; unavailable?: true; settings?: true };
 type Repository = { url: string; name: string; failed?: true };
 type State = { repositories: Repository[]; sources: Offer[] };
-type Answer = { ok: true; state: State } | { ok: false; code: string; hosts?: string[] };
+type Answer = { ok: true; state: State; settings?: SourceSetting[] } | { ok: false; code: string; hosts?: string[] };
 type Ask = (action: string, ...args: unknown[]) => Promise<Answer>;
 const inWindow = sourceRepositories as unknown as Ask | null;
 // (An install fetches a package's files: longer than a word of the bridge's takes.)
@@ -98,6 +101,13 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
     if (await confirmNotice({ title: t('repo.uninstall_title', { source: nameIn(source) }), body: t(helper ? 'repo.uninstall_body_open' : 'repo.uninstall_body'), ok: t('repo.uninstall'), danger: true })) await run(source.id, t('repo.err.failed'), 'uninstall', source.id);
   };
 
+  // The settings of a source, as the host has them now: what the open dialog shows.
+  const [tuning, setTuning] = useState<{ source: Offer; settings: SourceSetting[] } | null>(null);
+  const tune = async (source: Offer) => {
+    const answer = await run(source.id, t('repo.err.failed'), 'settings', source.id);
+    if (live.current && answer.ok && answer.settings?.length) setTuning({ source, settings: answer.settings });
+  };
+
   // By name, each with the words the box above finds it by.
   const lang = getLang();
   const sorted = useMemo(() => (state?.sources ?? []).map((source) => ({ source, words: folded([nameIn(source), source.name, source.site, source.id].join(' ')) }))
@@ -123,7 +133,9 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
           <span className="min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]">{s.unavailable ? t(helper ? 'repo.unavailable_open' : 'repo.unavailable') : s.site}</span>
           {line(s.id)}
         </div>
-        <div className="ml-auto flex flex-none gap-[8px]">
+        <div className="ml-auto flex flex-none items-center gap-[8px]">
+          {s.settings && <Button variant="ghost" size="icon" coarse="40" data-action="settings" data-tip={t('nav.settings')} aria-label={t('repo.settings_of', { source: name })} disabled={!!busy}
+            onClick={() => tune(s)}><Settings2 /></Button>}
           {(here ? s.update : !s.unavailable) && (
             <Button variant={here ? 'solid' : 'subtle'} size="sm" coarse="40" data-action={here ? 'update' : 'install'} data-tip={here ? `v.${s.version}` : undefined}
               aria-label={`${t(here ? 'repo.update' : 'repo.install')}: ${name}`} disabled={!!busy} aria-busy={busy === s.id || undefined}
@@ -138,6 +150,8 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
 
   return (
     <>
+      {tuning && <SourceSettings source={nameIn(tuning.source)} settings={tuning.settings} onClose={() => setTuning(null)}
+        save={async (values) => (await ask('set', tuning.source.id, values).catch(() => null))?.ok ?? false} />}
       <Section id="repositorySources" title={t('set.browse_sources')}>
         {sorted.length > 0 && (
           <div className={`pt-[14px] pb-[14px] ${PAD}`}>

@@ -1232,6 +1232,8 @@ export default {
   'repo.installed': '已安裝',
   'repo.available': '可安裝',
   'repo.search': '搜尋來源',
+  'repo.settings_of': '{source} 設定',
+  'repo.key_kept': '已儲存。貼上新的即可取代。',
   'repo.added_by': '由 {repository} 新增',
   'repo.none': '在下方新增儲存庫即可取得來源。',
   'repo.unavailable': '需要較新版本的 Shiori Desktop。',

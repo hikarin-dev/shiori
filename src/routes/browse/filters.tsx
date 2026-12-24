@@ -16,13 +16,10 @@ import { useNavigate } from 'react-router';
 import { Funnel } from 'lucide-react';
 import { valuesOf } from '@lib/browse.js';
 import { getLang } from '@lib/i18n.js';
+import { Choice } from '@/components/choice';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Eyebrow } from '@/components/ui/text';
 import type { Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { addressOf, kindName, offered, sources, whereOf, type Filter, type How } from './data';
@@ -53,36 +50,6 @@ function optionName(t: Translate, o: { id: string; name: string | null }) {
     : wordOf(t, `browse.option.${o.id}`, o.id);
 }
 
-function Field({ t, filter, value, onChange }: { t: Translate; filter: Filter; value: string | string[] | boolean; onChange: (v: string | string[] | boolean) => void }) {
-  const id = `browseFilter-${filter.id}`, name = filterName(t, filter);
-  if (filter.kind === 'one') {
-    return <Select id={id} aria-label={name} value={String(value)} options={filter.options!.map((o) => ({ value: o.id, label: optionName(t, o) }))} onValueChange={(v) => onChange(v)} />;
-  }
-  if (filter.kind === 'many') {
-    const chosen = value as string[];
-    return (
-      <div id={id} role="group" aria-label={name} className="browse-filter-options grid grid-cols-4 gap-[6px] [@media(max-width:560px)]:grid-cols-2">
-        {filter.options!.map((o) => (
-          <label key={o.id} className="browse-filter-option" data-value={o.id}>
-            <Checkbox checked={chosen.includes(o.id)}
-              onCheckedChange={(on) => onChange(filter.options!.map((x) => x.id).filter((x) => (x === o.id ? on : chosen.includes(x))))} />
-            <span className="min-w-0 truncate">{optionName(t, o)}</span>
-          </label>
-        ))}
-      </div>
-    );
-  }
-  if (filter.kind === 'toggle') {
-    return (
-      <label className="browse-filter-toggle">
-        <span className="min-w-0 flex-1">{name}</span>
-        <Switch id={id} checked={value === true} onCheckedChange={(on) => onChange(on)} />
-      </label>
-    );
-  }
-  return <Input id={id} aria-label={name} value={String(value)} autoComplete="off" spellCheck={false} onChange={(e) => onChange(e.currentTarget.value)} />;
-}
-
 export function FiltersButton({ t, place }: { t: Translate; place: Place }) {
   const navigate = useNavigate();
   const source = sourceOf(place.source);
@@ -111,11 +78,9 @@ export function FiltersButton({ t, place }: { t: Translate; place: Place }) {
         <DialogContent id="browseFiltersDialog" size="xl" aria-labelledby="browseFiltersTitle">
           <DialogHeader><DialogTitle id="browseFiltersTitle">{t('browse.filters_title', { source: source.name })}</DialogTitle></DialogHeader>
           <div className="flex flex-col gap-[14px]">
-            {filters.map((f, i) => (
-              <div key={f.id} className={i ? 'browse-filter flex flex-col gap-[8px] border-0 border-t border-solid border-border pt-[12px]' : 'browse-filter flex flex-col gap-[8px]'} data-filter={f.id} data-kind={f.kind}>
-                {f.kind !== 'toggle' && <Eyebrow>{filterName(t, f)}</Eyebrow>}
-                <Field t={t} filter={f} value={draft[f.id] ?? f.default} onChange={(v) => setDraft((d) => ({ ...d, [f.id]: v }))} />
-              </div>
+            {filters.map((f) => (
+              <Choice key={f.id} name={filterName(t, f)} id={`browseFilter-${f.id}`} choice={f.id} kind={f.kind} options={f.options?.map((o) => ({ id: o.id, label: optionName(t, o) }))}
+                value={draft[f.id] ?? f.default} onChange={(v) => setDraft((d) => ({ ...d, [f.id]: v as Values[string] }))} />
             ))}
           </div>
           <DialogFooter>

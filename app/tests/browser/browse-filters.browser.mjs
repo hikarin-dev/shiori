@@ -87,13 +87,13 @@ test('Filters: a section a filter by kind; Apply goes to the filtered browse, in
   assert.deepEqual(await button(page), ['', 'false', 'Filters', 'Filters', 'toolbar', 'quiet']);
   assert.equal(await page.$('#browseSort'), null, 'no order on a list');
   await openDialog(page);
-  assert.deepEqual(await page.$$eval('#browseFiltersDialog .browse-filter', (fs) => fs.map((f) => [f.dataset.kind, f.textContent])), [
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog .choice', (fs) => fs.map((f) => [f.dataset.kind, f.textContent])), [
     ['many', 'CategoryMangaDoujinshiArtist CG'], ['one', 'LanguageAny'], ['toggle', 'Show removed ones'], ['text', 'Leave out tags'],
   ]);
-  await page.click('.browse-filter-option[data-value="manga"]');
-  await page.click('.browse-filter-option[data-value="cg"]');
+  await page.click('.choice-option[data-value="manga"]');
+  await page.click('.choice-option[data-value="cg"]');
   await choose(page, '#browseFilter-lang', 'Japanese');
-  await page.click('.browse-filter[data-kind="toggle"] [role="switch"]');
+  await page.click('.choice[data-kind="toggle"] [role="switch"]');
   await page.type('#browseFilter-not', ' x y ');
   await page.click('#browseFiltersApply');
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 5, null, { what: 'the filtered browse' });
@@ -105,8 +105,8 @@ test('Filters: a section a filter by kind; Apply goes to the filtered browse, in
   assert.equal(await label(page, '#browseSort'), 'Latest', 'the source\'s own order');
   // Opened again: what is set, shown; Escape changes nothing.
   await openDialog(page);
-  assert.deepEqual(await page.evaluate(() => [document.querySelectorAll('.browse-filter-option [data-slot="checkbox"][data-checked]').length, (document.querySelector('#browseFilter-lang [aria-hidden="false"]') ?? document.querySelector('#browseFilter-lang .truncate') ?? document.querySelector('#browseFilter-lang')).textContent,
-    document.querySelector('.browse-filter[data-kind="toggle"] [role="switch"]').getAttribute('aria-checked') === 'true', document.querySelector('#browseFilter-not').value]), [2, 'Japanese', true, 'x y']);
+  assert.deepEqual(await page.evaluate(() => [document.querySelectorAll('.choice-option [data-slot="checkbox"][data-checked]').length, (document.querySelector('#browseFilter-lang [aria-hidden="false"]') ?? document.querySelector('#browseFilter-lang .truncate') ?? document.querySelector('#browseFilter-lang')).textContent,
+    document.querySelector('.choice[data-kind="toggle"] [role="switch"]').getAttribute('aria-checked') === 'true', document.querySelector('#browseFilter-not').value]), [2, 'Japanese', true, 'x y']);
   await page.keyboard.press('Escape');
   await until(page, () => !document.querySelector('#browseFiltersDialog'), null, { what: 'closed' });
   assert.equal((await params(page)).length, 7);
@@ -175,11 +175,11 @@ test('a list\'s own filters: offered on it, named by the page where the source d
   const page = await open(t, '/browse?source=gamma&list=popular');
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list' });
   await openDialog(page);
-  assert.deepEqual(await page.$$eval('#browseFiltersDialog .browse-filter', (fs) => fs.map((f) => [f.dataset.filter, f.dataset.kind, f.textContent])), [
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog .choice', (fs) => fs.map((f) => [f.dataset.choice, f.dataset.kind, f.textContent])), [
     ['genre', 'one', 'GenreAll'], ['weekday', 'many', 'WeekdayMondayTuesdayWednesdayThursdayFridaySaturdaySunday'],
   ], 'the list\'s own, not the search\'s');
   await choose(page, '#browseFilter-genre', 'Drama');
-  await page.click('.browse-filter-option[data-value="tue"]');
+  await page.click('.choice-option[data-value="tue"]');
   await page.click('#browseFiltersApply');
   await until(page, () => location.search.includes('f.'), null, { what: 'the filters in the address' });
   assert.deepEqual(await params(page), ['source=gamma', 'list=popular', 'f.genre=drama', 'f.weekday=tue']);
@@ -200,7 +200,7 @@ test('a list\'s own filters: offered on it, named by the page where the source d
   assert.deepEqual(await params(page), ['source=gamma', 'list=latest', 'q=cat']);
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 2, null, { what: 'the cards of the search' });
   await openDialog(page);
-  assert.deepEqual(await page.$$eval('#browseFiltersDialog .browse-filter', (fs) => fs.map((f) => f.dataset.filter)), ['lang']);
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog .choice', (fs) => fs.map((f) => f.dataset.choice)), ['lang']);
   await page.keyboard.press('Escape');
   // A source whose search takes none: no button while it searches.
   await page.goto(`${origin}/browse?source=delta&list=popular&q=cat`, { waitUntil: 'load' });

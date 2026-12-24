@@ -92,6 +92,8 @@ function install(spec) {
     close: async () => {},
     // (No key is entered for any source here.)
     secret: async () => null,
+    setting: async () => null,
+    signedIn: async () => false,
     async send(id, request, ask) {
       state.sent.push([id, request.url]);
       const n = /\/(\d+)\.png$/.exec(request.url)?.[1];
@@ -122,7 +124,7 @@ function install(spec) {
     const added = [], url = 'https://repo.example.org/index.json';
     const has = (id) => spec.sources.find((s) => s.manifest.id === id);
     const changed = (id) => { state.runner?.([id]); state.heard?.(); };
-    const offer = ({ manifest, version }) => ({ id: manifest.id, name: manifest.name, adult: manifest.adult, version, installed: has(manifest.id)?.version ?? null, site: 'example.org', from: url, by: 'repo.example.org', ...(has(manifest.id) && has(manifest.id).version !== version ? { update: true } : {}) });
+    const offer = ({ manifest, version, settings }) => ({ id: manifest.id, name: manifest.name, adult: manifest.adult, version, installed: has(manifest.id)?.version ?? null, site: 'example.org', from: url, by: 'repo.example.org', ...(has(manifest.id) && settings ? { settings: true } : {}), ...(has(manifest.id) && has(manifest.id).version !== version ? { update: true } : {}) });
     const answer = () => ({ ok: true, state: { repositories: added.map((url) => ({ url, name: 'repo.example.org' })), sources: spec.repository.filter((s) => added.length || has(s.manifest.id)).map(offer) } });
     surface.changed = (heard) => { state.runner = heard; };
     globalThis.shioriDesktop.repositories = async (action, ...args) => {
@@ -137,6 +139,14 @@ function install(spec) {
         spec.sources = [...spec.sources.filter((s) => s.manifest.id !== args[1]), { ...made }];
         if (made.next) Object.assign(made, made.next, { next: null });
         changed(args[1]);
+      }
+      // (Its settings, each as the desktop app answers it; one set to 'refused' isn't kept.)
+      if (action === 'settings') return { ...answer(), settings: structuredClone(spec.repository.find((s) => s.manifest.id === args[0]).settings) };
+      if (action === 'set') {
+        if (Object.values(args[1]).includes('refused')) return { ok: false, code: 'failed' };
+        for (const s of spec.repository.find((x) => x.manifest.id === args[0]).settings) {
+          if (s.setting.id in args[1]) s.value = s.setting.kind === 'secret' ? args[1][s.setting.id] !== null : args[1][s.setting.id] ?? s.default;
+        }
       }
       if (action === 'uninstall') { spec.sources = spec.sources.filter((s) => s.manifest.id !== args[0]); changed(args[0]); }
       return answer();
@@ -343,6 +353,76 @@ test('Settings → Extension: a repository added by its address; its sources sea
   await answered(page, 'Uninstall');
   await until(page, () => !document.querySelector('[data-offer]'), null, { what: 'it gone' });
   assert.deepEqual(await listedIds(page), ['other']);
+});
+
+test('Settings → Extension: an installed source\'s settings, in its own words, opened by its gear: only what was changed is kept, at once; Reset puts them back; a key is never shown, replaced or removed', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const settings = [
+    { setting: { id: 'languages', name: 'Chapter languages', kind: 'many', options: [{ id: 'en', name: 'English' }, { id: 'fr', name: 'French' }, { id: 'ja', name: 'Japanese' }] }, value: ['en'], default: ['en'] },
+    { setting: { id: 'server', name: 'Server', kind: 'one', options: ['near', 'far'] }, value: 'near', default: 'near' },
+    { setting: { id: 'whole', name: 'Whole pages', kind: 'toggle' }, value: null, default: null },
+    { setting: { id: 'key', name: 'API key', kind: 'secret' }, value: false, default: false },
+  ];
+  const page = await open(t, '/library', { sources: [], helped: [], repository: [{ manifest: manifest('inst', 'Installed'), version: '1', settings }, { manifest: manifest('plain', 'Plain'), version: '1' }] });
+  await panelExtension(page);
+  await until(page, () => !!document.getElementById('repositoryAddress') && !!document.querySelector('#repositorySources p[role="status"]'), null, { what: 'the cards' });
+  await page.type('#repositoryAddress', 'https://repo.example.org');
+  await page.click('#repositoryAdd');
+  await answered(page, 'Add');
+  for (const id of ['inst', 'plain']) {
+    await until(page, (id) => !document.querySelector('[data-notice="dialog"]') && !!document.querySelector(`[data-offer="${id}"] [data-action="install"]:not([disabled])`), id, { what: `${id} offered` });
+    await page.click(`[data-offer="${id}"] [data-action="install"]`);
+    await until(page, (id) => !!document.querySelector(`[data-group="installed"] [data-offer="${id}"]`), id, { what: `${id} installed` });
+  }
+  assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1', ['settings', 'uninstall']], ['plain', 'v.1', ['uninstall']]]], 'a gear only where there is something to choose');
+
+  const opened = async () => {
+    await until(page, () => !!document.querySelector('[data-offer="inst"] [data-action="settings"]:not([disabled])'), null, { what: 'the gear' });
+    await page.click('[data-offer="inst"] [data-action="settings"]');
+    await until(page, () => !!document.getElementById('sourceSettings'), null, { what: 'its settings' });
+  };
+  const closed = () => until(page, () => !document.getElementById('sourceSettings'), null, { what: 'the dialog gone' });
+  const said = () => page.evaluate(() => window.__installed.repositories.filter(([a]) => a === 'set').map(([, ...args]) => args));
+  await opened();
+  assert.equal(await page.$eval('#sourceSettingsTitle', (h) => h.textContent), 'Installed settings');
+  assert.deepEqual(await page.$$eval('#sourceSettings .choice', (l) => l.map((c) => [c.dataset.choice, c.dataset.kind])), [['languages', 'many'], ['server', 'one'], ['whole', 'toggle'], ['key', 'secret']]);
+  assert.deepEqual(await page.$$eval('#sourceSettings .choice-option', (l) => l.map((o) => [o.textContent, !!o.querySelector('[data-checked]')])), [['English', true], ['French', false], ['Japanese', false]]);
+  assert.deepEqual(await page.$eval('#sourceSetting-key', (i) => [i.type, i.value, i.placeholder]), ['password', '', '']);
+  await page.click('#sourceSettingsSave');
+  await closed();
+  assert.deepEqual(await said(), [], 'nothing changed, nothing kept');
+
+  await opened();
+  await page.click('.choice-option[data-value="fr"]');
+  await page.click('.choice[data-choice="whole"] [role="switch"]');
+  await page.type('#sourceSetting-key', 'refused');
+  await page.click('#sourceSettingsSave');
+  await until(page, () => !!document.querySelector('#sourceSettings [role="alert"]'), null, { what: 'the line of what wasn\'t kept' });
+  await page.$eval('#sourceSetting-key', (i) => i.select());
+  await page.type('#sourceSetting-key', 'made-up-key');
+  assert.equal(await page.$('#sourceSettings [role="alert"]'), null);
+  await page.click('#sourceSettingsSave');
+  await closed();
+  assert.deepEqual((await said()).at(-1), ['inst', { languages: ['en', 'fr'], whole: true, key: 'made-up-key' }], 'what was changed alone');
+
+  await opened();
+  assert.deepEqual(await page.$eval('#sourceSetting-key', (i) => [i.value, i.placeholder]), ['', 'Saved. Paste a new one to replace it.']);
+  assert.equal(await page.$eval('.choice[data-choice="whole"] [role="switch"]', (s) => s.getAttribute('aria-checked')), 'true');
+  await page.click('#sourceSettings [data-action="remove-key"]');
+  assert.equal(await page.$('#sourceSettings [data-action="remove-key"]'), null);
+  await page.click('#sourceSettingsReset');
+  await page.click('#sourceSettingsSave');
+  await closed();
+  assert.deepEqual((await said()).at(-1), ['inst', { key: null, languages: null, whole: null }], 'what was away from its default alone');
+
+  // Closed any other way, nothing is kept.
+  const before = (await said()).length;
+  await opened();
+  await page.click('.choice-option[data-value="ja"]');
+  await page.keyboard.press('Escape');
+  await closed();
+  assert.equal((await said()).length, before);
+  if (process.env.SHOT) { await opened(); await page.screenshot({ path: process.env.SHOT }); }
 });
 
 test('Settings: no repositories where no window of the desktop app is', async (t) => {

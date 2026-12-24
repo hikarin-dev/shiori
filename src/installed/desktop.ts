@@ -35,8 +35,11 @@ export interface Surface {
   pass(id: string, name: string): Promise<PageAnswer>;
   /** The key the person entered for source `id`'s sign-in (its secret setting `setting`), or null where none is kept. */
   secret(id: string, setting: string): Promise<string | null>;
-  /** Whether a sign-in to source `id` is kept (a key, pasted cookies, or the session its window set), whether or not its site names the account. */
-  signedIn(id: string): Promise<boolean>;
+  /** What the person chose for source `id`'s setting `setting`, or null where it stands at its default. */
+  setting(id: string, setting: string): Promise<Json | null>;
+  /** Whether a sign-in to source `id` is kept (a key, pasted cookies, or the session its window set), whether or not its
+   * site names the account; null where this host can't tell (the session is the person's own browser's). */
+  signedIn(id: string): Promise<boolean | null>;
 }
 export type PageAnswer = { ok: true; value: Json } | { ok: false; code: Code; message: string; status?: number; page?: string };
 

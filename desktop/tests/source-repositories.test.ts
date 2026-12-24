@@ -21,12 +21,15 @@ const INDEX = `${HOME}index.json`;
 // A web with one repository at HOME, of the packages `publish` last wrote, and the app's store of repositories.
 function made(packages: Made[]) {
   const web = join(scratch, `web-${++n}`), dir = join(scratch, `app-${n}`);
-  const asked: string[] = [], changed: string[][] = [], removing: string[] = [];
-  const o = { down: false, icon: null as string | Buffer | null };
+  const asked: string[] = [], changed: string[][] = [], removing: string[] = [], tuned: string[] = [];
+  const keys = new Map<string, string>();
+  const o = { down: false, icon: null as string | Buffer | null, language: 'en' };
   const publish = (next: Made[]) => writeIndex(web, next);
   publish(packages);
   const repositories = sourceRepositories({
     dir, changed: (ids) => changed.push(ids), removing: async (id) => { removing.push(id); },
+    secrets: { has: async (id, s) => keys.has(`${id} ${s}`), set: async (id, s, key) => { if (key === null) keys.delete(`${id} ${s}`); else keys.set(`${id} ${s}`, key); } },
+    language: () => o.language, tuned: (id) => { tuned.push(id); },
     async fetch(url, init) {
       asked.push(url);
       assert.equal(init.credentials, 'omit');
@@ -37,7 +40,7 @@ function made(packages: Made[]) {
     },
   });
   const installed = async () => repositories.installed();
-  return { web, dir, asked, changed, removing, o, publish, repositories, ask: repositories.ask, installed };
+  return { web, dir, asked, changed, removing, tuned, keys, o, publish, repositories, ask: repositories.ask, installed };
 }
 const stateOf = (answer: Answer): State => { assert.ok(answer.ok, JSON.stringify(answer)); return answer.state; };
 const codeOf = (answer: Answer) => (answer.ok ? 'ok' : answer.code);
@@ -177,4 +180,46 @@ test('an icon: the one a source\'s entry names, on a host of its own, as a pictu
   assert.deepEqual(m.asked.slice(asked), ['https://example.org/icon.png']);
   m.o.icon = '<!doctype html><svg></svg>';
   assert.equal(await m.repositories.icon('example'), null, 'a page is no icon');
+});
+
+test('S7.5 what the person chooses of a source\'s settings is kept, and its keys apart; its languages stand at the app\'s till they are chosen; uninstalled, none stays', async () => {
+  const settings = [
+    { id: 'languages', name: 'Languages', kind: 'many' as const, options: [{ id: 'en', name: 'English' }, { id: 'zh-hk', name: 'Chinese' }, { id: 'fr', name: 'French' }], default: ['en'] },
+    { id: 'big', name: 'Large pages', kind: 'toggle' as const }, { id: 'key', name: 'API key', kind: 'secret' as const },
+  ];
+  const m = made([{ manifest: manifest({ settings }) }, { manifest: manifest({ id: 'other', name: 'Other' }) }]);
+  await m.ask('add', HOME);
+  await m.ask('install', INDEX, 'other');
+  const here = stateOf(await m.ask('install', INDEX, 'example'));
+  assert.deepEqual(here.sources.map((s) => [s.id, s.settings]), [['example', true], ['other', undefined]]);
+  const values = async () => { const a = await m.ask('settings', 'example'); assert.ok(a.ok); return Object.fromEntries(a.settings!.map((s) => [s.setting.id, s.value])); };
+  const reads = async (setting: string) => m.repositories.setting('example', setting);
+
+  assert.deepEqual([await values(), await reads('languages'), await reads('big')], [{ languages: ['en'], big: null, key: false }, ['en'], undefined]);
+  m.o.language = 'zh-TW';
+  assert.deepEqual(await reads('languages'), ['zh-hk'], 'the app\'s language, where the source has it');
+  m.o.language = 'ko';
+  assert.deepEqual([(await values()).languages, await reads('languages')], [['en'], ['en']], 'else the source\'s default');
+
+  assert.equal(codeOf(await m.ask('set', 'example', { languages: ['en', 'fr'], big: true, key: ' made-up-key ' })), 'ok');
+  assert.deepEqual([await values(), await reads('languages'), m.keys.get('example key'), m.tuned], [{ languages: ['en', 'fr'], big: true, key: true }, ['en', 'fr'], 'made-up-key', ['example']]);
+  assert.equal(await reads('key'), undefined, 'a key is no setting a source reads');
+  assert.doesNotMatch(readFileSync(join(m.dir, 'settings', 'example.json'), 'utf8'), /made-up/);
+  for (const bad of [{ languages: ['de'] }, { big: 'yes' }, { key: 'two\nlines' }, { key: '' }, { nope: 1 }, null]) assert.equal(codeOf(await m.ask('set', 'example', bad)), 'failed', JSON.stringify(bad));
+  assert.equal(codeOf(await m.ask('set', 'other', { big: true })), 'failed');
+  assert.deepEqual([(await values()).languages, m.tuned.length], [['en', 'fr'], 1], 'nothing kept of what is refused');
+
+  await m.ask('set', 'example', { languages: [], key: null });
+  assert.deepEqual([await reads('languages'), m.keys.size], [[], 0], 'none chosen is a choice');
+  await m.ask('set', 'example', { languages: null });
+  assert.deepEqual(await reads('languages'), ['en'], 'back to its default');
+
+  // An update that has no place for a choice leaves it unheard.
+  await m.ask('set', 'example', { languages: ['fr'], key: 'made-up-key' });
+  m.publish([{ manifest: manifest({ settings: [{ ...settings[0]!, options: ['en'] }, settings[2]!] }), version: '1.1' }]);
+  await m.ask('refresh');
+  await m.ask('install', INDEX, 'example');
+  assert.deepEqual(await values(), { languages: ['en'], key: true });
+  await m.ask('uninstall', 'example');
+  assert.deepEqual([m.keys.size, existsSync(join(m.dir, 'settings', 'example.json'))], [0, false]);
 });

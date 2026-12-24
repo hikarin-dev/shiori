@@ -3,9 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { manifest, png } from '../../sources/tests/kit.ts';
-import type { Open } from '../../sources/types.ts';
+import type { Auth, Open } from '../../sources/types.ts';
 import type { News } from '../downloads.ts';
 import { json, paths, soon, standIn } from './kit.ts';
+import { zipCreate } from '../../../app/js/zip.js';
 
 // A source of works: a work's page list is one request saying how many pages it has, each page a plain address.
 const WORKS: Open = (h) => ({
@@ -161,4 +162,30 @@ test('galleries started one after another are each a job of their own, in that o
   assert.deepEqual([ended(k.of('g1'))[0]!.status, ended(k.of('g2'))[0]!.status], ['done', 'done']);
   // Each gallery's words are its own.
   assert.ok(k.of('g2').every((n) => n.total === 3));
+});
+
+test('a work its source gives as one file once signed in is had so, its pictures in the natural order of their names', async () => {
+  const auth: Auth = { kind: 'key', unlocks: ['archive'], key: { setting: 'key', header: 'authorization', on: ['api.example.org'] } };
+  const zip = zipCreate([['10.png', 10], ['2.png', 2], ['1.png', 1], ['meta.json', 0]].map(([name, n]) => ({ name, data: n ? png(n as number, 1) : new Uint8Array(3) })));
+  let key: string | null = 'made-up-key', session: boolean | null = false, account: string | null = null;
+  const ARCHIVED: Open = (h, m) => ({ ...WORKS(h, m), pages: async (ref: string) => [1, 2, 3].map((n) => ({ picture: `https://img.cdn.example.net/${ref}/${n}.png` })),
+    archive: async (ref: string) => ({ url: `https://img.cdn.example.net/${ref}.zip` }), account: async () => (account ? { name: account } : null) });
+  const run = async (signIn: Auth) => {
+    const k = standIn({ manifests: [manifest({ kind: 'works', auth: signIn, ...(signIn.key ? { settings: [{ id: 'key', name: 'API key', kind: 'secret' }] } : {}) })], opens: { example: ARCHIVED },
+      secret: () => key, signedIn: () => session, bytes: (url) => (url.endsWith('.zip') ? zip : undefined) });
+    k.metas.set('g1', { source: 'example', sourceId: 'w' });
+    await k.reading.downloads.run({ galleryId: 'g1' });
+    return { asked: paths(k.sent).filter((p) => /zip|png/.test(p)), widths: await Promise.all([...k.shelves.get('g1')!].map(async ([, { image }]) => new DataView(await image.arrayBuffer()).getUint32(16))) };
+  };
+  assert.deepEqual(await run(auth), { asked: ['w.zip'], widths: [1, 2, 10] });
+  key = null;
+  assert.deepEqual((await run(auth)).asked, ['w/1.png', 'w/2.png', 'w/3.png'], 'page by page with no key');
+  const window: Auth = { kind: 'window', unlocks: ['archive'], page: 'https://example.org/login', cookies: ['example.org'] };
+  assert.deepEqual((await run(window)).asked.length, 3, 'or signed out');
+  session = true;
+  assert.deepEqual((await run(window)).asked, ['w.zip'], 'signed in');
+  session = null;
+  assert.deepEqual((await run(window)).asked.length, 3, 'where the host can\'t tell, the site says no one is');
+  account = 'someone';
+  assert.deepEqual((await run(window)).asked, ['w.zip'], '…or who is');
 });

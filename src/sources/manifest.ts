@@ -7,7 +7,7 @@ import { holes, templateFault } from './templates.ts';
 import { versionIn } from './version.ts';
 import {
   CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, ROLES, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
-  type Auth, type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Scope, type Words,
+  type Auth, type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Scope, type Setting, type Words,
 } from './types.ts';
 
 /** A fault of the manifest, with the spec point it breaks. */
@@ -288,6 +288,13 @@ function choiceFault(kind: string, options: (string | { id: string })[] | undefi
     : kind === 'number' ? typeof value === 'number' && value >= (range?.min ?? -Infinity) && value <= (range?.max ?? Infinity)
     : false;
   if (!ok) out(at, `fits the kind "${kind}"`);
+}
+
+/** Whether `value` is one setting `s` can stand at. */
+export function fitsKind(s: Setting, value: Json): boolean {
+  let fits = true;
+  choiceFault(s.kind, s.options, value, '', () => { fits = false; }, s);
+  return fits;
 }
 
 /** A site of a family: the family's fields, each replaced whole by the site's own, bar `site`, joined key by key. */
