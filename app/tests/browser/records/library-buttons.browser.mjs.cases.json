@@ -1671,6 +1671,10 @@
         "galleryId": "<S>",
         "source": "a.example",
         "series": true,
+        "chapters": [
+          "<S>",
+          "<S2>"
+        ],
         "overwrite": true
       }
     ],
@@ -1680,7 +1684,11 @@
         "galleryId": "<S>",
         "source": "a.example",
         "overwrite": true,
-        "series": true
+        "series": true,
+        "chapters": [
+          "<S>",
+          "<S2>"
+        ]
       }
     ],
     "opened": [],

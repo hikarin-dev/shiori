@@ -31,6 +31,7 @@
 // spec.sources[].thumbs: { part }: its single works answer `thumbs` and give their pages' thumbnails `part` at a time
 // (key "<id>:thumbs"): an odd page's a picture of its own (".../thumb/<ref>/<n>"), an even page's a 50×71 part of a
 // sheet of four (".../sheet/<ref>/<sheet>").
+// A series' chapters are listed from the first (chapterOrder), unless spec.lastFirst: then as the app does by itself.
 // spec.sources[].shortId: its registry entry reads a short id from a ref (a made-up one: the ref's length, then its
 // last three characters; "gamma-popular-0" is "15r-0"), which a card shows in place of the ref.
 // spec.sources[].filters, .sorts: its search's and its lists' (a filter's `on`), declared as a registry entry does
@@ -41,6 +42,7 @@ export const STAND_IN = 'globalThis.__standIn.wiring';
 export const standIn = (page, spec) => page.evaluateOnNewDocument(install, spec);
 
 function install(spec) {
+  if (!spec.lastFirst && origin !== 'null' && !localStorage.getItem('shiori:chapterOrder')) localStorage.setItem('shiori:chapterOrder', '"asc"');
   const covers = new Map();
   const SIZES = { true: [320, 180], false: [200, 283], thumb: [50, 71], sheet: [200, 71] };
   const picture = (wide) => {

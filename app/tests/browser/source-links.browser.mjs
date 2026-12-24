@@ -55,9 +55,9 @@ test('a chapter row\'s id links to its source page in a new tab', async (t) => {
       target: first.getAttribute('target'), rel: first.getAttribute('rel') };
   }));
   assert.deepEqual(ids, [
-    { tag: 'A', text: '#301', href: 'https://example.com/g/301/', target: '_blank', rel: 'noopener noreferrer' },
-    { tag: 'SPAN', text: `#${G.b}`, href: null, target: null, rel: null },
     { tag: 'SPAN', text: '#303', href: null, target: null, rel: null },
+    { tag: 'SPAN', text: `#${G.b}`, href: null, target: null, rel: null },
+    { tag: 'A', text: '#301', href: 'https://example.com/g/301/', target: '_blank', rel: 'noopener noreferrer' },
   ]);
   await finish(page);
 });

@@ -402,7 +402,6 @@ const repositories = sourceRepositories({
     has: async (id, setting) => hasKey(keysDir(), id, setting),
     set: async (id, setting, key) => { if (key === null) forgetKey(keysDir(), id, setting); else await sourceKeys(keysDir(), safeStorage).set(id, setting, key); },
   },
-  language: () => lang,
   tuned: (id) => { installedLibrary.signed(id); toldInstalled(); },
 });
 ipcMain.handle('shiori:repositories', (event, action, ...args) => {

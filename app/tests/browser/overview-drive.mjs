@@ -107,13 +107,15 @@ export async function settled(page) {
   await sleep(200);
 }
 
-// (The versions' dropdown is left out of these pages: it came after 1.3, whose boxes and Tab stops they are held against.
-// overview-versions.browser.mjs has it.)
+// (The versions' dropdown and the list's order button are left out of these pages, and the list runs from the first, as
+// 1.3's: they came after 1.3, whose boxes and Tab stops they are held against.
+// overview-versions.browser.mjs and chapter-order.browser.mjs have them.)
 const without = new WeakSet();
 export async function visit(page, origin, path, gidOrQuery) {
   if (!without.has(page)) {
     without.add(page);
-    await page.evaluateOnNewDocument(() => { const s = new CSSStyleSheet(); s.replaceSync('.version-pick { display: none; }'); document.adoptedStyleSheets = [s]; });
+    await page.evaluateOnNewDocument(() => { const s = new CSSStyleSheet(); s.replaceSync('.version-pick, .chapter-order { display: none; }'); document.adoptedStyleSheets = [s];
+      if (origin !== 'null' && !localStorage.getItem('shiori:chapterOrder')) localStorage.setItem('shiori:chapterOrder', '"asc"'); });
   }
   await page.goto(`${origin}${path}${gidOrQuery == null ? '' : `?g=${gidOrQuery}`}`, { waitUntil: 'load' });
   await settled(page);

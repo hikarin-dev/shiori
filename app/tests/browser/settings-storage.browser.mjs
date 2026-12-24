@@ -651,7 +651,7 @@ test('page thumbnails: the row says what is stored; Clear thumbnails clears them
   assert.equal((await make()).count, 2, 'made again when asked for');
 });
 
-test('the library upgrade: one button that does all there is to do, a backup of the details saved first, then nothing left', async (t) => {
+test('the library upgrade: one button that does all there is to do, no file downloaded, then nothing left', async (t) => {
   if (skip(t)) return;
   // An earlier version's library: no gallery says its form.
   const older = () => run(page, async () => {
@@ -689,8 +689,7 @@ test('the library upgrade: one button that does all there is to do, a backup of 
     await page.click('#upgradeBtn');
     await upToDate();
     const saved = await run(page, () => window.__saved);
-    assert.equal(saved.length, 1);
-    assert.match(saved[0], /^shiori-backup-.*\.shi$/);
+    assert.deepEqual(saved, []);
     assert.equal((await row())[2], true);
     const left = await run(page, async () => {
       const api = await import('/app/js/api.js');

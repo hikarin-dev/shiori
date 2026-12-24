@@ -16,7 +16,7 @@
 // seriesName, memberName).
 
 import { migrateTitle, pickTitle, pickSeriesTitle } from '../titles.js';
-import { memberFields } from './series-members.js';
+import { memberFields, safeName } from './series-members.js';
 
 /** @typedef {import('../titles.js').Meta} Meta */
 /** A picture as the library hands it over: a Blob, a stored picture's reference (StoredRef), bytes,
@@ -41,14 +41,9 @@ import { memberFields } from './series-members.js';
  * @typedef {{ name: string, source: Picture, original?: boolean }} LaidOutFile */
 
 // ── Names ──
-// A name Windows (and every other system) accepts for a file or folder.
+// A name every system accepts (series-members.js safeName), or `fallback`.
 /** @param {unknown} value @param {string} fallback @returns {string} */
-function safeName(value, fallback) {
-  let name = String(value || '').replace(/[\u0000-\u001f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim();
-  name = name.slice(0, 100).trim().replace(/[. ]+$/, '');
-  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)) name = `_${name}`;
-  return name || fallback;
-}
+const nameOr = (value, fallback) => safeName(value) || fallback;
 
 // A chapter or volume number as a name sorts it: 1 → 001, 12.5 → 012.5.
 /** @param {number | string} n @returns {string} */
@@ -59,14 +54,14 @@ function padNumber(n) {
 
 // A gallery's folder (and its export's) name: its title. A series' name: the series' title. A
 // series member's folder: "<Series> Ch. 001" or "<Series> Vol. 003", by its entry in the series'
-// list (`ref`, at `index`).
+// list (`ref`, at `index`); in its version's folder (`inVersion`: series-members.js versionFolders) "Ch. 001".
 /** @param {Meta | null | undefined} meta @returns {string} */
-export const galleryName = (meta) => safeName(pickTitle(meta || {}, 'en'), `Gallery ${meta?.galleryId ?? ''}`.trim());
+export const galleryName = (meta) => nameOr(pickTitle(meta || {}, 'en'), `Gallery ${meta?.galleryId ?? ''}`.trim());
 /** @param {Meta | null | undefined} owner @returns {string} */
-export const seriesName = (owner) => safeName(pickSeriesTitle(owner?.seriesTitle, owner || {}, 'en'), `Series ${owner?.galleryId ?? ''}`.trim());
-/** @param {Meta | null | undefined} owner @param {{ kind?: string, number?: number | string } | null | undefined} ref @param {number} index @returns {string} */
-export const memberName = (owner, ref, index) =>
-  `${seriesName(owner)} ${ref?.kind === 'volume' ? 'Vol.' : 'Ch.'} ${padNumber(ref?.number ?? index + 1)}`;
+export const seriesName = (owner) => nameOr(pickSeriesTitle(owner?.seriesTitle, owner || {}, 'en'), `Series ${owner?.galleryId ?? ''}`.trim());
+/** @param {Meta | null | undefined} owner @param {{ kind?: string, number?: number | string } | null | undefined} ref @param {number} index @param {boolean} [inVersion] @returns {string} */
+export const memberName = (owner, ref, index, inVersion = false) =>
+  `${inVersion ? '' : `${seriesName(owner)} `}${ref?.kind === 'volume' ? 'Vol.' : 'Ch.'} ${padNumber(ref?.number ?? index + 1)}`;
 
 // A picture's extension, from its type (null for a type that isn't a picture's).
 /** @type {Record<string, string>} */
@@ -153,7 +148,8 @@ export function sourceBytes(src) {
 // A series' series.json for the owner's `meta`: the members in order, each with its id, title,
 // what the list says of it (series-members.js memberFields) and folder, plus the series title and tags. The importer rebuilds
 // the series from it. `folders`: the members' folders where they already have one (the desktop
-// library's), else each is named by memberName — no two alike.
+// library's: one in its version's folder as "English/Ch. 001", which makes it version 2, with the names of those
+// folders), else each is named by memberName — no two alike.
 /** @param {Meta} meta @param {{ metadataOnly?: boolean, folders?: string[] }} [options] */
 export function seriesManifest(meta, { metadataOnly = false, folders = [] } = {}) {
   const taken = new Set();
@@ -166,7 +162,8 @@ export function seriesManifest(meta, { metadataOnly = false, folders = [] } = {}
   };
   return {
     format: 'shiori-series',
-    version: 1,
+    version: folders.some((f) => f?.includes('/')) ? 2 : 1,
+    ...(folders.length && meta.versionFolders ? { versionFolders: Object.values(meta.versionFolders) } : {}),
     ...(metadataOnly ? { metadataOnly: true } : {}),
     seriesTitle: meta.seriesTitle || '',
     seriesTags: Array.isArray(meta.seriesTags) ? meta.seriesTags : (meta.tags || []),
@@ -390,7 +387,7 @@ export function galleryFiles({ meta, records, covers = {} }, prefix = '', { stri
   const enc = new TextEncoder();
   let m = migrateTitle(meta);
   if (stripSeriesFields) {
-    const { chapters, parentId, seriesTitle, seriesTags, versions, ...plainMeta } = m || {};
+    const { chapters, parentId, seriesTitle, seriesTags, versions, versionFolders, ...plainMeta } = m || {};
     m = plainMeta;
   }
   const pages = [...(records || [])].sort((a, b) => _pageNum(a) - _pageNum(b));

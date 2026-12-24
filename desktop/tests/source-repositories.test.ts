@@ -23,13 +23,13 @@ function made(packages: Made[]) {
   const web = join(scratch, `web-${++n}`), dir = join(scratch, `app-${n}`);
   const asked: string[] = [], changed: string[][] = [], removing: string[] = [], tuned: string[] = [];
   const keys = new Map<string, string>();
-  const o = { down: false, icon: null as string | Buffer | null, language: 'en' };
+  const o = { down: false, icon: null as string | Buffer | null };
   const publish = (next: Made[]) => writeIndex(web, next);
   publish(packages);
   const repositories = sourceRepositories({
     dir, changed: (ids) => changed.push(ids), removing: async (id) => { removing.push(id); },
     secrets: { has: async (id, s) => keys.has(`${id} ${s}`), set: async (id, s, key) => { if (key === null) keys.delete(`${id} ${s}`); else keys.set(`${id} ${s}`, key); } },
-    language: () => o.language, tuned: (id) => { tuned.push(id); },
+    tuned: (id) => { tuned.push(id); },
     async fetch(url, init) {
       asked.push(url);
       assert.equal(init.credentials, 'omit');
@@ -182,7 +182,7 @@ test('an icon: the one a source\'s entry names, on a host of its own, as a pictu
   assert.equal(await m.repositories.icon('example'), null, 'a page is no icon');
 });
 
-test('S7.5 what the person chooses of a source\'s settings is kept, and its keys apart; its languages stand at the app\'s till they are chosen; uninstalled, none stays', async () => {
+test('S7.5 what the person chooses of a source\'s settings is kept, and its keys apart; its languages stand at none, which is every one, till some are chosen; uninstalled, none stays', async () => {
   const settings = [
     { id: 'languages', name: 'Languages', kind: 'many' as const, options: [{ id: 'en', name: 'English' }, { id: 'zh-hk', name: 'Chinese' }, { id: 'fr', name: 'French' }], default: ['en'] },
     { id: 'big', name: 'Large pages', kind: 'toggle' as const }, { id: 'key', name: 'API key', kind: 'secret' as const },
@@ -195,11 +195,7 @@ test('S7.5 what the person chooses of a source\'s settings is kept, and its keys
   const values = async () => { const a = await m.ask('settings', 'example'); assert.ok(a.ok); return Object.fromEntries(a.settings!.map((s) => [s.setting.id, s.value])); };
   const reads = async (setting: string) => m.repositories.setting('example', setting);
 
-  assert.deepEqual([await values(), await reads('languages'), await reads('big')], [{ languages: ['en'], big: null, key: false }, ['en'], undefined]);
-  m.o.language = 'zh-TW';
-  assert.deepEqual(await reads('languages'), ['zh-hk'], 'the app\'s language, where the source has it');
-  m.o.language = 'ko';
-  assert.deepEqual([(await values()).languages, await reads('languages')], [['en'], ['en']], 'else the source\'s default');
+  assert.deepEqual([await values(), await reads('languages'), await reads('big')], [{ languages: [], big: null, key: false }, [], undefined], 'whatever the source declares');
 
   assert.equal(codeOf(await m.ask('set', 'example', { languages: ['en', 'fr'], big: true, key: ' made-up-key ' })), 'ok');
   assert.deepEqual([await values(), await reads('languages'), m.keys.get('example key'), m.tuned], [{ languages: ['en', 'fr'], big: true, key: true }, ['en', 'fr'], 'made-up-key', ['example']]);
@@ -212,14 +208,14 @@ test('S7.5 what the person chooses of a source\'s settings is kept, and its keys
   await m.ask('set', 'example', { languages: [], key: null });
   assert.deepEqual([await reads('languages'), m.keys.size], [[], 0], 'none chosen is a choice');
   await m.ask('set', 'example', { languages: null });
-  assert.deepEqual(await reads('languages'), ['en'], 'back to its default');
+  assert.deepEqual(await reads('languages'), [], 'back to its default');
 
   // An update that has no place for a choice leaves it unheard.
   await m.ask('set', 'example', { languages: ['fr'], key: 'made-up-key' });
   m.publish([{ manifest: manifest({ settings: [{ ...settings[0]!, options: ['en'] }, settings[2]!] }), version: '1.1' }]);
   await m.ask('refresh');
   await m.ask('install', INDEX, 'example');
-  assert.deepEqual(await values(), { languages: ['en'], key: true });
+  assert.deepEqual(await values(), { languages: [], key: true });
   await m.ask('uninstall', 'example');
   assert.deepEqual([m.keys.size, existsSync(join(m.dir, 'settings', 'example.json'))], [0, false]);
 });

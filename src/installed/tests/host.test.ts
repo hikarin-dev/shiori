@@ -204,6 +204,17 @@ test('a series\' languages are the ones its list can be asked in; asked in one, 
     chapters: async () => ({ items: (await h.setting('languages') as string[]).map((language) => ({ ref: `c-${language}`, number: 1, language, groups: ['G'], posted: 1700000000 })), next: null }) }) as never;
   const k = standIn({ manifests: [m], opens: { example: SAYS } });
   const said = async (...how: unknown[]) => { const r = await k.ask('example', 'item', 'one', ...how); return r.ok && r.value as { languages?: string[]; chapters: unknown[] }; };
+  let mine: string[] | null = null;
+  const every = standIn({ manifests: [m], opens: { example: SAYS }, setting: () => mine });
+  const first = async (language?: string) => { const r = await every.ask('example', 'item', 'one', { first: language }); return r.ok && (r.value as { languages: string[]; chapters: { language: string }[] }); };
+  mine = [];
+  for (const [app, loaded] of [['fr', 'fr'], ['ko', 'en'], [undefined, 'en']] as const) {
+    const got = await first(app);
+    assert.deepEqual(got && [got.languages, got.chapters.map((c) => c.language)], [['en', 'fr'], [loaded]], `none chosen: every language listed, the one read first loaded (${app})`);
+  }
+  mine = ['en', 'fr'];
+  every.installed.signed('example');
+  assert.deepEqual((await first('fr') as { chapters: { language: string }[] }).chapters.map((c) => c.language), ['en', 'fr'], 'those chosen, all of them');
   const chosen = await said();
   assert.deepEqual(chosen && chosen.languages, ['en', 'fr'], 'one its list can\'t be asked in is left out');
   assert.deepEqual(chosen && chosen.chapters, [{ ref: 'c-en', title: '#1', locked: false, number: 1, language: 'en', groups: ['G'], posted: 1700000000 }]);

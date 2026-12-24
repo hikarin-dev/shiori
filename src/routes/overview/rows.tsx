@@ -105,13 +105,12 @@ function Actions({ t, a, first, last, on, chapter, entity, label }: {
     </div>
   );
 }
-export const ChapterRow = memo(function ChapterRow({ chapter, idx, entity, last, editing, deps }: {
-  chapter: Ref; idx: number; entity: Entity | null; last: boolean; editing: boolean; deps: RowDeps;
+export const ChapterRow = memo(function ChapterRow({ chapter, idx, entity, first, last, editing, deps }: {
+  chapter: Ref; idx: number; entity: Entity | null; first: boolean; last: boolean; editing: boolean; deps: RowDeps;
 }) {
   const { t, covers, jobs, grids, on } = deps;
   const id = chapter.id;
   const view = useMemo(() => deps.view(chapter, idx, entity), [deps, chapter, idx, entity]);
-  const first = idx === 0;
   // The title's box drawn again only when what it shows changes (React writes an input's name again
   // each time it draws it). In edit mode it holds the chapter's own title (empty: none, the gallery's
   // as its placeholder).
@@ -172,13 +171,14 @@ export const ChapterRow = memo(function ChapterRow({ chapter, idx, entity, last,
 });
 
 // ── The list: rows that moved slide to their place (@/lib/row-slide.ts) ──
-type ListProps = { order: string; numChars: string; children: ReactNode };
+// (`way`: which way the list runs. Turned round, its rows are just there: they'd cross the whole page.)
+type ListProps = { way: string; order: string; numChars: string; children: ReactNode };
 type Snapshot = { tops: Map<Element, number>; focused: Element | null } | null;
 
 export class ChapterList extends Component<ListProps> {
   private list: HTMLDivElement | null = null;
   getSnapshotBeforeUpdate(prev: ListProps): Snapshot {
-    if (prev.order === this.props.order || !this.list) return null;
+    if (prev.order === this.props.order || prev.way !== this.props.way || !this.list) return null;
     return { tops: rowTops(this.list), focused: document.activeElement };
   }
   componentDidUpdate(_: ListProps, __: unknown, snap: Snapshot) {

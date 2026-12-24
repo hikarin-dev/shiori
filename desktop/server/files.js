@@ -56,7 +56,7 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { readDirectory, directoryEnd, readEntry, writeZip, appendZip } from './zip.js';
-import { files as layout, galleryExport, linked as linkedSource, content, titles, contract, manifest as format, lifecycle, BackendError } from './shared.js';
+import { files as layout, galleryExport, linked as linkedSource, content, members, titles, contract, manifest as format, lifecycle, BackendError } from './shared.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS files (
@@ -1591,7 +1591,8 @@ export class FileLibrary {
   // series.json — empty, or with Windows' own files alone: nothing proves it a series' (a folder the
   // person made, a gallery's moved into it by hand: review 6 F11) — and one holding a temporary a kill left
   // (a member's copy beside its place: nothing proves it Shiori's, review 5 O3). The library folder itself
-  // never is deleted.
+  // never is deleted. A version's folder in it (series-members.js versionFolders), empty, is Shiori's by the
+  // series.json beside it, which names it.
   async _tidy(dir) {
     const lib = this.library;
     const root = lib.folders.ids().find(id => { const r = path.relative(lib.folders.path(id), dir); return r && !r.startsWith('..') && !path.isAbsolute(r); });
@@ -1601,7 +1602,13 @@ export class FileLibrary {
     try {
       const left = (await entriesIn(dir))?.map(e => e.name);
       const series = left?.find(name => name.toLowerCase() === 'series.json');
-      if (!series || !left.every(spare)) return;
+      if (!left?.every(spare)) return;
+      if (!series) {
+        const above = path.dirname(dir);
+        if (above === path.resolve(lib.folders.path(root)) || !content.isVersionFolder(await textIn(path.join(above, 'series.json')), path.basename(dir))) return;
+        if (await this._delete(dir)) await this._tidy(above);
+        return;
+      }
       text = await textIn(path.join(dir, series));
     } catch { return; }
     if (text == null) return;
@@ -2082,21 +2089,34 @@ export class FileLibrary {
   }
 
   // The folder a series' members are in (the first one placed in a folder of its own) — in library
-  // folder `root` when given — or null.
+  // folder `root` when given — or null. One in its version's folder (a series of several versions:
+  // series-members.js versionFolders) is a folder further in.
   _seriesFolder(owner, root = null) {
+    const versions = new Set(Object.values(owner.versionFolders || {}).map(name => name.toLowerCase()));
     for (const id of [owner.galleryId, ...(owner.chapters || []).map(c => c.id)]) {
       const rel = this._row(id)?.path;
       if (!rel) continue;
       const at = this._split(rel);
-      if (at.rest.includes('/') && (root == null || at.root === root)) return this._join(at.root, path.posix.dirname(at.rest));
+      if (!at.rest.includes('/') || (root != null && at.root !== root)) continue;
+      const dir = path.posix.dirname(at.rest);
+      return this._join(at.root, dir.includes('/') && versions.has(path.posix.basename(dir).toLowerCase()) ? path.posix.dirname(dir) : dir);
     }
     return null;
   }
 
-  // Member `gid`'s folder name in its series.
-  _memberName(owner, gid) {
-    const at = (owner.chapters || []).findIndex(c => String(c.id) === String(gid));
-    return layout.memberName(owner, owner.chapters?.[at], Math.max(0, at));
+  // Where member `gid` goes in its series' folder `folder`: { dir, name } — in the folder of its version, once the
+  // series has several, else in the series' folder itself. So too where that name is taken by something no chapter can
+  // go into: a gallery's own folder (all it holds is that gallery's), a file.
+  _memberPlace(owner, gid, folder) {
+    const at = members.memberPlaces(owner).get(String(gid)) ?? { folder: '', index: 0, at: 0, entry: null };
+    const dir = at.folder ? `${folder}/${at.folder}` : folder, versioned = dir !== folder && this._takesChapters(dir);
+    return { dir: versioned ? dir : folder, name: layout.memberName(owner, at.entry, versioned ? at.index : at.at, versioned) };
+  }
+  _takesChapters(rel) {
+    if (this.library._s('SELECT 1 FROM files WHERE path = ?').get(rel)) return false;
+    // (A look that can't be made now says nothing: it stops what asked, which is tried again. statNow.)
+    const abs = this._abs(rel), there = statNow(abs);
+    return !there || (there.isDirectory() && !content.OWN_FILES.some(name => statNow(path.join(abs, ...name.split('/')))));
   }
 
   // Gallery `gid`'s folder (or archive) where its series says: a member inside its series' folder,
@@ -2114,9 +2134,9 @@ export class FileLibrary {
     const owner = this._ownerOf(gid);
     let rel;
     if (owner) {
-      const folder = this._seriesFolder(owner, root);
-      if (folder && folder === parent) return;
-      rel = this._freePath(`${folder || this._freePath(this._join(root, layout.seriesName(owner)))}/${this._memberName(owner, gid)}`, ext);
+      const place = this._memberPlace(owner, gid, this._seriesFolder(owner, root) || this._freePath(this._join(root, layout.seriesName(owner))));
+      if (place.dir === parent) return;
+      rel = this._freePath(`${place.dir}/${place.name}`, ext);
     } else {
       if (top) return;
       rel = this._freePath(this._join(root, layout.galleryName(lib._metaGet(gid) || { galleryId: gid })), ext);
@@ -2131,7 +2151,7 @@ export class FileLibrary {
       // window): it stays where it is until then, tried again a little later — and a series' folder
       // made for it goes again at once, so no other member takes it for one already there.
       this._moving(gid, null);
-      if (made) try { disk.rmdirSync(made); } catch {}
+      if (made) try { for (let dir = path.dirname(to); dir.length >= made.length; dir = path.dirname(dir)) disk.rmdirSync(dir); } catch {}
       if (!['EPERM', 'EBUSY', 'EACCES'].includes(e?.code)) throw e;
       this._regroupWanted.add(gid);
       this._retryRegroup(gid);
@@ -2734,18 +2754,40 @@ export class FileLibrary {
   // A series' series.json in its folder (written for the series' first gallery): the members in
   // order and the folders they are in.
   async _describeSeries(gid) {
+    const life = this.life(gid);
     const owner = this._ownerOf(gid);
     if (!owner || String(owner.galleryId) !== String(gid)) return;
     const folder = this._seriesFolder(owner);
     if (!folder) return;
     const folders = owner.chapters.map(c => {
       const rel = this._row(c.id)?.path;
-      return rel && path.posix.dirname(rel) === folder ? path.posix.basename(rel).replace(/\.(cbz|zip)$/i, '') : undefined;
+      const inside = rel?.startsWith(`${folder}/`) ? rel.slice(folder.length + 1).replace(/\.(cbz|zip)$/i, '') : null;
+      return inside && inside.split('/').length <= (owner.versionFolders ? 2 : 1) ? inside : undefined;
     });
     const manifest = layout.seriesManifest(owner, { folders });
     const data = Buffer.from(JSON.stringify(manifest, null, 2));
     await replaceFile(path.join(this._abs(folder), 'series.json'), data);
     this.library.writes.add('descriptions', data.length);
+    // Its second version made: the chapters it had, in the series' folder itself, go into their version's folder. Only now
+    // that the command that made it is published, and each by a settle of its own, which holds its place first (_regroup).
+    // A chapter kept anywhere else (by hand) stays there. The series as it is now, not as it was described.
+    if (!this.still(life)) return;
+    this._groupVersions(this._ownerOf(gid), folder);
+  }
+
+  // The members of series `owner` that are in its folder `folder` but not in their version's folder there: moved at
+  // their next settle.
+  _groupVersions(owner, folder) {
+    if (!owner?.versionFolders) return;
+    const takes = new Map();   // a version's folder → whether chapters can go into it
+    for (const [id, at] of members.memberPlaces(owner)) {
+      const row = this._row(id), parent = row && path.posix.dirname(row.path), dir = at.folder ? `${folder}/${at.folder}` : folder;
+      if (!row || row.source || parent === dir || (parent !== folder && path.posix.dirname(parent) !== folder)) continue;
+      if (!takes.has(dir)) takes.set(dir, dir === folder || this._takesChapters(dir));
+      if (!takes.get(dir)) continue;
+      this._regroupWanted.add(id);
+      this.schedule(id);
+    }
   }
 
   // ── Moving a gallery to another library folder ──
@@ -2794,8 +2836,9 @@ export class FileLibrary {
       if (whose.kind !== 'ok') throw new BackendError('unavailable', `the files of gallery ${id} can't be found`);
       const ext = row.format === 'folder' ? '' : `.${row.format}`;
       const owner = this._ownerOf(id);
-      const rel = row.source ? this._freePath(this._join(root, layout.galleryName(lib._metaGet(id) || { galleryId: id }))) : owner
-        ? this._freePath(`${this._seriesFolder(owner, root) || this._freePath(this._join(root, layout.seriesName(owner)))}/${this._memberName(owner, id)}`, ext)
+      const place = owner && !row.source ? this._memberPlace(owner, id, this._seriesFolder(owner, root) || this._freePath(this._join(root, layout.seriesName(owner)))) : null;
+      const rel = row.source ? this._freePath(this._join(root, layout.galleryName(lib._metaGet(id) || { galleryId: id }))) : place
+        ? this._freePath(`${place.dir}/${place.name}`, ext)
         : this._freePath(this._join(root, path.posix.basename(this._split(row.path).rest).replace(/\.(cbz|zip)$/i, '')), ext);
       const to = this._abs(rel), temp = tempBeside(to);
       const linkedPlaced = new Map();   // page → where a linked gallery's page from its source is now
@@ -2941,13 +2984,13 @@ export class FileLibrary {
 
   // Where a gallery is first placed: a folder named after it at the top of the library folder, or —
   // a series member — "<Series> Ch. 001" in its series' folder (where its other members are, or a
-  // new one named after the series). `given`: its metadata when it isn't stored yet.
+  // new one named after the series), or "Ch. 001" in its version's folder there (_memberPlace). `given`: its metadata when it isn't stored yet.
   _choosePath(gid, given, root = this.rootFor(gid)) {
     const lib = this.library;
     const owner = this._ownerOf(gid) || (given?.parentId ? lib._metaGet(given.parentId) : null);
     if (!owner) return this._freePath(this._join(root, layout.galleryName(lib._metaGet(gid) || given || { galleryId: gid })));
-    const folder = this._seriesFolder(owner, root) || this._freePath(this._join(root, layout.seriesName(owner)));
-    return this._freePath(`${folder}/${this._memberName(owner, gid)}`);
+    const place = this._memberPlace(owner, gid, this._seriesFolder(owner, root) || this._freePath(this._join(root, layout.seriesName(owner))));
+    return this._freePath(`${place.dir}/${place.name}`);
   }
 
   // ── Archiving ──

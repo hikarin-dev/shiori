@@ -52,12 +52,15 @@ export function SourceSettings({ source, settings, save, onClose }: {
         <DialogHeader><DialogTitle id="sourceSettingsTitle">{t('repo.settings_of', { source })}</DialogTitle></DialogHeader>
         <div className="flex flex-col gap-[14px]">
           {settings.map((s) => {
-            const { setting } = s, name = nameOf(setting, setting.id), id = `sourceSetting-${setting.id}`;
+            const { setting } = s, id = `sourceSetting-${setting.id}`, now = at(s);
+            // (No language ticked is every one: said.)
+            const all = setting.id === 'languages' && Array.isArray(now) && !now.length;
+            const name = `${nameOf(setting, setting.id)}${all ? ` (${t('browse.option.all')})` : ''}`;
             const kept = setting.kind === 'secret' && s.value === true && draft[setting.id] !== null;
             return (
               <Choice key={setting.id} name={name} id={id} choice={setting.id} kind={setting.kind} min={setting.min} max={setting.max}
                 options={setting.options?.map((o) => (typeof o === 'string' ? { id: o, label: o } : { id: o.id, label: nameOf(o, o.id) }))}
-                value={at(s)} onChange={(value) => put(setting.id, value)}>
+                value={now} onChange={(value) => put(setting.id, value)}>
                 {setting.kind === 'secret' && (
                   <div className="flex gap-[8px]">
                     <Input id={id} type="password" autoComplete="off" spellCheck={false} aria-label={name} className="flex-1" placeholder={kept ? t('repo.key_kept') : undefined}

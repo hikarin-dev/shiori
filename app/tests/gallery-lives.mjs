@@ -29,6 +29,7 @@ export const WORK = {
     'files.js _moveOwnIn': 'asks',
     'files.js _unpack': 'asks',
     'files.js describe': 'asks',
+    'files.js _describeSeries': 'asks',
     'files.js _publish': 'asks',
     'files.js _describeArchiveNow': 'asks',
     'files.js _archiveChanges': 'asks',

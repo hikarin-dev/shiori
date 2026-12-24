@@ -27,7 +27,7 @@
 // (what 1.3 held its whole page back for, _suppressRenderUntil).
 import type { QueryClient } from '@tanstack/react-query';
 import * as api from '@lib/api.js';
-import { memberFields, type MemberFields } from '@lib/storage/series-members.js';
+import { memberFields, type ListedVersion, type MemberFields } from '@lib/storage/series-members.js';
 import { SETTLE_MS, galleryKey, readMark, withEdits } from '@/lib/library-query';
 
 export type Ref = { id: string; title: string } & MemberFields;
@@ -42,7 +42,7 @@ export type Entity = {
 };
 export type Frame =
   | { found: false }
-  | { found: true; ownerId: string; isSeries: boolean; refs: Ref[]; versions: MemberFields[]; version: string | null; seriesTitle: unknown; uploadDate: unknown };
+  | { found: true; ownerId: string; isSeries: boolean; refs: Ref[]; versions: ListedVersion[]; version: string | null; seriesTitle: unknown; uploadDate: unknown };
 
 export const overviewKey = (g: string) => ['overview', g] as const;
 
@@ -59,7 +59,7 @@ function seed(client: QueryClient, gid: string, g: Entity | null, started: numbe
 // `key`: the address's gallery (the frame's query), whose edits are laid over the read.
 // Read in two steps, each one's reads side by side: `from`'s series, record and meta (`from` is mostly
 // the owner itself), then what the owner found needs that was not read with them.
-type Meta = { seriesTitle?: unknown; uploadDate?: unknown; versions?: MemberFields[] } | null;
+type Meta = { seriesTitle?: unknown; uploadDate?: unknown; versions?: ListedVersion[] } | null;
 export async function readFrame(client: QueryClient, from: string, key = from): Promise<Frame> {
   const started = Date.now(), mark = readMark();
   const [series, fromRecord, fromMeta] = await Promise.all([

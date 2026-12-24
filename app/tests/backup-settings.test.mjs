@@ -112,7 +112,7 @@ test('older archives without a settings section still restore', async () => {
 // Every setting the app stores (shiori:<name> through platform.kv or directly) is either listed as
 // portable in backup-core.js or here as this device's own — a new one has to be decided.
 const DEVICE_SETTINGS = new Set([
-  'libraryLocation', 'libraryFallback', 'moveJournal', 'relayScope', 'restoreJournal',   // which library, how it is reached
+  'devMode', 'libraryLocation', 'libraryFallback', 'moveJournal', 'relayScope', 'restoreJournal',   // which library, how it is reached
   'translateCapabilities', 'translationBenchmarkReport', 'translationBenchmarkStarts',     // caches and measurements of this device
   'schemaSteps', 'countsRepaired', 'seriesShellStatsRepaired', 'uploadDateBackfilled', 'storageLayout', 'totalWrittenBytes',
   'agentPairSecret', 'apiKey', 'cacheEnabled',                                             // pairing and an integration's own state

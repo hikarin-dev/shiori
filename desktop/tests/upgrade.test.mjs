@@ -88,6 +88,18 @@ for (const name of DESKTOP_FIXTURES) {
   });
 }
 
+test('before an upgrade every gallery\'s details are kept in the app\'s own folder, the last three times; it reads as a backup', async (t) => {
+  const { lib } = await opened(t, DESKTOP_FIXTURES[0]);
+  const library = lib.now, dir = path.join(library.dataDir, 'migration-backup');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const name of ['shiori-backup-2020-01-01-000000.shi', 'shiori-backup-2020-01-02-000000.shi', 'shiori-backup-2020-01-03-000000.shi', 'mine.txt']) fs.writeFileSync(path.join(dir, name), '[]');
+  const file = await library.upgradeBackup();
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['mine.txt', 'shiori-backup-2020-01-02-000000.shi', 'shiori-backup-2020-01-03-000000.shi', path.basename(file)].sort());
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8')), ids = library._s('SELECT m.gid FROM meta m JOIN stats s ON s.gid = m.gid WHERE s.temp = 0').all().map(r => String(r.gid));
+  assert.deepEqual(kept.map(m => String(m.galleryId)).sort(), ids.sort());
+  assert.deepEqual(kept[0].title, (await library.metaGet(kept[0].galleryId)).title);
+});
+
 test('a page that can\'t be read now is left for another time; one that is no picture is asked once', async (t) => {
   const { lib } = await opened(t, DESKTOP_FIXTURES[0]);
   const library = lib.now;

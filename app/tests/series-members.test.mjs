@@ -2,7 +2,7 @@
 // versions are named and told apart (app/js/storage/series-members.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { countOf, memberFields, membersOf, shownVersion, versionKey, versionName, versionsOf } from '../js/storage/series-members.js';
+import { countOf, firstLanguage, memberFields, memberPlaces, membersOf, renamedVersion, shownVersion, versionFolders, versionKey, versionName, versionsOf, withVersions } from '../js/storage/series-members.js';
 import { seriesManifest } from '../js/storage/gallery-files.js';
 import { seriesOf } from '../js/storage/folder-content.js';
 import { planAttach } from '../js/series-plan.js';
@@ -39,6 +39,27 @@ const SERIES = [ch('a1', 1, 'en', 'Official'), ch('b1', 1, 'en', 'Fans'), ch('a2
   ch('j1', 1, 'ja'), ch('j4', 4, 'ja'), ch('f1', 1, 'fr', 'Équipe')];
 const names = (versions) => versions.map((v) => `${v.every ? 'every ' : ''}${versionName(v)}${v.empty ? ' (empty)' : ` ${v.count}`}`);
 const ids = (list) => list.map((m) => m.id);
+
+test('the language read first: the app\'s, its script told apart, then English, Japanese, then as they come', () => {
+  assert.equal(firstLanguage(['fr', 'en', 'pt-BR'], ['pt-BR']), 'pt-BR');
+  assert.equal(firstLanguage(['pt', 'pt-BR'], ['pt-BR']), 'pt-BR');
+  assert.equal(firstLanguage(['en', 'pt'], ['pt-BR']), 'pt', 'the nearest of it');
+  assert.equal(firstLanguage(['zh-Hans', 'zh-Hant'], ['zh-TW']), 'zh-Hant');
+  assert.equal(firstLanguage(['fr', 'ja', 'en'], ['ko']), 'en');
+  assert.equal(firstLanguage(['fr', 'ja'], []), 'ja');
+  assert.equal(firstLanguage(['fr', 'es'], []), 'fr');
+  assert.equal(firstLanguage([], []), undefined);
+});
+
+test('a version renamed: a label on it, so what its source adds later is in it; emptied, gone', () => {
+  const members = [{ id: '1', language: 'en', groups: ['North'], number: 1 }, { id: '2', language: 'en', groups: ['South'], number: 1 }];
+  const listed = renamedVersion([{ language: 'fr' }], { language: 'en', groups: ['North'] }, 'Mine');
+  assert.deepEqual(listed, [{ language: 'fr' }, { language: 'en', groups: ['North'], name: 'Mine' }]);
+  const more = [...members, { id: '3', language: 'en', groups: ['north'], number: 2 }];
+  assert.deepEqual(versionsOf(more, listed, ['en']).map((v) => [v.name, v.count, v.empty]), [['', 3, false], ['Mine', 2, false], ['', 1, false], ['', 0, true]]);
+  assert.deepEqual(withVersions(listed, [{ language: 'en', groups: ['North'] }]), listed, 'listed again by its source, it keeps its name');
+  assert.deepEqual(renamedVersion(renamedVersion(null, {}, 'Mine'), {}, ''), [], 'one that says nothing');
+});
 
 test('a series\' versions: by language as preferred, all of a language first, what it has nothing of last', () => {
   const listed = [{ language: 'de' }, { language: 'ja' }, { version: 'Mine' }];
@@ -82,6 +103,30 @@ test('a series counts each number once, and what has no number by its fullest ve
   assert.equal(countOf([{ id: 'x' }, { id: 'y' }, { id: 'z', locked: true }]), 2);
   assert.equal(countOf([{ id: 'x' }, { id: 'v', version: 'Mine' }]), 1);
   assert.equal(countOf([{ number: 1 }, { number: 1, kind: 'volume' }]), 2);
+});
+
+test('a series\' versions have folders from its second on, each name kept once given', () => {
+  const en = { id: '1', number: 1, language: 'en', groups: ['One'] }, ja = { id: '2', number: 1, language: 'ja' };
+  assert.equal(versionFolders([en], [], null), null);
+  assert.equal(versionFolders([en], [{ language: 'fr', empty: true }], null), null, 'one listed, with no chapter of it here, makes none');
+  const had = versionFolders([en, ja], [], null);
+  assert.deepEqual(had, { [versionKey(en)]: 'English - One', [versionKey(ja)]: 'Japanese' });
+  assert.deepEqual(versionFolders([ja], [], had), had, 'left with one: they stay');
+  const named = versionFolders([en, { ...ja, version: 'english - ONE' }], [], had);
+  assert.equal(named['own:english - ONE'], 'english - ONE (2)', 'never two that differ only in case');
+  assert.deepEqual(Object.values(versionFolders([{ id: '1' }, { id: '2', version: 'a/b: c?' }], [], null)), ['1', 'a b c'], 'no language: "1"; only what a folder may be called');
+  assert.deepEqual(Object.values(versionFolders([{ id: '1' }, { id: '2', version: 'Mine' }], [], null, { language: 'en' })), ['English', 'Mine'], 'what the series\' tags say');
+});
+
+test('where a series\' chapters go in its folder', () => {
+  const chapters = [{ id: '1' }, { id: '2', version: 'Mine' }, { id: '3', version: 'Mine' }];
+  const at = (owner) => [...memberPlaces(owner)].map(([id, p]) => [id, p.folder, p.index, p.at]);
+  assert.deepEqual(at({ chapters }), [['1', '', 0, 0], ['2', '', 1, 1], ['3', '', 2, 2]]);
+  assert.deepEqual(at({ chapters, versionFolders: versionFolders(chapters, [], null) }), [['1', '1', 0, 0], ['2', 'Mine', 0, 1], ['3', 'Mine', 1, 2]]);
+  // One that says nothing stays in the folder it has, though a chapter in a language, which it would be shown with, joins.
+  const more = [...chapters, { id: '4', language: 'ja' }];
+  assert.deepEqual(at({ chapters: more, versionFolders: versionFolders(more, [], versionFolders(chapters, [], null)) }).map(([id, folder]) => [id, folder]), [['1', '1'], ['2', 'Mine'], ['3', 'Mine'], ['4', 'Japanese']]);
+  assert.deepEqual(at(null), []);
 });
 
 test('joining a series and its folder\'s series.json keep all of it', () => {

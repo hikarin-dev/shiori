@@ -32,7 +32,7 @@ const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery'
   'putTranslatedPage', 'putTranslatedImage', 'putPageStudy', 'setPagesOwn', 'clearGalleryTranslations',
   'listGalleryStudyRecords', 'putPageData', 'coverGet', 'coverThumbnailGet', 'coverPreviewGet', 'coverThumbnailPut', 'coverPut',
   'sourceIconGet', 'sourceIconsAll', 'sourceIconPut', 'transferIds', 'transferRead', 'transferWrite',
-  'changeRevision', 'changesSince', 'integritySnapshot', 'clearAll', 'archiveGallery', 'diskWrites', 'resetDiskWrites', 'upgradePending', 'upgradeGallery',
+  'changeRevision', 'changesSince', 'integritySnapshot', 'clearAll', 'archiveGallery', 'diskWrites', 'resetDiskWrites', 'upgradePending', 'upgradeBackup', 'upgradeGallery',
   'runJob', 'stopJob', 'sourceFetch', 'fetchesSources', 'installedSources', 'installedCall', 'foldersList', 'folderAdd', 'folderRemove', 'folderSetDefault', 'folderHide', 'folderShow', 'folderClaim', 'folderScan', 'folderDismiss', 'moveGallery', 'pdfsWaiting', 'pdfSource', 'addRendered', 'pdfFailed'];
 
 // A unique id. (A page at an address that isn't a secure one — another device reaching the desktop
@@ -316,6 +316,7 @@ export const archiveGallery = ownCall('archiveGallery');
 export const diskWrites = ownCall('diskWrites');
 export const resetDiskWrites = ownCall('resetDiskWrites');
 export const upgradePending = ownCall('upgradePending');
+export const upgradeBackup = ownCall('upgradeBackup');
 export const upgradeGallery = ownCall('upgradeGallery');
 export const getPageBlob = ownCall('getPageBlob');
 // The library's folders (the desktop app keeps it in one or several: server/library.js).

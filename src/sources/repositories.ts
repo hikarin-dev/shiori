@@ -105,8 +105,6 @@ export function sourceRepositories(o: {
   removing(id: string): Promise<void>;
   /** Where the host keeps the keys a person enters. */
   secrets: Secrets;
-  /** The app's language. */
-  language(): string | Promise<string>;
   /** Told once the person changed settings of source `id`. */
   tuned(id: string): void;
 }) {

@@ -5,10 +5,13 @@
 // shows: another tab's choice is shown with no reload (1.3 read it once, as its page loaded).
 import { useSyncExternalStore } from 'react';
 import * as platform from '@lib/platform.js';
+import { SETTINGS_PREFS } from '@lib/settings-prefs.js';
+import type { ChapterOrder } from '@/components/order-button';
 import { createPrefs, type Pref } from '@/lib/prefs';
 
 const TABLE: Record<string, Pref> = {
   seriesView: { read: (value) => (value === 'volumes' ? 'volumes' : 'chapters'), write: (value: string) => value },
+  chapterOrder: SETTINGS_PREFS.chapterOrder as Pref,   // which way that list runs, one choice with Browse's
 };
 
 export const prefs = createPrefs(platform.kv, TABLE);
@@ -17,3 +20,4 @@ await prefs.load();
 export function useSeriesView() {
   return useSyncExternalStore(prefs.subscribe, () => prefs.get('seriesView')) as 'chapters' | 'volumes';
 }
+export const useChapterOrder = () => useSyncExternalStore(prefs.subscribe, () => prefs.get('chapterOrder')) as ChapterOrder;

@@ -174,6 +174,53 @@ const CASES = [
     },
   },
   {
+    // From its second version on a series' folder holds a folder a version (series-members.js versionFolders): made by the
+    // desktop only, read by both (stated limit 8.4).
+    name: 'a series in two versions is whole on the other app, added to there, and whole again back on the first',
+    async run({ dir, from, to }) {
+      const shared = path.join(dir, 'shared');
+      const id = await from.add(shared);
+      await from.setDefault(id);
+      const [one, two, uno] = [await from.newGallery('One'), await from.newGallery('Two'), await from.newGallery('Uno')];
+      for (const [i, gid] of [one, two, uno].entries()) await from.putPage(gid, 1, png(i + 1, 1));
+      await from.raw.seriesCommand('write', one, [{ id: one, title: 'One', number: 1, language: 'en' }, { id: two, title: 'Two', number: 2, language: 'en' }],
+        { seriesTitle: { english: 'Saga', japanese: '', pretty: '' } });
+      await from.flush();
+      await from.raw.seriesCommand('attach', one, uno, { version: 'Spanish' });
+      await from.flush();
+      await from.flush();
+      const said = async (lib) => (await lib.raw.seriesChapters(one)).map(c => [c.id, c.title, c.number ?? null, c.language ?? null, c.version ?? null, !!c.entity]);
+      const before = await said(from);
+      assert.deepEqual(before, [[one, 'One', 1, 'en', null, true], [two, 'Two', 2, 'en', null, true], [uno, 'Uno', null, null, 'Spanish', true]]);
+      const inside = async (lib, gid) => path.relative(shared, await lib.dirOf(gid)).split(path.sep).join('/');
+      const places = [];
+      for (const gid of [one, two, uno]) places.push(await inside(from, gid));
+      if (from.app === 'desktop') assert.deepEqual(places.map(p => p.split('/').slice(0, -1).join('/')), ['Saga/English', 'Saga/English', 'Saga/Spanish']);
+      await from.remove(id);
+      // There: the same chapters in the same versions, from where they are.
+      const there = await to.add(shared);
+      assert.deepEqual((await to.scan(there)).problems, []);
+      assert.deepEqual(await said(to), before);
+      for (const [i, gid] of [one, two, uno].entries()) assert.deepEqual(await to.read(gid, 1), png(i + 1, 1));
+      await to.setDefault(there);
+      const dos = await to.newGallery('Dos');
+      await to.putPage(dos, 1, png(4, 1));
+      await to.raw.seriesCommand('attach', one, dos, { version: 'Spanish' });
+      await to.flush();
+      await to.flush();
+      const after = await said(to);
+      assert.deepEqual(after, [...before, [dos, 'Dos', null, null, 'Spanish', true]]);
+      await to.remove(there);
+      // And back.
+      const back = await from.add(shared);
+      assert.deepEqual((await from.scan(back)).problems, []);
+      await from.flush();
+      assert.deepEqual(await said(from), after);
+      for (const [i, gid] of [one, two, uno, dos].entries()) assert.deepEqual(await from.read(gid, 1), png(i + 1, 1));
+      assert.deepEqual((await from.galleries()).sort(), [one, two, uno, dos].sort());
+    },
+  },
+  {
     // D6: favorite and reading progress are the person's marks in the library they set them in.
     name: 'D6: a folder handed over carries no personal marks — setting them writes nothing to it',
     async run({ dir, from, to }) {

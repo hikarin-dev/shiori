@@ -362,7 +362,7 @@ test('reading a helper\'s item: its gallery made from what item() said, its cove
   const unsized = { ref: 'hu', title: 'Series', chapters: [{ ref: 'hu#1', title: 'One' }] };
   const chapterGid = await reading.open('side', unsized, unsized.chapters[0]);
   assert.equal((await api.meta.get(chapterGid)).numPages, 6);
-  assert.deepEqual(s.asked.filter((m) => m.call === 'item').slice(before).map((m) => m.args), [['hu#1']]);
+  assert.deepEqual(s.asked.filter((m) => m.call === 'item').slice(before).map((m) => m.args), [['hu#1', { first: 'en' }]]);
   // A helper's chapters downloaded: each made as Read makes it, the intent forwarded, nothing started here.
   const forwarded = [], started = [];
   const series = createSeries({ engine: browse, reading, forward: async (g, source) => { forwarded.push([g, source]); return { ok: true }; }, start: async (g) => { started.push(g); return 'job'; } });
