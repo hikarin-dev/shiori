@@ -40,7 +40,6 @@ async function open(t, path, viewport = { width: 1280, height: 900 }) {
 const grid = (page, search, n) => until(page, ([search, n]) => location.search === search && document.querySelectorAll('.browse-grid .browse-card[data-ref]').length === n,
   [search, n], { what: `${search}: ${n} cards` });
 // A drawn menu's options as listed ('*' the chosen one; '+' with an icon), then the one named `pick` chosen (or Escape).
-// (Each by its name, without a source's tag: ./browse-installed.browser.mjs.)
 async function choose(page, trigger, pick = null) {
   await page.click(trigger);
   await page.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
@@ -57,7 +56,7 @@ async function choose(page, trigger, pick = null) {
 }
 const shown = (page) => page.evaluate(() => {
   const label = (sel) => { const el = document.querySelector(sel); return el && ((el.querySelector('[aria-hidden="false"]') ?? el.querySelector('.truncate'))?.textContent ?? el.textContent); };
-  return { source: label('#browseSourceNav'), list: label('#browseListPick'), plain: document.querySelector('#browseListPick')?.localName, h1: document.querySelector('main h1').textContent };
+  return { source: label('.trail-menu'), list: label('#browseListPick'), plain: document.querySelector('#browseListPick')?.localName, h1: document.querySelector('main h1').textContent };
 });
 const kept = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('shiori-browse-lists') || '{}'));
 
@@ -160,8 +159,8 @@ const header = (page) => page.evaluate(() => {
   };
   const tools = [...document.querySelectorAll('.toolbar > :is(button, [data-slot="select"], select), .browse-toolbar > :is(button, span:not(.sr-only), [data-slot="select"], select)')].map((el) => el.getBoundingClientRect());
   return {
-    header: one('.app-header'), logo: one('.brand-icon'), word: one('.brand-text'), menu: one('#pageNav'), settings: one('#settingsBtn'), source: one('#browseSourceNav'), search: one('.app-header .search-wrap'),
-    sourceCut: cut('#browseSourceNav'),
+    header: one('.app-header'), logo: one('.brand-icon'), word: one('.brand-text'), menu: one('.page-nav'), settings: one('#settingsBtn'), source: one('.trail-menu'), search: one('.app-header .search-wrap'),
+    sourceCut: cut('.trail-menu'),
     // The toolbar's controls: where they start and end, how far apart, their middle against the window's, and the first card.
     tools: tools.length ? { top: Math.min(...tools.map((r) => r.top)), bottom: Math.max(...tools.map((r) => r.bottom)), gaps: tools.slice(1).map((r, i) => Math.round((r.left - tools[i].right) * 10) / 10),
       off: Math.round(((tools[0].left + tools.at(-1).right) / 2 - document.documentElement.clientWidth / 2) * 10) / 10 } : null,
@@ -261,7 +260,7 @@ test('the page menu\'s Browse goes to the front from a grid, a search\'s grid or
     ['/browse?source=alpha&item=alpha-popular-1', () => !!document.querySelector('.browse-item #browseTitle')]]) {
     await page.goto(`${origin}${path}`, { waitUntil: 'load' });
     await until(page, ready, null, { what: path });
-    assert.equal(await page.evaluate(() => document.querySelector('#pageNav').textContent), 'Browse', `${path}: the menu says Browse`);
+    assert.equal(await page.evaluate(() => document.querySelector('.app-header .page-nav').textContent), 'Browse', `${path}: the menu says Browse`);
     assert.deepEqual((await choose(page, '#pageNav', 'Browse')).filter((o) => o.startsWith('Browse')), ['Browse'], `${path}: Browse listed once, a choice`);
     await until(page, () => location.pathname === '/browse' && location.search === '' && !!document.querySelector('.browse-row[data-row] a.browse-card'), null, { what: `the front from ${path}` });
   }

@@ -86,6 +86,7 @@ type Props = {
   t: Translate;
   query: string;
   onQueryChange: (query: string, how: 'typed' | 'cleared' | 'set') => void;
+  onAgain: () => void;   // the page's name pressed: the search emptied, the library read again
   totals: Totals | undefined;
   showTotals: boolean;
   onImportFiles: () => void;
@@ -94,7 +95,7 @@ type Props = {
   onSafe: () => void;
 };
 
-export function LibraryHeader({ t, query, onQueryChange, totals, showTotals, onImportFiles, onImportFolder, safe, onSafe }: Props) {
+export function LibraryHeader({ t, query, onQueryChange, onAgain, totals, showTotals, onImportFiles, onImportFolder, safe, onSafe }: Props) {
   const navigate = useNavigate();
   const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
   const avg = totals && totals.stats.totalImages > 0 ? Math.round(totals.stats.totalSize / totals.stats.totalImages) : 0;
@@ -114,7 +115,7 @@ export function LibraryHeader({ t, query, onQueryChange, totals, showTotals, onI
     <>
       <HeaderSlot side="left">
         <span className="brand-sep">/</span>
-        <PageMenu page="library" />
+        <PageMenu page="library" onAgain={onAgain} />
         <SearchField placeholder={t('lib.search_ph')} clearLabel={t('lib.clear_search')} query={query} onQueryChange={onQueryChange} />
         {/* Browse: a link of its word alone at every width, in the page menu's size, no frame, a fill under the
             pointer; 28 tall (40 under a finger). */}

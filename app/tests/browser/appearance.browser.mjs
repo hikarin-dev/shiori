@@ -617,7 +617,7 @@ test('a select list is a menu in every look: its rows 4px inside it all round an
       return Math.max(5, list - 4 - 1);
     });
     words[theme] = {};
-    for (const [name, opener] of [['menu', '.app-header .page-nav'], ['joined', '#langSelect']]) {
+    for (const [name, opener] of [['menu', '.app-header #pageNav'], ['joined', '#langSelect']]) {
       await page.click(opener);
       await until(page, () => !!document.querySelector('[data-slot="select-list"][data-open]'), null, { what: `the ${name}'s list open` });
       await sleep(400);

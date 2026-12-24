@@ -220,6 +220,8 @@ test('L5.2 read-ahead goes as many pages away as the person chose; a gallery of 
   assert.deepEqual([k.fetched(), k.roster.counted], [['c1/5.png'], [['c1', 10]]]);
   await k.queue.readAhead('example', chapter('c1', { pages: 10 }), 5, 3);
   assert.deepEqual([[...k.shelves.get('c1')!.keys()].sort(), k.roster.counted.length], [[2, 3, 4, 5, 6, 7, 8], 1], 'one known is left as it is');
+  await k.queue.readAhead('example', chapter('c1', { pages: 10 }), 5, Infinity);
+  assert.equal(k.shelves.get('c1')!.size, 10, 'without end: every page of the chapter');
   await assert.rejects(k.queue.readAhead('example', chapter('c2'), 1), { code: 'not-found' });
   await k.queue.readAhead('example', chapter('c2'), 3);
   assert.deepEqual([...k.shelves.get('c2')!.keys()], [3], 'another page failing is no failure of the one read');

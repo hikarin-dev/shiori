@@ -15,6 +15,7 @@ import { helperSays } from './stand-in-browse-helper.mjs';
 import { hoverChanges } from './hover-audit.mjs';
 import { easedTransforms } from './layers.mjs';
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let server, origin, browser;
 before(async () => {
   if (!chromePath()) return;
@@ -66,7 +67,7 @@ test('every source the page could list, each with a switch; one turned off leave
   await browsePanel(settings, 3);
   assert.deepEqual(await switches(settings), [['alpha', 'Alpha Legacy', true, true], ['beta', 'Beta Comics Legacy', true, true], ['side', 'Side Shelf Legacy', true, true]]);
   assert.equal(await settings.$eval('#browseSources [data-slot="card-title"]', (h) => h.textContent), 'Sources');
-  assert.deepEqual(await settings.$$eval('#panelBrowse > [data-slot="card"]', (cs) => cs.map((c) => c.id)), ['browseSources', 'browseCards', 'browseSection'], 'the sources first, the cards, then the pages kept');
+  assert.deepEqual(await settings.$$eval('#panelBrowse > [data-slot="card"]', (cs) => cs.map((c) => c.id)), ['browseSources', 'browseSearching', 'browseCards', 'browseReading', 'browseSection'], 'the sources first, the search, the cards, the reader, then the pages kept');
 
   await flip(settings, 'beta');
   await flip(settings, 'side');
@@ -279,4 +280,31 @@ test('the sources card at a phone\'s width: the grip a finger\'s size, a finger 
   await page.touchscreen.touchEnd();
   await until(page, () => !document.querySelector('#browseSources [data-dragging]'), null, { what: 'set down' });
   assert.deepEqual((await order(page))[0], 'beta alpha side');
+});
+
+test('Search as you type, off until turned on; how many pages are kept ready round the one read, 3 until chosen, All among them, there where the app itself fetches them', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const context = await fresh(t);
+  const settings = await open(t, context, '/settings');
+  await browsePanel(settings, 3);
+  const stored = (key) => settings.evaluate((key) => localStorage.getItem(`shiori:${key}`), key);
+  const live = '#browseSearching [role="switch"]';
+  assert.equal(await settings.$eval(live, (s) => s.getAttribute('aria-checked')), 'false');
+  await settings.click(live);
+  await until(settings, () => document.getElementById('browseSearchingStatus')?.textContent === 'Saved.', null, { what: 'Saved.' });
+  assert.equal(await stored('browseLiveSearch'), 'true');
+  const pick = '#browseReading [data-slot="select-trigger"]';
+  assert.equal(await settings.$eval(pick, (b) => (b.querySelector('[aria-hidden="false"]') ?? b).textContent), '3');
+  await settings.$eval(pick, (b) => b.scrollIntoView({ block: 'center' }));
+  await settings.click(pick);
+  await settings.waitForSelector('[data-slot="select-list"][data-open] [data-slot="select-option"]');
+  await sleep(300);
+  const options = await settings.$$('[data-slot="select-list"][data-open] [data-slot="select-option"]');
+  assert.deepEqual(await Promise.all(options.map((o) => o.evaluate((e) => e.textContent))), ['0', '1', '2', '3', '5', '10', '15', '25', 'All']);
+  await options.at(-1).click();
+  await until(settings, () => localStorage.getItem('shiori:browsePreload') === '"all"', null, { what: 'All kept' });
+  // Where only an extension fetches (no source the app reaches itself) it is the extension's to say.
+  const other = await open(t, await fresh(t), '/settings', { own: null });
+  await browsePanel(other, 1);
+  assert.deepEqual(await other.evaluate(() => [!!document.getElementById('browseSearching'), !!document.getElementById('browseReading')]), [true, false]);
 });

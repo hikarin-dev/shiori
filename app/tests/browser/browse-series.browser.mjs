@@ -255,7 +255,8 @@ test('a chapter\'s pages where its source gives their thumbnails: every row\'s a
   const row = `li[data-ref="${SERIES}#3"]`;
   await page.click(`${row} .ch-expand`);
   await until(page, (row) => document.querySelectorAll(`${row} .ch-pages :is(a, button)`).length >= 4, row, { what: 'its thumbnails' });
-  assert.ok(await asks() >= 1);
+  // (Its tiles are drawn from the chapter's page count, before their pictures' addresses are asked for.)
+  await until(page, () => globalThis.__standIn.requests.some((u) => u.includes('/thumbs/')), null, { what: 'its thumbnails asked for' });
   await page.evaluate((row) => document.querySelectorAll(`${row} .ch-pages :is(a, button)`)[1].click(), row);
   await until(page, () => location.pathname.endsWith('/reader'), null, { what: 'the reader' });
   assert.equal(new URLSearchParams(await page.evaluate(() => location.search)).get('page'), '2', 'at its page');

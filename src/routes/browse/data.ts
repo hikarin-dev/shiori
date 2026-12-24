@@ -49,6 +49,7 @@ export const engine = browse as unknown as {
   watch(cb: () => void): () => void;
   list(id: string, kind: string, next?: unknown, details?: boolean | string, how?: How): Promise<Part>;
   search(id: string, query: string, next?: unknown, details?: boolean | string, how?: How): Promise<Part>;
+  refresh(id: string | null): Promise<void>;
   item(id: string, ref: string): Promise<Item>;
   shortId(source: string, ref: string): string;
   thumbs(id: string, ref: string, next?: unknown): Promise<{ items: Thumb[]; next: unknown }>;
@@ -168,6 +169,14 @@ export const failureLine = (t: Translate, error: unknown) => t(`browse.err.${cod
 export const retries = (error: unknown) => ['unavailable', 'throttled'].includes(codeOf(error));
 
 const KEPT = 5 * 60_000;
+
+// The lists and searches of source `source` (none: of every one) asked for anew, not answered from what was kept: the
+// ones showing start over, from their first part.
+const LISTS = ['list', 'all', 'found', 'details', 'search'];
+export async function askAgain(client: QueryClient, source?: string) {
+  await engine.refresh(source ?? null);
+  await client.resetQueries({ predicate: ({ queryKey: [of, kind, id] }) => of === 'browse' && LISTS.includes(kind as string) && (!source || id === source) });
+}
 
 // A list's first part (a row of the front page).
 export const useListPart = (source: string, list: string, enabled = true) =>

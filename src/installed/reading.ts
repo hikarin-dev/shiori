@@ -126,12 +126,13 @@ export class Reading {
       ...(known.kept !== undefined ? { kept: known.kept } : {}), ...(pages > 0 ? { pages } : {}), ...(known.locked ? { locked: true } : {}) };
   }
 
-  /** Gallery `gallery` of `source` read at page `page`: the pages around it fetched and stored, from now on. */
-  async read(source: string, gallery: string, page: number): Promise<null> {
-    void (await this.around(source, gallery, page))?.arrived.catch(() => {});
+  /** Gallery `gallery` of `source` read at page `page`: the pages around it (`ahead` each way, where the person chose:
+   * around()) fetched and stored, from now on. */
+  async read(source: string, gallery: string, page: number, ahead?: number): Promise<null> {
+    void (await this.around(source, gallery, page, ahead))?.arrived.catch(() => {});
     return null;
   }
-  /** The same, `ahead` pages each way where the person chose how many: `arrived` ends once they have, and fails as the
+  /** The same, `ahead` pages each way where the person chose how many (Infinity: every page of the gallery): `arrived` ends once they have, and fails as the
    * page being read did. Null where a newer place was told meanwhile. */
   async around(source: string, gallery: string, page: number, ahead?: number): Promise<{ arrived: Promise<void> } | null> {
     const mine = ++this.told;

@@ -27,7 +27,7 @@
 // those the library has none of made in one write.
 //
 // follow() → stop: while a reader in this window shows a gallery of a source the engine lists now, the pages around the
-// one shown that aren't stored (BEHIND before it, AHEAD after it, nearest first, within its numPages) are fetched
+// one shown that aren't stored (as many each way as Settings says, nearest first, within its numPages) are fetched
 // through the engine and stored as any page arriving is (api.pages.put, then PAGE_STORED); the library's own gallery
 // of such a source as much as a temporary one. It observes the reader's one-way position fact (ext-bridge.js
 // onSent), as any supplier of a source's pages would; when the position moves, work not started for pages no longer
@@ -44,13 +44,12 @@ import * as platform from './platform.js';
 import * as browse from './browse.js';
 import { BackendError } from './backend-error.js';
 import { onSent } from './ext-bridge.js';
+import { SETTINGS_PREFS } from './settings-prefs.js';
 import { extOfType } from './storage/gallery-files.js';
 
-// The pages fetched around the one shown: one before it (a step back is ready) and eight after it (reading on is the
-// usual way). At most AT_ONCE are asked of the engine at a time (its gate spaces the pictures themselves), so work for
+// The pages fetched around the one shown: as many each way as Settings → Browse says (browsePreload: 'all', the whole of
+// the gallery being read, never another chapter). At most AT_ONCE are asked of the engine at a time (its gate spaces the pictures themselves), so work for
 // pages no longer near can still be dropped.
-export const BEHIND = 1;
-export const AHEAD = 8;
 const AT_ONCE = 3;
 // Page values kept longer than this are asked for again when a page isn't found with them.
 const FRESH = 5 * 60_000;
@@ -64,19 +63,27 @@ function refOf(ref) {
   return s;
 }
 
-/** The pages to fetch for page `page` of `total`, nearest first (after before before, at one distance).
- * @param {number} page @param {number} total @returns {number[]} */
-export function around(page, total) {
+/** The pages to fetch for page `page` of `total`, `ahead` each way ('all': every one), nearest first (after before
+ * before, at one distance).
+ * @param {number} page @param {number} total @param {number | 'all'} ahead @returns {number[]} */
+export function around(page, total, ahead) {
   const out = [];
-  for (let d = 0; d <= Math.max(BEHIND, AHEAD); d++) {
-    for (const n of d ? [page + d, page - d] : [page]) if (n >= 1 && n <= total && n - page <= AHEAD && page - n <= BEHIND) out.push(n);
+  for (let d = 0; d <= (ahead === 'all' ? total : Math.min(ahead, total)); d++) {
+    for (const n of d ? [page + d, page - d] : [page]) if (n >= 1 && n <= total) out.push(n);
   }
   return out;
+}
+const { read: preloadOf } = SETTINGS_PREFS.browsePreload;
+/** How many pages each way are kept ready, as Settings has it. @returns {Promise<number | 'all'>} */
+export async function preload() {
+  const { browsePreload } = await platform.kv.get(['browsePreload']);
+  const chosen = preloadOf(browsePreload);
+  return chosen === 'all' ? chosen : Number(chosen);
 }
 
 // Reading over `engine` (browse.js's calls) into `library` (api.js), PAGE_STORED told through `signal`, the reader's
 // facts heard through `observe` (onSent's shape).
-export function createReading({ engine, library = api, signal = (event) => platform.jobs.signal(event), observe = onSent, now = Date.now }) {
+export function createReading({ engine, library = api, signal = (event) => platform.jobs.signal(event), observe = onSent, now = Date.now, ahead = preload }) {
   const kept = new Map();      // keyOf(source, ref) → { at, values: Promise<value[]> }
   const opening = new Map();   // keyOf(source, ref) → open's promise
 
@@ -243,7 +250,7 @@ export function createReading({ engine, library = api, signal = (event) => platf
         at = null;
         if (!await engine.runsInstalled(source) || stopped) return;
         told = { source: String(source), gid: String(galleryId) };
-        engine.read(source, galleryId, page).catch(() => {});
+        engine.read(source, galleryId, page, await ahead()).catch(() => {});
         return;
       }
       const here = at = { gid: String(galleryId), source: String(source), ref: String(sourceRef), page: Number(page) };
@@ -251,8 +258,8 @@ export function createReading({ engine, library = api, signal = (event) => platf
       if (g.broken) return;
       // The pages its reader lays out (its numPages), or as many as the source lists; the values are asked for only
       // when one near is missing.
-      const [stored, total] = await Promise.all([g.stored, g.total]);
-      const missing = (count) => around(here.page, count).filter((n) => !stored.has(n) && !g.asked.has(n));
+      const [stored, total, each] = await Promise.all([g.stored, g.total, ahead()]);
+      const missing = (count) => around(here.page, count, each).filter((n) => !stored.has(n) && !g.asked.has(n));
       if (stopped || at !== here || (total && !missing(total).length)) return;
       let values;
       try { values = await valuesOf(here.source, here.ref).values; } catch { g.broken = true; return; }

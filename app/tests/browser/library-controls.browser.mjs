@@ -68,7 +68,8 @@ async function open(path, size = { width: 1500, height: 900 }, storage = {}) {
   await sleep(300);
   return page;
 }
-const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return s.display === 'none' ? 'hidden' : [r.x, r.y, r.width, r.height].map((n) => +n.toFixed(2)); };
+// (The page menu's two pieces, whole.)
+const box = (sel) => { const el = document.querySelector(sel === '#pageNav' ? '.page-nav' : sel); if (!el) return null; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return s.display === 'none' ? 'hidden' : [r.x, r.y, r.width, r.height].map((n) => +n.toFixed(2)); };
 const HEADER = ['header .brand-wrap', '#pageNav', '#searchBox', '#burgerBtn', '#hTotalGalleries', '#hImagesStat', '#hSizeStat', '#uploadCbzBtn', '#safeBtn', '#settingsBtn', '#sortSelect', '#filterBtn', '#grid', '#grid > .card'];
 
 test('the header and the toolbar: where 1.3 has them, wide and folded at 1400px or less', async (t) => {

@@ -1,14 +1,16 @@
 // Settings → Browse: the sources the Browse page could list, one card (SourcesSection); how many galleries a list
-// shows a page (browsePerPage, which the Browse page reads); and how long pages read from Browse are kept, with the
+// shows a page (browsePerPage, which the Browse page reads), whether it is searched as one types (browseLiveSearch) and
+// how many pages are kept ready round the one being read (browsePreload); and how long pages read from Browse are kept, with the
 // space they take and Clear. The panel is offered where there is a source to list (turned off or not), or such pages
 // are kept (useBrowseOffered); elsewhere its nav entry is not there, as System's is outside the desktop app's window.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { GripVertical } from 'lucide-react';
 import * as api from '@lib/api.js';
-import { all, watch } from '@lib/browse.js';
-import { formatBytes } from '@lib/format.js';
+import { all, fetchesPages, watch } from '@lib/browse.js';
+import { formatBytes, formatCount } from '@lib/format.js';
 import { confirmDialog } from '@lib/notice.js';
+import { PRELOADS } from '@lib/settings-prefs.js';
 import { sourcesOff, sourcesOrder } from '@lib/source-settings.js';
 import { StatusText } from '@/components/ui/alert';
 import { LegacyTag } from '@/components/legacy-tag';
@@ -20,7 +22,7 @@ import { useT } from '@/lib/i18n';
 import { beginRowDrag, type RowDrag } from '@/lib/row-drag';
 import { rowTops, setDown, slideRows } from '@/lib/row-slide';
 import { accounts, useSignedChange, type AccountLine } from '@/lib/source-accounts';
-import { PrefSelect, perPageOptions } from './library';
+import { PrefSelect, PrefSwitch, perPageOptions } from './library';
 import { Section, SectionStatus, useStatus } from './parts';
 import { SourceIcon } from './source-icon';
 
@@ -65,7 +67,9 @@ export function BrowsePanel() {
   return (
     <>
       <SourcesSection />
+      <SearchSection />
       <CardsSection />
+      <PreloadSection />
       <BrowseSection />
     </>
   );
@@ -205,6 +209,37 @@ function SourcesSection() {
       </div>
       <span role="status" className="sr-only" data-slot="source-moved">{said}</span>
       <SectionStatus id="browseSourcesStatus" status={status} />
+    </Section>
+  );
+}
+
+// ── Search ───────────────────────────────────────────────────────────────────────────────────
+
+function SearchSection() {
+  const t = useT();
+  const sources = useAllSources();
+  const [status, show] = useStatus();
+  if (!sources.length) return null;
+  return (
+    <Section id="browseSearching" title={t('set.browse_search')}>
+      <PrefSwitch pref="browseLiveSearch" label={t('set.browse_live')} description={t('set.browse_live_desc')} saved={() => show(t('common.saved'))} />
+      <SectionStatus id="browseSearchingStatus" status={status} />
+    </Section>
+  );
+}
+
+// ── Reader: the pages kept ready, where the app fetches them (@lib/browse.js fetchesPages) ─────
+
+function PreloadSection() {
+  const t = useT();
+  const fetches = useSyncExternalStore(watch, fetchesPages);
+  const [status, show] = useStatus();
+  if (!fetches) return null;
+  const options = PRELOADS.map((n: string) => ({ value: n, label: n === 'all' ? t('set.browse_preload_all') : formatCount(Number(n)) as string }));
+  return (
+    <Section id="browseReading" title={t('set.nav_reader')}>
+      <PrefSelect pref="browsePreload" label={t('set.browse_preload')} description={t('set.browse_preload_desc')} options={options} saved={() => show(t('common.saved'))} />
+      <SectionStatus id="browseReadingStatus" status={status} />
     </Section>
   );
 }

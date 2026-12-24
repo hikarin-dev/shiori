@@ -94,7 +94,7 @@ for (const look of LOOKS) {
     // The reference, and Settings' joined list.
     let page = await open('/settings', look);
     await until(page, () => !!document.querySelector('.app-header .page-nav') && !!document.getElementById('langSelect'), null, { what: 'Settings' });
-    const menu = await measure(page, { show: () => page.click('.app-header .page-nav'), list: '[data-slot="select-list"][data-open]', row: '[data-slot="select-option"]', opener: '.app-header .page-nav' });
+    const menu = await measure(page, { show: () => page.click('.app-header .page-nav [data-slot="select-trigger"]'), list: '[data-slot="select-list"][data-open]', row: '[data-slot="select-option"]', opener: '.app-header .page-nav' });
     const joined = await measure(page, { show: () => page.click('#langSelect'), list: '[data-slot="select-list"][data-open]', row: '[data-slot="select-option"]' });
     assert.deepEqual(page.problems, []);
     await page.close();

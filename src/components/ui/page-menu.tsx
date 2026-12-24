@@ -1,16 +1,19 @@
-// PageMenu — the header's page name, "/ Library ▾": a quiet menu of the app's pages, the one showing
-// chosen. Choosing another goes there, by a change of route (src/lib/links.ts, goTo).
+// PageMenu — the header's page name, "/ Library | ▾", in two pieces (Select's split): the name, which goes to
+// that page's start, and the chevron, a quiet menu of the app's pages, the one showing chosen. Choosing
+// another goes there, by a change of route (src/lib/links.ts, goTo). The name pressed on the page's own start
+// reads the page again: `onAgain`, what the page does for it (the library, Browse: the search box emptied, the
+// listing asked for anew), else every reading the page shows; and back to its top.
 // A gallery's overview is offered where the address names a gallery, the reader only in the reader,
 // as app/js/page-nav.js does in the reader's own top bar; Browse where there is something to browse
 // (browsable.js), and always on Browse itself.
 //
-// Drawn closed as 1.3's .page-nav to the pixel: Select's ghost look at xs (26px, 6px in, 13px, as
-// wide as the page's name), 5px into the "/"'s gap (styles/frame.css: the header's forms place it). With a pointer its list is the app's; under a
+// Select's ghost look at xs (26px, 6px in, 13px, as wide as the page's name and the chevron's piece), 5px into the "/"'s gap (styles/frame.css: the header's forms place it). With a pointer its list is the app's; under a
 // coarse pointer the system's picker (T15). It shows the page it stands for whatever was chosen
 // (the address decides), so a page left by the back/forward cache comes back showing its own name.
 // `away`: the page shows something below its own start (Browse's grid or item): its entry is then a choice too,
 // going to its start (the box shows the name by a hidden option standing for where it is).
 import { useSyncExternalStore } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { Select } from './select';
 import { goTo } from '@/lib/links';
@@ -31,15 +34,21 @@ const PAGES: { id: Page; label: string; path: (query: URLSearchParams, search: s
 
 const HERE = 'here';   // (where a page `away` from its start is: shown, never listed)
 
-type Props = { page: Page; id?: string; away?: boolean } & { [data: `data-${string}`]: string | undefined };
+type Props = { page: Page; id?: string; away?: boolean; onAgain?: () => void } & { [data: `data-${string}`]: string | undefined };
 
-function PageMenu({ page, id = 'pageNav', away = false, ...data }: Props) {
+function PageMenu({ page, id = 'pageNav', away = false, onAgain, ...data }: Props) {
+  const client = useQueryClient();
   const t = useT();
   const navigate = useNavigate();
   const { search } = useLocation();
   const query = new URLSearchParams(search);
   const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
   const offered = PAGES.filter((p) => p.id === page || (p.id === 'overview' ? !!query.get('g') : p.id === 'browse' ? canBrowse : p.id !== 'reader'));
+  const press = () => {
+    if (away) { goTo(navigate, PAGES.find((p) => p.id === page)!.path(query, search)); return; }
+    if (onAgain) onAgain(); else client.invalidateQueries({ refetchType: 'active' }).catch(() => {});
+    scrollTo({ top: 0 });
+  };
   return (
     <Select
       variant="ghost"
@@ -52,6 +61,7 @@ function PageMenu({ page, id = 'pageNav', away = false, ...data }: Props) {
         ...(away ? [{ value: HERE, label: t(PAGES.find((p) => p.id === page)!.label), hidden: true }] : []),
       ]}
       value={away ? HERE : page}
+      onPress={press}
       onValueChange={(value) => {
         const next = PAGES.find((p) => p.id === value);
         if (next && (next.id !== page || away)) goTo(navigate, next.path(query, search));

@@ -21,6 +21,7 @@
 // in the reader (./browse/item.tsx). Opening the page asks the library once, silently, to sweep the temporary
 // galleries that have expired; the front's rows wait for that and the row's first read, so nothing moves under them.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, type NavigateFunction } from 'react-router';
 import { Settings } from 'lucide-react';
 import * as api from '@lib/api.js';
@@ -40,7 +41,7 @@ import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useSafeMode } from '@/lib/safe-mode';
 import { useTitle } from '@/lib/title';
-import { addressOf, chooseList, chosenList, engine, kept, whereOf, listName, sources, tagKeys, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
+import { addressOf, askAgain, chooseList, chosenList, engine, kept, whereOf, listName, sources, tagKeys, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Failure, Grid, Row, RUN_CARDS, SafeWords, TagSearch, useNear, useRunDrag, type TagSearchOf } from './browse/parts';
@@ -54,14 +55,16 @@ import { prefs, usePref } from './browse/prefs';
 // (`scope.how`) kept where they apply (./browse/data.ts kept: words, the search's; none, the list's own, else the
 // search's: an empty box with them is the source's filtered browse).
 type Scope = { source: string; list: string; how?: How };
-async function searchFor(navigate: NavigateFunction, text: string, q: string, scope?: Scope) {
+// `replace`: in place of the address showing (a search typed on: ./browse.tsx SearchBox).
+async function searchFor(navigate: NavigateFunction, text: string, q: string, scope?: Scope, replace = false) {
   const query = text.trim();
   if (query === q) return;
   const read = query ? await engine.reads(query) : null;
   const how = scope && kept(scope.source, whereOf(scope.source, scope.list, query), scope.how);
-  goTo(navigate, addressOf(read ? { kind: 'item', source: read.source, ref: read.ref }
+  const to = addressOf(read ? { kind: 'item', source: read.source, ref: read.ref }
     : scope ? { kind: 'list', source: scope.source, list: scope.list, ...(query ? { q: query } : {}), ...(how ? { how } : {}) }
-    : query ? { kind: 'search', q: query } : { kind: 'front' }));
+    : query ? { kind: 'search', q: query } : { kind: 'front' });
+  if (replace && !read) navigate(`/${to}`, { replace: true }); else goTo(navigate, to);
 }
 
 // The search box: the library's own (SearchField: its finished filters as blocks, a list of the filters and the
@@ -69,16 +72,44 @@ async function searchFor(navigate: NavigateFunction, text: string, q: string, sc
 // holding what the address searches for. Its filters are the kinds of tag the searches it asks take (app/js/browse.js
 // tagsOf: over a grid, its source's; else those of every source that searches); none, it takes words alone. Enter
 // searches (searchFor), and so does its X, cleared. A source that doesn't search has the box, disabled, saying so.
+// With Settings' "Search as you type" (browseLiveSearch) what is typed is searched once the typing rests LIVE_MS (a
+// source is asked for each, at its own pace; not within a filter still being typed): the first such search is a new
+// entry, those after it take its place, so Back leaves the search whole. The box keeps what is typed as it was typed.
+const LIVE_MS = 400;
 function SearchBox({ t, q, scope }: { t: Translate; q: string; scope?: Scope }) {
   const navigate = useNavigate();
   const own = scope && sources().find((s) => s.id === scope.source);
   const off = !!scope && !own?.search;
   const said = !scope ? t('browse.search_ph') : off ? t('browse.search_none', { source: own?.name ?? '' }) : t('browse.search_in', { source: own!.name });
   const keys = tagKeys(scope ? (own ? [own] : []) : sources().filter((s) => s.search));
-  const go = (text: string) => { if (!off) searchFor(navigate, text, q, scope); };
+  const live = usePref<boolean>('browseLiveSearch');
+  // What the box holds as typed over the search `over` (the address's then, or the one it last went to by itself, `went`):
+  // while the address holds that one, the box is left as it is.
+  const typed = useRef<string | null>(null), over = useRef(q), went = useRef<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mine = typed.current !== null && over.current === q;
+  // (Nothing typed before is searched once the page has gone elsewhere.)
+  useEffect(() => () => clearTimeout(timer.current), [scope?.source, scope?.list]);
+  useEffect(() => { if (over.current !== q) { clearTimeout(timer.current); typed.current = went.current = null; } }, [q]);
+  const go = (text: string) => { clearTimeout(timer.current); typed.current = went.current = null; if (!off) searchFor(navigate, text, q, scope); };
+  const typing = useRef((_text: string) => {});
+  typing.current = (text) => {
+    const next = text.trim();
+    if (off || next === q) return;
+    const on = went.current !== null && went.current === q;
+    over.current = went.current = next;
+    searchFor(navigate, text, q, scope, on);
+  };
+  const type = (text: string) => {
+    clearTimeout(timer.current);
+    if (!live) return;
+    typed.current = text;
+    over.current = q;
+    if ((text.split('"').length - 1) % 2 === 0) timer.current = setTimeout(() => typing.current(text), LIVE_MS);
+  };
   return (
-    <SearchField id="browseSearch" placeholder={said} clearLabel={t('lib.clear_search')} query={q} keys={keys} disabled={off}
-      onEnter={() => go(searchQuery())} onQueryChange={(_text, how) => { if (how === 'cleared') go(''); }} />
+    <SearchField id="browseSearch" placeholder={said} clearLabel={t('lib.clear_search')} query={mine ? typed.current! : q} keys={keys} disabled={off}
+      onEnter={() => go(searchQuery())} onQueryChange={(text, how) => { if (how === 'cleared') go(''); else if (how === 'typed') type(text); }} />
   );
 }
 
@@ -237,8 +268,11 @@ export default function Browse() {
   const seen = useSourcesSeen();
   useRunDrag();
   const { safe, toggle: toggleSafe, scrambler } = useSafeMode();
-  // The search box drawn anew, empty of anything typed, when a grid's own source is picked again (./browse/place.tsx).
+  // The search box drawn anew, empty of anything typed, and the listing asked for anew, when the name of the page or of
+  // the source showing is pressed (PageMenu, ./browse/place.tsx).
   const [boxDrawn, drawBoxAgain] = useState(0);
+  const client = useQueryClient();
+  const again = (source?: string) => { drawBoxAgain((n) => n + 1); askAgain(client, source).catch(() => {}); };
   // Other tabs' and Settings' changes of its preferences followed while the page shows.
   useEffect(() => { prefs.start(); return () => prefs.stop(); }, []);
   // Over a grid, a card's tag of a kind its source's search takes added to the box and searched (./browse/parts.tsx
@@ -259,10 +293,10 @@ export default function Browse() {
   return (
     <>
       <HeaderSlot side="left">
-        <span className="brand-sep">/</span><PageMenu page="browse" away={view.kind !== 'front'} />
+        <span className="brand-sep">/</span><PageMenu page="browse" away={view.kind !== 'front'} onAgain={() => again()} />
         {canBrowse && (view.kind === 'list' || view.kind === 'item') && (
           <Trail t={t} source={view.source} list={view.kind === 'list' ? view.list : undefined} q={view.kind === 'list' ? view.q : undefined}
-            onReset={() => drawBoxAgain((n) => n + 1)} />
+            onAgain={() => again(view.source)} />
         )}
         {/* (The same box from the front to a grid and as a grid's address changes: one place in the header.) */}
         {canBrowse && view.kind !== 'item' && (

@@ -19,6 +19,8 @@ const exportFormat = oneOf(['ask', 'zip', 'cbz'], 'ask');
 const PER_PAGE = ['25', '50', '75', '100', 'continuous'];
 const libPerPage = oneOf(PER_PAGE, '25');
 const browsePerPage = oneOf(PER_PAGE, 'continuous');
+export const PRELOADS = ['0', '1', '2', '3', '5', '10', '15', '25', 'all'];
+const browsePreload = oneOf(PRELOADS, '3');
 
 export const SETTINGS_PREFS = Object.freeze({
   // Library
@@ -31,6 +33,10 @@ export const SETTINGS_PREFS = Object.freeze({
   // chosen; Browse's lists, Continuous unless chosen).
   libPerPage: { read: libPerPage, write: libPerPage },
   browsePerPage: { read: browsePerPage, write: browsePerPage },
+  // Browse searched as it is typed in, not on Enter alone: off unless turned on.
+  browseLiveSearch: { read: (value) => value === true, write: Boolean },
+  // Pages kept ready each way of the one being read, where the app fetches them: a number, or the whole gallery.
+  browsePreload: { read: browsePreload, write: browsePreload },
   // ZIP, CBZ, or asked at each export (the default); either holds the translations unless turned off.
   libExportFormat: { read: exportFormat, write: exportFormat },
   libExportTranslations: {

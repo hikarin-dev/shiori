@@ -79,7 +79,7 @@ const PARTS = ['header', 'header .brand-wrap', 'header .brand-text', 'header .br
   '#hTotalGalleries', '#hImagesStat', '#hSizeStat', '#uploadCbzBtn', '#safeBtn', '#settingsBtn', '#sortSelect', '#filterBtn', '#grid > .card'];
 function boxes(sels) {
   return Object.fromEntries(sels.map((sel) => {
-    const el = document.querySelector(sel);
+    const el = document.querySelector(sel === '#pageNav' ? '.page-nav' : sel);   // (the page menu's two pieces, whole)
     if (!el) return [sel, null];
     const s = getComputedStyle(el), r = el.getBoundingClientRect();
     return [sel, s.display === 'none' || r.width === 0 ? 'hidden' : [r.x, r.y, r.width, r.height].map((n) => +n.toFixed(2))];

@@ -328,11 +328,9 @@ test('Settings → Extension: a repository added by its address; its sources sea
   await page.keyboard.press('Backspace');
   assert.equal((await page.$$('[data-offer]')).length, 2);
 
-  // Installed: on top, in a group of its own, and listed for Browse with no reload, its Sign in with it, with no tag.
+  // Installed: on top, in a group of its own, and listed for Browse with no reload, its Sign in with it.
   await page.click('[data-offer="inst"] [data-action="install"]');
   await until(page, () => !!document.querySelector('#browseSources [data-source="inst"] [data-action="sign-in"]'), null, { what: 'it listed, with its Sign in' });
-  assert.equal(await page.$('#browseSources [data-source="inst"] [data-slot="legacy"]'), null);
-  assert.equal(await page.$$eval('#browseSources [data-source="other"] [data-slot="legacy"]', (l) => l.length), 1);
   assert.deepEqual(await offers(page), [['installed', ['inst', 'v.1', ['update', 'more']]], ['available', ['grown', 'v.1', ['install']]]]);
 
   // An update that also reaches another site: asked, naming it.
@@ -550,15 +548,15 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
   assert.deepEqual(await page.evaluate(() => [!!document.getElementById('browseRead'), !!document.getElementById('browseDownload'),
     document.querySelector('li[data-ref="one-1"] .browse-chapter-download').disabled]), [true, true, false], 'Read, and Download');
 
-  // A chapter's row: its gallery made, its page count its page list's; pages 1 to 3 stored, nearest first, under the
+  // A chapter's row: its gallery made, its page count its page list's; pages 1 to 4 stored, nearest first, under the
   // template's keys, and drawn.
   await page.click('li[data-ref="one-1"] button.browse-chapter');
   const chapter = await inReader(page, 12);
-  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 3, chapter, { what: 'three pages stored' });
+  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 4, chapter, { what: 'four pages stored' });
   await until(page, () => document.querySelector('#stripView .page-wrap[data-page="1"] img')?.naturalWidth > 0, null, { what: 'page 1 drawn' });
   await sleep(500);
-  assert.deepEqual(await storedOf(page, chapter), [1, 2, 3].map((n) => [n, `inst://one-1/${n}.png`]));
-  assert.deepEqual(await picturesAsked(page, 'one-1'), [1, 2, 3], 'the page on screen first, then outwards');
+  assert.deepEqual(await storedOf(page, chapter), [1, 2, 3, 4].map((n) => [n, `inst://one-1/${n}.png`]));
+  assert.deepEqual(await picturesAsked(page, 'one-1'), [1, 2, 3, 4], 'the page on screen first, then outwards');
   assert.equal(await page.evaluate(() => globalThis.__installed.sent.filter(([, url]) => url.includes('/pages/')).length), 1, 'its page list asked once, with what its chapter kept');
   assert.deepEqual(await page.evaluate(async (gid) => {
     const m = await (await import('/app/js/api.js')).meta.get(gid);
@@ -567,11 +565,11 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
 
   // Turned on to page 9: a newer place taking over, what is missing around it asked, page 9 first, then outwards.
   await page.evaluate(() => document.querySelector('#stripView .page-wrap[data-page="9"]').scrollIntoView({ block: 'start' }));
-  await until(page, async (gid) => { const have = (await (await import('/app/js/api.js')).pages.list(gid)).map((p) => p.pageNum); return [7, 8, 9, 10, 11].every((n) => have.includes(n)); },
-    chapter, { what: 'pages 7 to 11 stored' });
+  await until(page, async (gid) => { const have = (await (await import('/app/js/api.js')).pages.list(gid)).map((p) => p.pageNum); return [6, 7, 8, 9, 10, 11, 12].every((n) => have.includes(n)); },
+    chapter, { what: 'pages 6 to 12 stored' });
   await sleep(500);
-  assert.deepEqual(await picturesAsked(page, 'one-1'), [1, 2, 3, 9, 10, 8, 11, 7]);
-  assert.deepEqual(await storedOf(page, chapter), [1, 2, 3, 7, 8, 9, 10, 11].map((n) => [n, `inst://one-1/${n}.png`]));
+  assert.deepEqual(await picturesAsked(page, 'one-1'), [1, 2, 3, 4, 9, 10, 8, 11, 7, 12, 6]);
+  assert.deepEqual(await storedOf(page, chapter), [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12].map((n) => [n, `inst://one-1/${n}.png`]));
 
   // Read again from its row: the same gallery.
   await go(page, '/browse?source=inst&item=one');
@@ -585,10 +583,10 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
   assert.ok(await page.$('#browseDownload'), 'its Download');
   await page.click('.browse-thumb[data-page="5"]');
   const work = await inReader(page, 10);
-  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 5, work, { what: 'pages 3 to 7 stored' });
+  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 7, work, { what: 'pages 2 to 8 stored' });
   await sleep(500);
-  assert.deepEqual(await picturesAsked(page, 'w1'), [5, 6, 4, 7, 3], 'from the page pressed');
-  assert.deepEqual(await storedOf(page, work), [3, 4, 5, 6, 7].map((n) => [n, `today-wk://w1/${n}.png`]), 'under the source\'s own template');
+  assert.deepEqual(await picturesAsked(page, 'w1'), [5, 6, 4, 7, 3, 8, 2], 'from the page pressed');
+  assert.deepEqual(await storedOf(page, work), [2, 3, 4, 5, 6, 7, 8].map((n) => [n, `today-wk://w1/${n}.png`]), 'under the source\'s own template');
   assert.deepEqual(await page.evaluate(async (gid) => (await (await import('/app/js/api.js')).meta.get(gid)).sourceMetadata, work), { at: 'w1' });
 
   // A work the library has a gallery of, made as today's sources make one: the same source and ref, what the source
@@ -609,10 +607,10 @@ test('installed sources read: a chapter and a work from Browse, made once; pages
   await until(page, () => !!document.getElementById('browseRead') && !document.getElementById('browseRead').disabled, null, { what: 'Read' });
   await page.click('#browseRead');
   assert.equal(await inReader(page, 6), made, 'the gallery made beforehand');
-  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 3, made, { what: 'pages 2 and 3 stored' });
+  await until(page, async (gid) => (await (await import('/app/js/api.js')).pages.list(gid)).length === 4, made, { what: 'pages 2 to 4 stored' });
   await sleep(500);
-  assert.deepEqual(await storedOf(page, made), [1, 2, 3].map((n) => [n, `today-wk://w2/${n}.png`]));
-  assert.deepEqual(await picturesAsked(page, 'w2'), [2, 3], 'the page stored not asked for again');
+  assert.deepEqual(await storedOf(page, made), [1, 2, 3, 4].map((n) => [n, `today-wk://w2/${n}.png`]));
+  assert.deepEqual(await picturesAsked(page, 'w2'), [2, 3, 4], 'the page stored not asked for again');
   assert.equal(await count(), before, 'no gallery made');
 
   // The reader's position: never on the bridge for the installed source's galleries; on it for a helper's.

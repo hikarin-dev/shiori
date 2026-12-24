@@ -100,9 +100,9 @@ test('every call forwarded as a helper\'s is, through the desktop app alone: ans
   assert.deepEqual(h.asked.filter((m) => m.type === 'EXT_BROWSE'), [], 'nothing of an installed source asked of the helper');
   await assert.rejects(browse.pages('inst', 'lasting'), codeOf('not-found'), 'its pages are not fetched here');
   assert.equal(await browse.length('inst', 'lasting'), 12);
-  await browse.read('inst', 1700000000001, '3');
+  await browse.read('inst', 1700000000001, '3', 'all');
   await browse.leave('inst', 1700000000001);
-  assert.deepEqual(d.asked.slice(-3), [['inst', 'length', ['lasting']], ['inst', 'read', ['1700000000001', 3]], ['inst', 'leave', ['1700000000001']]],
+  assert.deepEqual(d.asked.slice(-3), [['inst', 'length', ['lasting']], ['inst', 'read', ['1700000000001', 3, 'all']], ['inst', 'leave', ['1700000000001']]],
     'a gallery\'s id and its page as the desktop app takes them');
 });
 
