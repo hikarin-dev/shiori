@@ -1192,6 +1192,7 @@ export default {
   'browse.in_library': 'Di pustaka',
   'browse.unreleased': '{source} (belum dirilis)',
   'browse.remove': 'Hapus',
+  'browse.add_to_library': 'Tambahkan ke perpustakaan',
   'browse.expires_min': 'Kedaluwarsa dalam {n} mnt',
   'browse.expires_h': 'Kedaluwarsa dalam {n} j',
   'browse.expires_d': 'Kedaluwarsa dalam {n} h',

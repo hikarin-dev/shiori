@@ -100,7 +100,7 @@ const schema = object({
   pages: list(sitePage, { min: 1 }),
   search: object({}, { tags: list(word(TAG_KINDS), { min: 1 }), people: list(word(ROLES), { min: 1 }), languages: list(lang, { min: 1 }), sorts: list(either(id, named()), { min: 1 }) }),
   filters: list(filter, { min: 1 }),
-  details: word(['inline', 'apart']),
+  details: word(['inline', 'apart', 'each']),
   defaults: object({}, { category: modelWord, rating: modelWord, language: lang, original: lang, direction: word(DIRECTIONS), title: lang }),
   words: object({}, { category: declared, rating: declared }),
   auth: object({ kind: word(['window', 'cookies', 'key']), unlocks: list(word(UNLOCKS), { min: 1 }) }, {
@@ -120,7 +120,7 @@ export const GIVES = [
   'language', 'original', 'counts.pages', 'counts.chapters', 'counts.volumes', 'direction', 'schedule', 'links', 'related',
   'uploader', 'chapters', 'pageHints', 'thumbs', 'stats.score', 'stats.votes', 'stats.favourites', 'stats.views', 'stats.rank',
   'chapter.kind', 'chapter.number', 'chapter.volume', 'chapter.title', 'chapter.posted', 'chapter.groups', 'chapter.language',
-  'chapter.pages', 'chapter.lock', 'chapter.thumbnail',
+  'chapter.pages', 'chapter.lock', 'chapter.thumbnail', 'chapter.thumbs',
 ] as const;
 
 const POINT: [RegExp, string][] = [
@@ -154,6 +154,8 @@ export function manifestFaults(value: unknown): ManifestFault[] {
 
   const [major, minor] = m.spec.split('.').map(Number), [ours, oursMinor] = SPEC.split('.').map(Number);
   if (major !== ours || minor! > oursMinor!) out('spec', `this library reads ${SPEC}`);
+  // (Said, so that a host older than the word offers its update.)
+  if (m.details === 'each' && minor! < 1) out('spec', 'is 1.1 or later with `details: "each"`');
 
   const hosts = declaredHosts(m.hosts);
   const onHost = (at: string, value?: string) => { if (value && !hosts.fits(new URL(value))) out(at, 'is on a host the manifest declares'); };

@@ -4,6 +4,8 @@
 // relay injected at document_idle; then it says it is ready). helperSays(page, spec) installs it in the page before it
 // loads; its spec stays window.__helper.spec, and every message it was sent is kept in window.__helper.asked (those sent before it was injected in .lost).
 //
+// A list asked for one card's details (list(kind, next, ref)) answers that card alone, with them.
+//
 // spec.sources: what it announces (EXT_BROWSE_SOURCES), after `wordAfter` ms; null: it never answers that. Its
 // answers to EXT_BROWSE for a source <id>: a list <kind> six items "<name> <kind> <i>" (ref "<id>-<kind>-<i>"); a
 // search two, "<name> <query> <i>" (ref "<id>-found-<i>"); an item its ref as its title, the tag "Made-up", five pages
@@ -24,15 +26,16 @@ function install(spec) {
   const nameOf = (id) => sources?.find((s) => s.id === id)?.name ?? id;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   async function browse({ source, call, args }) {
-    if (call === 'list' && args[2] === true && spec.detailsAfter) await wait(spec.detailsAfter);
+    if (call === 'list' && args[2] && spec.detailsAfter) await wait(spec.detailsAfter);
     const code = spec.fail?.[`${source}:${call}`];
     if (code) return { ok: false, ...(typeof code === 'string' ? { code } : code) };
     const ok = (answer) => ({ ok: true, answer });
     if (call === 'list') {
       const counted = (i) => (spec.chapters ? { numChapters: 100 + i } : { numPages: 10 + i });
-      const details = (i) => (args[2] === true ? { details: { ...counted(i), tags: [{ type: 'artist', name: 'helper artist' }] } }
+      const details = (i) => (args[2] ? { details: { ...counted(i), tags: [{ type: 'artist', name: 'helper artist' }] } }
         : spec.chapters ? { details: counted(i) } : {});
-      return ok({ items: Array.from({ length: 6 }, (_, i) => ({ ref: `${source}-${args[0]}-${i}`, title: `${nameOf(source)} ${args[0]} ${i}`, cover: `c:${i}`, ...details(i) })), next: null });
+      const all = Array.from({ length: 6 }, (_, i) => ({ ref: `${source}-${args[0]}-${i}`, title: `${nameOf(source)} ${args[0]} ${i}`, cover: `c:${i}`, ...details(i) }));
+      return ok({ items: typeof args[2] === 'string' ? all.filter((c) => c.ref === args[2]) : all, next: null });
     }
     if (call === 'search') return ok({ items: Array.from({ length: 2 }, (_, i) => ({ ref: `${source}-found-${i}`, title: `${nameOf(source)} ${args[0]} ${i}`, cover: `c:${i}` })), next: null });
     if (call === 'item') {

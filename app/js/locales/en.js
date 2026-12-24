@@ -1192,6 +1192,7 @@ export default {
   'browse.in_library': 'In library',
   'browse.unreleased': '{source} (unreleased)',
   'browse.remove': 'Remove',
+  'browse.add_to_library': 'Add to library',
   'browse.expires_min': 'Expires in {n} min',
   'browse.expires_h': 'Expires in {n} h',
   'browse.expires_d': 'Expires in {n} d',

@@ -56,7 +56,8 @@ until the item is read.
 A helper's source is told when the page shows them (browse-helper.js), and may spend requests more on them, so its
 cards never wait for them: the page asks its part without them first and shows the cards, then asks the same part told
 they show and fills them in where the cards are (the engine lists such a source with `detailsApart`; the page's
-`usePartDetails`). Details its plain answer already carries (what costs it nothing: a chapter count) show with the
+`usePartDetails`). Where a card's cost a request each (`detailsApart: 'each'`), it asks for one card at a time, a few at
+once, and each card fills in as its own comes. Details its plain answer already carries (what costs it nothing: a chapter count) show with the
 cards, and the later ones are added to them. Their lines are held in every card meanwhile, so nothing moves when they come. A built-in source's
 answer carries its details, so it is asked once.
 
@@ -108,7 +109,7 @@ are no details. The app parses nothing: a source that knows a tag's kind says it
 
 **Thumbnails.** A single work whose `item` says `thumbs: true` (and whose module has `thumbs`) shows its pages as
 small thumbnails, the overview's page grid, a tile for each page from the first frame (`details.numPages` or
-`length`). `thumbs(ref, next)` answers a part of them, `next` its own cursor (null at the end); a `picture` is a value
+`length`). A chapter that says `thumbs: true` (and its `length`) opens the same under its row, by its own ref. `thumbs(ref, next)` answers a part of them, `next` its own cursor (null at the end); a `picture` is a value
 `cover()` takes, or a part of one, `{ picture, x, y, w, h }` (a sheet holding several pages' thumbnails: fetched once,
 each part cut out of it). The page asks for the first part once the grid is near the window and each next as its
 first tile comes near, so a part should be what one request of the site gives. A tile pressed reads from its page.

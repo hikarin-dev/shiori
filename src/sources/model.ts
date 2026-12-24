@@ -148,7 +148,7 @@ const kept = <T extends object>(fields: { [K in keyof T]: T[K] | undefined }): T
 const ITEM = ['ref', 'title', 'altTitles', 'description', 'cover', 'people', 'tags', 'category', 'rating', 'status', 'years',
   'posted', 'updated', 'language', 'original', 'counts', 'direction', 'schedule', 'links', 'related', 'uploader', 'chapters',
   'pageHints', 'thumbs', 'stats', 'extra'] as const;
-const CHAPTER = ['ref', 'kind', 'number', 'volume', 'title', 'posted', 'groups', 'language', 'pages', 'lock', 'thumbnail', 'extra'] as const;
+const CHAPTER = ['ref', 'kind', 'number', 'volume', 'title', 'posted', 'groups', 'language', 'pages', 'lock', 'thumbnail', 'thumbs', 'extra'] as const;
 
 function chapter(r: Reader, value: unknown, at: string): Chapter | undefined {
   const v = r.fields(value, at, CHAPTER);
@@ -171,6 +171,7 @@ function chapter(r: Reader, value: unknown, at: string): Chapter | undefined {
       freeAt: r.seconds(lock.freeAt, `${at}.lock.freeAt`),
     }),
     thumbnail: r.picture(v.thumbnail, `${at}.thumbnail`, 'cover'),
+    thumbs: r.flag(v.thumbs, `${at}.thumbs`),
     extra: r.json(v.extra, `${at}.extra`),
   });
 }

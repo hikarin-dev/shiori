@@ -1192,6 +1192,7 @@ export default {
   'browse.in_library': 'Trong thư viện',
   'browse.unreleased': '{source} (chưa phát hành)',
   'browse.remove': 'Xóa',
+  'browse.add_to_library': 'Thêm vào thư viện',
   'browse.expires_min': 'Hết hạn sau {n} phút',
   'browse.expires_h': 'Hết hạn sau {n} giờ',
   'browse.expires_d': 'Hết hạn sau {n} ngày',

@@ -1192,6 +1192,7 @@ export default {
   'browse.in_library': '已在書庫中',
   'browse.unreleased': '{source}（未發布）',
   'browse.remove': '移除',
+  'browse.add_to_library': '加入書庫',
   'browse.expires_min': '{n} 分鐘後過期',
   'browse.expires_h': '{n} 小時後過期',
   'browse.expires_d': '{n} 天後過期',

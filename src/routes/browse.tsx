@@ -163,7 +163,7 @@ function Whole({ t, source, list, q, how, page = 1 }: { t: Translate; source: st
   const size = per === 'continuous' ? 0 : Number(per);
   const { data, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, isPending } = useListAll(source, list, q, how);
   const [shown, setShown] = useState(GRID_STEP);
-  const details = usePartDetails(source, list, q, how, data?.pageParams ?? []);
+  const details = usePartDetails(source, list, q, how, data?.pageParams ?? [], data?.pages ?? []);
   const parts = data?.pages.length ?? 0;
   const entries = (data?.pages.flatMap((p) => p.items) ?? []).map(details.of);
   const held = shown < entries.length;

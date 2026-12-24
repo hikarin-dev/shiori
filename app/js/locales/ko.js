@@ -1192,6 +1192,7 @@ export default {
   'browse.in_library': '라이브러리에 있음',
   'browse.unreleased': '{source} (미출시)',
   'browse.remove': '삭제',
+  'browse.add_to_library': '라이브러리에 추가',
   'browse.expires_min': '{n}분 후 만료',
   'browse.expires_h': '{n}시간 후 만료',
   'browse.expires_d': '{n}일 후 만료',

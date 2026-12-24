@@ -66,7 +66,11 @@ function Next({ onNear }: { onNear: () => void }) {
   return <span ref={self} className="browse-thumb-next" aria-hidden="true" />;
 }
 
-export function Thumbs({ t, source, itemRef, count, onRead }: { t: Translate; source: string; itemRef: string; count: number; onRead: (page: number) => void }) {
+type ThumbsProps = { t: Translate; source: string; itemRef: string; count: number; onRead: (page: number) => void };
+
+// The grid alone: a work's under its heading (Thumbs), or a chapter's under its row (./item.tsx; `className`, the
+// overview's for one there). A count not known is learnt from the first part.
+export function ThumbGrid({ t, source, itemRef, count, onRead, className }: ThumbsProps & { className: string }) {
   const grid = useRef<HTMLDivElement>(null);
   const near = useNear(grid, null, '0px 0px 800px');
   const { data, hasNextPage, isFetching, fetchNextPage } = useInfiniteQuery({
@@ -81,23 +85,29 @@ export function Thumbs({ t, source, itemRef, count, onRead }: { t: Translate; so
   const total = Math.max(count, ...got.keys(), 0);
   const firstMissing = Array.from({ length: total }, (_, i) => i + 1).find((n) => !got.has(n));
   return (
+    <div ref={grid} className={className}>
+      {Array.from({ length: total }, (_, i) => {
+        const n = i + 1, thumb = got.get(n);
+        return (
+          <button key={n} type="button" className="ov-page browse-thumb" data-page={n} aria-label={t('page.of', { n, total })} onClick={() => onRead(n)}>
+            {thumb && <Picture source={source} thumb={thumb} />}
+            <span className="ov-page-num">{n}</span>
+            {n === firstMissing && parts > 0 && hasNextPage && !isFetching && <Next key={parts} onNear={() => fetchNextPage()} />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function Thumbs(props: ThumbsProps) {
+  return (
     <>
       <Eyebrow as="h2" size="md" className="m-0 mb-[12px] flex items-baseline gap-[8px]">
-        {t('card.pages')}
-        <span className="font-normal tracking-normal text-muted-dim tabular-nums">{formatCount(total)}</span>
+        {props.t('card.pages')}
+        <span className="font-normal tracking-normal text-muted-dim tabular-nums">{formatCount(props.count)}</span>
       </Eyebrow>
-      <div ref={grid} className="ov-pages browse-thumbs">
-        {Array.from({ length: total }, (_, i) => {
-          const n = i + 1, thumb = got.get(n);
-          return (
-            <button key={n} type="button" className="ov-page browse-thumb" data-page={n} aria-label={t('page.of', { n, total })} onClick={() => onRead(n)}>
-              {thumb && <Picture source={source} thumb={thumb} />}
-              <span className="ov-page-num">{n}</span>
-              {n === firstMissing && parts > 0 && hasNextPage && !isFetching && <Next key={parts} onNear={() => fetchNextPage()} />}
-            </button>
-          );
-        })}
-      </div>
+      <ThumbGrid {...props} className="ov-pages browse-thumbs" />
     </>
   );
 }

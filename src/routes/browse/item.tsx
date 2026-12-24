@@ -19,6 +19,11 @@
 // holds as its own with pages is marked In library (the library's lookup, @lib/api.js galleries.findSource; a series'
 // empty chapters are the library's too), and one it holds at all opens the library's copy. A locked chapter is not pressable.
 //
+// A chapter's pages open under its row as the overview's do (its arrow, ../overview/gallery.css .ch-expand, .ch-pages; the
+// ones left open, open again on Back): their thumbnails where its source gives a chapter's (`thumbs`: ./thumbs.tsx), else
+// those of its pages the library holds, a temporary gallery's too (the overview's own page grid). With neither, the row
+// has no arrow; it stands before Download, so one that comes moves no button.
+//
 // A series' Download (First chapter, or Next chapter where those before it are saved; Latest chapter or All chapters:
 // as the overview's asks, ./download.ts) and a chapter row's own Download (an icon at the row's
 // end) make those chapters the library's, joined in its series, and start the app's own download job for each that
@@ -30,8 +35,8 @@
 //
 // Where the source answers that its site wants something of the person themselves (the item, a chapter, a download),
 // the button for it stands beside the line (./asked.tsx: Sign in, or Open site).
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { Download, Lock } from 'lucide-react';
 import { formatBytes, formatCount } from '@lib/format.js';
 import { getLang } from '@lib/i18n.js';
@@ -51,8 +56,10 @@ import { tagToken } from '@/lib/library-search';
 import { cn } from '@/lib/utils';
 import { Backdrop } from '../overview/backdrop';
 import { MetaLine, TagTable } from '../overview/details';
-import { DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
+import { rowsOpenedAt, usePageGrids } from '../overview/grids';
+import { DownIcon, DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
 import { isEnded, type ChapterJobs } from '../overview/jobs';
+import { PageGrid, type GridEngine } from '../overview/parts';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
 import { addressOf, failureLine, lacks, searchIn, sourceName, sources, useHeld, useItem, useLink, type Chapter, type Held, type Item, type Tagged } from './data';
 import { Asked } from './asked';
@@ -60,7 +67,7 @@ import { askSeries, downloader, opener, seriesLines } from './download';
 import { useChapterJobs, useJob } from './jobs';
 import { heldCover, useCover } from './covers';
 import { Failure } from './parts';
-import { Thumbs } from './thumbs';
+import { ThumbGrid, Thumbs } from './thumbs';
 
 type Act = 'read' | 'download';
 // (`made`: the gallery a download was started for, by its ref, known here before the library's lookup has it.)
@@ -171,10 +178,12 @@ function InLibrary({ t }: { t: Translate }) {
   return <Badge variant="quiet" size="xs" className="browse-held">{t('browse.in_library')}</Badge>;
 }
 
-function ChapterRow({ t, source, chapter, held, jobs, busy, downloading, idle, failed, onRead, onDownload, onRetry }: {
-  t: Translate; source: string; chapter: Chapter; held?: Held; jobs: ChapterJobs; busy: boolean; downloading: boolean; idle: boolean; failed: unknown;
-  onRead: () => void; onDownload: () => void; onRetry: () => void;
+function ChapterRow({ t, source, chapter, held, jobs, grids, opened, busy, downloading, idle, failed, onRead, onDownload, onRetry }: {
+  t: Translate; source: string; chapter: Chapter; held?: Held; jobs: ChapterJobs; grids: GridEngine; opened: ReturnType<typeof rowsOpenedAt>;
+  busy: boolean; downloading: boolean; idle: boolean; failed: unknown; onRead: (page?: number) => void; onDownload: () => void; onRetry: () => void;
 }) {
+  const [open, setOpen] = useState(() => opened.has(chapter.ref));
+  const toggle = () => { opened.set(chapter.ref, !open); setOpen(!open); };
   const owned = !!held && !held.temp && held.pages;
   const { view, running } = downloadOf(t, useJob(jobs, held?.gid));
   const words = <span className="min-w-0 flex-1 truncate text-13 leading-[1.25]">{chapter.title}</span>;
@@ -189,25 +198,36 @@ function ChapterRow({ t, source, chapter, held, jobs, busy, downloading, idle, f
     );
   }
   const tip = running ? t('card.tip_stop_dl') : t('browse.download');
+  const pages = !!chapter.thumbs || !!held?.pages, expanded = pages && open;
   return (
     <li data-ref={chapter.ref} data-held={owned ? '' : undefined}>
-      <Card variant="row" hover className="flex items-center">
-        <button type="button" className="browse-chapter flex min-h-[38px] min-w-0 flex-1 items-center pointer-coarse:min-h-[44px] gap-[10px] py-[8px] pl-[12px] pr-[6px]"
-          disabled={busy || downloading} aria-busy={busy || undefined} onClick={onRead}>
-          {words}
-          {view && <JobBar view={view} />}
-          {failed != null && <span className="browse-failure max-w-[65%] shrink-0 text-12 text-muted-foreground" role="status">{failureLine(t, failed)}</span>}
-          {owned && <InLibrary t={t} />}
-          {busy && <Spinner size="sm" className="shrink-0" />}
-        </button>
-        <Asked t={t} source={source} error={failed} onClosed={onRetry} />
-        {/* Its Download (its Stop while its download runs); a chapter held whole keeps the button's place. */}
-        <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="44"
-          className={cn('browse-chapter-download mr-[5px] shrink-0 pointer-coarse:mr-0', running && 'cancelling', !running && owned && held!.whole && 'invisible')}
-          aria-label={tip} data-tip={tip} disabled={!running && (!idle || (owned && held!.whole))} aria-busy={downloading || undefined}
-          onClick={() => (running ? intent.stopDownload(held!.gid).catch(() => {}) : onDownload())}>
-          {running ? <StopIcon className="size-[13px]" /> : downloading ? <Spinner size="sm" /> : <Download />}
-        </Button>
+      <Card variant="row" hover className={cn(expanded && 'expanded')}>
+        <div className="flex items-center">
+          <button type="button" className="browse-chapter flex min-h-[38px] min-w-0 flex-1 items-center pointer-coarse:min-h-[44px] gap-[10px] py-[8px] pl-[12px] pr-[6px]"
+            disabled={busy || downloading} aria-busy={busy || undefined} onClick={() => onRead()}>
+            {words}
+            {view && <JobBar view={view} />}
+            {failed != null && <span className="browse-failure max-w-[65%] shrink-0 text-12 text-muted-foreground" role="status">{failureLine(t, failed)}</span>}
+            {owned && <InLibrary t={t} />}
+            {busy && <Spinner size="sm" className="shrink-0" />}
+          </button>
+          <Asked t={t} source={source} error={failed} onClosed={onRetry} />
+          {pages && (
+            <Button variant="ghost" size="icon-md" coarse="44" className="ch-ibtn ch-expand shrink-0" aria-expanded={expanded}
+              aria-label={t(expanded ? 'ov.hide_pages' : 'ov.show_pages')} data-tip={t(expanded ? 'ov.hide_pages' : 'ov.show_pages')} onClick={toggle}>
+              <DownIcon />
+            </Button>
+          )}
+          {/* Its Download (its Stop while its download runs); a chapter held whole keeps the button's place. */}
+          <Button variant="ghost" tone="warning" rest="tone" size="icon" coarse="44"
+            className={cn('browse-chapter-download mr-[5px] shrink-0 pointer-coarse:mr-0', running && 'cancelling', !running && owned && held!.whole && 'invisible')}
+            aria-label={tip} data-tip={tip} disabled={!running && (!idle || (owned && held!.whole))} aria-busy={downloading || undefined}
+            onClick={() => (running ? intent.stopDownload(held!.gid).catch(() => {}) : onDownload())}>
+            {running ? <StopIcon className="size-[13px]" /> : downloading ? <Spinner size="sm" /> : <Download />}
+          </Button>
+        </div>
+        {chapter.thumbs ? expanded && <ThumbGrid t={t} source={source} itemRef={chapter.ref} count={chapter.length ?? 0} onRead={onRead} className="ch-pages" />
+          : held?.pages && <PageGrid engine={grids} gid={held.gid} open={expanded} version={held} className="ch-pages" />}
       </Card>
     </li>
   );
@@ -223,6 +243,9 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const { data: held } = useHeld(source, refs);
   const opening = useOpen(source, item, held);
   const jobs = useChapterJobs();
+  const grids = usePageGrids(t);
+  const { key: entry } = useLocation();
+  const opened = useMemo(() => rowsOpenedAt(entry), [entry]);
   // A single work's own download (its gallery: the library's, else the one Download just made).
   const single = item && !item.chapters ? held?.get(item.ref)?.gid ?? opening.made[item.ref] : undefined;
   const { view: singleJob, running: singleRuns } = downloadOf(t, useJob(jobs, single));
@@ -313,9 +336,9 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
           </Eyebrow>
           <ol className="m-0 flex list-none flex-col gap-[6px] p-0">
             {item.chapters.map((c, i) => (
-              <ChapterRow key={`${i}:${c.ref}`} t={t} source={source} chapter={c} held={held?.get(c.ref)} jobs={jobs} busy={opening.ref === c.ref && opening.what === 'read'}
+              <ChapterRow key={`${i}:${c.ref}`} t={t} source={source} chapter={c} held={held?.get(c.ref)} jobs={jobs} grids={grids} opened={opened} busy={opening.ref === c.ref && opening.what === 'read'}
                 downloading={opening.ref === c.ref && opening.what === 'download'} idle={opening.ref == null} failed={failedOf(c.ref)}
-                onRead={() => opening.read(c.ref, c)} onDownload={() => opening.download(c.ref, c)} onRetry={opening.retry} />
+                onRead={(page) => opening.read(c.ref, c, page)} onDownload={() => opening.download(c.ref, c)} onRetry={opening.retry} />
             ))}
           </ol>
         </>

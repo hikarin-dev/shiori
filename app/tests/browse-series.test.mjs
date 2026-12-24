@@ -100,6 +100,16 @@ const inSeries = (gid, ids) => until(async () => {
 }, `series ${ids}`);
 const picture = (n) => new Blob([new Uint8Array([n])], { type: 'image/webp' });
 
+test('a kept chapter of a source this window doesn\'t reach: its keep told to whoever supplies the source, nothing asked here', async () => {
+  const s = standIn({ chapters: 2 });
+  const [gid] = Object.values(await readAll(page({ after() {} }, s.engine, { listen: false }), s.engine, 'afar', [0]));
+  const told = [], asked = s.asked.item;
+  const engine = { ...s.engine, sources: () => [], runsInstalled: async () => false };
+  const series = createSeries({ engine, reading: createReading({ engine, signal: () => {}, observe: () => () => {} }), tell: async (...args) => { told.push(args); } });
+  await series.join(gid);
+  assert.deepEqual([told, s.asked.item - asked], [[[String(gid), 'alpha']], 0]);
+});
+
 test('one kept chapter makes its series with every chapter of the source, in its order: the rest empty, the locked ones listed locked', async (t) => {
   const s = standIn({ chapters: 6, locked: [2, 3] });
   const p = page(t, s.engine);

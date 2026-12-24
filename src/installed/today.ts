@@ -10,7 +10,7 @@
 //   search(query, next, details?, how?)    → the same
 //   item(ref)                              → a work { ref, title, cover?, details?, direction?, length?, thumbs?, short?, extra?,
 //                                            versions }, or a series, the same with `chapters: [{ ref, title, locked, length?,
-//                                            extra? }]` for length and thumbs
+//                                            thumbs?, extra? }]` for length and thumbs
 //   thumbs(ref, next)                      → { items: [{ page, picture }], next }
 //   cover(value)                           → { bytes, type }
 //   link(ref)                              → an address, or null
@@ -24,9 +24,11 @@
 //   reads(address), of all of them        → { source, ref }, or null
 // A picture (a cover, a thumbnail) is handed out as a value of its own, the model's picture as JSON, and taken back
 // by cover(). `short` is the short id shown for a card or an item. Card details: a source whose list answers carry
-// them (`details: 'inline'`) gives them with its cards; one whose cards cost a request each (`'apart'`) is listed
+// them (`details: 'inline'`) gives them with its cards; one whose cards cost requests of their own (`'apart'`) is listed
 // `detailsApart`, so the page asks the part again told its details show, and they come from `detailsOf` over the same
-// cards (the list's answer is kept), behind everything else on the source.
+// cards (the list's answer is kept), behind everything else on the source. One whose cards cost a request each (`'each'`)
+// is listed `detailsApart: 'each'`: the page names one card of the part by its ref (`details` that ref), and is answered
+// that card alone, so each shows as soon as it is known.
 // A call on a ref is handed what the source kept of it (./reading.ts known). What a gallery made from an item stores of
 // the source's own: its `extra` (a chapter's, and its series' item's), as the source gave it, and `versions`, the
 // source's version (null: a working folder's, which has none) and the spec's that read it (L6.2).
@@ -43,7 +45,7 @@ import type { Reading } from './reading.ts';
 type Named = string | { id: string; name: string };
 export interface TodaySource {
   id: string; name: string; names?: Record<string, string>; unreleased?: true;
-  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean; signIn?: true;
+  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean | 'each'; signIn?: true;
 }
 export interface TodayFilter { id: string; name?: string; kind: Filter['kind']; on?: string[]; options?: Named[]; default?: Json }
 export interface Tagged { type: string; name: string }
@@ -51,7 +53,7 @@ export interface Details { numPages?: number; numChapters?: number; tags?: Tagge
 export interface Entry { ref: string; title: string; cover?: string; details?: Details; short?: string }
 export interface TodayItem extends Entry {
   direction?: string; length?: number; thumbs?: boolean; extra?: Json;
-  chapters?: { ref: string; title: string; locked: boolean; length?: number; extra?: Json }[];
+  chapters?: { ref: string; title: string; locked: boolean; length?: number; thumbs?: boolean; extra?: Json }[];
 }
 export interface TodayThumb { page: number; picture: string | { picture: string; x: number; y: number; w: number; h: number } }
 /** `page`, with the code `check`: the site's page a person passes what it shows them first on. */
@@ -69,7 +71,7 @@ export function sourceOf(p: Listed): TodaySource | null {
     ...(m.filters ? { filters: m.filters.map(filterOf) } : {}),
     ...(m.search?.sorts ? { sorts: m.search.sorts.map(named) } : {}),
     ...(searched(m).length ? { tags: searched(m) } : {}),
-    detailsApart: m.details === 'apart',
+    detailsApart: m.details === 'each' ? 'each' : m.details === 'apart',
     ...(signsIn(p) ? { signIn: true } : {}),
   };
 }
@@ -149,7 +151,7 @@ export function cardOf(card: Card, m: Manifest, short?: string): Entry {
 }
 /** A chapter's row: its number and its title, else its ref; its page count where the list says it, and its `extra`. */
 export const chapterOf = (c: Chapter) => ({ ref: c.ref, title: [c.number !== undefined ? `#${c.number}` : '', c.title ?? ''].filter(Boolean).join(' ') || c.ref, locked: !!c.lock,
-  ...(c.pages !== undefined ? { length: c.pages } : {}), ...(c.extra !== undefined ? { extra: c.extra } : {}) });
+  ...(c.pages !== undefined ? { length: c.pages } : {}), ...(c.thumbs ? { thumbs: true } : {}), ...(c.extra !== undefined ? { extra: c.extra } : {}) });
 /** An item: a series with its chapters (`chapters` its roster), else a single work (`chapters` null). */
 export function itemOf(item: Item, chapters: Chapter[] | null, m: Manifest, short?: string): TodayItem {
   const direction = item.direction ?? m.defaults?.direction, details = detailsOf(item, m, true);
@@ -209,7 +211,9 @@ async function answer(reading: Reading, source: string | null, call: string, arg
   const short = (s: Source, ref: string) => s.shortId(ref).catch(() => undefined);
   const part = async (s: Source, asked: Promise<Part<Card>>) => {
     const { items, next: after } = await asked;
-    const cards = args[2] === true && m.details === 'apart' && items.length ? await s.detailsOf(items) : items;
+    const wanted = typeof args[2] === 'string' ? items.filter((card) => card.ref === args[2]) : items;
+    const told = !!args[2] && (m.details === 'apart' || m.details === 'each') && wanted.length > 0;
+    const cards = told ? await s.detailsOf(wanted) : wanted;
     reading.cards(source, cards);
     return { items: await Promise.all(cards.map(async (card) => cardOf(card, m, await short(s, card.ref)))), next: after };
   };

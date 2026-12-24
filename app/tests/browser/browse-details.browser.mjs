@@ -86,6 +86,28 @@ test('a helper is told its details are shown for a list\'s grid alone, one reque
   assert.equal(await page.$$eval('.browse-row :is(.card-meta, .card-tags)', (els) => els.length), 0);
 });
 
+test('a helper whose cards cost it a request each: asked a card at a time, a few at once, each card\'s details shown as they come; those of a grid left are not asked', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const context = await browser.createBrowserContext();
+  t.after(() => context.close().catch(() => {}));
+  const each = { sources: [{ ...SIDE, detailsApart: 'each' }], detailsAfter: 700 };
+  const asked = (page) => page.evaluate(() => globalThis.__helper.asked.filter((m) => m.type === 'EXT_BROWSE' && m.call === 'list' && m.args[2]).map((m) => m.args[2]));
+  const page = await open(t, context, '/browse?source=side&list=latest', { helper: each });
+  const shown = () => document.querySelectorAll('.browse-grid .browse-card[data-ref] .card-tags > *').length;
+  assert.equal(await until(page, shown, null, { what: 'the first cards\' tags' }) < 6, true, 'the first show while the rest are still to come');
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref] .card-tags > *').length === 6, null, { what: 'every card\'s' });
+  assert.deepEqual(await asked(page), Array.from({ length: 6 }, (_, i) => `side-latest-${i}`), 'in the cards\' order, each once');
+  assert.deepEqual((await cards(page))[5], { meta: '15 pages', chips: ['artist:helper artist'], height: (await cards(page))[0].height });
+
+  const left = await open(t, context, '/browse', { helper: each });
+  await until(left, () => document.querySelectorAll('.browse-row a.browse-card').length === 6, null, { what: 'the row' });
+  await left.click('.browse-row-link');
+  await until(left, () => globalThis.__helper.asked.filter((m) => m.args?.[2]).length === 3, null, { what: 'three asked' });
+  await left.goBack();
+  await sleep(1600);
+  assert.deepEqual(await asked(left), ['side-latest-0', 'side-latest-1', 'side-latest-2'], 'the rest never asked for');
+});
+
 test('a series\' chapter count in the page count\'s place, in the library\'s words; one its plain answer carries shows with the cards, the later details added to it', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const context = await browser.createBrowserContext();

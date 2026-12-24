@@ -88,6 +88,7 @@ test('an item: a series with its chapters, or a single work with its length and 
     chapters: [{ ref: 'c1', title: '#1 Start', locked: false }, { ref: 'c2', title: '#2', locked: false }, { ref: 'c3', title: 'Extra', locked: true }, { ref: 'c4', title: 'c4', locked: false }],
   });
   assert.deepEqual(chapterOf({ ref: 'v', kind: 'volume', number: 3 }), { ref: 'v', title: '#3', locked: false });
+  assert.deepEqual(chapterOf({ ref: 'p', number: 4, pages: 9, thumbs: true }), { ref: 'p', title: '#4', locked: false, length: 9, thumbs: true });
   // A Japanese title the same as the one shown says nothing more.
   assert.equal(itemOf({ ref: 'j', title: 'タイトル' }, null, manifest({ defaults: { title: 'ja' } })).details, undefined);
 });

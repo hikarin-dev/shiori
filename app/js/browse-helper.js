@@ -3,11 +3,11 @@
 // after its own (browse.js listed), and asks the helper whatever the page asks of one. Two requests, both optional for
 // a helper (one that answers neither adds nothing):
 //
-//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts?, tags?, installed? }] }
+//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts?, tags?, detailsApart?, installed? }] }
 //       What it offers now: `lists` as the built-in sources' registry gives them (a kind the page has a word for,
 //       'popular', 'latest', 'ongoing', or { id, name } shown as given), `search` whether it searches, and a search's
 //       `filters`, `sorts` and `tags` (the kinds of tag it takes) as a built-in source's entry declares them
-//       (sources/README.md), and `installed` where it is one the person installed from a repository. Asked the first
+//       (sources/README.md), `detailsApart: 'each'` where a card's details cost a request each (below), and `installed` where it is one the person installed from a repository. Asked the first
 //       time the page lists sources and again whenever the bridge says it is ready; the last answer is kept in this
 //       browser (`shiori-helper-sources`) so the next page load shows the same at once, and replaced by the next
 //       (an answer of none is not kept: where no helper answers, nothing is written).
@@ -20,7 +20,8 @@
 //                      (`details` as sources/README.md has them; asked as list(kind, next, true) or search(query,
 //                      next, true) where the page shows them, a grid, after the same part asked without: the cards
 //                      are shown from that answer and wait for nothing, their details filled in when this one comes;
-//                      none for a front row)
+//                      none for a front row; of a source with `detailsApart: 'each'` a card at a time: the card's ref
+//                      in place of `true`, the part answered with that card alone)
 //         item(ref)    → as a built-in module's (sources/README.md), and the page count of what is read: a single
 //                        work's `length`, or each chapter's; a chapter its list gives none for is asked item() of
 //                        its own ref as it is opened, which answers its `length` (browse-read.js)
@@ -51,7 +52,7 @@ function sourceOf(s) {
   // and tagsOf keep what the page may use.)
   return { id: String(s.id), name: String(s.name ?? s.id), lists, search: !!s.search,
     ...(Array.isArray(s.filters) ? { filters: s.filters } : {}), ...(Array.isArray(s.sorts) ? { sorts: s.sorts } : {}),
-    ...(Array.isArray(s.tags) ? { tags: s.tags } : {}), ...(s.installed === true ? { installed: true } : {}) };
+    ...(Array.isArray(s.tags) ? { tags: s.tags } : {}), ...(s.detailsApart === 'each' ? { detailsApart: 'each' } : {}), ...(s.installed === true ? { installed: true } : {}) };
 }
 const sourcesOf = (list) => {
   const out = [];
