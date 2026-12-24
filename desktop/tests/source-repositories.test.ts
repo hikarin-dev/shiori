@@ -97,7 +97,7 @@ test('a file that isn\'t the one the index names, and a package that can\'t run 
   const m = made([{ manifest: manifest() }, { manifest: manifest({ id: 'checked' }), entry: { needs: ['check'] } }, { manifest: manifest({ id: 'later' }), entry: { spec: '9.0' } },
     { manifest: manifest({ id: 'sly' }), entry: { hosts: ['example.org'] } }]);
   const added = stateOf(await m.ask('add', HOME));
-  assert.deepEqual(added.sources.map((s) => [s.id, !!s.unavailable]), [['example', false], ['checked', true], ['later', true], ['sly', false]]);
+  assert.deepEqual(added.sources.map((s) => [s.id, s.unavailable]), [['example', undefined], ['checked', 'here'], ['later', 'update'], ['sly', undefined]], 'a newer app is said to be needed only where one would run it');
   writeFileSync(join(m.web, 'packages/example/1/source.js'), `${SCRIPT}// more`);
   // ('sly': its manifest reaches more than its entry in the index says.)
   for (const id of ['example', 'checked', 'later', 'sly', 'none']) assert.equal(codeOf(await m.ask('install', INDEX, id)), 'failed', id);
