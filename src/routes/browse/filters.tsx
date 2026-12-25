@@ -16,7 +16,7 @@ import { useNavigate } from 'react-router';
 import { Funnel } from 'lucide-react';
 import { valuesOf } from '@lib/browse.js';
 import { getLang } from '@lib/i18n.js';
-import { Choice } from '@/components/choice';
+import { Choice, folds } from '@/components/choice';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
@@ -74,7 +74,7 @@ export function FiltersButton({ t, place }: { t: Translate; place: Place }) {
         <Funnel />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent id="browseFiltersDialog" size="xl" aria-labelledby="browseFiltersTitle">
+        <DialogContent id="browseFiltersDialog" size="xl" top={filters.some(folds)} aria-labelledby="browseFiltersTitle">
           <DialogHeader><DialogTitle id="browseFiltersTitle">{t('browse.filters_title', { source: source.name })}</DialogTitle></DialogHeader>
           <div className="flex flex-col gap-[14px]">
             {filters.map((f) => (

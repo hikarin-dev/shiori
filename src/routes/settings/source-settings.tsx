@@ -5,7 +5,7 @@
 // one is kept is known here, and it can be replaced or removed.
 import { useState } from 'react';
 import { getLang } from '@lib/i18n.js';
-import { Choice, type ChoiceValue } from '@/components/choice';
+import { Choice, folds, type ChoiceValue } from '@/components/choice';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -48,7 +48,7 @@ export function SourceSettings({ source, settings, save, onClose }: {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent id="sourceSettings" size="xl" aria-labelledby="sourceSettingsTitle">
+      <DialogContent id="sourceSettings" size="xl" top={settings.some((s) => folds(s.setting))} aria-labelledby="sourceSettingsTitle">
         <DialogHeader><DialogTitle id="sourceSettingsTitle">{t('repo.settings_of', { source })}</DialogTitle></DialogHeader>
         <div className="flex flex-col gap-[14px]">
           {settings.map((s) => {

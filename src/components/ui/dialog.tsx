@@ -13,6 +13,8 @@
 //            (an operation, reader settings) · lg 520 (About) · xl 620 (the library filter) · 2xl
 //            760 (the advanced options, page properties) · 3xl 960 (feedback) · 4xl 1120 (the
 //            benchmark).
+//   top      held by its top, a tenth of the window down, and not centred: where a press inside opens a part
+//            that makes it taller, so what was pressed stays under the pointer.
 //   layer    dialog (the pages' own dialogs), over (a dialog over the reader's own chrome and its
 //            settings, which reach 430: page properties, feedback) or notice (notice.js's, over
 //            everything else, the toast included).
@@ -115,13 +117,14 @@ type ContentProps = Omit<DialogPrimitive.Popup.Props, 'className'> & {
   size?: Size;
   layout?: Layout;
   layer?: keyof typeof LAYER;
+  top?: boolean;
   still?: boolean;
   className?: string;
   backdropClassName?: string;
   children?: ReactNode;
 };
 
-function DialogContent({ size = 'sm', layout = 'simple', layer = 'dialog', still, className, backdropClassName, children, ...props }: ContentProps) {
+function DialogContent({ size = 'sm', layout = 'simple', layer = 'dialog', top, still, className, backdropClassName, children, ...props }: ContentProps) {
   const inner = (
     <LayoutContext.Provider value={layout}>
       {layout === 'simple' ? <div data-slot="dialog-contents" className={SIMPLE_CONTENTS}>{children}</div> : children}
@@ -131,7 +134,7 @@ function DialogContent({ size = 'sm', layout = 'simple', layer = 'dialog', still
     return <div data-slot="dialog" data-layout={layout} className={cn(box({ size, layout }), className)} {...(props as ComponentProps<'div'>)}><StillContext.Provider value>{inner}</StillContext.Provider></div>;
   }
   const popup = (
-    <DialogPrimitive.Popup data-slot="dialog" data-layout={layout} className={cn(box({ size, layout }), className)} {...props}>{inner}</DialogPrimitive.Popup>
+    <DialogPrimitive.Popup data-slot="dialog" data-layout={layout} className={cn(box({ size, layout }), top && 'mt-[max(0px,calc(10dvh-16px))] max-h-[calc(90dvh-16px)] self-start', className)} {...props}>{inner}</DialogPrimitive.Popup>
   );
   return (
     <DialogPrimitive.Portal>
