@@ -1,10 +1,11 @@
-/* themes.css — the look a person chooses in Settings → Appearance, as five choices on <html>, each
+/* themes.css — the look a person chooses in Settings → Appearance, as choices on <html>, each
    answered here on its own: start.js sets them before the first paint, src/lib/appearance.ts when a
    choice changes.
      html[data-theme]   a theme: one file in themes/ (below), standing alone;
      html[data-mode]    dark or light, which every theme has;
      html[data-accent]  the brand colour, one for every theme;
      html[data-nav]     the navigation bar: full (the window's width, a line under it) or floating;
+     html[data-dock]    where a phone's bar stands: bottom or top (phone-bar.css);
      html[data-border]  how sections and cards stand out: solid (a frame) or shadow (no frame, a soft shadow);
      html[data-cover]   a library card's cover: to the card's edges (full) or set in from them (inset).
    Any theme takes any accent, bar, border and cover: those read the theme's tokens and name no theme.
@@ -68,8 +69,7 @@
    shadow's corners keep the bar's own centres. A shadow, not a box behind the bar: a box of the bar's
    own would be drawn over the bar's ground.) Its edge is the border style's: a 1px ring drawn outside
    it (a frame would take room from its contents), or the soft shadow. ── */
-:root[data-nav="floating"] { --header-room: 72px; }   /* 16px from the top, 56px high */
-@media (max-width: 600px) { :root[data-nav="floating"] { --header-room: 62px; } }   /* 8px and 54px */
+:root[data-nav="floating"] { --header-room: calc(72px + var(--safe-top)); }   /* 16px from the top, 56px high */
 
 /* ── The border style, shadow: a Settings section a card without a frame, on a soft shadow (tokens
    whatever draws its own sections beside the app's reads too: tokens.css, the --shiori-* names). ── */
@@ -80,17 +80,12 @@
 
 @layer components {
   :root[data-nav="floating"] .app-header {
-    top: 16px; height: 56px; margin: 0 24px 16px; padding: 0 18px;
+    top: calc(16px + var(--safe-top)); height: 56px; margin: 0 24px calc(16px + var(--safe-top)); padding: 0 18px;
     border: 0; border-radius: var(--radius-pill);
     --header-fade: 0 -1996px 8px 2000px var(--background);
     box-shadow: 0 0 0 1px var(--border), var(--header-fade);
   }
   :root[data-nav="floating"][data-border="shadow"] .app-header { box-shadow: var(--float-shadow), var(--header-fade); }
-  @media (max-width: 600px) {
-    :root[data-nav="floating"] .app-header { top: 8px; margin: 0 8px 8px; padding: 0 14px; height: 54px; }
-    /* With a search it is two rows: no longer a pill. */
-    :root[data-nav="floating"] .app-header:has(.search-wrap) { height: auto; min-height: 54px; padding: 8px 12px; border-radius: 28px; }
-  }
   /* The overview's backdrop (and Browse's item view's: overview/backdrop.tsx) under a floating bar: from the
      window's top, round the bar as at the window's sides, ending as far under the header's room as under a full
      bar. The band the bar stands in, down to where its fade ends, is the page's own then (.ov-band): the page's
@@ -149,7 +144,7 @@
     background: var(--brand, #ed2754) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Cg transform='rotate(-6 48 48)'%3E%3Cpath d='M28 28c0-10 6-15 15-15h10c9 0 15 5 15 15v44c0 7-5 9-10 5L48 68 38 77c-5 4-10 2-10-5z' fill='%23fff'/%3E%3Ccircle cx='40' cy='42' r='3.4' fill='%230d0d0f'/%3E%3Ccircle cx='56' cy='42' r='3.4' fill='%230d0d0f'/%3E%3Ccircle cx='34.5' cy='49' r='3.8' fill='%23ff9db0'/%3E%3Ccircle cx='61.5' cy='49' r='3.8' fill='%23ff9db0'/%3E%3Cpath d='M45 47q3 3.5 6 0' fill='none' stroke='%230d0d0f' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
   }
   :root[data-theme] .brand-icon img { visibility: hidden; }
-  :root[data-theme] .app-header .brand-icon { width: 28px; height: 28px; }
+  :root[data-theme] :is(.app-header, .phone-bar) .brand-icon { width: 28px; height: 28px; }
   :root[data-theme] .brand-text { font-size: 19px; font-weight: 800; line-height: 24px; letter-spacing: 0; }
 
   /* ── The header ── */

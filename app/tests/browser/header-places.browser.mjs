@@ -118,32 +118,35 @@ for (const scale of [1, 1.25, 1.5]) {
   });
 }
 
-test('at a phone\'s width the logo is as far from the side on every page; Settings, Tasks, the overview and Browse are the same in every part', async (t) => {
+test('on a phone a change of page moves nothing of the bar: it stands, and its five items in it, in one place on every page', async (t) => {
   if (!browsers[1]) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
-  for (const width of [600, 520, 390, 320]) {
+  const there = (page, name) => until(page, (name) => document.querySelector('#phoneHere')?.getAttribute('aria-label').startsWith(`${name}.`), name, { what: name });
+  for (const width of [600, 390, 320]) {
     const page = await open(1, width, '/library');
-    await shown.library(page);
-    const logo = () => page.evaluate(() => { const b = document.querySelector('.app-header .brand-icon').getBoundingClientRect(); return [b.left, b.width, b.height]; });
-    const places = { library: await logo() };
-    await go(page, '/settings');
-    await shown.settings(page);
+    await page.setViewport({ width, height: 844, hasTouch: true, isMobile: true });   // (loads the page again)
+    await there(page, 'Library');
     await settle(page);
-    places.settings = await logo();
-    // Settings ↔ Tasks ↔ the overview ↔ Browse: one shape of header, every part in one place.
-    await page.evaluate(record);
-    for (const [path, name] of [['/tasks', 'tasks'], [page.series, 'overview'], ['/browse', 'browse'], ['/settings', 'settings'], ['/tasks', 'tasks']]) {
+    await page.evaluate(() => { window.__stayed = true; });
+    await page.evaluate(() => {
+      window.__seen = new Set();
+      const look = () => {
+        const at = (el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 100) / 100).join(); };
+        window.__seen.add([document.querySelector('.phone-bar'), ...document.querySelectorAll('.phone-item')].map((el) => (el ? at(el) : 'gone')).join(' | '));
+        window.__frame = requestAnimationFrame(look);
+      };
+      look();
+    });
+    for (const [path, name] of [['/settings', 'Settings'], ['/tasks', 'Tasks'], [page.series, 'Overview'], ['/browse', 'Browse'], ['/library', 'Library']]) {
       await go(page, path);
-      await shown[name](page);
+      await there(page, name);
       await settle(page);
     }
-    const { seen } = await recorded(page);
-    for (const [part, at] of Object.entries(seen)) assert.deepEqual(at.filter((p) => p !== '-').length, 1, `${width}: the ${part} stood in one place between Settings, Tasks, the overview and Browse (${at.join(' | ')})`);
-    places.tasks = await logo();
-    assert.deepEqual(places.settings, places.library, `${width}: the logo on Settings where the library has it`);
-    assert.deepEqual(places.tasks, places.library, `${width}: the logo on Tasks where the library has it`);
-    assert.equal(places.library[0], 12, `${width}: 12px in`);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, true, `${width}: nothing runs past the side`);
+    const seen = await page.evaluate(() => { cancelAnimationFrame(window.__frame); return [...window.__seen]; });
+    assert.equal(seen.length, 1, `${width}: ${seen.join('\n')}`);
+    assert.equal(seen[0].split(' | ').length, 6);
+    assert.equal(await page.evaluate(() => window.__stayed), true, `${width}: no page load`);
     assert.deepEqual(page.problems, []);
     await page.close();
   }
 });
+

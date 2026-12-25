@@ -183,7 +183,7 @@ test('the header\'s and the toolbar\'s geometry: the page menu where it stands o
   assert.deepEqual([seeAll.search.top, seeAll.search.height, seeAll.search.right - seeAll.search.left], [front.search.top, front.search.height, 670], 'the search box as on the front, its whole width');
   assert.deepEqual([seeAll.wide, seeAll.past], [0, []], 'room for it all');
   // The toolbar where the library's stands: its top, its height, 12 between its controls, in the middle, the cards as far under it.
-  for (const viewport of [{ width: 1280, height: 900 }, { width: 760, height: 900 }, { width: 390, height: 844, hasTouch: true, isMobile: true }]) {
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 760, height: 900 }]) {
     const lib = await open(t, '/library', viewport);
     await until(lib, () => !!document.querySelector('.toolbar #filterBtn'), null, { what: 'the library' });
     await lib.evaluate(() => document.fonts.ready);
@@ -194,7 +194,7 @@ test('the header\'s and the toolbar\'s geometry: the page menu where it stands o
     const browse = await header(own);
     assert.deepEqual([browse.tools.top, browse.tools.bottom, browse.tools.gaps, browse.tools.off], [library.tools.top, library.tools.bottom, [12], 0], `${viewport.width}: the toolbar's controls where the library's are`);
     assert.deepEqual(library.tools.gaps.at(-1), 12);
-    assert.equal(browse.cards - browse.tools.bottom, viewport.isMobile ? 10 : 12, `${viewport.width}: the cards under it`);
+    assert.equal(browse.cards - browse.tools.bottom, 12, `${viewport.width}: the cards under it`);
     assert.deepEqual([browse.search.top, browse.search.height, browse.settings], [library.search.top, library.search.height, library.settings], `${viewport.width}: the search box and Settings at the library's height`);
     assert.deepEqual([browse.wide, browse.past], [0, []]);
     // A source's one list, named where the Select would stand: in the toolbar's middle, within its height.
@@ -204,20 +204,19 @@ test('the header\'s and the toolbar\'s geometry: the page menu where it stands o
     assert.ok(named.tools.top >= browse.tools.top && named.tools.bottom <= browse.tools.bottom && Math.abs(named.tools.off) <= 0.5, `${viewport.width}: the one list's name in the toolbar`);
     assert.equal(named.cards, browse.cards, `${viewport.width}: the cards where they are under a Select`);
   }
+  // On a phone: the toolbar and the cards where the library's are, under the page's name; a long one of a source cut short.
+  const phoneView = { width: 390, height: 844, hasTouch: true, isMobile: true };
+  const under = (page) => page.evaluate(() => { const top = (sel) => document.querySelector(sel).getBoundingClientRect().top; return [top('.phone-title'), top('.toolbar > *, .browse-toolbar > :not(.sr-only)'), top('#grid, .browse-grid')]; });
+  const lib = await open(t, '/library', phoneView);
+  await until(lib, () => !!document.querySelector('.toolbar #filterBtn') && !!document.querySelector('.phone-title'), null, { what: 'the library' });
+  const placed = await under(lib);
   for (const width of [390, 320]) {
-    const phone = await open(t, '/browse?source=beta&list=ongoing', { width, height: 844, hasTouch: true, isMobile: true });
+    const phone = await open(t, '/browse?source=gamma&list=popular', { ...phoneView, width });
+    await grid(phone, '?source=gamma&list=popular', 9);
+    assert.deepEqual(await under(phone), placed, `${width}: under the source's name as the library's under its`);
+    await phone.goto(`${origin}/browse?source=beta&list=ongoing`, { waitUntil: 'load' });
     await grid(phone, '?source=beta&list=ongoing', 6);
-    const h = await header(phone);
-    assert.equal(h.inner, width);
-    assert.deepEqual([h.word, h.wide, h.past], [null, 0, []], `${width}: the brand's word giving way, nothing past the window`);
-    assert.ok(h.source.left > h.menu.right && h.source.right <= h.settings.left && h.source.top < h.search.top, `${width}: the source between the page menu and Settings, the search on the row under them`);
-    assert.equal(h.sourceCut, true, `${width}: the source's long name cut short`);
-    // Over an item (no search box): one band, the same.
-    await phone.goto(`${origin}/browse?source=beta&item=beta-ongoing-1`, { waitUntil: 'load' });
-    await until(phone, () => !!document.querySelector('.browse-item #browseTitle'), null, { what: 'the item' });
-    const item = await header(phone);
-    assert.deepEqual([item.header.height, item.word, item.wide, item.past, item.sourceCut], [54, null, 0, [], true], `${width}, an item: one band`);
-    assert.ok(item.source.right <= item.settings.left);
+    assert.deepEqual(await phone.evaluate(() => [document.documentElement.scrollWidth - innerWidth, document.querySelector('.phone-title').getBoundingClientRect().height]), [0, 28], `${width}: a long name on one line`);
   }
 });
 
@@ -229,15 +228,13 @@ const settingsAt = async (page, path, ready) => {
   return page.evaluate(() => { const r = document.getElementById('settingsBtn').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
 };
 
-// (On a phone a header with a search is two rows, its search the second: the library's, the front's and a grid's;
-// one with none is one band: the Tasks page's and an item's.)
 test('the header\'s Settings button where the Tasks page and the library have it; it opens Settings', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
-  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844, hasTouch: true, isMobile: true }]) {
+  for (const viewport of [{ width: 1280, height: 900 }]) {
     const page = await open(t, '/browse', viewport);
     const tasks = await settingsAt(page, '/tasks', () => !!document.getElementById('stopAllBtn'));
     const library = await settingsAt(page, '/library', () => !!document.getElementById('safeBtn'));
-    if (!viewport.isMobile) assert.deepEqual(library, tasks, 'the library\'s and the Tasks page\'s');
+    assert.deepEqual(library, tasks, 'the library\'s and the Tasks page\'s');
     for (const [path, as] of [['/browse', library], ['/browse?source=beta&list=ongoing', library], ['/browse?source=alpha&item=alpha-popular-1', tasks]]) {
       assert.deepEqual(await settingsAt(page, path, () => !!document.querySelector('main.browse-page') && !!document.getElementById('settingsBtn')), as, `${viewport.width} ${path}: where the other pages have it`);
     }

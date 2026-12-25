@@ -119,10 +119,10 @@ const header = (page) => page.evaluate((parts) => {
 
 test('the library\'s header with the button: every other part where it stands without it, at every width; nothing overlaps or runs past the side', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
-  const widths = [1600, 1401, 1400, 1280, 1000, 760, 601, 600, 520, 430, 390, 375, 360, 320];
+  const widths = [1600, 1401, 1400, 1280, 1000, 760, 601];   // (600px and under: the phone's bar, phone-bar.browser.mjs)
   let word = null;   // the button's width, the first seen
   for (const coarse of [false, true]) for (const width of widths) {
-    if (coarse && width > 600) continue;
+    if (coarse && width > 1000) continue;
     const viewport = { width, height: 800, ...(coarse ? { hasTouch: true, isMobile: true } : {}) };
     const at = `${width}${coarse ? ' (a finger)' : ''}`;
     const seen = [];
@@ -144,16 +144,9 @@ test('the library\'s header with the button: every other part where it stands wi
     const [x, y, w, h] = withIt.button, [sx, sy, sw, sh] = withIt.search;
     assert.ok(w > 50 && w < 90 && h === (coarse ? 40 : 28), `${at}: its word alone, a ${coarse ? 'finger' : 'pointer'}'s height (${withIt.button})`);
     assert.equal(w, word ??= w, `${at}: as wide at every window's width`);
-    if (width > 600) {
-      // On the bar, 10px after the search, which gives way, its middle on the search's.
-      assert.ok(Math.abs((y + h / 2) - (sy + sh / 2)) < 0.5 && Math.abs(x - (sx + sw + 10)) < 0.02 && sw <= without.search[2],
-        `${at}: 10px after the search, which gave way (${withIt.button} / ${withIt.search} of ${without.search[2]})`);
-    } else {
-      // On a phone, on the search's row, 8px after it, its middle on the search's: the first row as it is without it.
-      assert.ok(Math.abs((y + h / 2) - (sy + sh / 2)) < 0.5 && Math.abs(x - (sx + sw + 8)) < 0.02, `${at}: beside the search, on its row (${withIt.button} / ${withIt.search})`);
-      assert.deepEqual([sx, sy, sh], [without.search[0], without.search[1], without.search[3]], `${at}: the search starts where it did, as tall`);
-      assert.ok(Math.abs(x + w - (withIt.parts['#settingsBtn'][0] + withIt.parts['#settingsBtn'][2])) < 0.5, `${at}: its right edge the header's last button's`);
-    }
+    // 10px after the search, which gives way, its middle on the search's.
+    assert.ok(Math.abs((y + h / 2) - (sy + sh / 2)) < 0.5 && Math.abs(x - (sx + sw + 10)) < 0.02 && sw <= without.search[2],
+      `${at}: 10px after the search, which gave way (${withIt.button} / ${withIt.search} of ${without.search[2]})`);
   }
 });
 

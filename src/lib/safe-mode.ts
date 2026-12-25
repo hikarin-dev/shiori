@@ -12,6 +12,7 @@
 // The words are pure: the random numbers are handed in (app/tests/safe-mode.test.mjs holds it to 1.3's lines).
 import { useCallback, useRef, useState } from 'react';
 import type { CardView } from './card-view.ts';
+import { usePhone } from './phone.ts';
 
 // Where the choice is kept, as 1.3 kept it: '1' on, '0' off.
 export const SAFE_MODE_KEY = 'shiori-safe-mode';
@@ -74,9 +75,12 @@ export function createScrambler(random: Random = Math.random): Scrambler {
 
 // The page's Safe Mode (the library's and Browse's, one choice kept as 1.3 kept it): whether it is on, read as the page
 // shows; its toggle, which keeps the choice; and the page's scrambler, whose words go when it is turned off (on again,
-// new ones, as 1.3 scrambled anew each time). `safeRef`: whether it is on now, for what reads it outside a render.
+// new ones, as 1.3 scrambled anew each time). Off on a phone, whose bar has no button for it (the owner, 2026-12-25).
+// `safeRef`: whether it is on now, for what reads it outside a render.
 export function useSafeMode() {
-  const [safe, setSafe] = useState(() => readKey() === '1');
+  const phone = usePhone();
+  const [chosen, setSafe] = useState(() => readKey() === '1');
+  const safe = chosen && !phone;
   const [scrambler] = useState(() => createScrambler());
   const safeRef = useRef(safe);
   safeRef.current = safe;

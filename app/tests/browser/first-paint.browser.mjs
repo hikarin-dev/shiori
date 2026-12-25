@@ -76,7 +76,7 @@ const brandFont = async () => {
   return document.querySelector('.brand-icon img').complete && document.fonts.check(`${s.fontWeight} ${s.fontSize} ${s.fontFamily.split(',')[0]}`);
 };
 
-// The header on every page: the band 54px high, the brand 20px from the left; 12px at 600px or less, on
+// The header on every page: the band 54px high, the brand 20px from the left on
 // every page alike (1.3's library and Settings had 12 there and its Tasks 20: one header now, so the
 // logo does not move between pages). The brand as the look draws it (the tile's and the name's sizes are
 // the look's: themes.css): the tile square, it and the name each on the middle of the band's room, the
@@ -91,7 +91,7 @@ function brandAt(seen, x, what) {
   assert.equal(seen.font, seen.uiFont, `${what}: the name in the UI font`);
 }
 
-for (const [name, size] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }]]) {
+for (const [name, size] of [['desktop', { width: 1280, height: 900 }]]) {
   test(`${name}: the header's frame is painted before the app runs, the brand where every page has it, and React draws it on the same pixels`, async (t) => {
     const page = await fresh(t, { size });
     if (!page) return;
@@ -102,7 +102,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 900 }], ['phone',
     const painted = await page.evaluate(frame);
     assert.equal(painted.mounted, false, 'the app has not run (its entry is held back)');
     assert.deepEqual([painted.frame, painted.shown, painted.painted], ['header', true, true], 'the frame shows, painted');
-    brandAt(painted, size.width <= 600 ? 12 : 20, 'painted');
+    brandAt(painted, 20, 'painted');
     assert.deepEqual(painted.band, [0, 0, size.width, 54], 'the band: the window\'s width, 54px');
 
     page.release();
@@ -211,9 +211,34 @@ for (const path of ['/library', '/settings', '/tasks', '/overview?g=1', '/reader
   });
 }
 
+// On a phone the frame is its bar (src/phone-bar.tsx): the logo in it from the first frame, on the pixels it keeps.
+for (const [path, drawn] of [['/library', () => !!document.querySelector('.library-page')], ['/settings', () => !!document.getElementById('libMergeSeries')]]) {
+  test(`phone, ${path}: its bar is painted before the app runs, the logo where it stays; no header`, async (t) => {
+    const page = await fresh(t, { size: { width: 390, height: 844, isMobile: true, hasTouch: true } });
+    if (!page) return;
+    await page.goto(`${origin}${path}`, { waitUntil: 'domcontentloaded' });
+    await until(page, () => performance.getEntriesByType('paint').length > 0 && document.querySelector('.phone-bar img').complete, undefined, { what: 'a paint' });
+    const seen = () => page.evaluate(() => {
+      const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
+      const header = document.querySelector('#root > header');
+      return { bar: box('.phone-bar'), logo: box('.phone-bar .brand-icon'), header: !!header && getComputedStyle(header).display !== 'none', mounted: !!document.querySelector('#root main') };
+    });
+    const painted = await seen();
+    assert.deepEqual([painted.header, painted.mounted], [false, false], 'the bar alone, before the app');
+    assert.deepEqual([painted.bar, painted.logo], [[16, 768, 358, 60], [32, 784, 28, 28]]);
+    page.release();
+    await until(page, drawn, undefined, { what: 'the page drawn' });
+    await until(page, () => !!document.getElementById('phoneSearch'), undefined, { what: 'the bar whole' });
+    const now = await seen();
+    assert.deepEqual([now.bar, now.logo, now.header], [painted.bar, painted.logo, false], 'on the same pixels');
+    assert.deepEqual((await page.evaluate(() => window.__shifts)).filter((s) => s.nodes.some((n) => /phone|brand/.test(String(n)))), [], 'nothing of it shifted');
+    assert.deepEqual(page.problems, []);
+  });
+}
+
 // Settings' header is the common one (1.3's Settings page had a header of its own: the brand on a 1.2
 // line, 12px in at 520px or less).
-for (const [name, size, x] of [['desktop', { width: 1280, height: 900 }, 20], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true }, 12]]) {
+for (const [name, size, x] of [['desktop', { width: 1280, height: 900 }, 20]]) {
   test(`${name}, Settings (/settings): the frame is painted before the app runs, the brand where every page has it; the page fills it with the brand where it was`, async (t) => {
     const page = await fresh(t, { size });
     if (!page) return;

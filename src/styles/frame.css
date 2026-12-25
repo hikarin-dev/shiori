@@ -3,12 +3,12 @@
    has run, on the routes that have the header (start.js sets html[data-frame]); React draws the same
    markup in its place (src/frame.tsx), on the same pixels. One header, the same on every page: the
    logo, the name, the "/" and the page menu stand on the same pixels whichever page shows, so nothing
-   of them moves on a change of page (header-places.browser holds it). Its phone form is here too, in
-   plain CSS: it answers the window's width inclusively, as 1.3's did. */
+   of them moves on a change of page (header-places.browser holds it). On a phone the bar of
+   phone-bar.css stands in its place. */
 @layer components {
   /* How far under the window's top the header ends: where what stands under it starts (Settings' side
      nav, the library's folded totals). A theme whose header is another height says so (themes.css). */
-  :root { --header-room: 54px; }
+  :root { --header-room: calc(54px + var(--safe-top)); }
   :root:not([data-frame="header"]) .app-header { display: none; }
   /* The reader's address on a hard load, until the reader draws its frame (start.js): its ground, as
      its own page had it from the first paint; its stylesheet gives it from then on. */
@@ -17,13 +17,18 @@
   .app-header {
     position: sticky; top: 0; z-index: var(--z-index-header);
     display: flex; align-items: center; gap: 16px;
-    height: 54px; padding: 0 20px;
+    height: calc(54px + var(--safe-top)); padding: var(--safe-top) 20px 0;
     background: var(--card);
     border-bottom: 1px solid var(--border);
     /* Reaching the window's edge where no page scrollbar is: the room the body keeps for one
        (scrollbar.js) is taken back, and the controls keep the body's width. */
     margin-right: calc(-1 * var(--page-scrollbar-gap));
     padding-right: calc(20px + var(--page-scrollbar-gap));
+  }
+  /* (On its side, a phone's camera is at the left or the right: the band runs under it.) */
+  :root[data-frame="header"]:not([data-nav="floating"]) #root > .app-header {
+    margin-right: calc(-1 * var(--page-scrollbar-gap) - var(--safe-right)); padding-right: calc(20px + var(--page-scrollbar-gap) + var(--safe-right));
+    margin-left: calc(-1 * var(--safe-left)); padding-left: calc(20px + var(--safe-left));
   }
   /* The library's pin let go (html[data-header-unpinned], while that page shows): the header scrolls
      away with the page, as 1.3's did. */
@@ -59,26 +64,4 @@
   /* §5.3 F33, the owner's call: 1.3's Settings header, see-through under a blur (the look's header ground
      where it has one: themes.css). */
   .app-header[data-translucent] { background: color-mix(in srgb, var(--header-ground, var(--card)) 94%, transparent); backdrop-filter: blur(10px); }
-
-  /* A phone: every page's header comes 12px in at the sides (the library's did, and Settings' from
-     520px down; Tasks' kept 20: the logo moved 8px between them). A header with a search wraps
-     besides, the search on a row of its own (the library's Browse beside it) under the brand, the page
-     menu and the buttons; the brand's word and the "/" give way so the menu keeps its place. */
-  @media (max-width: 600px) {
-    .app-header { padding-left: 12px; padding-right: calc(12px + var(--page-scrollbar-gap)); }
-    .app-header:has(.search-wrap) { flex-wrap: wrap; height: auto; min-height: 54px; padding: 7px 12px; gap: 8px; }
-    .app-header:has(.search-wrap) .header-left { display: contents; }
-    .app-header:has(.search-wrap, .header-trail) :is(.brand-text, .header-left > .brand-sep) { display: none; }
-    /* A trail (after its own "/", which stays) has the room its row has left, its name cut short there. */
-    .header-trail { flex: 1 1 0; }
-    .app-header .search-wrap { order: 9; flex: 1 1 100%; width: auto; }
-    /* The library's Browse, where there is something to browse: on the search's row, after it, as wide as its
-       word, the search taking the rest. That row starts at a break of no height (the search, no longer a row
-       wide, would otherwise start beside the buttons above wherever they left room); the two take back the
-       gap the break's own row adds, so every row is where it is without Browse. */
-    .app-header:has(.btn-browse)::after { content: ''; order: 8; flex: 0 0 100%; }
-    .app-header .search-wrap:has(~ .btn-browse) { flex: 1 1 0; min-width: 0; margin-top: -8px; }
-    .app-header .search-wrap ~ .btn-browse { order: 10; margin-top: -8px; }
-    .app-header:has(.search-wrap) .header-right { margin-left: auto; gap: 6px; }
-  }
 }

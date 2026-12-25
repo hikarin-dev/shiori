@@ -83,7 +83,7 @@ async function pick(page, label) {
 }
 
 // What <html> carries with nothing chosen: the first value of each choice (start.js, appearance.ts).
-const FIRST = { accent: 'default', nav: 'full', border: 'solid', cover: 'full' };
+const FIRST = { accent: 'default', nav: 'full', border: 'solid', cover: 'full', dock: 'bottom' };
 const ICON = 'icons/shiori-logo.svg';
 // The floating bar, kept (a page opened with it in a shared browser leaves it there for the next test: a
 // context of its own where that browser is shared).
@@ -260,7 +260,6 @@ async function seedCovered(page) {
 for (const [name, look, scale, size, stored] of [
   ['Classic, dark', null, 1, { width: 1280, height: 800 }, {}],
   ['Marshmallow, light, soft edges', { theme: 'marshmallow', mode: 'light' }, 1.25, { width: 1280, height: 800 }, { 'shiori-border': 'shadow' }],
-  ['a phone', null, 1, { width: 390, height: 844, isMobile: true, hasTouch: true }, {}],
 ]) {
   test(`under a floating bar the overview's backdrop reaches the window's top, and round the bar shows it alone as the page scrolls (${name})`, { skip: !chromePath() }, async () => {
     const page = await open(scaled[scale], '/tasks', look, size, { 'shiori-nav': 'floating', ...stored });
@@ -343,7 +342,7 @@ test('one header on every page of a theme; Settings\' side nav stands under the 
   }
 });
 
-test('a library card is as tall as the next in every theme, and a phone\'s header keeps to the window', { skip: !chromePath() }, async () => {
+test('a library card is as tall as the next in every theme', { skip: !chromePath() }, async () => {
   for (const [theme, mode] of [['marshmallow', 'light'], ['marshmallow', 'dark'], ['mochi', 'dark'], ['mochi', 'light']]) {
     const page = await open(browser, '/tasks', { theme, mode }, { width: 1440, height: 900 });
     await seed(page);
@@ -358,16 +357,6 @@ test('a library card is as tall as the next in every theme, and a phone\'s heade
     assert.equal(inside, true, `${theme} ${mode}: a card's lines inside it`);
     await page.close();
   }
-  const context = await browser.createBrowserContext();
-  const phone = await open(context, '/tasks', { theme: 'marshmallow', mode: 'light' }, { width: 390, height: 844, hasTouch: true, isMobile: true }, FLOATING);
-  await seed(phone);
-  await phone.goto(`${origin}/library`, { waitUntil: 'load' });
-  await library(phone);
-  const small = await phone.evaluate(() => { const h = document.querySelector('.app-header').getBoundingClientRect(); return { inner: innerWidth, left: h.left, right: innerWidth - h.right, top: h.top, wide: document.documentElement.scrollWidth,
-    targets: [...document.querySelectorAll('.app-header .header-right button')].map((b) => { const r = b.getBoundingClientRect(); return Math.min(r.width, r.height); }) }; });
-  assert.deepEqual({ inner: small.inner, left: small.left, right: small.right, top: small.top, wide: small.wide }, { inner: 390, left: 8, right: 8, top: 8, wide: 390 });
-  assert.ok(small.targets.length > 0 && small.targets.every((size) => size >= 40), `the header's buttons a finger's size, as Classic's are (${small.targets})`);
-  await context.close();
 });
 
 // One gallery with a tag of every kind (beside whatever the tests before it left in the library).
@@ -472,7 +461,8 @@ test('the focused search box\'s ring is whole: as thick above and below as at it
     const box = await page.evaluate(() => { const el = document.querySelector('.header-search'), b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, ring: getComputedStyle(el).outlineColor, keyboard: el.matches(':focus-visible') }; });
     assert.equal(box.keyboard, true, `${theme}: focused by the keyboard`);
     const clip = { x: Math.floor(box.x) - 6, y: Math.floor(box.y) - 6, width: 160, height: Math.ceil(box.h) + 12 };
-    const png = await page.screenshot({ clip, encoding: 'base64' });
+    // (Not beyond the window: for that Chrome makes the window the clip's size a moment, and a phone's has no header.)
+    const png = await page.screenshot({ clip, captureBeyondViewport: false, encoding: 'base64' });
     // How many pixels of the ring's colour a line across each side of the ring passes: above and below
     // (down a column clear of the corners), and at the left (along the box's middle row).
     const thick = await page.evaluate(async (png, ring, clip) => {

@@ -160,15 +160,14 @@ test('every way to the library arrives at it, drawn by the one page', { skip: !c
   assert.equal(start, '/', 'the installed app starts at the root of the site');
 });
 
-test("on a phone the menu stays in every header; the reader's classic bar fits, its pages in the \"⋯\" list there", { skip: !chromePath() }, async t => {
-  for (const [path, width] of [['/library', 390], ['/settings', 360], ['/tasks', 384], [`/overview?g=${GID}`, 384], [`/reader?g=${GID}`, 420], [`/reader?g=${GID}`, 390], [`/reader?g=${GID}`, 360]]) {
+test("on a phone the reader's classic bar fits, its pages in the \"⋯\" list there", { skip: !chromePath() }, async t => {
+  for (const [path, width] of [[`/reader?g=${GID}`, 420], [`/reader?g=${GID}`, 390], [`/reader?g=${GID}`, 360]]) {
     const page = await visit(t, path, { width, height: 700, hasTouch: true, isMobile: true });
     const state = await page.evaluate(() => {
       const menu = document.getElementById('pageNav'), bar = menu.closest('header, #topbar'), r = menu.getBoundingClientRect();
       const listed = [...document.querySelectorAll('#topbar [data-page-link]')].filter((a) => !a.hidden).map((a) => a.dataset.pageLink);
       return { shown: r.width > 0 && r.right <= innerWidth, fits: bar.scrollWidth <= bar.clientWidth, listed };
     });
-    const narrow = path.startsWith('/reader') && width <= 430;
-    assert.deepEqual(state, { shown: !narrow, fits: true, listed: path.startsWith('/reader') ? ['overview', 'settings'] : [] }, `${path} at ${width}px`);
+    assert.deepEqual(state, { shown: false, fits: true, listed: ['overview', 'settings'] }, `${path} at ${width}px`);
   }
 });

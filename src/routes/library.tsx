@@ -83,6 +83,7 @@ import { cardActions } from './library/actions';
 import { askRerun, galleryDetail, type ShownGallery } from '@/lib/gallery-actions';
 import { PAGES, TOTALS, pageCount, pageKey, readPage, readStep, readTotals, totalsKey, type PageAsk, type PageData } from './library/data';
 import { FilterDialog } from './library/filter-dialog';
+import { libraryImport, useImportPickers } from '@/components/import-pickers';
 import { LibraryHeader } from './library/header';
 import { prefs, usePref } from './library/prefs';
 import type { RerunAsk } from '@/components/rerun-menu';
@@ -99,7 +100,6 @@ const SeriesTranslateDialog = lazy(() => seriesWindow().then((m) => ({ default: 
 const TagEditor = lazy(() => import('@/components/tag-editor').then((m) => ({ default: m.TagEditor })));
 // Import and the card drag, loaded at their first press or drop; the tracker drawn from the first time
 // there is something for it.
-const libraryImport = () => import('@/lib/library-import');
 const cardDrag = () => import('@/lib/card-drag');
 const LibraryTracker = lazy(() => import('./library/tracker').then((m) => ({ default: m.LibraryTracker })));
 
@@ -618,27 +618,7 @@ export default function Library() {
 
   // ── Import: the picker, a drop on the page, the address asking for the picker ──
   // What a pick or a drop holds goes the way 1.3's _handleImportFiles sent it (library-import.ts).
-  const importInput = useRef<HTMLInputElement>(null);
-  const importFiles = useCallback((files: File[], folders: never[] = [], leftOut = 0) => {
-    libraryImport().then((m) => m.handleImportFiles(files, folders, { leftOut, reread: actions.reread })).catch((err) => console.error(err));
-  }, [actions]);
-  // The picker, once what it offers has come (the first press loads it).
-  const pickImport = useCallback(() => {
-    libraryImport().then(({ PICK_ACCEPT }) => {
-      const input = importInput.current;
-      if (!input) return;
-      input.accept = PICK_ACCEPT;
-      input.click();
-    }, (err) => console.error(err));
-  }, []);
-  // Import's folder choice (the welcome's): a picker of folders, whose folder is imported as a dropped one.
-  const folderInput = useRef<HTMLInputElement>(null);
-  const pickFolder = useCallback(() => {
-    const input = folderInput.current;
-    if (!input) return;
-    input.webkitdirectory = true;   // (no attribute of React's)
-    input.click();
-  }, []);
+  const { pickFiles: pickImport, pickFolder, inputs: importInputs } = useImportPickers({ filesId: 'cbzFileInput', folderId: 'folderInput' });
   // ?import=1: the picker opened once the page has loaded (on a change of route to it, at once).
   useEffect(() => {
     if (new URLSearchParams(location.search).get('import') !== '1') return;
@@ -737,18 +717,7 @@ export default function Library() {
           onGo={(gid) => { platform.rpc({ type: 'TRANSLATE_GALLERY', galleryId: gid }); }} />}
         {opened.tags && <TagEditor gid={tagging} onClose={() => setTagging(null)} />}
       </Suspense>
-      <input ref={importInput} type="file" id="cbzFileInput" multiple hidden
-        onChange={(e) => {
-          const files = [...(e.currentTarget.files ?? [])];
-          e.currentTarget.value = '';
-          importFiles(files);
-        }} />
-      <input ref={folderInput} type="file" id="folderInput" hidden
-        onChange={(e) => {
-          const files = [...(e.currentTarget.files ?? [])];
-          e.currentTarget.value = '';
-          if (files.length) libraryImport().then((m) => m.importPickedFolder(files, { reread: actions.reread })).catch((err) => console.error(err));
-        }} />
+      {importInputs}
       {/* (1.3's words for it were its stylesheet's, in English for every language: A6.) */}
       <DropOverlay shown={dragOver}>Drop to import</DropOverlay>
       <input ref={replaceInput} type="file" id="replaceImgInput" multiple hidden

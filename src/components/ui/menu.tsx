@@ -12,7 +12,12 @@
 //                       12px, a detail line under the label (11px, muted) and a key cap at its end
 //                       (Kbd, menu size); a danger item in red; a separator 4px 2px off (Separator,
 //                       menu spacing);
-//            checklist  the benchmark's tier filter: 290 wide, ticks before each option.
+//            checklist  the benchmark's tier filter: 290 wide, ticks before each option;
+//            touch      a phone's bar's (src/phone-bar.tsx), its items a finger's: 200 wide at least, or (touch-wide)
+//                       as wide as the bar; it scrolls where the window is too short for it.
+// An item's `form`: a row; on a phone, a row 44 tall in 14px, its icon 20px (touch; nested, further in), or a tile, its
+// icon over its name, in a grid (MenuScroll) that scrolls in a box of its own where it has more than it shows. The one
+// that is where the page is (aria-current) in bold.
 // Disabled: .55.
 //
 // The keyboard as a menu's: the arrows move (and wrap), Home and End, typing a name goes to it,
@@ -36,13 +41,15 @@ import { Kbd } from './kbd';
 import { Separator } from './separator';
 import { cn } from '@/lib/utils';
 
-type Variant = 'context' | 'checklist';
+type Variant = 'context' | 'checklist' | 'touch' | 'touch-wide';
 
 const popup = cva(cn(FRAME, STANDING, 'p-(--list-inset)', UNROLL, UNROLL_BY_SIDE), {
   variants: {
     variant: {
       context: 'max-w-[320px]',
       checklist: 'w-[290px]',
+      touch: 'scroll-box max-h-(--available-height) min-w-[200px]',
+      'touch-wide': 'scroll-box max-h-(--available-height) w-(--anchor-width)',
     },
   },
 });
@@ -57,7 +64,11 @@ function useCloseOnMove(open?: boolean) {
   const isOpen = useRef(false);
   const armed = useRef(0);
   useEffect(() => {
-    const close = () => { if (isOpen.current && armed.current === -1) actions.current?.close(); };
+    const close = (e: Event) => {
+      // (Not a list of its own scrolled, MenuScroll's.)
+      if (e.target instanceof Element && e.target.closest('[data-slot="menu"]')) return;
+      if (isOpen.current && armed.current === -1) actions.current?.close();
+    };
     window.addEventListener('scroll', close, true);
     window.addEventListener('resize', close);
     return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); cancelAnimationFrame(armed.current); };
@@ -151,15 +162,31 @@ const ITEM = cn(
 // A danger item's words stay red when it is lit.
 const DANGER = 'text-destructive hover:text-destructive data-highlighted:text-destructive';
 
-type ItemParts = { danger?: boolean; detail?: ReactNode; shortcut?: string; icon?: ReactNode };
+// The items' forms on a phone.
+const TOUCH = 'flex min-h-[44px] items-center px-[12px] text-14 text-muted-foreground aria-[current]:font-bold aria-[current]:text-foreground';
+const FORMS = {
+  row: '',
+  touch: TOUCH,
+  nested: `${TOUCH} pl-[24px]`,
+  tile: 'flex min-w-0 flex-col items-center gap-[6px] px-[4px] py-[8px] text-center text-11 leading-[14px] text-muted-foreground aria-[current]:font-bold aria-[current]:text-foreground',
+} as const;
+const ICON = {
+  row: '[&_svg]:size-[14px]',
+  touch: 'size-[20px] items-center justify-center [&>*]:size-[20px]',
+  tile: 'size-[28px] [&>*]:size-[28px]',
+} as const;
+
+type ItemParts = { danger?: boolean; detail?: ReactNode; shortcut?: string; icon?: ReactNode; form?: keyof typeof FORMS };
 
 // What an item shows: its label (an icon before it, 14px; a key cap at its end), and a detail under.
-function ItemBody({ children, detail, shortcut, icon }: ItemParts & { children?: ReactNode }) {
+function ItemBody({ children, detail, shortcut, icon, form = 'row' }: ItemParts & { children?: ReactNode }) {
+  const picture = icon && <span aria-hidden className={cn('inline-flex shrink-0', ICON[form === 'nested' ? 'touch' : form])}>{icon}</span>;
+  if (form === 'tile') return <>{picture}<span data-slot="menu-label" className="line-clamp-2 max-w-full [overflow-wrap:anywhere]">{children}</span></>;
   return (
     <>
-      <span data-slot="menu-label" className={cn('block', (shortcut || icon) && 'flex items-center gap-[12px]', icon && 'justify-start gap-[8px]', shortcut && 'justify-between')}>
-        {icon && <span aria-hidden className="inline-flex shrink-0 [&_svg]:size-[14px]">{icon}</span>}
-        <span className={cn(icon && shortcut && 'flex-1')}>{children}</span>
+      <span data-slot="menu-label" className={cn('block', (shortcut || icon) && 'flex items-center gap-[12px]', icon && 'justify-start gap-[8px]', form !== 'row' && 'min-w-0 gap-[12px]', shortcut && 'justify-between')}>
+        {picture}
+        <span className={cn(icon && shortcut && 'flex-1', form !== 'row' && 'truncate')}>{children}</span>
         {shortcut && <Kbd size="menu">{shortcut}</Kbd>}
       </span>
       {detail != null && <span data-slot="menu-detail" className="mt-[2px] block text-11 leading-[1.35] text-muted-foreground">{detail}</span>}
@@ -167,10 +194,10 @@ function ItemBody({ children, detail, shortcut, icon }: ItemParts & { children?:
   );
 }
 
-function MenuItem({ danger, detail, shortcut, icon, className, children, ...props }: Omit<MenuPrimitive.Item.Props, 'className'> & ItemParts & { className?: string }) {
+function MenuItem({ danger, detail, shortcut, icon, form = 'row', className, children, ...props }: Omit<MenuPrimitive.Item.Props, 'className'> & ItemParts & { className?: string }) {
   return (
-    <MenuPrimitive.Item data-slot="menu-item" data-danger={danger ? '' : undefined} className={cn(ITEM, danger && DANGER, className)} {...props}>
-      <ItemBody detail={detail} shortcut={shortcut} icon={icon}>{children}</ItemBody>
+    <MenuPrimitive.Item data-slot="menu-item" data-danger={danger ? '' : undefined} className={cn(ITEM, FORMS[form], danger && DANGER, className)} {...props}>
+      <ItemBody detail={detail} shortcut={shortcut} icon={icon} form={form}>{children}</ItemBody>
     </MenuPrimitive.Item>
   );
 }
@@ -210,6 +237,12 @@ function MenuCheckboxItemStill({ checked, className, children, ...props }: Compo
   );
 }
 
+// Tiles, four to a row. `scrolls`: more than its box shows, which is three rows and half of the next, so that it can
+// be seen to go on; scrolled by a finger, the wheel or its bar, the menu round it staying.
+function MenuScroll({ scrolls, className, ...props }: ComponentProps<'div'> & { scrolls?: boolean }) {
+  return <div data-slot="menu-scroll" className={cn('grid grid-cols-4', scrolls && 'scroll-box grid! max-h-[224px]', className)} {...props} />;
+}
+
 function MenuGroup(props: MenuPrimitive.Group.Props) {
   return <MenuPrimitive.Group data-slot="menu-group" {...props} />;
 }
@@ -221,5 +254,5 @@ function MenuSeparator({ className, ...props }: ComponentProps<typeof Separator>
 
 export {
   Menu, MenuTrigger, ContextMenu, ContextMenuTrigger, MenuContent, MenuPanel, MenuTitle, MenuItem, MenuItemStill,
-  MenuCheckboxItem, MenuCheckboxItemStill, MenuGroup, MenuSeparator, TITLE as MENU_TITLE,
+  MenuCheckboxItem, MenuCheckboxItemStill, MenuGroup, MenuScroll, MenuSeparator, TITLE as MENU_TITLE,
 };

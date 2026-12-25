@@ -34,7 +34,7 @@ const list = (name) => source.match(new RegExp(`export const ${name} = \\[([^\\]
 const CHOICES = Object.fromEntries([...source.matchAll(/^\s+(\w+): \{ key: '([\w-]+)', values: (\w+) \}/gm)].map((m) => [m[1], { key: m[2], values: list(m[3]) }]));
 
 test('the first script shows the stored look as the app does: every choice set, the first of each where nothing it has is stored', () => {
-  assert.deepEqual(Object.keys(CHOICES), ['theme', 'mode', 'accent', 'nav', 'border', 'cover']);
+  assert.deepEqual(Object.keys(CHOICES), ['theme', 'mode', 'accent', 'nav', 'border', 'cover', 'dock']);
   assert.deepEqual(THEMES, ['classic', 'marshmallow', 'mochi']);
   for (const { key } of Object.values(CHOICES)) assert.ok(read('src/start.js').includes(`'${key}'`), `${key} is the key in both`);
   const first = Object.fromEntries(Object.entries(CHOICES).map(([name, { values }]) => [name, values[0]]));

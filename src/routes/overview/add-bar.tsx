@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Eyebrow } from '@/components/ui/text';
 import type { Translate } from '@/lib/i18n';
 import { dropItems, type DropItems } from '@/lib/drop-items';
+import { pageRoom } from '@/lib/phone';
 import { cn } from '@/lib/utils';
 import type { Entity } from './data';
 import type { OverviewCovers } from './covers';
@@ -62,8 +63,8 @@ export const AddBar = memo(function AddBar({ kind, deps }: { kind: 'chapter' | '
   const placeFor = (rows: number) => {
     const box = input.current?.getBoundingClientRect();
     if (!box) return { up: false, max: LIST_MAX };
-    const header = document.querySelector('.app-header')?.getBoundingClientRect().bottom ?? 0;
-    const below = innerHeight - box.bottom - 4 - EDGE, above = box.top - 4 - Math.max(EDGE, header);
+    const room = pageRoom();
+    const below = room.bottom - box.bottom - 4 - EDGE, above = box.top - 4 - Math.max(EDGE, room.top);
     const want = Math.min(LIST_MAX, Math.max(1, rows) * ROW + 2);
     const up = below < want && above > below;
     return { up, max: Math.max(0, Math.min(LIST_MAX, up ? above : below)) };

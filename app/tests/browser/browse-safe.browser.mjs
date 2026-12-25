@@ -117,10 +117,9 @@ test("Safe Mode is the library's choice: on in Browse, the library opens with it
   assert.deepEqual(await button(page), { pressed: 'true', tip: 'Disable Safe Mode', stored: '1' });
   assert.match(await page.$eval('#grid', (g) => g.dataset.cardModes), /(^| )safe( |$)/);
   assert.deepEqual(browseBox, await placed(page), "the button's box and its gap to Settings the library's");
-  // At a phone's width, both pages the same too.
+  // A phone's bar has no button for it: there it stands aside, the choice kept (the owner, 2026-12-25).
   await page.setViewport({ width: 390, height: 844, hasTouch: true, isMobile: true });
-  const libraryPhone = await placed(page);
-  await go(page, '/browse');
-  await until(page, () => !!document.getElementById('safeBtn'), null, { what: 'Browse' });
-  assert.deepEqual(await placed(page), libraryPhone, 'on a phone');
+  await until(page, () => !document.getElementById('safeBtn') && !/(^| )safe( |$)/.test(document.getElementById('grid').dataset.cardModes ?? ''), null, { what: 'off on a phone' });
+  await page.setViewport({ width: 1280, height: 900 });
+  await until(page, () => document.getElementById('safeBtn')?.getAttribute('aria-pressed') === 'true', null, { what: 'on again, wider' });
 });

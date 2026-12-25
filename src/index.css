@@ -16,6 +16,7 @@
 @import "./styles/lists.css";
 @import "./styles/tooltip.css";
 @import "./styles/frame.css";
+@import "./styles/phone-bar.css";
 @import "./styles/themes.css";
 
 /* <html class="dark"> never changes, and is there so the components' dark: rules apply (none is

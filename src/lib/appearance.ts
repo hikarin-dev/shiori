@@ -1,6 +1,6 @@
 // appearance.ts — the look the person chose in Settings → Appearance: a theme, dark or light, an accent,
-// the navigation bar's style, the border style and the cards' covers. Each is kept under a key of its own, as the header's
-// pin is, and shown as html[data-<choice>] (data-theme, data-mode, data-accent, data-nav, data-border, data-cover),
+// the navigation bar's style, the border style, the cards' covers and where a phone's bar stands. Each is kept under a key of its own, as the header's
+// pin is, and shown as html[data-<choice>] (data-theme, data-mode, data-accent, data-nav, data-border, data-cover, data-dock),
 // which the stylesheet answers (src/styles/themes.css), with the tab's icon. start.js sets the same
 // before the first paint (a test holds its copy to this: it reads the keys the same way); this sets
 // them when a choice changes, here or in another tab.
@@ -13,13 +13,15 @@ export const ACCENTS = ['default', 'pink', 'crimson'] as const;
 export const NAVS = ['full', 'floating'] as const;
 export const BORDERS = ['solid', 'shadow'] as const;
 export const COVERS = ['full', 'inset'] as const;
+export const DOCKS = ['bottom', 'top'] as const;
 export type Theme = (typeof THEMES)[number];
 export type Mode = (typeof MODES)[number];
 export type Accent = (typeof ACCENTS)[number];
 export type Nav = (typeof NAVS)[number];
 export type Border = (typeof BORDERS)[number];
 export type Cover = (typeof COVERS)[number];
-export type Appearance = { theme: Theme; mode: Mode; accent: Accent; nav: Nav; border: Border; cover: Cover };
+export type Dock = (typeof DOCKS)[number];
+export type Appearance = { theme: Theme; mode: Mode; accent: Accent; nav: Nav; border: Border; cover: Cover; dock: Dock };
 
 const CHOICES: { [C in keyof Appearance]: { key: string; values: readonly Appearance[C][] } } = {
   theme: { key: 'shiori-theme', values: THEMES },
@@ -28,6 +30,7 @@ const CHOICES: { [C in keyof Appearance]: { key: string; values: readonly Appear
   nav: { key: 'shiori-nav', values: NAVS },
   border: { key: 'shiori-border', values: BORDERS },
   cover: { key: 'shiori-cover', values: COVERS },
+  dock: { key: 'shiori-dock', values: DOCKS },
 };
 const NAMES = Object.keys(CHOICES) as (keyof Appearance)[];
 const KEYS = NAMES.map((name) => CHOICES[name].key);

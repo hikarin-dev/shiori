@@ -133,15 +133,17 @@ function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQu
   }, [given]);
 
   // Placed as it opens, and again as the page scrolls or the window resizes while it shows.
+  // (In a phone's bar the stylesheet places it: phone-bar.css.)
   const open = !!groups;
+  const inBar = !!box.current?.closest('.phone-bar');
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || inBar) return;
     const follow = () => setAt(place(box.current!));
     follow();
     window.addEventListener('resize', follow);
     window.addEventListener('scroll', follow, { capture: true, passive: true });
     return () => { window.removeEventListener('resize', follow); window.removeEventListener('scroll', follow, { capture: true }); };
-  }, [open]);
+  }, [open, inBar]);
 
   const clear = () => {
     setSearchQuery('');
@@ -152,7 +154,7 @@ function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQu
 
   let i = 0;
   return (
-    <div className="search-wrap" data-slot="search-field">
+    <div className="search-wrap" data-slot="search-field" data-filled={query ? '' : undefined}>
       <div
         ref={box}
         id={id}
@@ -171,7 +173,7 @@ function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQu
       />
       <Button variant="ghost" size="icon-xs" id="searchClear" className="search-clear absolute right-[8px]" hidden={!query} aria-label={clearLabel} data-tip={clearLabel} onClick={clear}><X /></Button>
       {groups && createPortal(
-        <Listbox variant="search" id={LIST_ID} className="fixed z-page-overlay" style={at}>
+        <Listbox variant="search" id={LIST_ID} className={cn('fixed z-page-overlay', inBar && 'phone-suggest')} style={inBar ? undefined : at}>
           {groups.map((group, g) => (
             <Fragment key={group.head}>
               {g > 0 && <ListboxSeparator />}

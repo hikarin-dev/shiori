@@ -71,15 +71,13 @@ export function tierTally(t: Translate, stats: Totals['stats']) {
 const WIDE_ONLY = '[@media(max-width:1400px)]:hidden';
 const NARROW_ONLY = 'hidden [@media(max-width:1400px)]:flex';
 // The totals folded (1.3's .collapsible-group at 1400px or less): not shown until the menu button opens
-// them, then one row of the same boxes under the bar's right end, as wide as they are, over the page;
-// 12px in from the window's edge on a phone (600px or less), 2px higher.
+// them, then one row of the same boxes under the bar's right end, as wide as they are, over the page.
 const FOLDED = cn(
   '[@media(max-width:1400px)]:fixed [@media(max-width:1400px)]:top-(--header-room) [@media(max-width:1400px)]:right-[20px] [@media(max-width:1400px)]:z-[200]',
   '[@media(max-width:1400px)]:not-[.open]:hidden [@media(max-width:1400px)]:items-stretch',
   '[@media(max-width:1400px)]:w-max [@media(max-width:1400px)]:max-w-[calc(100vw-40px)]',
   '[@media(max-width:1400px)]:rounded-8 [@media(max-width:1400px)]:border [@media(max-width:1400px)]:border-solid [@media(max-width:1400px)]:border-border [@media(max-width:1400px)]:bg-card',
   '[@media(max-width:1400px)]:p-[12px] [@media(max-width:1400px)]:[box-shadow:0_6px_24px_rgba(0,0,0,0.5)]',
-  '[@media(max-width:600px)]:top-[52px] [@media(max-width:600px)]:right-[12px] [@media(max-width:600px)]:max-w-[calc(100vw-24px)]',
 );
 
 type Props = {
@@ -111,12 +109,26 @@ export function LibraryHeader({ t, query, onQueryChange, onAgain, totals, showTo
     document.addEventListener('click', away);
     return () => document.removeEventListener('click', away);
   }, [open]);
+  const search = <SearchField placeholder={t('lib.search_ph')} clearLabel={t('lib.clear_search')} query={query} onQueryChange={onQueryChange} />;
+  const total = (n: string, label: string) => <span className="whitespace-nowrap"><b className="font-semibold text-foreground">{n}</b> {t(label)}</span>;
   return (
     <>
+      {/* On a phone: the search in its bar, the totals beside the page's name, in a line of words. */}
+      <HeaderSlot side="search">{search}</HeaderSlot>
+      <HeaderSlot side="head">
+        <span className="phone-title">{t('nav.library')}</span>
+        {showTotals && totals && (
+          <span id="phoneTotals" className="flex flex-wrap justify-end gap-x-[10px] text-12 text-muted-foreground">
+            {total(formatCount(totals.topLevel), 'stat.galleries')}
+            {total(formatCount(totals.stats.totalImages), 'stat.images')}
+            {total(formatBytes(totals.stats.totalSize + (totals.stats.totalThumbs || 0)), 'stat.stored')}
+          </span>
+        )}
+      </HeaderSlot>
       <HeaderSlot side="left">
         <span className="brand-sep">/</span>
         <PageMenu page="library" onAgain={onAgain} />
-        <SearchField placeholder={t('lib.search_ph')} clearLabel={t('lib.clear_search')} query={query} onQueryChange={onQueryChange} />
+        {search}
         {/* Browse: a link of its word alone at every width, in the page menu's size, no frame, a fill under the
             pointer; 28 tall (40 under a finger). */}
         {canBrowse && (

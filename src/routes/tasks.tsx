@@ -160,17 +160,21 @@ export default function Tasks() {
     await tasks.stopAll();
   };
 
+  const figures = (
+    <>
+      <Stat value={formatCount(running)} valueId="tkCount" label={t('tasks.running')} />
+      <Button id="stopAllBtn" variant="danger" size="compact" coarse="40" disabled={!stoppable} onClick={stopAll} data-tip={t('tasks.stop_all')} className="btn-stop-all">
+        <StopIcon width="13" height="13" />
+        <span className="btn-stop-all-label">{t('tasks.stop_all')}</span>
+      </Button>
+    </>
+  );
   return (
     <>
+      <HeaderSlot side="head"><span className="phone-title">{t('tasks.title')}</span>{figures}</HeaderSlot>
       <HeaderSlot side="left"><span className="brand-sep">/</span><PageMenu page="tasks" /></HeaderSlot>
       <HeaderSlot side="right">
-        <Stat value={formatCount(running)} valueId="tkCount" label={t('tasks.running')} />
-        <Button id="stopAllBtn" variant="danger" size="compact" coarse="40" disabled={!stoppable} onClick={stopAll}
-          data-tip={t('tasks.stop_all')} aria-label={t('tasks.stop_all')}
-          className="btn-stop-all [@media(max-width:600px)]:w-[28px] [@media(max-width:600px)]:px-0 [@media(pointer:coarse)_and_(max-width:600px)]:w-[40px]">
-          <StopIcon width="13" height="13" />
-          <span className="btn-stop-all-label [@media(max-width:600px)]:hidden">{t('tasks.stop_all')}</span>
-        </Button>
+        {figures}
         <Button id="settingsBtn" variant="ghost" size="icon" coarse="40" data-tip={t('nav.settings')} aria-label={t('nav.settings')}
           onClick={() => goTo(navigate, 'settings')}>
           <Settings className="size-[16px]" />

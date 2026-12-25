@@ -174,6 +174,10 @@ test('with the CPU slowed six times, nothing moves while the pictures land but w
   }
 });
 
+// On a phone the bar stands at the window's foot (2026-12-25): every box of the page 1.3's, the 54px its header took
+// higher; the page 22px longer, the bar's 76 under it for those 54.
+const noHeader = (kept) => (!Array.isArray(kept) ? kept && typeof kept === 'object' ? Object.fromEntries(Object.entries(kept).map(([k, v]) => [k, k === 'page' ? [v[0], v[1] + 22] : noHeader(v)])) : kept
+  : kept.length === 4 && kept.every((n) => typeof n === 'number') ? (kept[2] || kept[3] ? [kept[0], kept[1] - 54, kept[2], kept[3]] : kept) : kept.map(noHeader));
 test('on a phone\'s screen: nothing scrolls sideways, a row\'s buttons show with no pointer to hover, the same boxes as 1.3\'s', { skip: !chromePath() }, async () => {
   await asSeeded();
   const view = { width: 390, height: 844, hasTouch: true, isMobile: true };
@@ -188,8 +192,7 @@ test('on a phone\'s screen: nothing scrolls sideways, a row\'s buttons show with
     assert.deepEqual(now.shown, was.shown);
     assert.equal(now.shown.sideways, 0);
     assert.ok(now.shown.actions.every((o) => o === '1'));
-    // (The header is every page's one header, 12px in at the sides at 600px or less: not 1.3's 20.)
-    assert.deepEqual(boxDiff(was.boxes, now.boxes, 1).filter((d) => !/^\.count: /.test(d)), []);
+    assert.deepEqual(boxDiff(noHeader(was.boxes), now.boxes, 1).filter((d) => !/^\.count: /.test(d)), []);
   }
 });
 
@@ -392,9 +395,10 @@ test('the add list: inside the window at its edges, nothing of the page moving a
       assert.ok(Math.abs(now.list.left - now.box.left) < 1 && Math.abs(now.list.right - now.box.right) < 1, `${at} ${edge}: as wide as its box`);
       // Under the box where the room below holds the list (as tall as its rows, 320px at most); over it
       // where only the room above does.
-      const header = await page.$eval('.app-header', (el) => el.getBoundingClientRect().bottom);
+      // (The page's room: under the header, or over the phone's bar.)
+      const { header, foot } = await page.evaluate(() => { const bar = document.querySelector('.phone-bar'); return { header: document.querySelector('.app-header')?.getBoundingClientRect().bottom ?? 0, foot: bar ? bar.getBoundingClientRect().top : innerHeight }; });
       const rows = await page.$$eval('#addResults .add-res', (els) => els.length);
-      const below = now.inner - now.box.bottom - 12, above = now.box.top - 4 - Math.max(8, header);
+      const below = foot - now.box.bottom - 12, above = now.box.top - 4 - Math.max(8, header);
       const over = below < Math.min(320, rows * 58.43 + 2) && above > below;
       assert.ok(over ? now.list.bottom <= now.box.top : now.list.top >= now.box.bottom, `${at} ${edge}: ${over ? 'over' : 'under'} the box (${JSON.stringify(now)})`);
       if (edge === 'end') assert.ok(over, `${at}: the box at the window's foot, the list over it`);
@@ -485,13 +489,13 @@ test('the whole page, each variant: the scrollbar, a resize, narrow and short wi
     }
     const now = got[NEW].map(({ step, sideways, boxes }) => ({ step, sideways, boxes }));
     const kept = record(FILE, 'variants', name);
-    for (const [i, [step]] of STEPS.entries()) {
-      const [was, now] = [kept[i], got[NEW][i]];
+    for (const [i, [step, view]] of STEPS.entries()) {
+      const [was, now] = [kept[i], got[NEW][i]], wasBoxes = view.width <= 600 ? noHeader(was.boxes) : was.boxes;
       assert.deepEqual(now.moving, [], `${name}, ${step}: nothing eases in the frame after`);
       assert.deepEqual(now.still, [], `${name}, ${step}: every box final in the next frame`);
       assert.equal(now.sideways, was.sideways, `${name}, ${step}: sideways scroll as 1.3's`);
       assert.equal(now.sideways, false, `${name}, ${step}: no sideways scroll`);
-      assert.deepEqual(boxDiff(was.boxes, now.boxes, 1).filter((d) => !/^\.count: /.test(d)), [], `${name}, ${step}: every box 1.3's`);
+      assert.deepEqual(boxDiff(wasBoxes, now.boxes, 1).filter((d) => !/^\.count: /.test(d)), [], `${name}, ${step}: every box 1.3's`);
     }
   }
 });

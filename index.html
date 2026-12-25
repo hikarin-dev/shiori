@@ -2,16 +2,23 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Shiori</title>
   <link rel="icon" href="icons/shiori-logo.svg" vite-ignore>
+  <!-- What makes the site an app a phone or a computer can install: its manifest, which opens it over the whole
+       screen; for iOS, which reads the rest from here (its status bar's look: src/start.js). -->
+  <link rel="manifest" href="app/manifest.webmanifest" vite-ignore>
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="apple-touch-icon" href="icons/icon192.png" vite-ignore>
   <script src="app/font-init.js" vite-ignore></script>
   <script src="start.js" vite-ignore></script>
 </head>
 <body>
   <!-- The common header's frame, painted before any script has run, on the routes that have that header
-       (start.js decides: html[data-frame]); React draws the same markup in its place (src/frame.tsx). -->
-  <div id="root"><header class="app-header"><div class="header-left"><a class="brand-wrap" href="./"><div class="brand-icon"><img alt="" src="icons/shiori-logo.svg" vite-ignore></div><span class="brand-text">Shiori</span></a></div><div class="header-right"></div></header></div>
+       (start.js decides: html[data-frame]), and the phone's bar, which shows in its place at a phone's width
+       (styles/phone-bar.css); React draws the one that shows, the same markup, in its place (src/frame.tsx). -->
+  <div id="root"><header class="app-header"><div class="header-left"><a class="brand-wrap" href="./"><div class="brand-icon"><img alt="" src="icons/shiori-logo.svg" vite-ignore></div><span class="brand-text">Shiori</span></a></div><div class="header-right"></div></header><div class="phone-dock"><nav class="phone-bar"><a class="brand-wrap phone-item" href="./" aria-label="Shiori"><div class="brand-icon"><img alt="" src="icons/shiori-logo.svg" vite-ignore></div></a></nav></div></div>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

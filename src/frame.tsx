@@ -1,12 +1,13 @@
 // frame.tsx — the root layout route: what every page the one page draws stands on.
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useLayoutEffect, useMemo, useState, type Ref } from 'react';
 import { Outlet, useLocation, useMatches, useNavigationType } from 'react-router';
 import type { Route } from './routes';
-import { HeaderNodesContext, type HeaderNodes } from './components/header-slot';
+import { HeaderNodesContext, NO_NODES, type HeaderNodes } from './components/header-slot';
 import { NoticeHost } from './components/notice-host';
 import { AppHeader } from './components/ui/app-header';
 // The look chosen in Settings → Appearance: another tab's change of it is followed on every page.
 import './lib/appearance';
+import { isPhone, usePhone } from './lib/phone';
 
 // <meta name="shiori-app" content="<page>"> while one of the app's own pages shows, by which an
 // independent observer recognises the app's pages; one element, its content changed with the page,
@@ -50,14 +51,30 @@ function ToTop() {
   return null;
 }
 
-// The header's two parts a route fills (HeaderSlot), as the header draws them.
+// The parts a route fills (HeaderSlot), as the header, or the phone's bar, draws them.
 function useHeaderNodes() {
-  const [nodes, setNodes] = useState<HeaderNodes>({ left: null, right: null });
-  const slots = useMemo(() => ({
-    left: (left: HTMLDivElement | null) => setNodes((n) => (n.left === left ? n : { ...n, left })),
-    right: (right: HTMLDivElement | null) => setNodes((n) => (n.right === right ? n : { ...n, right })),
-  }), []);
+  const [nodes, setNodes] = useState<HeaderNodes>(NO_NODES);
+  const slots = useMemo(() => {
+    const slot = (side: keyof HeaderNodes) => (node: HTMLDivElement | null) => setNodes((n) => (n[side] === node ? n : { ...n, [side]: node }));
+    return { left: slot('left'), right: slot('right'), search: slot('search'), head: slot('head') };
+  }, []);
   return { nodes, slots };
+}
+
+// The phone's bar, a chunk of its own, asked for as the app starts where it will be drawn. Until it is in, the bar as
+// index.html painted it (a test holds the two equal).
+const phoneBar = () => import('./phone-bar');
+const PhoneBar = lazy(phoneBar);
+if (isPhone()) phoneBar().catch(() => {});
+const PAINTED_BAR = <div className="phone-dock"><nav className="phone-bar"><a className="brand-wrap phone-item" href="./" aria-label="Shiori"><div className="brand-icon"><img alt="" src="icons/shiori-logo.svg" /></div></a></nav></div>;
+
+function PhoneFrame({ page, slots }: { page: string; slots: { search: Ref<HTMLDivElement>; head: Ref<HTMLDivElement> } }) {
+  return (
+    <>
+      <Suspense fallback={PAINTED_BAR}><PhoneBar page={page} searchRef={slots.search} /></Suspense>
+      <div className="phone-head" ref={slots.head} />
+    </>
+  );
 }
 
 export default function Frame() {
@@ -65,13 +82,14 @@ export default function Frame() {
   useAppMeta(route?.app ? route.page : null);
   useFrame(route?.header ? 'header' : null);
   const { nodes, slots } = useHeaderNodes();
+  const phone = usePhone();
   return (
     <>
       <ToTop />
       {/* The common header: index.html's frame, the same markup (a test holds the two equal), drawn in
           its place on the same pixels, and kept while the routes change; a route fills its parts
-          (HeaderSlot), which leave with it. */}
-      {route?.header && <AppHeader slots={slots} />}
+          (HeaderSlot), which leave with it. On a phone, its bar. */}
+      {route?.header && (phone ? <PhoneFrame page={route.page} slots={slots} /> : <AppHeader slots={slots} />)}
       <HeaderNodesContext.Provider value={nodes}>
         <Outlet />
       </HeaderNodesContext.Provider>
