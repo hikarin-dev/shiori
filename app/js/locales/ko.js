@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': '휴대전화에서 막대의 위치입니다.',
   'set.dock_bottom': '아래',
   'set.dock_top': '위',
+  'set.fullscreen': '전체 화면',
+  'set.fullscreen_desc': '브라우저 막대와 상태 표시줄을 숨깁니다.',
   'set.border': '테두리',
   'set.border_desc': '카드와 섹션을 구분하는 방식입니다.',
   'set.border_solid': '선',

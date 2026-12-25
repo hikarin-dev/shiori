@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': 'スマートフォンでのバーの位置。',
   'set.dock_bottom': '下',
   'set.dock_top': '上',
+  'set.fullscreen': '全画面表示',
+  'set.fullscreen_desc': 'ブラウザーのバーとステータスバーを隠します。',
   'set.border': '枠線',
   'set.border_desc': 'カードやセクションの見せ方。',
   'set.border_solid': '線',

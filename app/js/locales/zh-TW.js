@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': '手機上導覽列的位置。',
   'set.dock_bottom': '底部',
   'set.dock_top': '頂端',
+  'set.fullscreen': '全螢幕',
+  'set.fullscreen_desc': '隱藏瀏覽器列和狀態列。',
   'set.border': '邊框',
   'set.border_desc': '卡片和區塊如何凸顯。',
   'set.border_solid': '線條',

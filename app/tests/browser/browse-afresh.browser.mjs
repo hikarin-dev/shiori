@@ -138,7 +138,7 @@ test('on a phone: the bar\'s list goes to a source and to the front, nothing wid
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const pick = async (name) => {
     await (await page.waitForSelector('#phoneHere')).tap();
-    await until(page, () => !!document.querySelector('#phonePlaces') && !document.querySelector('#phonePlaces').getAnimations({ subtree: true }).length, null, { what: 'the list' });
+    await until(page, () => !!document.querySelector('#phonePlaces[data-open]')?.checkVisibility() && !document.querySelector('#phonePlaces').getAnimations({ subtree: true }).length, null, { what: 'the list' });
     const row = await page.evaluateHandle((name) => [...document.querySelectorAll('#phonePlaces [role="menuitem"]')].find((r) => r.textContent.trim() === name), name);
     await row.tap();
   };

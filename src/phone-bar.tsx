@@ -103,10 +103,14 @@ function usePhoneSearch(place: string) {
   const turn = (on: boolean) => {
     const el = ring.current;
     if (!el || on === !!open) return;
-    // Turned back half way, it goes on from the size it has.
-    const midway = el.getAnimations().some((a) => a.playState === 'running');
-    for (const [name, size] of [['--from-w', el.offsetWidth], ['--from-h', el.offsetHeight]] as const) {
-      if (midway) el.style.setProperty(name, `${size}px`); else el.style.removeProperty(name);
+    // Turned back half way, it goes on from where it is (phone-bar.css).
+    el.removeAttribute('style');
+    const [left, right] = [...el.querySelectorAll('.phone-ring.out:not(.m)')];
+    if (left.getAnimations().some((a) => a.playState === 'running')) {
+      const box = el.getBoundingClientRect(), l = left.getBoundingClientRect(), r = right.getBoundingClientRect();
+      const reach = (r.left - l.left) / 2;
+      const from = { x: `${reach}px`, c: `${(l.left + r.right - box.left - box.right) / 2}px`, y: `${(l.top + l.bottom - box.top - box.bottom) / 2}px`, w: l.width, h: l.height, m: (2 * reach) / (box.width - 48) };
+      for (const [name, at] of Object.entries(from)) el.style.setProperty(`--from-${name}`, String(at));
     }
     flushSync(() => setOpen(on));
     const box = el.querySelector<HTMLElement>('.header-search');
@@ -188,12 +192,14 @@ export default function PhoneBar({ page, searchRef }: { page: string; searchRef:
         <button type="button" id="phoneSettings" className="phone-item" aria-label={t('nav.settings')} aria-current={page === 'settings' ? 'page' : undefined} inert={away}
           onClick={() => (page === 'settings' ? scrollTo({ top: 0 }) : goTo(navigate, 'settings'))}><Settings /></button>
         <div className="phone-find" ref={ring}>
-          <span className="phone-find-cap"><i /></span>
+          <i className="phone-find-handle" />
+          {['out', 'in'].map((part) => ['l', 'm', 'r'].map((at) => <i key={part + at} className={`phone-ring ${part} ${at}`} />))}
           <div className="phone-find-clip">
             <div className="contents" ref={searchRef} />
             {!own && <LibrarySearch key={pathname} t={t} />}
             <button type="button" id="phoneGo" className="phone-go" aria-label={t('set.browse_search')} onClick={enter}><Search /></button>
           </div>
+          <i className="phone-find-line" />
         </div>
       </nav>
       {inputs}

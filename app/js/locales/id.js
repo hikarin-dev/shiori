@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': 'Posisi bilah di ponsel.',
   'set.dock_bottom': 'Bawah',
   'set.dock_top': 'Atas',
+  'set.fullscreen': 'Layar penuh',
+  'set.fullscreen_desc': 'Sembunyikan bilah browser dan bilah status.',
   'set.border': 'Batas',
   'set.border_desc': 'Cara kartu dan bagian tampak menonjol.',
   'set.border_solid': 'Garis',

@@ -3,8 +3,10 @@
 // and in every tab, and is kept (src/lib/appearance.ts).
 import { Select } from '@/components/ui/select';
 import { SettingRow } from '@/components/ui/setting-row';
+import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { ACCENTS, BORDERS, COVERS, DOCKS, MODES, NAVS, THEMES, setAppearance, useAppearance, type Appearance } from '@/lib/appearance';
+import { canFullScreen, setFullScreen, useFullScreen } from '@/lib/full-screen';
 import { useT } from '@/lib/i18n';
 import { usePhone } from '@/lib/phone';
 import { Section } from './parts';
@@ -24,6 +26,7 @@ export function AppearancePanel() {
   const t = useT();
   const { theme, accent } = useAppearance();
   const phone = usePhone();
+  const fullScreen = useFullScreen();
   return (
     <Section title={t('set.theme')}>
       <SettingRow description={t('set.theme_desc')}
@@ -36,6 +39,7 @@ export function AppearancePanel() {
       {phone
         ? <SettingRow label={t('set.bar')} description={t('set.dock_desc')} control={<Segments id="dockToggle" choice="dock" values={DOCKS} words="set.dock" />} />
         : <SettingRow label={t('set.bar')} description={t('set.bar_desc')} control={<Segments id="navToggle" choice="nav" values={NAVS} words="set.bar" />} />}
+      {canFullScreen() && <SettingRow label={t('set.fullscreen')} description={t('set.fullscreen_desc')} control={<Switch id="fullScreen" checked={fullScreen} onCheckedChange={setFullScreen} />} />}
       <SettingRow label={t('set.border')} description={t('set.border_desc')} control={<Segments id="borderToggle" choice="border" values={BORDERS} words="set.border" />} />
       <SettingRow label={t('set.cover')} description={t('set.cover_desc')} control={<Segments id="coverToggle" choice="cover" values={COVERS} words="set.cover" />} />
     </Section>

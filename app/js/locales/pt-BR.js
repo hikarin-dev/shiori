@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': 'Onde a barra fica no celular.',
   'set.dock_bottom': 'Embaixo',
   'set.dock_top': 'Em cima',
+  'set.fullscreen': 'Tela cheia',
+  'set.fullscreen_desc': 'Oculta as barras do navegador e a barra de status.',
   'set.border': 'Bordas',
   'set.border_desc': 'Como cartões e seções se destacam.',
   'set.border_solid': 'Linha',

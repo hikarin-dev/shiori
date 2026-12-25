@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': 'Где находится панель на телефоне.',
   'set.dock_bottom': 'Внизу',
   'set.dock_top': 'Вверху',
+  'set.fullscreen': 'Полный экран',
+  'set.fullscreen_desc': 'Скрывает панели браузера и строку состояния.',
   'set.border': 'Границы',
   'set.border_desc': 'Как выделяются карточки и разделы.',
   'set.border_solid': 'Линия',

@@ -41,5 +41,9 @@ export const LIT = {
 export const UNROLL = 'transition-[clip-path] duration-open ease-out';
 export const UNROLL_DOWN = '[clip-path:inset(0_-24px_-24px_-24px)] data-starting-style:[clip-path:inset(0_-24px_100%_-24px)] data-ending-style:[clip-path:inset(0_-24px_100%_-24px)]';
 export const UNROLL_UP = '[clip-path:inset(-24px_-24px_0_-24px)] data-starting-style:[clip-path:inset(100%_-24px_0_-24px)] data-ending-style:[clip-path:inset(100%_-24px_0_-24px)]';
+// A phone's bar's lists (menu.tsx's touch): out from behind the bar's edge and back, moved whole (phone-bar.css), cut there by
+// what places them (their shadow kept on the other sides).
+export const RISE = '[--behind:calc(100%+8px)] data-[side=bottom]:[--behind:calc(-100%-8px)] data-open:animate-[list-rise_.32s_ease-out_backwards] data-closed:animate-[list-sink_.18s_ease-in_both] motion-reduce:animate-none!';
+export const RISE_CUT = 'data-[side=top]:[clip-path:inset(-24px_-24px_0_-24px)] data-[side=bottom]:[clip-path:inset(0_-24px_-24px_-24px)]';
 // A list Base UI places, which says the side it took (data-side): down, or up where it went above.
 export const UNROLL_BY_SIDE = `${UNROLL_DOWN} data-[side=top]:[clip-path:inset(-24px_-24px_0_-24px)] data-[side=top]:data-starting-style:[clip-path:inset(100%_-24px_0_-24px)] data-[side=top]:data-ending-style:[clip-path:inset(100%_-24px_0_-24px)]`;

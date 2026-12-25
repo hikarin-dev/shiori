@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': '手机上导航栏的位置。',
   'set.dock_bottom': '底部',
   'set.dock_top': '顶部',
+  'set.fullscreen': '全屏',
+  'set.fullscreen_desc': '隐藏浏览器栏和状态栏。',
   'set.border': '边框',
   'set.border_desc': '卡片和区块如何突出显示。',
   'set.border_solid': '线条',
