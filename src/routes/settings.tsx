@@ -70,12 +70,12 @@ export default function Settings() {
   // Other tabs' changes to the page's preferences are followed while it shows.
   useLayoutEffect(() => { prefs.start(); return () => prefs.stop(); }, []);
 
+  const aboutButton = <Button id="aboutBtn" variant="subtle" size="sm" onClick={() => setAbout(true)}>{t('nav.about')}</Button>;
   return (
     <>
       <HeaderSlot side="left"><span className="brand-sep">/</span><PageMenu page="settings" /></HeaderSlot>
-      <HeaderSlot side="right">
-        <Button id="aboutBtn" variant="subtle" size="sm" onClick={() => setAbout(true)}>{t('nav.about')}</Button>
-      </HeaderSlot>
+      <HeaderSlot side="right">{aboutButton}</HeaderSlot>
+      <HeaderSlot side="head"><span className="phone-title">{t('nav.settings')}</span>{aboutButton}</HeaderSlot>
       {/* Its steps down with the window: 1.3's media queries, inclusive, each a range of its own so no
           two set one value (written out whole: the stylesheet is made from the classes it finds). */}
       <main className={cn('settings-page mx-auto w-[min(100%,1120px)] px-[28px] pt-[36px] pb-[88px] leading-[1.5]',

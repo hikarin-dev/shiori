@@ -279,6 +279,11 @@ test('About: opens with its close focused, the version and the changelog drawn; 
   await page.setViewport({ width: 500, height: 700 });
   await endsAt([radius.phone, Math.max(radius.phone - 1, 14)], 'the phone form');
   await page.setViewport(viewport);
+  // (A phone's width has no header: opened again from the one that came back.)
+  await page.keyboard.press('Escape');
+  await until(page, () => !document.getElementById('aboutBox') && !!document.getElementById('aboutBtn'), null, { what: 'closed' });
+  await page.click('#aboutBtn');
+  await until(page, () => !!document.activeElement?.closest('#aboutBox'), null, { what: 'opened again' });
   // Focus held inside: Tab from the close goes round to the repository link, not to the page.
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => !!document.activeElement.closest('#aboutBox')), true, 'focus stays in the dialog');
@@ -290,7 +295,7 @@ test('About: opens with its close focused, the version and the changelog drawn; 
 // The frame's header across a route change: the same node, the brand on the same pixels (every part
 // of the header's left is held, page against page, by header-places.browser).
 test('the header is the frame\'s: /settings ↔ /tasks, the same node, the brand unmoved', async (t) => {
-  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844, isMobile: true, hasTouch: true }]) {
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 640, height: 844, isMobile: true, hasTouch: true }]) {   // (a phone's bar: phone-bar.browser.mjs)
     const page = await open(t, ADDRESS, { viewport });
     if (!page) return;
     const look = () => page.evaluate(() => {
@@ -303,14 +308,14 @@ test('the header is the frame\'s: /settings ↔ /tasks, the same node, the brand
     await page.evaluate(() => { window.__band = document.querySelector('#root > header'); window.stayed = true; });
     const settings = await look();
     assert.deepEqual({ ...settings, brand: null }, { same: true, brand: null, page: 'settings', right: ['aboutBtn'], meta: 'settings',
-      padding: viewport.width <= 600 ? '12px' : '20px', title: 'Shiori — Settings' });
+      padding: '20px', title: 'Shiori — Settings' });
     // A plain link to /tasks is followed inside the app (a route change).
     await page.evaluate(() => { const a = document.createElement('a'); a.href = '/tasks'; a.id = 'toTasks'; a.textContent = 'tasks'; document.body.append(a); });
     await page.$eval('#toTasks', (a) => a.click());
     await until(page, () => document.title === 'Shiori — Tasks' && !!document.getElementById('tkList'), null, { what: 'Tasks' });
     const tasks = await look();
     assert.deepEqual({ ...tasks, brand: null }, { same: true, brand: null, page: 'tasks', right: ['stat', 'stopAllBtn', 'settingsBtn'], meta: 'tasks',
-      padding: viewport.width <= 600 ? '12px' : '20px', title: 'Shiori — Tasks' });
+      padding: '20px', title: 'Shiori — Tasks' });
     assert.deepEqual(tasks.brand, settings.brand, 'the brand where it was');
     await page.evaluate(() => history.back());
     await until(page, (path) => location.pathname === path && !!document.getElementById('libMergeSeries'), ADDRESS, { what: 'back on Settings' });
@@ -530,7 +535,7 @@ test('the phone form: the nav a column of 96px beside the panels, its items 36 h
       lang: box(document.getElementById('langSelect')), switchRight: Math.round(document.getElementById('libMergeSeries').parentElement.querySelector('[role="switch"]').getBoundingClientRect().right) };
   });
   assert.equal(phone.inner, 390);
-  assert.deepEqual([phone.nav[0], phone.nav[1], phone.nav[2]], [10, 76, 96], 'the nav, where 1.3 has it');
+  assert.deepEqual([phone.nav[0], phone.nav[1], phone.nav[2]], [10, 64, 96], 'the nav, under the page\'s name');
   assert.deepEqual([phone.item[2], phone.item[3]], [96, 36]);
   assert.deepEqual([phone.panels[0], phone.panels[2]], [116, 264], 'the panels, where 1.3 has them');
   assert.equal(phone.select, 'SELECT', 'under a finger, the system\'s picker (T15)');
@@ -540,7 +545,7 @@ test('the phone form: the nav a column of 96px beside the panels, its items 36 h
   assert.deepEqual(page.problems, []);
 });
 
-test('the nav sticks where it stands: scrolling never moves it, at every width step', async (t) => {
+test('the nav sticks where it stands: scrolling never moves it, at every width step; on a phone, once the page\'s name has gone up', async (t) => {
   for (const width of [1280, 700, 450, 360]) {
     const page = await open(t, ADDRESS, { viewport: { width, height: 600 } });
     if (!page) return;
@@ -551,7 +556,7 @@ test('the nav sticks where it stands: scrolling never moves it, at every width s
       tops.push(await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(document.getElementById('settingsNav').getBoundingClientRect().top)))));
     }
     assert.ok(await page.evaluate(() => scrollY) > 0, `${width}: the page scrolls`);
-    const at = { 1280: 90, 700: 80, 450: 76, 360: 76 }[width];
-    assert.deepEqual(tops, [at, at, at, at, at], `${width}: the nav's top as the page scrolls`);
+    const at = { 1280: 90, 700: 80 }[width];
+    assert.deepEqual(tops, at ? [at, at, at, at, at] : [64, 61, 56, 24, 22], `${width}: the nav's top as the page scrolls`);
   }
 });

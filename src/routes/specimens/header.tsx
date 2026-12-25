@@ -1,8 +1,7 @@
-// The header's specimens: AppHeader in each page's form, 1200px wide (on a phone, the window's width,
-// as a page's header is).
+// The header's specimens: AppHeader in each page's form, 1200px wide (none on a phone's page, which has its bar:
+// src/phone-bar.tsx).
 // Each stands in a box that clips it, so its stickiness holds it in place there instead of to the
-// window's top. Its phone form shows at a phone's width (600px or less). Choosing a page in a page
-// menu here goes to it, as on its page.
+// window's top. Choosing a page in a page menu here goes to it, as on its page.
 import type { ReactNode } from 'react';
 import { Eye, Menu, Settings, Square, Upload } from 'lucide-react';
 import { AppHeader } from '@/components/ui/app-header';
@@ -16,7 +15,7 @@ import { Line, Section, Shape, tag, type State } from './specimen';
 function Framed({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-[4px]">
-      <div className="w-[1200px] max-w-full overflow-hidden [@media(max-width:600px)]:-mx-[20px] [@media(max-width:600px)]:w-[100vw] [@media(max-width:600px)]:max-w-none">{children}</div>
+      <div className="w-[1200px] max-w-full overflow-hidden">{children}</div>
       <span className="text-10 text-muted-dim">{label}</span>
     </div>
   );

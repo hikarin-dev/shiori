@@ -193,21 +193,3 @@ test('the library\'s tags coming in fill a list that had nothing to show yet', a
   assert.deepEqual(page.problems, []);
 });
 
-test('on a phone, the library header\'s form: the search on a row of its own under the rest', async (t) => {
-  const page = await componentsPage(t, browser, origin, { width: 390, height: 844, isMobile: true, hasTouch: true });
-  if (!page) return;
-  const form = await page.$eval(spec('app-header', 'library'), (h) => {
-    const r = h.getBoundingClientRect(), box = (sel) => { const b = h.querySelector(sel).getBoundingClientRect(); return [+(b.left - r.left).toFixed(2), +(b.top - r.top).toFixed(2), +b.width.toFixed(2), +b.height.toFixed(2)]; };
-    return { header: [r.width, r.height], padding: getComputedStyle(h).padding, text: getComputedStyle(h.querySelector('.brand-text')).display, sep: getComputedStyle(h.querySelector('.brand-sep')).display, brand: box('.brand-wrap'), search: box('.header-search'), browse: box('.btn-browse') };
-  });
-  // Where 1.3's phone library header has them (baseline: phone/library-default), the search sharing its row with
-  // Browse, which follows it at its word's width (as the library's own header has the two, 8 apart). The
-  // brand's tile is the look's (28px in every theme since v1.4.2, where 1.3's was 24), held square on the
-  // middle of the first row (7px down, 40 tall), as 1.3's was; Browse's width is its word's in the UI font.
-  const { brand, search, browse, ...rest } = form;
-  assert.deepEqual(rest, { header: [390, 103], padding: '7px 12px', text: 'none', sep: 'none' });
-  assert.ok(brand[0] === 12 && brand[2] === brand[3] && brand[1] + brand[3] / 2 === 7 + 40 / 2, `the brand 12px in, square, on the first row's middle: ${brand}`);
-  assert.deepEqual([search[0], search[1], search[3], browse[1], browse[3]], [12, 55, 40, 55, 40], 'the second row: both 40 tall, 8px under the first');
-  assert.ok(Math.abs(search[0] + search[2] + 8 - browse[0]) < 0.01 && Math.abs(browse[0] + browse[2] - (390 - 12)) < 0.01, `the search to Browse, 8 apart, Browse 12px in from the right: ${search}; ${browse}`);
-  assert.deepEqual(page.problems, []);
-});

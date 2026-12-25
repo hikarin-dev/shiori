@@ -1,0 +1,154 @@
+/* phone-bar.css — the phone's navigation (600px or less), in the common header's place on every page that has it: a
+   floating pill at the window's bottom, or its top (Settings → Appearance, html[data-dock]), drawn by src/phone-bar.tsx.
+   index.html paints it, with the logo alone, before any script has run, as it paints the header; one of the two shows.
+
+   One inset for all that stands in the bar (the owner, 2026-12-25: concentric with it): 60px high, everything in it 48
+   high and 6 off its edge, so the end circles (r 24) and the search box share their centres with the bar's own ends
+   (r 30). It stands 16px off the window's edges, further where the system draws its own bar or a camera sits.
+
+   Its motion is made of named keyframes, a move in and one out, a few stops that pass the mark and settle, each part an
+   element of its own (the method of yui540's works, github.com/yui540/css-animations). */
+.phone-dock { display: none; }
+.phone-head { display: none; }
+
+@media (max-width: 600px) {
+  :root[data-frame="header"] {
+    #root > .app-header { display: none; }
+    /* The page's room round the bar: --header-room is what stands over it (Settings' nav, the overview's backdrop),
+       --bar-room what stands under it (a toast). */
+    &[data-dock="bottom"] {
+      --dock-edge: max(16px, var(--safe-bottom)); --header-room: var(--safe-top); --bar-room: calc(60px + var(--dock-edge));
+      scroll-padding: var(--safe-top) 0 calc(var(--bar-room) + 8px);
+    }
+    &[data-dock="top"] { --dock-edge: max(16px, var(--safe-top)); --header-room: calc(68px + var(--dock-edge)); scroll-padding-top: var(--header-room); }
+    #root { padding-top: var(--header-room); padding-bottom: var(--bar-room, 0px); }
+    /* The overview's backdrop runs from the window's top, with no header to keep clear of. */
+    .ov-backdrop { top: 0; }
+    .ov-band { display: none; }
+
+    /* The strip the bar floats in: the page fades out under it, and is pressed through it. */
+    .phone-dock {
+      display: block; position: fixed; left: 0; right: var(--page-scrollbar-gap); bottom: var(--kb, 0px); z-index: var(--z-index-header);
+      padding: 16px calc(16px + var(--safe-right)) var(--dock-edge) calc(16px + var(--safe-left)); pointer-events: none;
+      background: linear-gradient(to top, var(--background) 35%, transparent);
+    }
+    &[data-dock="top"] .phone-dock { top: 0; bottom: auto; padding-top: var(--dock-edge); padding-bottom: 16px; background: linear-gradient(to bottom, var(--background) 35%, transparent); }
+
+    /* A page's own heading, with what the header holds there on a wider window. */
+    .phone-head:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 40px; padding: 14px 14px 0; }
+    .phone-title { flex: 1; min-width: 0; overflow: hidden; color: var(--foreground); font-size: 20px; font-weight: 800; line-height: 28px; text-overflow: ellipsis; white-space: nowrap; }
+  }
+}
+
+.phone-bar {
+  position: relative; container-type: inline-size; pointer-events: auto;
+  display: flex; justify-content: space-between; height: 60px; padding: 6px;
+  border-radius: var(--radius-pill); background: var(--header-ground, var(--card));
+  box-shadow: 0 0 0 1px var(--border), 0 8px 24px var(--shadow-color);
+}
+:root[data-border="shadow"] .phone-bar { box-shadow: 0 8px 24px var(--shadow-color); }
+
+/* Every item is the same: a 48px round ground behind its icon, under the pointer, pressed or with its list open. */
+.phone-item {
+  position: relative; display: grid; flex: none; place-items: center; width: 48px; height: 48px; padding: 0;
+  border: 0; border-radius: var(--radius-pill); background: none; color: var(--foreground);
+  cursor: pointer; text-decoration: none; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--transition-duration-fast) var(--ease-standard);
+}
+/* (Pressed anywhere up to half way to the next one.) */
+.phone-item::after { content: ''; position: absolute; inset: -6px calc((100cqi - 240px) / -8); }
+@media (hover: hover) { .phone-item:hover { background: var(--secondary); } }
+.phone-item:is(:active, [data-popup-open]) { background: var(--secondary); }
+.phone-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.phone-item[aria-current] { color: var(--primary); }
+.phone-item svg { width: 22px; height: 22px; }
+.phone-bar .brand-icon { width: 28px; height: 28px; }
+
+/* Where the page is: its icon, the one before it leaving as it comes. */
+.phone-here { position: relative; width: 28px; height: 28px; overflow: hidden; }
+.phone-here > span { position: absolute; inset: 0; display: grid; place-items: center; }
+.phone-here > .in { animation: phone-in .5s ease-in-out both; }
+.phone-here > .out { animation: phone-out .3s ease-in-out both; }
+.phone-here [data-slot="source-icon"] { width: 26px; height: 26px; }
+@keyframes phone-in { from { transform: translateY(105%); } 60% { transform: translateY(-9%); } to { transform: translateY(0); } }
+@keyframes phone-out { from { transform: translateY(0); } to { transform: translateY(-105%); } }
+
+/* A search is on. */
+.phone-dot { position: absolute; top: 9px; left: 32px; display: none; width: 8px; height: 8px; border-radius: var(--radius-circle); background: var(--primary); }
+.phone-bar:not([data-search="open"]):has(.search-wrap[data-filled]) .phone-dot { display: block; }
+
+/* The magnifier is the search box, drawn small: its ring stretches to the box, a little too wide, and settles; back, it
+   goes narrow and tall, then short and wide, then round. --from-w and --from-h are the size it has when turned back half
+   way (phone-bar.tsx), so that it turns from there. */
+.phone-find {
+  position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; transform: translate(calc(-50% - 1px), calc(-50% - 1px));
+  border: 2px solid var(--foreground); border-radius: var(--radius-pill); background: var(--header-ground, var(--card)); pointer-events: none;
+}
+[data-search="open"] > .phone-find {
+  width: calc(100% - 12px); height: 48px; transform: translate(-50%, -50%); border-color: var(--ring); background: var(--background); pointer-events: auto;
+  animation: find-in .6s ease-in-out both;
+}
+[data-search="shut"] > .phone-find { animation: find-out .8s ease-in-out both; }
+@keyframes find-in {
+  from { width: var(--from-w, 18px); height: var(--from-h, 18px); transform: translate(calc(-50% - 1px), calc(-50% - 1px)); border-color: var(--foreground); background: var(--header-ground, var(--card)); }
+  30% { height: 50px; border-color: var(--foreground); }
+  60% { width: calc(100% - 5px); height: 47px; transform: translate(-50%, -50%); }
+  to { width: calc(100% - 12px); height: 48px; transform: translate(-50%, -50%); }
+}
+@keyframes find-out {
+  from { width: var(--from-w, calc(100% - 12px)); height: var(--from-h, 48px); transform: translate(-50%, -50%); border-color: var(--ring); background: var(--background); }
+  50% { width: 14px; height: 22px; transform: translate(calc(-50% - 1px), calc(-50% - 1px)); border-color: var(--foreground); }
+  75% { width: 20px; height: 16px; }
+  to { width: 18px; height: 18px; transform: translate(calc(-50% - 1px), calc(-50% - 1px)); border-color: var(--foreground); background: var(--header-ground, var(--card)); }
+}
+/* Its handle, on a square as tall as the ring at its right end: on the curve at any width. */
+.phone-find-cap { position: absolute; top: -2px; right: -2px; height: calc(100% + 4px); aspect-ratio: 1; pointer-events: none; }
+.phone-find-cap > i {
+  position: absolute; top: 83%; left: 83%; width: 42%; height: 2.2px; margin-top: -1.1px; border-radius: 2px;
+  background: var(--foreground); transform-origin: 0 50%; transform: rotate(45deg);
+}
+[data-search="open"] .phone-find-cap > i { transform: rotate(45deg) scaleX(0); animation: handle-in .6s ease-in-out both; }
+[data-search="shut"] .phone-find-cap > i { animation: handle-out .8s ease-in-out both; }
+@keyframes handle-in { from { transform: rotate(45deg) scaleX(1); } 35%, to { transform: rotate(45deg) scaleX(0); } }
+@keyframes handle-out { from, 34% { transform: rotate(45deg) scaleX(0); } 58% { transform: rotate(45deg) scaleX(1.25); } 78% { transform: rotate(45deg) scaleX(.92); } to { transform: rotate(45deg) scaleX(1); } }
+/* What stands in the box is there from the start, and shows as the ring uncovers it. */
+.phone-find-clip { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius-pill); visibility: hidden; }
+[data-search="open"] .phone-find-clip { visibility: visible; }
+[data-search="shut"] .phone-find-clip { animation: clip-out .8s both; }
+@keyframes clip-out { from, 42% { visibility: visible; } 43%, to { visibility: hidden; } }
+/* The button at its end pops up once the ring has come that far; its line is drawn from the middle. */
+.phone-go {
+  position: absolute; top: 0; right: 0; bottom: 0; display: grid; place-items: center; width: 52px; padding: 0 4px 0 0; border: 0;
+  background: none; color: var(--foreground); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.phone-go > svg { width: 20px; height: 20px; }
+.phone-go::before { content: ''; position: absolute; top: 0; left: 0; width: 2px; height: 100%; background: var(--input); }
+@media (hover: hover) { .phone-go:hover { background: var(--secondary); } }
+.phone-go:active { background: var(--secondary); }
+.phone-go:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -4px; }
+[data-search="open"] .phone-go::before { animation: line-in .4s ease-in-out .32s both; }
+[data-search="open"] .phone-go > svg { animation: pop-in .5s ease-in-out .32s both; }
+[data-search="shut"] .phone-go::before { animation: line-out .15s ease-in-out both; }
+[data-search="shut"] .phone-go > svg { animation: pop-out .15s ease-in-out both; }
+@keyframes line-in { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes line-out { from { transform: scaleY(1); } to { transform: scaleY(0); } }
+@keyframes pop-in { from { transform: scale(0); } 50% { transform: scale(1.2); } 75% { transform: scale(.94); } to { transform: scale(1); } }
+@keyframes pop-out { from { transform: scale(1); } to { transform: scale(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .phone-here > span, .phone-find, .phone-find-cap > i, .phone-find-clip, .phone-go::before, .phone-go > svg { animation: none !important; }
+  .phone-here > .out { display: none; }
+}
+
+/* The app's search box (search-field.tsx) in the ring: the ring is its frame. (16px words: under that a phone zooms the
+   page in on a box as it is typed in.) Its suggestions stand over the bar, or under it at the window's top, 4px off. */
+@layer utilities {
+  .phone-find .search-wrap { position: relative; display: flex; align-items: center; height: 100%; }
+  .phone-find .header-search { height: 100%; border: 0; border-radius: 0; background: none; outline: none; padding: 0 92px 0 18px; font-size: 16px; line-height: 44px; }
+  .phone-find .header-search:empty::before { left: 18px; }
+  .phone-find .search-clear { right: 56px; width: 36px; height: 36px; }
+  .phone-suggest {
+    right: calc(16px + var(--safe-right) + var(--page-scrollbar-gap)); bottom: calc(64px + var(--dock-edge) + var(--kb, 0px)); left: calc(16px + var(--safe-left));
+    max-height: min(480px, calc(100dvh - 76px - var(--dock-edge) - var(--safe-top) - var(--kb, 0px)));
+  }
+  :root[data-dock="top"] .phone-suggest { top: calc(64px + var(--dock-edge)); bottom: auto; }
+}

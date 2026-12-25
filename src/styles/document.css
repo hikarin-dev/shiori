@@ -12,6 +12,9 @@
      select's list) is dark in every browser. (1.3 set it in Chromium only, with scrollbar.js's class.) */
   :root { color-scheme: dark; }
 
+  /* Clear of a camera at the screen's sides (tokens.css). */
+  :root[data-frame="header"] #root { padding-right: var(--safe-right); padding-left: var(--safe-left); }
+
   body {
     min-height: 100vh;
     /* The room a page scrollbar takes, kept while there is none (scrollbar.js), so nothing moves when

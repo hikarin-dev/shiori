@@ -41,7 +41,7 @@ import { useT, type Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
 import { useSafeMode } from '@/lib/safe-mode';
 import { useTitle } from '@/lib/title';
-import { addressOf, askAgain, chooseList, chosenList, engine, kept, whereOf, listName, sources, tagKeys, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
+import { addressOf, askAgain, chooseList, chosenList, engine, kept, whereOf, listName, sourceName, sources, tagKeys, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Failure, Grid, Row, RUN_CARDS, SafeWords, SourceIcon, TagSearch, useNear, useRunDrag, type TagSearchOf } from './browse/parts';
@@ -307,6 +307,7 @@ export default function Browse() {
       },
     };
   }, [scoped, seen]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const box = canBrowse && view.kind !== 'item' && <SearchBox key={boxDrawn} t={t} q={view.kind === 'front' ? '' : view.q ?? ''} scope={scope} />;
   return (
     <>
       <HeaderSlot side="left">
@@ -316,10 +317,11 @@ export default function Browse() {
             onAgain={() => again(view.source)} />
         )}
         {/* (The same box from the front to a grid and as a grid's address changes: one place in the header.) */}
-        {canBrowse && view.kind !== 'item' && (
-          <SearchBox key={boxDrawn} t={t} q={view.kind === 'front' ? '' : view.q ?? ''} scope={scope} />
-        )}
+        {box}
       </HeaderSlot>
+      {/* On a phone: the search in its bar, the page's or the source's name over the page. */}
+      <HeaderSlot side="search">{box}</HeaderSlot>
+      <HeaderSlot side="head">{view.kind !== 'item' && <span className="phone-title">{view.kind === 'list' ? sourceName(view.source) : t('nav.browse')}</span>}</HeaderSlot>
       <HeaderSlot side="right">
         {canBrowse && view.kind !== 'item' && <SafeButton t={t} safe={safe} onSafe={toggleSafe} />}
         <Button id="settingsBtn" variant="ghost" size="icon" coarse="40" className="btn-settings" aria-label={t('nav.settings')} data-tip={t('nav.settings')}

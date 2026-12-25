@@ -17,7 +17,7 @@
      under a floating bar. */
   .ov-backdrop {
     --backdrop-reach: 480px;
-    position: absolute; left: 0; right: 0; top: 54px; z-index: -1; height: var(--backdrop-reach);
+    position: absolute; left: 0; right: 0; top: var(--header-room); z-index: -1; height: var(--backdrop-reach);
     background: center 25% / cover no-repeat;
     /* Keep the cover's sizing and centring stable while the outer layer reaches the window's edge. */
     padding-right: var(--page-scrollbar-gap); background-origin: content-box;

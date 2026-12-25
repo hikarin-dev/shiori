@@ -52,7 +52,7 @@ function finger() {
       section: f('#ovSection'), num: f('.ch-num'), rowTitle: f('.ch-row [data-slot="inline-edit"]'), rowMeta: f('.ch-meta'),
       addHeading: f('#addHeading'), addBox: f('#addSearch'), hint: f('.add-hint'), pageNum: f('.ov-page-num') },
     targets: {
-      settings: size(document.getElementById('settingsBtn')),
+      settings: size(document.getElementById('phoneSettings')),
       hero: [...document.querySelectorAll('.series-actions > *')].filter((b) => b.getClientRects().length).map((b) => `${b.id} ${Math.round(b.getBoundingClientRect().height)}`),
       tabs: [...document.querySelectorAll('#ovSection [data-view]')].map(size),
       row: [...document.querySelectorAll('.ch-row:first-child :is(.ch-actions > button, .ch-expand)')].filter((b) => b.getClientRects().length)
@@ -63,7 +63,8 @@ function finger() {
 }
 
 const views = {
-  volumes: async (p) => { await p.tap('#ovSection [data-view="volumes"]'); await until(p, () => document.querySelectorAll('.ch-row').length === 2 && [...document.querySelectorAll('.ch-row .ch-thumb img')].length === 2, null, { what: 'the volumes' }); await sleep(300); },
+  // (Brought clear of the phone's bar first, as a finger would.)
+  volumes: async (p) => { await p.$eval('#ovSection [data-view="volumes"]', (el) => el.scrollIntoView({ block: 'center' })); await p.tap('#ovSection [data-view="volumes"]'); await until(p, () => document.querySelectorAll('.ch-row').length === 2 && [...document.querySelectorAll('.ch-row .ch-thumb img')].length === 2, null, { what: 'the volumes' }); await sleep(300); await p.evaluate(() => window.scrollTo(0, 0)); await sleep(300); },
   edit: async (p) => { await p.tap('#editToggle'); await until(p, () => !!document.querySelector('#ovContent.ov-editing'), null, { what: 'edit mode' }); await sleep(300); },
   pages: async (p) => {
     await p.$eval('.ch-row:nth-child(2)', (el) => el.scrollIntoView({ block: 'center' }));
@@ -108,7 +109,7 @@ for (const width of [390, 600]) {
       assert.equal(was.finger.sideways, false);
       assert.deepEqual([was.finger.coarse, was.finger.hover], [true, false]);
       if (part === 'S') {
-        assert.equal(was.finger.targets.settings, '40×40');
+        assert.equal(was.finger.targets.settings, '48×48');
         assert.ok(was.finger.targets.row.every((r) => r.startsWith('40×40 1')), JSON.stringify(was.finger.targets.row));
         assert.deepEqual(was.finger.targets.grip, ['14×30 1']);
       }

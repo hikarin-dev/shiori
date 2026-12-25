@@ -51,14 +51,11 @@ async function phone(t, path, viewport = PHONE) {
 const box = (page, sel) => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; });
 const fitsWidth = (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
-test('on a phone the library fits its width: the search on a row of its own, two cards to a row', { skip: !chromePath() }, async t => {
+test('on a phone the library fits its width, two cards to a row', { skip: !chromePath() }, async t => {
   const page = await phone(t, LIBRARY);
   await page.waitForSelector('.card');
   assert.equal(await page.evaluate(() => innerWidth), 390, 'laid out at the phone\'s width');
   assert.equal(await fitsWidth(page), true, 'nothing wider than the screen');
-  const search = await box(page, '.search-wrap'), brand = await box(page, '.brand-wrap'), settings = await box(page, '#settingsBtn');
-  assert.ok(search.top >= brand.bottom && search.width > 340, `the search under the bar, the screen's width: ${JSON.stringify(search)}`);
-  assert.ok(Math.abs(settings.top - brand.top) < 20, 'the logo and the buttons share the first row');
   const cards = await page.$$eval('.card', cs => cs.slice(0, 2).map(c => { const r = c.getBoundingClientRect(); return [r.left, r.top, r.width]; }));
   assert.ok(cards[0][1] === cards[1][1] && cards[0][0] < cards[1][0], 'two cards side by side');
 });
@@ -124,14 +121,7 @@ test("on a phone a chapter's buttons take a line under it, so its title has the 
   assert.ok(head.right - actions.right <= 70, 'on the right (the expand button after them)');
 });
 
-test('on a touch screen the library\'s and the overview\'s buttons are big enough for a finger', { skip: !chromePath() }, async t => {
-  const page = await phone(t, LIBRARY);
-  await page.waitForSelector('.card');
-  const sizes = await page.evaluate(() => ['#settingsBtn', '#safeBtn', '#uploadCbzBtn'].map(s => {
-    const r = document.querySelector(s).getBoundingClientRect();
-    return [s, Math.round(r.width), Math.round(r.height)];
-  }));
-  for (const [sel, w, h] of sizes) assert.ok(w >= 36 && h >= 36, `${sel} is ${w}×${h}`);
+test('on a touch screen the overview\'s buttons are big enough for a finger', { skip: !chromePath() }, async t => {
   const ov = await phone(t, `${OVERVIEW}?g=${SERIES[0]}`);
   await ov.waitForSelector('.ch-row .ch-actions .ch-ibtn');
   const btn = await box(ov, '.ch-row .ch-actions .ch-ibtn');

@@ -21,10 +21,7 @@
 // parts into the left and right parts this hands out (`slots`). The right part is there, empty and not
 // shown (frame.css), until something fills it, so the band is the same markup filled or not.
 //
-// Its phone form (CSS, at 600px or less, inclusive as 1.3's): every page's comes 12px in at the sides;
-// a header with a search wraps besides, 7px 12px round and 8 apart, the search on a row of its own
-// under the brand, the page menu and the buttons; the brand's word and the "/" give way so the menu
-// keeps its place. A header without one keeps its band. Sizes are 1.3's library's.
+// (On a phone the bar of src/phone-bar.tsx stands in its place.)
 import type { ReactNode, Ref } from 'react';
 
 type Props = {

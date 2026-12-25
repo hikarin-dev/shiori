@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/select';
 import { SettingRow } from '@/components/ui/setting-row';
 import { Switch } from '@/components/ui/switch';
 import { useHeaderPinned } from '@/lib/header-pin';
+import { usePhone } from '@/lib/phone';
 import { useT } from '@/lib/i18n';
 import { Section, SectionStatus, usePref, useStatus, type PrefKey } from './parts';
 
@@ -53,6 +54,7 @@ export function LibraryPanel() {
   const [experimental, showExperimental] = useStatus();
   const saved = (show: (text: string) => void) => () => show(t('common.saved'));
   const lang = getLang();
+  const phone = usePhone();
   return (
     <>
       <Section title={t('set.language')}>
@@ -60,7 +62,8 @@ export function LibraryPanel() {
           control={<Select id="langSelect" data-value={lang} aria-label={t('set.language')} options={LANGS} value={lang} onValueChange={setLang} />} />
       </Section>
       <Section title={t('set.lib_bar')}>
-        <PinSwitch label={t('set.lib_pin_bar')} description={t('set.lib_pin_bar_desc')} saved={saved(showBar)} />
+        {/* (A phone's bar always stays.) */}
+        {!phone && <PinSwitch label={t('set.lib_pin_bar')} description={t('set.lib_pin_bar_desc')} saved={saved(showBar)} />}
         <PrefSwitch pref="libShowNavStats" label={t('set.lib_nav_stats')} description={t('set.lib_nav_stats_desc')} saved={saved(showBar)} />
         <SectionStatus id="libBarStatus" status={bar} />
       </Section>

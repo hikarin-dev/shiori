@@ -124,7 +124,7 @@ test('the page\'s first script takes /constructor and its like for addresses the
       createElement: (tag) => ({ tag, attributes: {}, setAttribute(name, value) { this.attributes[name] = value; } }),
     };
     vm.runInNewContext(script, { document, location: new URL(`http://site.example${path}`), URL, Object, sessionStorage: { getItem: () => null }, requestAnimationFrame: () => {}, setTimeout });
-    return { frame: html.dataset.frame ?? null, meta: added.filter((el) => el.tag === 'meta').map((el) => el.attributes.content), links: added.filter((el) => el.tag === 'link').length };
+    return { frame: html.dataset.frame ?? null, meta: added.filter((el) => el.tag === 'meta' && el.attributes.name === 'shiori-app').map((el) => el.attributes.content), links: added.filter((el) => el.tag === 'link').length };
   };
   assert.deepEqual(run('/tasks'), { frame: 'header', meta: ['tasks'], links: 2 }, 'a route: its frame, its meta, the start\'s file and its own');
   for (const path of ['/constructor', '/toString', '/hasOwnProperty', '/__proto__', '/valueOf', '/nowhere']) {

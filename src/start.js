@@ -19,7 +19,7 @@
 //     links for them let Chromium hold the first paint until they arrive);
 //   - the bundle's entry is started, first;
 //   - the look the person chose (Settings → Appearance: src/lib/appearance.ts keeps it the same way):
-//     html[data-theme], [data-mode], [data-accent], [data-nav], [data-border] and [data-cover], which the stylesheet
+//     html[data-theme], [data-mode], [data-accent], [data-nav], [data-border], [data-cover] and [data-dock], which the stylesheet
 //     answers (src/styles/themes.css); with nothing chosen, the first of each.
 (function () {
   const START = null;   // written by the build (build/start.mjs)
@@ -49,6 +49,7 @@
     nav: ['shiori-nav', ['full', 'floating']],
     border: ['shiori-border', ['solid', 'shadow']],
     cover: ['shiori-cover', ['full', 'inset']],
+    dock: ['shiori-dock', ['bottom', 'top']],
   };
   for (const name in LOOK) {
     const key = LOOK[name][0], values = LOOK[name][1];
@@ -64,6 +65,8 @@
     return el;
   };
   if (route && route.meta) add('meta', { name: 'shiori-app', content: route.meta });
+  // Installed on iOS, which keeps its status bar: its white words over the page, or, where the page is light, a bar of its own.
+  add('meta', { name: 'apple-mobile-web-app-status-bar-style', content: html.dataset.mode === 'light' ? 'default' : 'black-translucent' });
   // The entry first: asked for after the list, it waited behind every module of it (a browser opens a
   // few connections to a host at a time), and nothing runs before it.
   if (START.entry) add('script', { type: 'module', src: root + START.entry });

@@ -1,7 +1,7 @@
 // library-phone.browser.mjs — /library on a phone (390×844, touch, a coarse pointer, no
 // hover), held to what 1.3's page gave, as mobile.browser.mjs held 1.3's: the two-column grid,
 // every card's box and its parts' (the heart a favourite shows, its source button, its tags), the
-// header's two rows, text sizes; no sideways scroll at any width from 320 to 600; what a card opens on a
+// page's name and the bar, text sizes; no sideways scroll at any width from 320 to 600; what a card opens on a
 // phone (its source's question, from its source button; a tag's search) and the filter's dialog inside
 // the window, their buttons reachable and a finger's size; a tap grows no card and shows no quick
 // actions, and a finger on a cover never lifts it.
@@ -10,8 +10,8 @@
 // The boxes and text sizes (records form, widths, tap) are v1.4.2's look's, Classic dark, measured on
 // 2026-12-07: e5ea7ec's card (its cover edge to edge inside the ring, its body in from the corner, the
 // title --text-13 bold, the id 15px, tags as 20px pills: gallery-card-spec.md) is 401 tall where 1.3's
-// was 374, and Nunito, narrower than 1.3's face, fits the header's buttons on its first row at 320px
-// (two rows, 103 tall, where 1.3's took three, 137). No sideways scroll, two columns, a tap growing
+// was 374. Under the phone's bar (the owner, 2026-12-25: src/phone-bar.tsx), measured that day: everything 61px
+// higher than under the header's two rows, no box otherwise changed. No sideways scroll, two columns, a tap growing
 // nothing and a finger lifting nothing are 1.3's.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -57,7 +57,7 @@ async function open(path, viewport = PHONE) {
   await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
   await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('shiori:lib')) localStorage.removeItem(k); localStorage.removeItem('shiori-safe-mode'); localStorage.removeItem('shiori-header-pin'); });
   await page.goto(`${origin}${path}`, { waitUntil: 'load' });
-  await until(page, () => document.querySelectorAll('#grid > .card').length >= 12 && document.getElementById('hTotalGalleries')?.textContent !== '—'
+  await until(page, () => document.querySelectorAll('#grid > .card').length >= 12 && !!document.getElementById('phoneTotals')
     && [...document.querySelectorAll('#grid > .card img.card-thumb')].every((i) => i.getAttribute('src') && i.complete), null, { what: 'the page' });
   await page.evaluate(() => document.fonts.ready);
   await sleep(300);
@@ -80,7 +80,7 @@ function phoneForm() {
     grid: box(document.getElementById('grid')), toolbar: box(document.querySelector('.toolbar')), sort: box(document.getElementById('sortSelect')), filter: box(document.getElementById('filterBtn')),
     paging: box(document.getElementById('pagination')), cards,
     text: { title: font(c.querySelector('.card-title')), meta: font(c.querySelector('.card-meta')), tag: font(c.querySelector('.card-tag[data-original]')), id: font(c.querySelector('.card-id')),
-      search: font(document.getElementById('searchBox')), stat: font(document.getElementById('hTotalGalleries')), sort: font(document.getElementById('sortSelect')) },
+      search: font(document.getElementById('searchBox')), totals: font(document.getElementById('phoneTotals')), sort: font(document.getElementById('sortSelect')) },
   };
 }
 function differ(a, b, at = '') {
@@ -102,7 +102,7 @@ test('on a phone: two columns, every card\'s box and its parts\', the toolbar, t
   assert.deepEqual(differ(was, now), []);
 });
 
-test('no sideways scroll at any width from 320 to 600, on either page; the header and the grid as 1.3\'s at each', async (t) => {
+test('no sideways scroll at any width from 320 to 600, the page\'s name, the bar and the grid as recorded at each', async (t) => {
   if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
   const now = [];
   {
@@ -112,8 +112,7 @@ test('no sideways scroll at any width from 320 to 600, on either page; the heade
       await sleep(250);
       now.push(await page.evaluate(() => {
         const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((n) => +n.toFixed(1)); };
-        return { width: innerWidth, sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth, header: box('header'), search: box('header .search-wrap'),
-          settings: box('#settingsBtn'), card: box('#grid > .card'), second: box('#grid > .card:nth-child(2)') };
+        return { width: innerWidth, sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth, head: box('.phone-head'), bar: box('.phone-bar'), card: box('#grid > .card'), second: box('#grid > .card:nth-child(2)') };
       }));
     }
     await page.close();

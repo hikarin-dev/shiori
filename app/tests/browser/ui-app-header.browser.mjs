@@ -74,18 +74,3 @@ test('Settings\' header: the common one, opaque by default (F33) and 1.3\'s blur
   assert.deepEqual(page.problems, []);
 });
 
-test('on a phone: the page header keeps its band, 12px in on every page', async (t) => {
-  const page = await componentsPage(t, browser, origin, { width: 390, height: 844, isMobile: true, hasTouch: true });
-  if (!page) return;
-  const overview = await look(page, spec('app-header', 'overview'));
-  assert.deepEqual([overview.height, overview.padding, overview.brand[0]], [54, '0px 12px', 12]);
-  assert.ok(Math.abs(overview.text[2] - overview.nameWords) < 0.5, `the name shown whole: ${overview.text[2]} for ${overview.nameWords}`);
-  const settings = await look(page, spec('settings-header', 'opaque'));
-  assert.deepEqual([settings.height, settings.padding, settings.brand[0]], [54, '0px 12px', 12]);
-  // At 601px the desktop's 20 again (inclusive at 600, as the library's header was).
-  await page.setViewport({ width: 601, height: 844, isMobile: true, hasTouch: true });
-  for (const name of [['app-header', 'overview'], ['settings-header', 'opaque']]) assert.equal((await look(page, spec(...name))).padding, '0px 20px');
-  await page.setViewport({ width: 600, height: 844, isMobile: true, hasTouch: true });
-  for (const name of [['app-header', 'overview'], ['settings-header', 'opaque']]) assert.equal((await look(page, spec(...name))).padding, '0px 12px');
-  assert.deepEqual(page.problems, []);
-});

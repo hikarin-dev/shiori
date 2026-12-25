@@ -65,13 +65,14 @@ const geometry = (page, selectors) => page.evaluate(selectors => {
     nativeWidth: parseFloat(getComputedStyle(root).getPropertyValue('--page-scrollbar-width')),
     occupied: innerWidth - root.clientWidth,
     clientWidth: root.clientWidth, scrollWidth: root.scrollWidth,
-    headerRight: document.querySelector('header, #topbar').getBoundingClientRect().right,
+    // (A phone's bar floats: the strip it stands in, its gap kept.)
+    headerRight: document.querySelector('header, #topbar')?.getBoundingClientRect().right ?? root.clientWidth,
   };
 }, selectors);
 
 for (const [route, selectors] of [
   ['/library', ['.header-right', '.toolbar', '#grid']],
-  ['/settings', ['.header-right', '.settings-page', '.content']],
+  ['/settings', ['.settings-page', '.content']],
   [`/overview?g=${GALLERY}`, ['.header-right', '.ov-wrap', '.series-cover']],
 ]) {
   test(`${route.split('?')[0]} content stays aligned while the navbar reaches the edge`, { skip: !chromePath() }, async t => {

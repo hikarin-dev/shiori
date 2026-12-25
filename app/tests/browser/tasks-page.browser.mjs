@@ -361,7 +361,7 @@ test('a change of language redraws the page in it', async (t) => {
   assert.deepEqual(page.problems, []);
 });
 
-test('the phone form: Stop all an icon a finger can press, rows 12px in, nothing wider than the screen', async (t) => {
+test('the phone form: Stop all beside the page\'s name, a finger\'s size, rows 12px in, nothing wider than the screen', async (t) => {
   const page = await visit(t, '/tasks', { width: 390, height: 844, isMobile: true, hasTouch: true });
   if (!page) return;
   await tasksDrawn(page);
@@ -370,12 +370,10 @@ test('the phone form: Stop all an icon a finger can press, rows 12px in, nothing
   const phone = await page.evaluate(() => {
     const box = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.x * 100) / 100, Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100]; };
     const row = document.querySelector('.tk-row');
-    return { stopAll: box(document.getElementById('stopAllBtn')), label: getComputedStyle(document.querySelector('.btn-stop-all-label')).display,
-      settings: box(document.getElementById('settingsBtn')), stop: box(row.querySelector('.tk-stop')), row: box(row),
+    return { stopAll: box(document.getElementById('stopAllBtn')), head: [...document.querySelector('.phone-head').children].map((el) => el.id || el.dataset.slot || el.className), stop: box(row.querySelector('.tk-stop')), row: box(row),
       padding: getComputedStyle(row).padding, fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth };
   });
-  assert.deepEqual([phone.stopAll[1], phone.stopAll[2], phone.label], [40, 40, 'none'], 'Stop all: its icon alone, 40×40');
-  assert.deepEqual([phone.settings[1], phone.settings[2]], [40, 40]);
+  assert.deepEqual([phone.stopAll[2], phone.head], [40, ['phone-title', 'stat', 'stopAllBtn']]);
   assert.deepEqual([phone.stop[1], phone.stop[2]], [44, 44], 'a row\'s Stop: 44×44');
   assert.deepEqual([phone.row[0], phone.row[1], phone.padding], [12, 366, '8px 10px']);
   assert.equal(phone.fits, true);

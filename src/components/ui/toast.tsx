@@ -3,7 +3,7 @@
 //   Toast        the app's toast (notice.js's showToast: "update ready", a library folder's news): a
 //                message, an action and a close, one at a time; it stays until it is acted on or
 //                closed. While its action runs (busy) the action is off and says so, and the close
-//                goes. 402.5 wide for the update's words; 22px over the window's bottom, centred, at
+//                goes. 402.5 wide for the update's words; 22px over the window's bottom (a phone's bar), centred, at
 //                most the window less 16px a side; the toast layer, under the notices.
 //   StatusToast  the reader's status pill (a page's translation): one short line, a spinner before it
 //                while busy; it goes 3.5s after it was said (an error 7s), a busy one stays until the
@@ -33,7 +33,7 @@ function ToastRegion({ place = 'toast', className, ...props }: ComponentProps<'d
       aria-live="polite"
       className={cn(
         'pointer-events-none fixed inset-x-0 flex justify-center pr-[calc(16px+var(--page-scrollbar-gap))] pl-[16px] *:pointer-events-auto',
-        place === 'toast' ? 'bottom-[22px] z-toast' : 'bottom-[28px] z-status',
+        place === 'toast' ? 'bottom-[calc(22px+var(--bar-room,0px))] z-toast' : 'bottom-[28px] z-status',
         className,
       )}
       {...props}

@@ -24,6 +24,7 @@
 // dragged row follows the pointer at once (no transition); the rows making room ease by `top` (0.2s,
 // 1.3's curve: overview.css, while the list says data-sorting).
 import { refreshTooltip } from '@lib/tooltip.js';
+import { pageRoom } from './phone';
 import { rowTops, setDown, slideRows } from './row-slide';
 
 const DRAG_START_PX = 3;   // a press becomes a drag once it has moved this far
@@ -56,7 +57,7 @@ export function beginRowDrag(press: RowPress, grip: HTMLElement, row: HTMLElemen
   // Each row's place in page coordinates, so scrolling while dragging doesn't move them.
   const slots = rows.map((r) => { const b = r.getBoundingClientRect(); return { top: b.top + sy, h: b.height }; });
   const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
-  const edgeTop = (document.querySelector('.app-header')?.getBoundingClientRect().bottom || 0) + DRAG_EDGE_PX;
+  const room = pageRoom(), edgeTop = room.top + DRAG_EDGE_PX;
   let to = from, y = press.clientY, active = false, raf = 0, tip: string | null = null, over = false;
 
   function layout() {
@@ -94,7 +95,7 @@ export function beginRowDrag(press: RowPress, grip: HTMLElement, row: HTMLElemen
   }
 
   function scroll() {
-    const bottom = innerHeight - DRAG_EDGE_PX;
+    const bottom = room.bottom - DRAG_EDGE_PX;
     const past = y < edgeTop ? y - edgeTop : y > bottom ? y - bottom : 0;
     if (past) {
       const before = scrollY;

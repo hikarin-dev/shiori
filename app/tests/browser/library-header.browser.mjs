@@ -56,7 +56,6 @@ before(async () => {
 });
 after(async () => { for (const b of Object.values(browsers)) await b.close(); server?.close(); });
 
-const PHONE = { width: 390, height: 844, hasTouch: true, isMobile: true };
 async function open(path, viewport, { scale = 1, pin } = {}) {
   const page = await openPage(browsers[scale], origin);
   await page.setViewport(viewport);
@@ -99,18 +98,18 @@ function menuLook() {
     radius: s.borderTopLeftRadius, padding: s.padding, shadow: s.boxShadow, gap: s.columnGap, direction: s.flexDirection, align: s.alignItems };
 }
 
-const WIDTHS = [[1500, 900], [1401, 900], [1400, 900], [1280, 900], [800, 900], [601, 900], [600, 900], [320, 700]];
+const WIDTHS = [[1500, 900], [1401, 900], [1400, 900], [1280, 900], [800, 900], [601, 900]];
 
-test('the header at every width 1.3 has a rule for, and on a phone: every part\'s box, the menu\'s press', async (t) => {
+test('the header at every width 1.3 has a rule for: every part\'s box, the menu\'s press', async (t) => {
   if (!browsers[1]) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
-  for (const [name, viewport] of [...WIDTHS.map(([width, height]) => [`${width}`, { width, height }]), ['phone', PHONE]]) {
+  for (const [name, viewport] of WIDTHS.map(([width, height]) => [`${width}`, { width, height }])) {
     let now;
     {
       const page = await open(NEW, viewport);
       const r = { rest: await page.evaluate(boxes, PARTS), overflow: await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth) };
       const burger = await page.evaluate(() => { const b = document.getElementById('burgerBtn'); return b && getComputedStyle(b).display !== 'none'; });
       if (burger) {
-        if (viewport.hasTouch) await page.tap('#burgerBtn'); else await page.click('#burgerBtn');
+        await page.click('#burgerBtn');
         await sleep(200);
         r.open = await page.evaluate(boxes, PARTS);
         r.menu = await page.evaluate(menuLook);
@@ -226,7 +225,7 @@ test("the pin, Settings' choice: pinned with nothing stored; unpinned, the heade
 test('the pin, the menu and the header at 125% and 150%: boxes as 1.3\'s; the layout checklist', async (t) => {
   if (!browsers[1.25]) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
   for (const scale of [1, 1.25, 1.5]) {
-    for (const viewport of [{ width: 1280, height: 900 }, { width: 600, height: 900 }]) {
+    for (const viewport of [{ width: 1280, height: 900 }]) {
       let now;
       {
         const page = await open(NEW, viewport, { scale });
@@ -271,16 +270,6 @@ test('the pin, the menu and the header at 125% and 150%: boxes as 1.3\'s; the la
       assert.equal(now.resized.moving, 0);
     }
   }
-});
-
-test('on a phone the header\'s buttons are a finger\'s size, as 1.3\'s', async (t) => {
-  if (!browsers[1]) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
-  const page = await open(NEW, PHONE);
-  const now = await page.evaluate(() => ['#burgerBtn', '#uploadCbzBtn', '#safeBtn', '#settingsBtn'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [s, r.width, r.height]; }));
-  await page.close();
-  const was = record(FILE, 'phone');
-  for (const [s, w, h] of now) assert.ok(w >= 40 && h >= 40, `${s} ${w}×${h}`);
-  assert.deepEqual(now, was);
 });
 
 test('the brand pressed in a searched library: the search emptied, page 1, every gallery shown again', async (t) => {

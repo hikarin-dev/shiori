@@ -131,16 +131,20 @@ test('the pair: one frame with a line between its pieces, drawn under the pointe
   assert.deepEqual(at.slice(1), [at[0], at[0], at[0]]);
 });
 
-test('on a phone: the pieces a finger\'s to press, the chevron the system\'s picker, nothing wider than the screen', async (t) => {
+test('on a phone: the bar\'s list goes to a source and to the front, nothing wider than the screen', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&list=popular', { viewport: { width: 390, height: 844, isMobile: true, hasTouch: true } });
   await grid(page, '?source=alpha&list=popular', 30);
-  assert.equal(await page.$eval('#browseSourceNav', (e) => e.localName), 'select');
-  assert.ok(await page.$eval('#browseSourceNav', (e) => e.getBoundingClientRect().height) >= 40);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await page.select('#browseSourceNav', 'gamma');
+  const pick = async (name) => {
+    await (await page.waitForSelector('#phoneHere')).tap();
+    await until(page, () => !!document.querySelector('#phonePlaces') && !document.querySelector('#phonePlaces').getAnimations({ subtree: true }).length, null, { what: 'the list' });
+    const row = await page.evaluateHandle((name) => [...document.querySelectorAll('#phonePlaces [role="menuitem"]')].find((r) => r.textContent.trim() === name), name);
+    await row.tap();
+  };
+  await pick('Gamma');
   await grid(page, '?source=gamma&list=popular', 9);
-  await page.tap(PAGE);
+  await pick('Browse');
   await until(page, () => location.search === '', null, { what: 'the front' });
 });
 
