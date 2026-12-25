@@ -24,6 +24,15 @@ test('a source as Browse lists it: its lists, search, filters, orders and the ki
   assert.equal(sourceOf(listed({ settings: [{ id: 'languages', name: 'Languages', kind: 'many', options: ['en', 'fr'], default: ['en'] }] }))!.languages, true, 'its series may be in several languages');
   assert.deepEqual(sourceOf(listed({ search: { tags: ['group'], people: ['translator', 'art'], languages: ['en'] } }))!.tags, ['group', 'artist', 'language'], 'an artist and a language where its search finds by them');
   assert.equal(sourceOf(listed({ search: { people: ['translator'] } }))!.tags, undefined, 'a translator is no artist');
+  const groups = [{ id: 'genre', name: 'Genres', names: { ja: 'ジャンル' }, options: ['drama', { id: 'sf', name: 'Sci-fi', names: { ja: 'SF' } }] }];
+  const laid = sourceOf(listed({ spec: '1.2', search: {}, layout: [['part', 'pages'], ['tags']], filters: [
+    { id: 'part', name: 'Part', kind: 'many', columns: 3, options: [{ id: 'main', name: 'Main', hint: 'The site\'s own' }] },
+    { id: 'pages', name: 'Pages', kind: 'range', of: 'number', max: 5000 },
+    { id: 'tags', name: 'Tags', kind: 'tags', exclude: true, match: ['all', 'any'], groups }] }))!;
+  assert.deepEqual([laid.layout, laid.filters], [[['part', 'pages'], ['tags']], [
+    { id: 'part', name: 'Part', kind: 'many', columns: 3, options: [{ id: 'main', name: 'Main', hint: 'The site\'s own' }] },
+    { id: 'pages', name: 'Pages', kind: 'range', of: 'number', max: 5000 },
+    { id: 'tags', name: 'Tags', kind: 'tags', exclude: true, match: ['all', 'any'], groups: [{ id: 'genre', name: 'Genres', options: ['drama', { id: 'sf', name: 'Sci-fi' }] }] }]], 'its layout, and each filter with all its kind takes');
   assert.equal(sourceOf({ ...listed(), unavailable: [{ why: 'page', says: 'it opens pages of its site' }] }), null);
   assert.equal(sourceOf({ id: 'broken', version: '1', name: 'broken', unavailable: [{ why: 'manifest', says: 'no manifest' }], without: [] }), null);
 });

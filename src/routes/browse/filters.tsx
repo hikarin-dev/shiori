@@ -3,8 +3,8 @@
 //
 // Filters: the library's filter button (its funnel alone, on while any is set; how many, in its tip), where the grid's source has filters to offer
 // there (data.ts offered: its search's, on a list too: one the list hasn't makes it a filtered browse, whereOf),
-// opening a dialog of the app's, as the library's filter is (../library/filter-dialog.tsx): a section a filter, by its
-// kind (a one-of's Select, a many-of's options to tick, a toggle's switch, a text's field); Apply goes to the grid
+// opening a dialog of the app's, as the library's filter is (../library/filter-dialog.tsx): the filters laid out as the
+// source says, each by its kind (./filter-form.tsx), and how many are set; Apply goes to the grid
 // with them (the query kept), Reset puts every one back to its default (Apply then goes to it without them). Closing
 // it otherwise changes nothing. Each a new entry, as a search is. A filter or an option the source names is shown by
 // that name; one it doesn't, by the page's own word (a weekday's in the app's language).
@@ -14,21 +14,20 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Funnel } from 'lucide-react';
-import { valuesOf } from '@lib/browse.js';
+import { valuesOf, writtenOf } from '@lib/browse.js';
 import { getLang } from '@lib/i18n.js';
-import { Choice, folds } from '@/components/choice';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
 import type { Translate } from '@/lib/i18n';
 import { goTo } from '@/lib/links';
+import { FilterForm, changes, type Value } from './filter-form';
 import { addressOf, kindName, offered, sources, whereOf, type Filter, type How } from './data';
 
-type Values = Record<string, string | string[] | boolean>;
+type Values = Record<string, Value>;
 const normal = valuesOf as unknown as (filters: Filter[], given?: Record<string, unknown>) => Values;
 // A filter's values as the address keeps them (a list of strings each).
-const addressed = (values: Values): Record<string, string[]> =>
-  Object.fromEntries(Object.entries(values).map(([id, v]) => [id, Array.isArray(v) ? v : [typeof v === 'boolean' ? (v ? '1' : '0') : v]]));
+const addressed = writtenOf as unknown as (values: Values) => Record<string, string[]>;
 const defaults = (filters: Filter[]): Values => Object.fromEntries(filters.map((f) => [f.id, f.default]));
 
 type Place = { source: string; list: string; q?: string; how?: How };
@@ -66,6 +65,7 @@ export function FiltersButton({ t, place }: { t: Translate; place: Place }) {
     const to = addressOf({ kind: 'list', source: place.source, list: place.list, ...(place.q ? { q: place.q } : {}), ...(how.filters || how.sort ? { how } : {}) });
     if (`/${to}` !== `${location.pathname}${location.search}`) goTo(navigate, to);
   };
+  const chosenNow = Object.keys(normal(filters, draft as Record<string, unknown>)).length;
   const said = set ? t('browse.filters_on', { n: set }) : t('browse.filters');
   return (
     <>
@@ -74,15 +74,12 @@ export function FiltersButton({ t, place }: { t: Translate; place: Place }) {
         <Funnel />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent id="browseFiltersDialog" size="xl" top={filters.some(folds)} aria-labelledby="browseFiltersTitle">
+        <DialogContent id="browseFiltersDialog" size="2xl" top={filters.some(changes)} aria-labelledby="browseFiltersTitle">
           <DialogHeader><DialogTitle id="browseFiltersTitle">{t('browse.filters_title', { source: source.name })}</DialogTitle></DialogHeader>
-          <div className="flex flex-col gap-[14px]">
-            {filters.map((f) => (
-              <Choice key={f.id} name={filterName(t, f)} id={`browseFilter-${f.id}`} choice={f.id} kind={f.kind} options={f.options?.map((o) => ({ id: o.id, label: optionName(t, o) }))}
-                value={draft[f.id] ?? f.default} onChange={(v) => setDraft((d) => ({ ...d, [f.id]: v as Values[string] }))} />
-            ))}
-          </div>
+          <FilterForm t={t} filters={filters} layout={source.layout} names={{ filter: (f) => filterName(t, f), option: (o) => optionName(t, o) }}
+            values={draft} onChange={(id, v) => setDraft((d) => ({ ...d, [id]: v }))} />
           <DialogFooter>
+            <span id="browseFiltersSet" aria-live="polite" className="mr-auto self-center text-12 text-muted-foreground">{chosenNow ? t('browse.filters_on', { n: chosenNow }) : ''}</span>
             <Button id="browseFiltersReset" onClick={() => setDraft(defaults(filters))}>{t('common.reset')}</Button>
             <Button id="browseFiltersApply" variant="primary" onClick={apply}>{t('browse.apply')}</Button>
           </DialogFooter>

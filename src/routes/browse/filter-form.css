@@ -1,0 +1,12 @@
+/* filter-form.css — a source's filters in rows (filter-form.tsx): one a row, or two side by side (one under the other on a
+   phone); a rule between one row and the next, none between the two of a pair. */
+@layer components {
+  .filter-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; }
+  .filter-row + .filter-row { padding-top: 12px; border-top: 1px solid var(--border); }
+  .filter-row > .choice { padding-top: 0; border-top: 0; }
+  @media (min-width: 600.02px) {
+    .filter-row[data-pair] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    /* A switch beside a filter with its name over it stands on that one's line. */
+    .filter-row[data-pair] > .choice[data-kind="toggle"] { justify-content: end; }
+  }
+}

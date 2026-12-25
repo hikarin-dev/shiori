@@ -78,7 +78,7 @@ test('a package of a later minor or another major of the spec isn\'t run, and sa
   writeIndex(dir, [{ manifest: manifest({ id: 'later', spec: '1.9' }) }, { manifest: manifest({ id: 'major', spec: '2.0' }) }]);
   const listed = await readInstalled({ index: dir });
   assert.deepEqual(listed.map((p) => [p.id, why(p), p.script]), [['later', ['spec'], undefined], ['major', ['spec'], undefined]]);
-  assert.match(listed[0]!.unavailable[0]!.says, /written for spec 1\.9, and this Shiori Desktop reads 1\.1: it needs an update/);
+  assert.match(listed[0]!.unavailable[0]!.says, /written for spec 1\.9, and this Shiori Desktop reads 1\.\d+: it needs an update/);
 });
 
 test('one whose needs this host can\'t give is listed as unavailable, with the reason, and has no script to run', async () => {

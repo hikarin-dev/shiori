@@ -4,7 +4,7 @@
 // model removes this file.
 //
 // A call arrives as the page asks a helper's source, `call(source, call, args)` (`source` null: of all of them):
-//   sources()                              → [{ id, name, names?, unreleased?, lists, search, filters?, sorts?, tags?, detailsApart,
+//   sources()                              → [{ id, name, names?, unreleased?, lists, search, filters?, layout?, sorts?, tags?, detailsApart,
 //                                            signIn?, quality? }]: `signIn` where its site is signed in to in Shiori Desktop's
 //                                            window, `quality` where its pictures come in more than one (./quality.ts)
 //   list(kind, next, details?, how?)       → { items: [{ ref, title, cover?, details?, short? }], next }
@@ -44,7 +44,7 @@ import { firstLanguage } from '../../app/js/storage/series-members.js';
 import { asSourceError, SourceError } from '../sources/errors.ts';
 import type { Source } from '../sources/source.ts';
 import { readAddress } from '../sources/templates.ts';
-import { SPEC, type Card, type Chapter, type Filter, type How, type Item, type Json, type List, type Manifest, type Part, type Picture, type Published,
+import { SPEC, type Card, type Chapter, type Filter, type How, type Item, type Json, type List, type Manifest, type Option, type Part, type Picture, type Published,
   type Role, type TagKind, type Text, type Thumb } from '../sources/types.ts';
 import type { Listed } from './desktop.ts';
 import type { Installed } from './host.ts';
@@ -54,9 +54,12 @@ import type { Reading } from './reading.ts';
 type Named = string | { id: string; name: string };
 export interface TodaySource {
   id: string; name: string; names?: Record<string, string>; unreleased?: true;
-  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean | 'each'; signIn?: true; quality?: true; languages?: true;
+  lists: Named[]; search: boolean; filters?: TodayFilter[]; layout?: string[][]; sorts?: Named[]; tags?: string[]; detailsApart: boolean | 'each'; signIn?: true; quality?: true; languages?: true;
 }
-export interface TodayFilter { id: string; name?: string; kind: Filter['kind']; on?: string[]; options?: Named[]; default?: Json }
+type TodayOption = string | { id: string; name: string; hint?: string };
+export interface TodayFilter extends Pick<Filter, 'id' | 'kind' | 'on' | 'default' | 'look' | 'columns' | 'of' | 'min' | 'max' | 'exclude' | 'match' | 'matchOut'> {
+  name?: string; options?: TodayOption[]; groups?: { id: string; name: string; options: TodayOption[] }[];
+}
 export interface Tagged { type: string; name: string }
 export interface Details { numPages?: number; numChapters?: number; tags?: Tagged[]; japanese?: string; posted?: number }
 export interface Entry { ref: string; title: string; cover?: string; details?: Details; short?: string }
@@ -80,7 +83,7 @@ export function sourceOf(p: Listed): TodaySource | null {
   return {
     id: p.id, name: m.name, ...(m.names ? { names: m.names } : {}), ...(p.unreleased ? { unreleased: true } : {}),
     lists: m.lists.map(named), search: !!m.search,
-    ...(m.filters ? { filters: m.filters.map(filterOf) } : {}),
+    ...(m.filters ? { filters: m.filters.map(filterOf) } : {}), ...(m.layout ? { layout: m.layout } : {}),
     ...(m.search?.sorts ? { sorts: m.search.sorts.map(named) } : {}),
     ...(searched(m).length ? { tags: searched(m) } : {}),
     detailsApart: m.details === 'each' ? 'each' : m.details === 'apart',
@@ -90,9 +93,10 @@ export function sourceOf(p: Listed): TodaySource | null {
 /** Whether its site is signed in to in a window of Shiori Desktop's: its manifest's sign-in is the site's page there or
  * its cookies pasted into one, and the main process, which read the package, doesn't say it runs signed out. */
 const signsIn = (p: Listed) => (p.manifest?.auth?.kind === 'window' || p.manifest?.auth?.kind === 'cookies') && !p.without.some((r) => r.why === 'sign-in');
-const filterOf = (f: Filter): TodayFilter => ({
-  id: f.id, ...(f.name ? { name: f.name } : {}), kind: f.kind, ...(f.on ? { on: f.on } : {}),
-  ...(f.options ? { options: f.options.map(named) } : {}), ...(f.default !== undefined ? { default: f.default } : {}),
+const optionOf = (o: Option): TodayOption => (typeof o === 'string' ? o : { id: o.id, name: o.name, ...(o.hint ? { hint: o.hint } : {}) });
+const filterOf = ({ names: _, name, options, groups, ...f }: Filter): TodayFilter => ({
+  ...f, ...(name ? { name } : {}), ...(options ? { options: options.map(optionOf) } : {}),
+  ...(groups ? { groups: groups.map((g) => ({ id: g.id, name: g.name, options: g.options.map(optionOf) })) } : {}),
 });
 
 // The library's types of tag for the model's kinds; a kind not here isn't shown. The search takes those whose name

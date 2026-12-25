@@ -64,8 +64,8 @@ answer carries its details, so it is asked once.
 **Filters and orders.** A source may declare, in its registry entry, filters of its search or of its lists, and the
 orders its search sorts its results in: only where the site serves the filtered answer in the same single request as
 the search or the list itself, or where the answer it already fetches for that list carries what it filters by (then
-filtering what came back costs nothing; never a request more). A filter is `{ id, name, kind, on?, options?, default? }`
-of one of four kinds:
+filtering what came back costs nothing; never a request more). A filter is `{ id, name, kind, on?, options?, default?, … }`
+of one of these kinds:
 
 | `kind` | The control | Its value | Its default |
 |---|---|---|---|
@@ -73,6 +73,16 @@ of one of four kinds:
 | `'many'` | any of `options` (ticks): the results of those alone; none ticked, any | the options' ids, in their order | none, unless `default` lists some |
 | `'toggle'` | on or off (a switch) | `true` or `false` | `false`, unless `default: true` |
 | `'text'` | words (a field), in the site's own terms | the words, trimmed | `''` |
+| `'number'` | a number, at least so many (`of: 'year'`: that year), between `min` and `max` | a number | none |
+| `'date'` | a day | `'2025-01-31'` | none |
+| `'range'` | two of `of`: `'number'`, `'year'` or `'date'` | `{ from?, to? }`, both of them counted in | none |
+| `'words'` | words one by one, the library's tags suggested | the words | none |
+| `'tags'` | the options of `groups` (`[{ id, name, options }]`), each to have, or with `exclude: true` to leave out | `{ in?, out?, match?, matchOut? }`: the options' ids, and how several combine (`'all'` or `'any'`) where it isn't the first of the ways `match` and `matchOut` list | none |
+
+How it looks is the source's too: `columns`, the most options to tick on a line (four; five in groups of tags; fewer where their
+words don't fit); `look`, a `'one'` as a row of buttons (`'segments'`) or, as a `'many'` may be, a box to search (`'search'`); an option's `hint`, a line
+under its name; and the source's `layout`, the filters' rows by their ids, one or two in each (`[['category'], ['pages', 'stars']]`), else each
+on a row of its own.
 
 `on` says where a filter applies: `'search'` (the search) and the ids of the lists it filters (no list may be named
 `search`); a filter that says none is the search's. A `name` left out, a filter's or an option's (an option a string),

@@ -173,3 +173,25 @@ test('a published manifest is its author\'s with what the release job added, eac
   assert.deepEqual(publishedFaults({ ...manifest({ id: 'Not An Id' }), ...added }).map((f) => f.at), ['id'], 'and its author\'s part is held to the schema');
   assert.equal(publishedFaults(null).length, 1);
 });
+
+test('S3.4 the kinds, looks and layout of spec 1.2: each with what it takes and no other, every filter placed once, and never under an older spec', () => {
+  const one = { id: 'a', name: 'A' }, options = ['x', 'y'], group = (id: string, options: unknown[]) => ({ id, name: id, options });
+  const at = (filters: unknown[], more: Record<string, unknown> = {}) => faultsOf({ spec: '1.2', search: {}, filters, ...more }).map((f) => f.at);
+  assert.deepEqual(at([
+    { id: 'b', name: 'B', kind: 'many', columns: 5, options: ['x', { id: 'y', name: 'Y', hint: 'What it is' }] }, { id: 'c', name: 'C', kind: 'many', look: 'search', options },
+    { id: 'd', name: 'D', kind: 'one', look: 'segments', options }, { id: 'e', name: 'E', kind: 'range', of: 'number', min: 0, max: 5000 }, { id: 'f', name: 'F', kind: 'range', of: 'date' },
+    { id: 'g', name: 'G', kind: 'number', of: 'year' }, { id: 'h', name: 'H', kind: 'words' }, { id: 'i', name: 'I', kind: 'date' },
+    { id: 'tags', name: 'Tags', kind: 'tags', columns: 5, exclude: true, match: ['all', 'any'], matchOut: ['any', 'all'], groups: [group('genre', ['x']), group('theme', ['y'])] },
+  ], { layout: [['b'], ['c', 'd'], ['e', 'f'], ['g', 'h'], ['i'], ['tags']] }), []);
+  for (const [filter, wrong] of [
+    [{ ...one, kind: 'range' }, 'filters[0].of'], [{ ...one, kind: 'number', of: 'date' }, 'filters[0].of'], [{ ...one, kind: 'range', of: 'date', max: 3 }, 'filters[0]'],
+    [{ ...one, kind: 'many', look: 'segments', options }, 'filters[0].look'], [{ ...one, kind: 'one', columns: 3, options }, 'filters[0].columns'], [{ ...one, kind: 'many', columns: 9, options }, 'filters[0].columns'],
+    [{ ...one, kind: 'words', options }, 'filters[0].options'], [{ ...one, kind: 'number', default: 3 }, 'filters[0].default'], [{ ...one, kind: 'tags' }, 'filters[0].groups'],
+    [{ ...one, kind: 'tags', groups: [group('genre', ['x']), group('theme', ['x'])] }, 'filters[0].groups'], [{ ...one, kind: 'tags', matchOut: ['any'], groups: [group('genre', ['x'])] }, 'filters[0].matchOut'],
+    [{ ...one, kind: 'many', exclude: true, options }, 'filters[0].exclude'],
+  ] as const) assert.deepEqual(at([filter]), [wrong], JSON.stringify(filter));
+  const toggles = [{ ...one, kind: 'toggle' }, { id: 'b', name: 'B', kind: 'toggle' }];
+  assert.deepEqual([[['a']], [['a', 'b'], ['a']], [['a', 'c']]].map((layout) => at(toggles, { layout })), [['layout'], ['layout'], ['layout']]);
+  assert.deepEqual(at([toggles[0], toggles[0]]), ['filters']);
+  assert.deepEqual([{ spec: '1.1', filters: [{ ...one, kind: 'words' }] }, { spec: '1.1', filters: [toggles[0]], layout: [['a']] }].map((m) => faultsOf({ search: {}, ...m }).map((f) => f.at)), [['spec'], ['spec']]);
+});

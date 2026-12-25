@@ -24,12 +24,15 @@ import { versionView, type MemberFields } from '@/lib/versions';
 
 // A filter (of the search, `on` 'search', or of the lists `on` names) and the search's order as the source declares
 // them (app/js/browse.js filtersOf and sortsOf); a name null, the page's own word for it (./filters.tsx).
-export type Filter = { id: string; name: string | null; kind: 'one' | 'many' | 'toggle' | 'text'; on: string[];
-  options?: { id: string; name: string | null }[]; default: string | string[] | boolean };
+export type Way = 'all' | 'any';
+type Option = { id: string; name: string | null; hint?: string };
+export type Filter = { id: string; name: string | null; kind: 'one' | 'many' | 'toggle' | 'text' | 'number' | 'date' | 'range' | 'words' | 'tags'; on: string[];
+  options?: Option[]; default: string | string[] | boolean | null; look?: 'segments' | 'search'; columns?: number; of?: 'number' | 'year' | 'date'; min?: number; max?: number;
+  groups?: { id: string; name: string | null; options: Option[] }[]; exclude?: boolean; match?: Way[]; matchOut?: Way[] };
 // (`detailsApart`: its lists' and searches' details come by an ask of their own: usePartDetails. `tags`: the kinds of tag
 // its search takes, in the library's types: app/js/browse.js tagsOf. `languages`: its series may be in several, each a version.)
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean;
-  filters: Filter[]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean | 'each'; languages?: boolean; legacy?: boolean };
+  filters: Filter[]; layout?: string[][]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean | 'each'; languages?: boolean; legacy?: boolean };
 // `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
 // page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
 // grid; an item's on its view, as the overview shows a gallery's.
