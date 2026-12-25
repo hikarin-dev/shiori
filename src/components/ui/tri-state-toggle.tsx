@@ -18,9 +18,18 @@ type Props = Omit<ButtonPrimitive.Props, 'value' | 'onChange'> & {
   onValueChange?: (next: TriState) => void;
   // The option's name, shown and read out with its state.
   label: string;
+  // quiet: a source's filters' (the owner, 2026-12-25): the frame of what is set is the muted one, its mark alone in a
+  // colour (a tick as a Checkbox's, a cross), as the options to tick beside it are.
+  tone?: 'quiet';
 };
 
-function TriStateToggle({ value, onValueChange, label, className, onClick, ...props }: Props) {
+const TONED = cn(
+  'data-[state=include]:border-success data-[state=include]:bg-success-tint data-[state=include]:text-foreground hover:data-[state=include]:border-success',
+  'data-[state=exclude]:border-destructive data-[state=exclude]:bg-destructive-tint hover:data-[state=exclude]:border-destructive',
+);
+const QUIET = 'data-[state=include]:border-muted-foreground data-[state=include]:text-foreground data-[state=exclude]:border-muted-foreground';
+
+function TriStateToggle({ value, onValueChange, label, tone, className, onClick, ...props }: Props) {
   const t = useT();
   return (
     <ButtonPrimitive
@@ -32,21 +41,20 @@ function TriStateToggle({ value, onValueChange, label, className, onClick, ...pr
         'group/tri flex min-h-[36px] min-w-0 cursor-pointer items-center gap-[8px] rounded-6 border border-solid border-border bg-background px-[10px] py-[8px] text-left text-12 text-muted-foreground',
         'transition-[color,background-color,border-color] duration-fast ease-standard',
         'hover:border-muted-foreground hover:text-foreground',  // a set option keeps its tone's frame under the pointer (below)
-        'data-[state=include]:border-success data-[state=include]:bg-success-tint data-[state=include]:text-foreground hover:data-[state=include]:border-success',
-        'data-[state=exclude]:border-destructive data-[state=exclude]:bg-destructive-tint hover:data-[state=exclude]:border-destructive',
+        tone === 'quiet' ? QUIET : TONED,
         'disabled:cursor-default disabled:opacity-50',
         typeof className === 'string' ? className : undefined,
       )}
       {...props}
     >
-      <TriStateMark state={value} />
+      <TriStateMark state={value} tone={tone} />
       <span className="truncate group-data-[state=exclude]/tri:line-through">{label}</span>
     </ButtonPrimitive>
   );
 }
 
 // The option's mark alone: what a state looks like (the filter dialog's legend shows two of them).
-function TriStateMark({ state, className }: { state: TriState; className?: string }) {
+function TriStateMark({ state, tone, className }: { state: TriState; tone?: 'quiet'; className?: string }) {
   return (
     <span
       aria-hidden
@@ -56,6 +64,7 @@ function TriStateMark({ state, className }: { state: TriState; className?: strin
         'inline-flex size-[14px] shrink-0 items-center justify-center rounded-3 border border-solid border-border',
         'data-[state=include]:border-success data-[state=include]:bg-success data-[state=include]:text-background',
         'data-[state=exclude]:border-destructive data-[state=exclude]:bg-destructive-fill data-[state=exclude]:text-destructive',
+        tone === 'quiet' && 'size-[13px] rounded-2 border-check-border bg-check-ground data-[state=include]:border-primary data-[state=include]:bg-primary data-[state=include]:text-primary-foreground data-[state=exclude]:bg-check-ground',
         className,
       )}
     >

@@ -158,7 +158,7 @@ function install(spec) {
   };
   state.wiring = {
     registry: spec.sources.map((s) => ({
-      id: s.id, name: s.name, hosts: [], lists: Object.keys(s.lists), search: !!s.search, signIn: false, filters: s.filters, sorts: s.sorts,
+      id: s.id, name: s.name, hosts: [], lists: Object.keys(s.lists), search: !!s.search, signIn: false, filters: s.filters, layout: s.layout, sorts: s.sorts,
       pace: { interval: 0, jitter: 0, images: 4 }, load: async () => ({ default: open(s.id) }),
       ...(s.shortId ? { shortId: (ref) => `${String(ref).length}${String(ref).slice(-3)}` } : {}),
     })),

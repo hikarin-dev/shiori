@@ -64,13 +64,21 @@ const TIMED_OUT = Symbol('timed out');
 
 // A source's filters and its search's orders (sources/README.md), as the page may show them: what its registry entry
 // (or its helper) declares, each filter one of KINDS with what that kind needs, anything else left out. A filter:
-// { id, name, kind, on, options? ([{ id, name }]: a one-of's or a many-of's), default } (a one-of's an option, its first
-// unless it names one; a many-of's some of them, none unless it names some; a toggle's false unless true; a text's '').
+// { id, name, kind, on, options? ([{ id, name, hint? }]: a one-of's or a many-of's), default } (a one-of's an option, its
+// first unless it names one; a many-of's some of them, none unless it names some; a toggle's false unless true; a text's
+// ''; none, null, for the others), with `look`, `columns`, `of`, `min`, `max` as given, and a tags filter's `groups`
+// ([{ id, name, options }]), `exclude`, `match` and `matchOut` (the ways it takes, its usual one first).
 // `on`: where it applies, 'search' (the source's search) and the ids of the source's lists it filters; one that says
 // none applies to the search. A name null (a filter's, an option's): one the page has a word for, as a list's.
-const KINDS = new Set(['one', 'many', 'toggle', 'text']);
+const KINDS = new Set(['one', 'many', 'toggle', 'text', 'number', 'date', 'range', 'words', 'tags']);
+const LOOKS = { one: ['segments', 'search'], many: ['search'] };
 const named = (o) => (typeof o === 'string' && o ? { id: o, name: null }
   : o && typeof o === 'object' && o.id != null && o.id !== '' ? { id: String(o.id), name: o.name == null ? null : String(o.name) } : null);
+const optionsOf = (given) => (Array.isArray(given) ? given : []).map((o) => { const it = named(o); return it && o.hint ? { ...it, hint: String(o.hint) } : it; }).filter(Boolean);
+const unlike = (options) => new Set(options.map((o) => o.id)).size === options.length;
+const waysOf = (given) => (Array.isArray(given) ? given.filter((w, i, all) => (w === 'all' || w === 'any') && all.indexOf(w) === i) : []);
+/** Every option of a filter, whichever group it is in. */
+export const optionsIn = (f) => f.groups?.flatMap((g) => g.options) ?? f.options ?? [];
 export function filtersOf(declared) {
   const out = [];
   for (const f of Array.isArray(declared) ? declared : []) {
@@ -78,13 +86,23 @@ export function filtersOf(declared) {
     const on = Array.isArray(f.on) ? [...new Set(f.on.map(String))] : ['search'];
     const filter = { id: String(f.id), name: f.name == null ? null : String(f.name), kind: f.kind, on };
     if (f.kind === 'one' || f.kind === 'many') {
-      const options = (Array.isArray(f.options) ? f.options : []).map(named).filter(Boolean);
+      const options = optionsOf(f.options);
       const ids = options.map((o) => o.id);
-      if (!options.length || new Set(ids).size !== ids.length) continue;
+      if (!options.length || !unlike(options)) continue;
       filter.options = options;
       filter.default = f.kind === 'one' ? (ids.includes(String(f.default)) ? String(f.default) : ids[0])
         : ids.filter((id) => (Array.isArray(f.default) ? f.default.map(String) : []).includes(id));
-    } else filter.default = f.kind === 'toggle' ? f.default === true : String(f.default ?? '');
+      if (LOOKS[f.kind].includes(f.look)) filter.look = f.look;
+    } else if (f.kind === 'toggle' || f.kind === 'text') filter.default = f.kind === 'toggle' ? f.default === true : String(f.default ?? '');
+    else filter.default = null;
+    if (f.kind === 'tags') {
+      filter.groups = (Array.isArray(f.groups) ? f.groups : []).map((g) => ({ ...named(g), options: optionsOf(g?.options) })).filter((g) => g.id && g.options.length);
+      if (!filter.groups.length || !unlike(optionsIn(filter))) continue;
+      Object.assign(filter, { exclude: f.exclude === true, match: waysOf(f.match), matchOut: f.exclude === true ? waysOf(f.matchOut) : [] });
+    }
+    if (Number.isInteger(f.columns) && f.columns > 0) filter.columns = f.columns;
+    if (f.kind === 'number' || f.kind === 'range') Object.assign(filter, { of: ['year', ...(f.kind === 'range' ? ['date'] : [])].includes(f.of) ? f.of : 'number',
+      ...(Number.isFinite(f.min) ? { min: f.min } : {}), ...(Number.isFinite(f.max) ? { max: f.max } : {}) });
     out.push(filter);
   }
   return out;
@@ -93,14 +111,56 @@ export function filtersOf(declared) {
 // source's search keeps by itself.
 export const sortsOf = (declared) => (Array.isArray(declared) ? declared : []).map(named).filter(Boolean)
   .filter((o, i, all) => all.findIndex((x) => x.id === o.id) === i);
-// The values the page gives for `filters` (by a filter's id: a string or a boolean, or a list of strings), kept where
-// they are one of the filter's and not its default: a one-of's option, a many-of's options (in its order), a toggle's
-// boolean, a text's words trimmed. What a search is asked with, and what the page counts as set.
+/** The rows `filters` stand in: the source's own layout ([[id] or [id, id], …]) of those there, then each it doesn't place on a row of its own. */
+export function rowsOf(filters, layout) {
+  const at = new Map(filters.map((f) => [f.id, f]));
+  const take = (id) => { const f = at.get(id); at.delete(id); return f; };
+  const rows = (Array.isArray(layout) ? layout : []).map((row) => (Array.isArray(row) ? row : []).map((id) => take(String(id))).filter(Boolean)).filter((row) => row.length);
+  return [...rows, ...[...at.values()].map((f) => [f])];
+}
+
+// A day as it is written, and a number the filter `f` takes (one past its least or its most is that); else undefined.
+const dayIn = (v) => (/^\d{4}-\d\d-\d\d$/.test(String(v ?? '').trim()) && !Number.isNaN(Date.parse(String(v).trim())) ? String(v).trim() : undefined);
+const numberIn = (f, v) => {
+  const n = v == null || String(v).trim() === '' ? NaN : Math.trunc(Number(v));
+  return Number.isFinite(n) && n >= 0 ? Math.min(Math.max(n, f.min ?? 0), f.max ?? Infinity) : undefined;
+};
+const orNone = (o) => { const kept = Object.entries(o).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)); return kept.length ? Object.fromEntries(kept) : undefined; };
+// What the kinds with a value of more than one part take of what is given: themselves ({ from, to }, { in, out, … }), or
+// the strings the address has of them (writtenOf).
+function rangeIn(f, raw) {
+  const said = typeof raw === 'object' && !Array.isArray(raw) ? raw : (() => { const [from, to] = String([raw].flat()[0] ?? '').split('..'); return { from, to }; })();
+  const [from, to] = [said.from, said.to].map((v) => (f.of === 'date' ? dayIn(v) : numberIn(f, v)));
+  return orNone(from !== undefined && to !== undefined && from > to ? { from: to, to: from } : { from, to });
+}
+function tagsIn(f, raw) {
+  const said = typeof raw === 'object' && !Array.isArray(raw) ? raw : (() => {
+    const words = [raw].flat().map(String), way = (key) => words.find((w) => w.startsWith(key))?.slice(key.length);
+    return { in: words.filter((w) => !/^-|:/.test(w)), out: words.filter((w) => w.startsWith('-')).map((w) => w.slice(1)), match: way('match:'), matchOut: way('matchOut:') };
+  })();
+  const ids = optionsIn(f).map((o) => o.id), out = f.exclude ? ids.filter((id) => said.out?.includes(id)) : [], within = ids.filter((id) => said.in?.includes(id) && !out.includes(id));
+  if (!within.length && !out.length) return undefined;
+  const way = (ways, chosen, value) => (chosen.length && ways.slice(1).includes(value) ? value : undefined);
+  return orNone({ in: within, out, match: way(f.match, within, said.match), matchOut: way(f.matchOut, out, said.matchOut) });
+}
+const wordsIn = (raw) => { const words = [raw].flat().map((w) => String(w).trim()).filter(Boolean); return words.length ? [...new Set(words)] : undefined; };
+const NEWER = { number: (f, raw) => numberIn(f, [raw].flat()[0]), date: (f, raw) => dayIn([raw].flat()[0]), range: rangeIn, words: (f, raw) => wordsIn(raw), tags: tagsIn };
+
+// The values the page gives for `filters` (by a filter's id: as they are, or as the address has them, a list of strings),
+// kept where they are one of the filter's and not its default: a one-of's option, a many-of's options (in its order), a
+// toggle's boolean, a text's words trimmed, a number, a day ('2025-01-31'), a range's { from?, to? }, words as a list, a
+// tags filter's { in?, out?, match?, matchOut? } (a way only where it isn't the usual one).
+// What a search is asked with, and what the page counts as set.
 export function valuesOf(filters, given) {
   const out = {};
   for (const f of filters) {
     const raw = given?.[f.id];
     if (raw == null) continue;
+    if (NEWER[f.kind]) {
+      const value = NEWER[f.kind](f, raw);
+      if (value !== undefined) out[f.id] = value;
+      continue;
+    }
     const list = (Array.isArray(raw) ? raw : [raw]).map((v) => (typeof v === 'boolean' ? v : String(v)));
     const value = f.kind === 'one' ? (f.options.some((o) => o.id === list[0]) ? list[0] : undefined)
       : f.kind === 'many' ? f.options.map((o) => o.id).filter((id) => list.includes(id))
@@ -110,6 +170,12 @@ export function valuesOf(filters, given) {
   }
   return out;
 }
+
+/** Values (valuesOf) as the address has them: a list of strings each, a range as `from..to`, a tag left out as `-id`. */
+export const writtenOf = (values) => Object.fromEntries(Object.entries(values).map(([id, v]) => [id,
+  Array.isArray(v) ? v : typeof v === 'boolean' ? [v ? '1' : '0'] : typeof v !== 'object' ? [String(v)]
+    : 'from' in v || 'to' in v ? [`${v.from ?? ''}..${v.to ?? ''}`]
+    : [...(v.in ?? []), ...(v.out ?? []).map((one) => `-${one}`), ...['match', 'matchOut'].filter((key) => v[key]).map((key) => `${key}:${v[key]}`)]]));
 
 // The kinds of tag a source's search may take, in the library's types (sources/README.md), and the key the library's
 // search box writes each as (`female:"…"` for tag:female, search-field.js).
@@ -275,7 +341,7 @@ export function createBrowse({
   const asking = (entry) => {
     const where = new Set([...(entry.search ? ['search'] : []), ...listsOf(entry).map((l) => l.id)]);
     const filters = filtersOf(entry.filters).map((f) => ({ ...f, on: f.on.filter((w) => where.has(w)) })).filter((f) => f.on.length);
-    return { filters, sorts: entry.search ? sortsOf(entry.sorts) : [], tags: entry.search ? tagsOf(entry.tags) : [] };
+    return { filters, ...(Array.isArray(entry.layout) ? { layout: entry.layout } : {}), sorts: entry.search ? sortsOf(entry.sorts) : [], tags: entry.search ? tagsOf(entry.tags) : [] };
   };
   // What a list or the search (`where`) is asked with of `how`: the values of those of `filters` that apply there,
   // where they are not their defaults, and an order of `sorts` but the first; { filters?, sort? }.

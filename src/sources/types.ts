@@ -267,6 +267,8 @@ export interface Manifest {
   lists: List[];
   search?: Search;
   filters?: Filter[];
+  /** The filters' rows, by their ids: one a row, or two side by side. None: each a row of its own. */
+  layout?: string[][];
   details?: 'inline' | 'apart' | 'each';
   refs: { item: RefRule; chapter?: RefRule };
   defaults?: Defaults;
@@ -359,14 +361,32 @@ export interface Rates { ahead?: number; pages?: number; jobs?: number }
 export type List = string | (Named & { id: string });
 /** `people`: the roles a person is found by in its search; `languages`: the languages a work is found in. */
 export interface Search { tags?: TagKind[]; people?: Role[]; languages?: Lang[]; sorts?: List[] }
-export const FILTER_KINDS = ['one', 'many', 'toggle', 'text'] as const;
+export const FILTER_KINDS = ['one', 'many', 'toggle', 'text', 'number', 'date', 'range', 'words', 'tags'] as const;
+/** The kinds that came with spec 1.2: nothing is chosen of one until the person does, so none has a `default`. */
+export const NEWER_KINDS: readonly string[] = ['number', 'date', 'range', 'words', 'tags'];
+/** What a range is of, and a number: how many, a year, a day. */
+export const MEASURES = ['number', 'year', 'date'] as const;
+export type Option = string | (Named & { id: string; hint?: string });
+export interface TagGroup extends Named { id: string; options: Option[] }
+export type Mode = 'all' | 'any';
 export interface Filter extends Partial<Named> {
   id: string;
   kind: typeof FILTER_KINDS[number];
   on?: string[];
-  options?: (string | (Named & { id: string }))[];
+  options?: Option[];
   default?: Json;
+  /** How it is drawn: a one-of as a row of buttons or a box to search, a many-of as that box. */
+  look?: 'segments' | 'search';
+  /** The most of its options on one line. */
+  columns?: number;
+  of?: typeof MEASURES[number];
+  min?: number; max?: number;
+  /** A tags filter's: its options by the kind of tag, whether one can be left out, and how several chosen (and left out) combine, its usual way first. */
+  groups?: TagGroup[]; exclude?: true; match?: Mode[]; matchOut?: Mode[];
 }
+/** What a range filter's value is, and a tags filter's: each part only where it is chosen, `match` and `matchOut` only where not the filter's first. */
+export interface Range<T = number | string> { from?: T; to?: T }
+export interface Chosen { in?: string[]; out?: string[]; match?: Mode; matchOut?: Mode }
 export interface Defaults {
   category?: Category;
   rating?: Rating;
@@ -424,4 +444,4 @@ export interface IndexEntry {
 }
 
 /** The spec this code implements. A package of another major, or of a later minor, isn't run. */
-export const SPEC = '1.1';
+export const SPEC = '1.2';

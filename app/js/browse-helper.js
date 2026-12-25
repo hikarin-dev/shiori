@@ -3,10 +3,10 @@
 // after its own (browse.js listed), and asks the helper whatever the page asks of one. Two requests, both optional for
 // a helper (one that answers neither adds nothing):
 //
-//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, sorts?, tags?, detailsApart?, quality?, languages?, installed? }] }
+//   EXT_BROWSE_SOURCES                  → { sources: [{ id, name, lists, search, filters?, layout?, sorts?, tags?, detailsApart?, quality?, languages?, installed? }] }
 //       What it offers now: `lists` as the built-in sources' registry gives them (a kind the page has a word for,
 //       'popular', 'latest', 'ongoing', or { id, name } shown as given), `search` whether it searches, and a search's
-//       `filters`, `sorts` and `tags` (the kinds of tag it takes) as a built-in source's entry declares them
+//       `filters`, `layout`, `sorts` and `tags` (the kinds of tag it takes) as a built-in source's entry declares them
 //       (sources/README.md), `detailsApart: 'each'` where a card's details cost a request each (below), `languages` where its series may be in several, and `installed` where it is one the person installed from a repository. Asked the first
 //       time the page lists sources and again whenever the bridge says it is ready; the last answer is kept in this
 //       browser (`shiori-helper-sources`) so the next page load shows the same at once, and replaced by the next
@@ -56,7 +56,7 @@ function sourceOf(s) {
   // (Its filters, search orders and the kinds of tag its search takes as it declares them: browse.js filtersOf, sortsOf
   // and tagsOf keep what the page may use.)
   return { id: String(s.id), name: String(s.name ?? s.id), lists, search: !!s.search,
-    ...(Array.isArray(s.filters) ? { filters: s.filters } : {}), ...(Array.isArray(s.sorts) ? { sorts: s.sorts } : {}),
+    ...(Array.isArray(s.filters) ? { filters: s.filters } : {}), ...(Array.isArray(s.layout) ? { layout: s.layout } : {}), ...(Array.isArray(s.sorts) ? { sorts: s.sorts } : {}),
     ...(Array.isArray(s.tags) ? { tags: s.tags } : {}), ...(s.detailsApart === 'each' ? { detailsApart: 'each' } : {}), ...(s.quality === true ? { quality: true } : {}), ...(s.languages === true ? { languages: true } : {}), ...(s.installed === true ? { installed: true } : {}) };
 }
 const sourcesOf = (list) => {

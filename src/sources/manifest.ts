@@ -6,8 +6,8 @@ import { declaredHosts, httpsAddress, patternFault } from './hosts.ts';
 import { holes, templateFault } from './templates.ts';
 import { versionIn } from './version.ts';
 import {
-  CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, RATINGS, ROLES, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
-  type Auth, type Bucket, type Json, type Manifest, type Need, type Pace, type Rates, type Scope, type Setting, type Words,
+  CALLS, CATEGORIES, DIRECTIONS, FILTER_KINDS, MEASURES, NEWER_KINDS, RATINGS, ROLES, SETTING_KINDS, SIGN_KINDS, SOURCE_HEADERS, SPEC, TAG_KINDS, UNLOCKS,
+  type Auth, type Bucket, type Filter, type Json, type Manifest, type Need, type Pace, type Rates, type Scope, type Setting, type Words,
 } from './types.ts';
 
 /** A fault of the manifest, with the spec point it breaks. */
@@ -77,7 +77,13 @@ const sitePage = object({ name: id, url: address }, {
   check: exactly(true),
 });
 const refRule = object({}, { shape: template, of: template, link: template, reads: list(template, { min: 1 }), short: template });
-const filter = object({ id, kind: word(FILTER_KINDS) }, { name, names, on: list(id, { min: 1 }), options: list(option, { min: 1 }), default: json });
+const choice = either(id, object({ id, name }, { names, hint: text({ max: 80 }) }));
+const modes = list(word(['all', 'any']), { min: 1, max: 2 });
+const filter = object({ id, kind: word(FILTER_KINDS) }, {
+  name, names, on: list(id, { min: 1 }), options: list(choice, { min: 1 }), default: json,
+  look: word(['segments', 'search']), columns: number({ whole: true, min: 1, max: 6 }), of: word(MEASURES), min: number(), max: number(),
+  groups: list(object({ id, name, options: list(choice, { min: 1 }) }, { names }), { min: 1 }), exclude: exactly(true), match: modes, matchOut: modes,
+});
 const setting = object({ id, name, kind: word(SETTING_KINDS) }, { names, options: list(option, { min: 1 }), default: json, min: number(), max: number() });
 
 const schema = object({
@@ -99,7 +105,7 @@ const schema = object({
   rates: object({}, { ahead: number({ whole: true, min: 0, max: 20 }), pages: number({ whole: true, min: 1, max: 16 }), jobs: number({ whole: true, min: 1, max: 8 }) }),
   pages: list(sitePage, { min: 1 }),
   search: object({}, { tags: list(word(TAG_KINDS), { min: 1 }), people: list(word(ROLES), { min: 1 }), languages: list(lang, { min: 1 }), sorts: list(either(id, named()), { min: 1 }) }),
-  filters: list(filter, { min: 1 }),
+  filters: list(filter, { min: 1 }), layout: list(list(id, { min: 1, max: 2 }), { min: 1 }),
   details: word(['inline', 'apart', 'each']),
   defaults: object({}, { category: modelWord, rating: modelWord, language: lang, original: lang, direction: word(DIRECTIONS), title: lang }),
   words: object({}, { category: declared, rating: declared }),
@@ -156,6 +162,8 @@ export function manifestFaults(value: unknown): ManifestFault[] {
   if (major !== ours || minor! > oursMinor!) out('spec', `this library reads ${SPEC}`);
   // (Said, so that a host older than the word offers its update.)
   if (m.details === 'each' && minor! < 1) out('spec', 'is 1.1 or later with `details: "each"`');
+  const laidOut = m.layout || m.filters?.some((f) => NEWER_KINDS.includes(f.kind) || f.look || f.columns || f.options?.some((o) => typeof o === 'object' && o.hint));
+  if (laidOut && minor! < 2) out('spec', 'is 1.2 or later with a layout, or a filter of a kind or a look that came with it');
 
   const hosts = declaredHosts(m.hosts);
   const onHost = (at: string, value?: string) => { if (value && !hosts.fits(new URL(value))) out(at, 'is on a host the manifest declares'); };
@@ -192,8 +200,14 @@ export function manifestFaults(value: unknown): ManifestFault[] {
     if ((f.kind === 'one' || f.kind === 'many') !== !!f.options) out(`filters[${i}].options`, 'are for the kinds "one" and "many", and needed there');
     if (!f.name) out(`filters[${i}].name`, 'is needed');
     for (const on of f.on ?? []) if (on !== 'search' && !listIds.includes(on)) out(`filters[${i}].on`, `"${on}" is "search" or one of the lists`);
-    if (f.default !== undefined) choiceFault(f.kind, f.options, f.default, `filters[${i}].default`, out);
+    if (f.default !== undefined && !NEWER_KINDS.includes(f.kind)) choiceFault(f.kind, f.options, f.default, `filters[${i}].default`, out);
+    filterFaults(f, `filters[${i}]`, out);
   });
+  if (new Set(m.filters?.map((f) => f.id)).size !== (m.filters?.length ?? 0)) out('filters', 'names no filter twice');
+  if (m.layout) {
+    const placed = m.layout.flat(), ids = (m.filters ?? []).map((f) => f.id);
+    if (placed.length !== ids.length || new Set(placed).size !== placed.length || ids.some((id) => !placed.includes(id))) out('layout', 'has every filter once, by its id');
+  }
   if ((m.filters?.some((f) => !f.on || f.on.includes('search')) || m.search?.sorts) && !m.search) out('search', 'is declared where a filter or an order is the search\'s');
 
   const settingIds = new Map((m.settings ?? []).map((s) => [s.id, s]));
@@ -278,6 +292,28 @@ export function manifestFaults(value: unknown): ManifestFault[] {
   if (!!m.family !== !!m.site && m.site) out('site', 'is for a site of a family');
 
   return found.map((f) => ({ ...f, point: pointOf(f.at) }));
+}
+
+/** What a filter's kind takes, and no other: each field that isn't its own, and each it needs. */
+const FIELDS: Partial<Record<keyof Filter, readonly string[]>> = {
+  look: ['one', 'many'], columns: ['many', 'tags'], of: ['number', 'range'], min: ['number', 'range'], max: ['number', 'range'],
+  groups: ['tags'], exclude: ['tags'], match: ['tags'], matchOut: ['tags'],
+};
+function filterFaults(f: Filter, at: string, out: (at: string, says: string) => void) {
+  for (const [field, kinds] of Object.entries(FIELDS)) if (f[field as keyof Filter] !== undefined && !kinds.includes(f.kind)) out(`${at}.${field}`, `is for the kinds ${kinds.map((k) => `"${k}"`).join(' and ')}`);
+  if (NEWER_KINDS.includes(f.kind) && f.default !== undefined) out(`${at}.default`, `is for the kinds that start on something: nothing is chosen of a "${f.kind}" until the person does`);
+  if (f.look === 'segments' && f.kind !== 'one') out(`${at}.look`, '"segments" is for the kind "one"');
+  if (f.look && f.columns) out(`${at}.columns`, 'is for options to tick');
+  if (f.of === 'date' && f.kind === 'number') out(`${at}.of`, 'is "number" or "year": one day is the kind "date"');
+  if (f.kind === 'range' && !f.of) out(`${at}.of`, 'is needed');
+  if (f.of === 'date' && (f.min !== undefined || f.max !== undefined)) out(at, 'has no min or max of days');
+  if (f.kind !== 'tags') return;
+  if (!f.groups) { out(`${at}.groups`, 'is needed'); return; }
+  const ids = f.groups.flatMap((g) => g.options).map((o) => (typeof o === 'string' ? o : o.id));
+  if (new Set(ids).size !== ids.length) out(`${at}.groups`, 'have no option twice: a value is an option\'s id alone');
+  if (new Set(f.groups.map((g) => g.id)).size !== f.groups.length) out(`${at}.groups`, 'names no group twice');
+  if (f.matchOut && !f.exclude) out(`${at}.matchOut`, 'is for a filter that leaves out (`exclude`)');
+  for (const field of ['match', 'matchOut'] as const) if (f[field] && new Set(f[field]).size !== f[field].length) out(`${at}.${field}`, 'names no way twice');
 }
 
 function choiceFault(kind: string, options: (string | { id: string })[] | undefined, value: Json, 

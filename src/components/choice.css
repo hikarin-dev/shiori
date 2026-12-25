@@ -4,13 +4,15 @@
 @layer components {
   .choice { display: flex; flex-direction: column; gap: 8px; }
   .choice + .choice { padding-top: 12px; border-top: 1px solid var(--border); }
-  .choice-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-  @media (max-width: 560px) { .choice-options { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .choice-options { display: grid; grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr)); gap: 6px; }
+  @media (max-width: 560px) { .choice-options { grid-template-columns: repeat(var(--columns, 2), minmax(0, 1fr)); } }
   .choice-option {
     display: flex; min-width: 0; min-height: 36px; align-items: center; gap: 8px; padding: 8px 10px;
     border: 1px solid var(--border); border-radius: var(--radius-6); background: var(--background);
     color: var(--muted-foreground); font-size: var(--text-12); cursor: pointer;
   }
   .choice-option:hover, .choice-option:has([data-checked]) { border-color: var(--muted-foreground); color: var(--foreground); }
+  .choice-hint { margin-top: 2px; color: var(--muted-foreground); font-size: var(--text-11); overflow-wrap: anywhere; }
+  @media (pointer: coarse) { .choice-option, .choice-options > [data-slot="tri-state-toggle"] { min-height: 44px; } }
   .choice-toggle { display: flex; min-height: 36px; align-items: center; gap: 12px; color: var(--foreground); font-size: var(--text-12); cursor: pointer; }
 }

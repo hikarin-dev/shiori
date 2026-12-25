@@ -49,6 +49,22 @@ const SPEC = { sources: [
     { id: 'genre', name: 'Genres', kind: 'many', options: many(39) },
     { id: 'not-genre', name: 'Without genres', kind: 'many', options: many(39) },
   ] },
+  { id: 'eta', name: 'Eta', lists: { popular: { total: 6, part: 6 } }, search: { '': 5 },
+    layout: [['cat'], ['spoken', 'without'], ['tags'], ['pages', 'stars'], ['posted', 'liked'], ['year', 'only']],
+    filters: [
+      { id: 'cat', name: 'Category', kind: 'many', columns: 5, options: ['Doujinshi', 'Manga', 'Artist CG', 'Game CG', 'Western', 'Non-H', 'Image Set', 'Cosplay', 'Asian', 'Misc'].map((name, i) => ({ id: `c${i}`, name })) },
+      { id: 'spoken', name: 'Language', kind: 'many', look: 'search', options: [{ id: 'en', name: 'English' }, { id: 'fr', name: 'French' }, { id: 'ja', name: 'Japanese' }] },
+      { id: 'without', name: 'Leave out tags', kind: 'words' },
+      { id: 'tags', name: 'Tags', kind: 'tags', exclude: true, match: ['all', 'any'], matchOut: ['any', 'all'], groups: [
+        { id: 'genre', name: 'Genres', options: many(24) }, { id: 'theme', name: 'Themes', options: Array.from({ length: 12 }, (_, i) => ({ id: `t${i + 1}`, name: `Theme ${i + 1}` })) },
+        { id: 'warning', name: 'Content', options: [{ id: 'gore', name: 'Gore' }, { id: 'violence', name: 'Violence' }] }] },
+      { id: 'pages', name: 'Pages', kind: 'range', of: 'number' },
+      { id: 'stars', name: 'Minimum rating', kind: 'one', look: 'segments', options: [{ id: 'any', name: 'Any' }, { id: 'two', name: '2+' }, { id: 'three', name: '3+' }] },
+      { id: 'posted', name: 'Posted', kind: 'range', of: 'date' },
+      { id: 'liked', name: 'Favourites', kind: 'number', max: 5000 },
+      { id: 'year', name: 'Year', kind: 'number', of: 'year' },
+      { id: 'only', name: 'Has chapters', kind: 'toggle' },
+    ] },
 ] };
 
 async function open(t, path, viewport = { width: 1280, height: 900 }) {
@@ -301,4 +317,68 @@ test('more than ten options to tick are folded under their name: opened and clos
     const [box, inner] = [await page.$eval('#browseFiltersDialog', (el) => { const r = el.getBoundingClientRect(); return [r.top, r.bottom, r.left, r.right]; }), await page.evaluate(() => [innerWidth, innerHeight])];
     assert.ok(box[0] >= 0 && box[1] <= inner[1] && box[2] >= 0 && box[3] <= inner[0], `${box} in ${inner}`);
   }
+});
+
+test('a source\'s own layout: two side by side, the columns it asks for, a box that finds a language or a tag, ranges, a row of buttons; each in the address, asked, and shown again', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=eta&list=popular');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list' });
+  await openDialog(page);
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog .filter-row', (rows) => rows.map((r) => [...r.children].map((c) => c.dataset.choice))),
+    [['cat'], ['spoken', 'without'], ['tags'], ['pages', 'stars'], ['posted', 'liked'], ['year', 'only']]);
+  const lines = (sel) => page.$$eval(sel, (os) => { const tops = os.map((o) => Math.round(o.getBoundingClientRect().top)); return [...new Set(tops)].map((y) => tops.filter((x) => x === y).length); });
+  assert.deepEqual(await lines('.choice[data-choice="cat"] .choice-option'), [5, 5]);
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog [data-group]', (gs) => gs.map((g) => [g.dataset.group, g.querySelector('[data-slot="collapsible-trigger"]').getAttribute('aria-expanded')])), [['genre', 'true'], ['theme', 'false'], ['warning', 'true']]);
+  // A language found by a part of its name, by the keyboard; another by a press; the first taken out again.
+  await page.type('#browseFilter-spoken', 'jap');
+  await page.keyboard.press('Enter');
+  await page.type('#browseFilter-spoken', 'fr');
+  await page.click('[data-slot="listbox-option"]');
+  await page.click('[data-choice="spoken"] [data-slot="tag"]');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'browseFilter-spoken', 'the box keeps the focus as one is taken out');
+  assert.deepEqual(await page.$$eval('[data-choice="spoken"] [data-slot="tag"]', (els) => els.map((e) => e.textContent)), ['French']);
+  // Words of the person's own, by Enter and by a comma.
+  await page.type('#browseFilter-without', 'big hat');
+  await page.keyboard.press('Enter');
+  await page.type('#browseFilter-without', 'female:glasses,');
+  // Tags: with, without, and any of those; one found in a closed group.
+  await page.click('[data-group="genre"] [data-value="o2"]');
+  await page.click('[data-group="genre"] [data-value="o5"]');
+  await page.click('[data-group="warning"] [data-value="gore"]');
+  await page.click('[data-group="warning"] [data-value="gore"]');
+  await page.type('#browseFilter-tags-find', 'theme 7');
+  await page.click('[data-group="theme"] [data-value="t7"]');
+  assert.deepEqual(await page.$$eval('#browseFilter-tags [data-group]:not([hidden])', (gs) => gs.map((g) => g.dataset.group)), ['theme'], 'only the groups that hold it');
+  await page.focus('#browseFilter-tags-find');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval('#browseFilter-tags-find', (i) => i.value), '', 'Escape empties the box alone');
+  await page.click('[data-way="match"] [data-value="any"]');
+  await page.type('#browseFilter-pages-from', '50');
+  await page.type('#browseFilter-pages-to', '20');
+  await page.click('[data-choice="stars"] [data-value="three"]');
+  await page.$eval('#browseFilter-posted-from', (i) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '2025-01-31'); i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.type('#browseFilter-liked', '9000');
+  assert.equal(await page.$eval('#browseFiltersSet', (e) => e.textContent), 'Filters: 7 on');
+  await page.click('#browseFiltersApply');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 5, null, { what: 'the filtered browse' });
+  const asked = ['source=eta', 'list=popular', 'f.spoken=fr', 'f.without=big hat', 'f.without=female:glasses', 'f.tags=o2', 'f.tags=o5', 'f.tags=t7', 'f.tags=-gore', 'f.tags=match:any', 'f.pages=20..50', 'f.stars=three', 'f.posted=2025-01-31..', 'f.liked=5000'];
+  assert.deepEqual(await params(page), asked);
+  assert.equal((await titles(page))[0], `Eta  0 [${JSON.stringify({ filters: { spoken: ['fr'], without: ['big hat', 'female:glasses'], tags: { in: ['o2', 'o5', 't7'], out: ['gore'], match: 'any' },
+    pages: { from: 20, to: 50 }, stars: 'three', posted: { from: '2025-01-31' }, liked: 5000 } })}]`);
+  // Opened again, all as it was; applied as it is, nothing changes.
+  await openDialog(page);
+  assert.deepEqual(await page.evaluate(() => [document.querySelectorAll('[data-slot="tri-state-toggle"][data-state="include"]').length, document.querySelectorAll('[data-slot="tri-state-toggle"][data-state="exclude"]').length,
+    document.querySelector('#browseFilter-pages-from').value, document.querySelector('[data-choice="stars"] [data-pressed]').dataset.value, document.querySelector('[data-way="match"] [data-pressed]').dataset.value, document.querySelector('[data-group="theme"] [data-slot="collapsible-trigger"]').getAttribute('aria-expanded')]),
+  [3, 1, '20', 'three', 'any', 'true']);
+  await page.click('#browseFiltersApply');
+  await sleep(200);
+  assert.deepEqual(await params(page), asked);
+  // A phone: one under the other, as many columns as the words leave room for, nothing past the window.
+  await page.setViewport({ width: 390, height: 844, hasTouch: true, isMobile: true });
+  await openDialog(page);
+  assert.deepEqual(await lines('.choice[data-choice="cat"] .choice-option'), [2, 2, 2, 2, 2]);
+  const box = await page.$eval('#browseFiltersDialog', (d) => { const r = d.getBoundingClientRect(), inside = d.querySelector('[data-slot="dialog-contents"]');
+    return { fits: r.left >= 0 && r.right <= innerWidth, sideways: inside.scrollWidth - inside.clientWidth, low: Math.min(...[...d.querySelectorAll('.choice-option')].map((o) => o.getBoundingClientRect().height)),
+      cut: [...d.querySelectorAll('.truncate')].filter((e) => e.scrollWidth > e.clientWidth && e.clientWidth).map((e) => e.textContent) }; });
+  assert.deepEqual(box, { fits: true, sideways: 0, low: 44, cut: [] });
 });

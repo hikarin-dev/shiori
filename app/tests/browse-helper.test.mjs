@@ -209,7 +209,7 @@ test('a search\'s filters and order: declared by the source (a built-in entry\'s
     { id: 'lang', name: 'Language', kind: 'one', options: ['any', 'en'] },
     { id: 'gone', name: 'Removed', kind: 'toggle' },
     { id: 'not', name: 'Leave out', kind: 'text' },
-    { id: 'odd', name: 'Odd', kind: 'range' }, { id: 'none', kind: 'one', options: [] }, { kind: 'text' }, { id: 'cat', kind: 'text' },
+    { id: 'odd', name: 'Odd', kind: 'slider' }, { id: 'none', kind: 'one', options: [] }, { kind: 'text' }, { id: 'cat', kind: 'text' },
   ];
   const s = standIn({ announce: [{ id: 'side', name: 'Side', lists: ['latest'], search: true, filters: FILTERS, sorts: ['latest', { id: 'top', name: 'Top' }, 'top'] }],
     answers: { search: (m) => ({ ok: true, answer: { items: [], next: `${m.args.length}` } }) } });
