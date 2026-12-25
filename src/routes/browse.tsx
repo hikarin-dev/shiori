@@ -60,7 +60,7 @@ async function searchFor(navigate: NavigateFunction, text: string, q: string, sc
   const query = text.trim();
   if (query === q) return;
   const read = query ? await engine.reads(query) : null;
-  const how = scope && kept(scope.source, whereOf(scope.source, scope.list, query), scope.how);
+  const how = scope && kept(scope.source, whereOf(scope.source, scope.list, query, scope.how), scope.how);
   const to = addressOf(read ? { kind: 'item', source: read.source, ref: read.ref }
     : scope ? { kind: 'list', source: scope.source, list: scope.list, ...(query ? { q: query } : {}), ...(how ? { how } : {}) }
     : query ? { kind: 'search', q: query } : { kind: 'front' });

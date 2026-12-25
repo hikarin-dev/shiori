@@ -39,6 +39,10 @@ const SPEC = { sources: [
   { id: 'delta', name: 'Delta', lists: { popular: { total: 3, part: 3 } }, search: { cat: 2 }, filters: [
     { id: 'weekday', kind: 'many', on: ['popular'], options: ['mon', 'tue'] },
   ] },
+  { id: 'epsilon', name: 'Epsilon', lists: { popular: { total: 6, part: 6 } }, search: { cat: 2, '': 5 }, sorts: ['latest', 'popular'], filters: [
+    { id: 'hot', name: 'Hot', kind: 'toggle', on: ['popular', 'search'] },
+    { id: 'lang', name: 'Language', kind: 'one', options: [{ id: 'any', name: 'Any' }, { id: 'en', name: 'English' }] },
+  ] },
 ] };
 
 async function open(t, path, viewport = { width: 1280, height: 900 }) {
@@ -209,4 +213,28 @@ test('a list\'s own filters: offered on it, named by the page where the source d
   await page.goto(`${origin}/browse?source=delta&list=popular`, { waitUntil: 'load' });
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 3, null, { what: 'Delta\'s list' });
   assert.ok(await page.$('#browseFilters'));
+});
+
+test('a list with some of the search\'s filters offers the others too: its own chosen, the list with it; one of the search\'s, a filtered browse with both, and the list again without it', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=epsilon&list=popular');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list' });
+  await openDialog(page);
+  assert.deepEqual(await page.$$eval('#browseFiltersDialog .choice', (fs) => fs.map((f) => f.dataset.choice)), ['hot', 'lang']);
+  await page.click('.choice[data-kind="toggle"] [role="switch"]');
+  await page.click('#browseFiltersApply');
+  await until(page, () => location.search.includes('f.hot=1'), null, { what: 'the list with its filter' });
+  await until(page, () => document.querySelector('.browse-grid .card-title')?.textContent.includes('hot'), null, { what: 'its answer' });
+  assert.ok(await page.$('main h1').then((h) => h.evaluate((e) => !e.textContent.endsWith('Filtered'))), 'still the list');
+  await openDialog(page);
+  await choose(page, '#browseFilter-lang', 'English');
+  await page.click('#browseFiltersApply');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 5, null, { what: 'the filtered browse' });
+  assert.equal((await titles(page))[0], 'Epsilon  0 [{"filters":{"hot":true,"lang":"en"}}]');
+  assert.deepEqual([await params(page), (await button(page))[2]], [['source=epsilon', 'list=popular', 'f.hot=1', 'f.lang=en'], 'Filters: 2 on']);
+  await openDialog(page);
+  await choose(page, '#browseFilter-lang', 'Any');
+  await page.click('#browseFiltersApply');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list again' });
+  assert.deepEqual(await params(page), ['source=epsilon', 'list=popular', 'f.hot=1']);
 });

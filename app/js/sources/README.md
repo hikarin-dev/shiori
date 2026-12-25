@@ -82,7 +82,8 @@ as `name`s, in the site's words. `sorts` lists the search's orders as `lists` do
 `{ id, name }`), the first the one the site's search keeps by itself. The engine keeps only what it can use
 (`browse.js filtersOf`, `sortsOf`, and a filter only where it can apply: its search where it searches, its own
 lists). The page shows Filters beside a grid where the source has filters that apply there: while it searches, the
-search's; on a list, the list's own, else the search's (a filtered browse); and the order while the grid is a search.
+search's, on a list too: one chosen that isn't the list's own makes it a filtered browse, with all that is chosen (a list
+with a filter the search hasn't offers its own alone); and the order while the grid is a search.
 Both are in the page's address; the words changed, the search's kept; another list chosen, those that apply to it
 kept; another source, all dropped. `search(query, next, how)` gets `how: { filters?, sort? }` only where the person
 chose some of the search's that are not their defaults (each filter's value as the table says, `sort` one of `sorts`
