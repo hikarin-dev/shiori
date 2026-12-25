@@ -77,12 +77,14 @@ test('one inset for everything in it, 16px off the window, at every phone width;
           const x = l.left - bar.left + round - 30, y = l.top - bar.top + round - 30;   // its corner's centre from the end's own
           return { over: l.top - bar.top, under: bar.bottom - l.bottom, corner: 30 - Math.hypot(x, y) - round };
         })(),
+        middle: (items[2].left + items[2].right - bar.left - bar.right) / 2,
         even: Math.max(...gaps) - Math.min(...gaps), wide: document.documentElement.scrollWidth - innerWidth, header: document.querySelectorAll('.app-header').length,
       };
     });
     assert.deepEqual(at.bar, [16, 16, 16, 60], `${width}: where it stands`);
     assert.deepEqual(at.size, Array(5).fill([48, 48]), `${width}: five round items`);
-    assert.deepEqual([...at.top, at.ends[1]], Array(6).fill(6), `${width}: 6px in on every side`);
+    assert.deepEqual(at.top, Array(5).fill(6), `${width}: 6px in over and under`);
+    assert.ok(Math.abs(at.ends[0] - at.ends[1]) < 0.1 && Math.abs(at.middle) < 0.1, `${width}: as far in at both ends, the search in the middle (${at.ends}; ${at.middle})`);
     // The logo, a square in a round end: its corners as far from the bar's curve as it is from the edges over and under it.
     assert.ok(Math.abs(at.logo.over - 16) < 0.1 && Math.abs(at.logo.under - 16) < 0.1 && Math.abs(at.logo.corner - 16) < 0.1, `${width}: 16px round the logo (${JSON.stringify(at.logo)})`);
     assert.ok(at.even < 0.1, `${width}: evenly apart`);
@@ -182,7 +184,7 @@ test('the pages and the sources: few as rows, more as a grid, more still in a bo
   for (const [n, form] of [[4, 'rows'], [5, 'rows'], [6, 'grid'], [12, 'grid'], [20, 'scrolls']]) {
     const page = await open(t, '/library', { sources: n });
     await page.click('#phoneHere');
-    await until(page, () => { const m = document.querySelector('#phonePlaces'); return m && !m.getAnimations().length; }, null, { what: 'the list' });
+    await until(page, () => { const m = document.querySelector('#phonePlaces'); return !!m?.matches('[data-open]') && m.checkVisibility() && !m.getAnimations().length; }, null, { what: 'the list' });
     await sleep(150);
     await shot(page, `places-${n}`);
     const at = await page.evaluate(() => {
@@ -220,7 +222,7 @@ test('the pages and the sources: few as rows, more as a grid, more still in a bo
 test('Import: files or a folder, from any page', { skip: !chromePath() }, async (t) => {
   const page = await open(t, '/settings');
   await page.click('#phoneImport');
-  await until(page, () => { const m = document.querySelector('.import-menu'); return m && !m.getAnimations().length; }, null, { what: 'the choice' });
+  await until(page, () => { const m = document.querySelector('.import-menu'); return !!m?.matches('[data-open]') && m.checkVisibility() && !m.getAnimations().length; }, null, { what: 'the choice' });
   await shot(page, 'import');
   const at = await page.evaluate(() => { const r = document.querySelector('.import-menu').getBoundingClientRect(), b = document.querySelector('.phone-bar').getBoundingClientRect(); return [b.top - r.bottom, b.right - r.right]; });
   assert.deepEqual(at, [4, 0]);
@@ -240,7 +242,7 @@ test('at the window\'s top, by Settings\' choice: the page under it, its lists b
   const at = await page.evaluate(() => { const b = document.querySelector('.phone-bar').getBoundingClientRect(), h = document.querySelector('.phone-title').getBoundingClientRect(); return [b.top, h.top >= b.bottom]; });
   assert.deepEqual(at, [16, true]);
   await page.click('#phoneHere');
-  await until(page, () => { const m = document.querySelector('#phonePlaces'); return m && !m.getAnimations().length; }, null, { what: 'the list' });
+  await until(page, () => { const m = document.querySelector('#phonePlaces'); return !!m?.matches('[data-open]') && m.checkVisibility() && !m.getAnimations().length; }, null, { what: 'the list' });
   assert.equal(await page.evaluate(() => document.querySelector('#phonePlaces').getBoundingClientRect().top - document.querySelector('.phone-bar').getBoundingClientRect().bottom), 4);
   await shot(page, 'top');
   await page.evaluate(() => localStorage.setItem('shiori-dock', 'bottom'));
@@ -258,7 +260,7 @@ test('no motion asked for, none made; Tab reaches every item, its ring whole; a 
   for (let i = 0; i < 5; i++) { seen.push(await page.evaluate(() => document.activeElement.id || 'logo')); await page.keyboard.press('Tab'); }
   assert.deepEqual(seen, ['logo', 'phoneHere', 'phoneSearch', 'phoneImport', 'phoneSettings']);
   await page.click('#phoneHere');
-  await until(page, () => { const m = document.querySelector('#phonePlaces'); return m && !m.getAnimations().length; }, null, { what: 'the list' });
+  await until(page, () => { const m = document.querySelector('#phonePlaces'); return !!m?.matches('[data-open]') && m.checkVisibility() && !m.getAnimations().length; }, null, { what: 'the list' });
   const top = await page.$eval('#phonePlaces', (m) => m.getBoundingClientRect().top);
   assert.ok(top >= 7.9, `inside the window: ${top}`);
   await shot(page, 'short');
@@ -306,6 +308,7 @@ test('the search and the lists move by transform and opacity alone, and the list
   assert.deepEqual(await eased(), ['opacity', 'transform', 'visibility'], 'and closing (its contents gone at once when faded)');
   await still(page);
   await page.click('#phoneHere');
+  await page.waitForSelector('#phonePlaces[data-open]');
   assert.deepEqual(await eased(), ['transform'], 'a list opening');
   await until(page, () => !document.querySelector('#phonePlaces').getAnimations().some((a) => a.playState === 'running'), null, { what: 'the list open' });
   await page.keyboard.press('Escape');

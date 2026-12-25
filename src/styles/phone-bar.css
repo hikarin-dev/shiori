@@ -3,9 +3,10 @@
    index.html paints it, with the logo alone, before any script has run, as it paints the header; one of the two shows.
 
    One inset for all that stands in the bar (the owner, 2026-12-25: concentric with it): 60px high, everything in it 48
-   high and 6 off its edge, so the end circles (r 24) and the search box share their centres with the bar's own ends
-   (r 30). The logo is a square in that round end: it stands further in, to where its corners are as far from the bar's curve
-   as its top and bottom are from its edges, and the rest space themselves evenly from there (--lead). The bar stands 16px off the window's edges, further where the system draws its own bar or a camera sits.
+   high and 6 off its edges, and the search box 6 all round, so that it shares its ends' centres with the bar's own (r 30).
+   The logo is a square in a round end: it stands further in, to where its corners are as far from the bar's curve as its
+   top and bottom are from its edges (--lead); the last item is as far in at the other end, and the rest are evenly
+   between. The bar stands 16px off the window's edges, further where the system draws its own bar or a camera sits.
 
    Its motion is made of named keyframes, a move in and one out, a few stops that pass the mark and settle, each part an
    element of its own (the method of yui540's works, github.com/yui540/css-animations). */
@@ -58,7 +59,7 @@
   transition: background-color var(--transition-duration-fast) var(--ease-standard);
 }
 /* (Pressed anywhere up to half way to the next one.) */
-.phone-item::after { content: ''; position: absolute; inset: -6px calc((100cqi - 240px - var(--lead)) / -8); }
+.phone-item::after { content: ''; position: absolute; inset: -6px calc((100cqi - 240px - 2 * var(--lead)) / -8); }
 @media (hover: hover) { .phone-item:hover { background: var(--secondary); } }
 .phone-item:is(:active, [data-popup-open]) { background: var(--secondary); }
 .phone-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
@@ -67,6 +68,7 @@
 /* The logo: in a round end of r 30, with 16px over and under it, a square whose
    corners are --tile-round has its corners' centres on the end's own at 30 less that round. */
 .phone-bar > .brand-wrap { margin-left: var(--lead); }
+.phone-bar > #phoneSettings { margin-right: var(--lead); }
 .phone-bar .brand-icon { width: 28px; height: 28px; border-radius: var(--tile-round); }
 
 /* Where the page is: its icon, the one before it leaving as it comes. */
@@ -91,7 +93,7 @@
    W wide and H high is discs scaled to H, (W - H) / 2 either side of the middle. In the box's own measures: open, W is
    100cqi and H 48. --t is what a piece is smaller by, --side its side; --from-* is where it is when turned back half way
    (phone-bar.tsx), so that it turns from there. */
-.phone-find { --rest: calc(var(--lead) / 2 - 1px); position: absolute; inset: 6px; pointer-events: none; }
+.phone-find { --rest: -1px; position: absolute; inset: 6px; pointer-events: none; }
 [data-search="open"] > .phone-find { pointer-events: auto; }
 .phone-ring {
   --t: 0; position: absolute; top: calc(var(--t) / 2 * 1px); left: calc(50% - 24px + var(--t) / 2 * 1px); width: calc((48 - var(--t)) * 1px); height: calc((48 - var(--t)) * 1px);
