@@ -270,15 +270,14 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
       }))?.ok === true);
     }),
 
-    // Download: a series shown merged asks which of its chapters, as its overview does (askSeriesDownload: the first
-    // or the next one lacking pages, the latest, or all, one intent for the whole series: what to fetch is the
-    // runner's to work out); where nothing is missing it can only mean "again", and asks that.
+    // Download: a series shown merged asks which of its chapters, as its overview does (askSeriesDownload: the next
+    // ones, the latest, or all, one intent for the whole series: what to fetch is the runner's to work out); where nothing is missing it can only mean "again", and asks that.
     download: (id) => shown(id, async (g) => {
       if (series(g)) {
         const { shownMembers, resolveSeries } = await import('@lib/series.js');
         const whole = await resolveSeries(g.id);
         // (The version shown of it: its overview's.)
-        const refs = (whole ? shownMembers(whole, getLang()) as { id: string; locked?: boolean }[] : g.chapters || []).filter((c) => !c.locked);
+        const refs = (whole ? shownMembers(whole, getLang()) as { id: string; title?: string; locked?: boolean }[] : g.chapters || []).filter((c) => !c.locked);
         const known = ((await api.galleries.byIds(refs.map((c) => c.id))) as ShownGallery[]).filter(Boolean);
         if (!known.length || !known.some((x) => deps.canDownload(x))) return;
         const nothingMissing = known.every((x) => (x.numPages ?? 0) > 0 && (x.count ?? 0) >= (x.numPages ?? 0));
@@ -286,16 +285,14 @@ export function cardActions(deps: ActionDeps): Omit<CardHandlers, 'tag' | 'flag'
         if (!nothingMissing) {
           const can = (x: ShownGallery | undefined): x is ShownGallery => !!x && deps.canDownload(x) && !isWhole(x);
           const byId = new Map(known.map((x) => [String(x.id), x]));
-          const members = (kind: string) => refs.filter((r) => memberKind(r) === kind).map((r) => byId.get(String(r.id)));
+          const all = refs.map((r) => ({ r, x: byId.get(String(r.id)) })).map(({ r, x }) => ({ chapter: x!, kind: memberKind(r), title: r.title || (x ? galleryDetail(x)[0]! : ''), gid: String(r.id), lacks: can(x) }));
           // (Its chapters; a series of volumes alone, those.)
-          const chapters = members('chapter'), listed = chapters.length ? chapters : members('volume');
-          const first = listed.find(can), latest = listed[listed.length - 1];
-          const asked = await askSeriesDownload({ source: g.source, counts: { first: !!first, next: !!first && first !== listed[0], latest: can(latest), all: known.filter(can).length }, detail: seriesDetail(g), cover: deps.cover(g.id) });
+          const chapters = all.filter((c) => c.kind === 'chapter');
+          const asked = await askSeriesDownload({ source: g.source, series: { chapters: chapters.length ? chapters : all, all }, detail: seriesDetail(g), cover: deps.cover(g.id) });
           if (!asked) return;
-          const { which: picked, how } = asked, one = picked === 'first' ? first : latest;
-          if (picked !== 'all' && !can(one)) return;
-          if (picked !== 'all') { await intent.download(one!, false, how); return; }
-          await start(how);
+          const { steps, how } = asked;
+          if (asked.all) { await start(how); return; }
+          for (const { chapter, from } of steps) await intent.download(chapter, false, { ...how, ...(from ? { from } : {}) });
           return;
         }
         const how = await askDownload({ source: g.source, about: { detail: seriesDetail(g), cover: deps.cover(g.id) }, again: 'series' });

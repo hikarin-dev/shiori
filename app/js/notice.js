@@ -67,13 +67,15 @@ export const promptDialog = ({ title, body, detail, cover, value = '', placehold
   _dialog({ title, body, detail, cover, input: { value: String(value ?? ''), placeholder }, ok, cancel: cancel || t('common.cancel') });
 // One of `choices` ({ value, label, detail, disabled }), starting at `value`, and `checks` ({ name, label,
 // checked, for? } — shown only while choice `for` is picked). Resolves { value, checks: { name:
-// checked }, option }, or null when cancelled. `select` ({ label, options ({ value, label }), value }): a second
-// thing chosen with it, in a list under the choices (its pick: `option`). `coming`: for a question asked before its answers are known, a
-// promise of the choices that take the place of `choices` (shown meanwhile as they will stand, none
-// to pick, a spinner by the title); once they come the first that can be is picked, and if it fails the
-// dialog closes, as cancelled.
-export const choiceDialog = ({ title, body, detail, cover, choices, coming, value, checks = [], select, ok, cancel }) =>
-  _dialog({ title, body, detail, cover, form: { choices, coming, value: value ?? choices[0]?.value, checks, select }, ok, cancel: cancel || t('common.cancel') });
+// checked }, lists: { name: picked } }, or null when cancelled. `lists` ({ name, label, options ({ value, label, tag?,
+// note?, disabled? }), value, disabled? }): things chosen from dropdowns, in place of `choices` or under them; an
+// option's `tag` stands after it in its list, its `note` under the box while it is picked. `coming`: for a question
+// asked before its answers are known, a promise of { lists, detail? } that take the place of those given (shown meanwhile as they
+// will stand, none to pick, a spinner by the title); if it fails the dialog closes, as cancelled. `relist(name, value)`:
+// told of each pick; the { lists, detail? } that follow from it, a promise of them (waited for as for `coming`; if it
+// fails, the pick goes back), or nothing. What is picked in a list stays picked in the one that replaces it, where it still can be.
+export const choiceDialog = ({ title, body, detail, cover, choices = [], value, checks = [], lists = [], coming, relist, ok, cancel }) =>
+  _dialog({ title, body, detail, cover, form: { choices, value: value ?? choices[0]?.value, checks, lists, coming, relist }, ok, cancel: cancel || t('common.cancel') });
 // A question with a switch: `toggle` { label, options ({ value, label }), value, confirm(option) —
 // asked when it is turned on, false keeps it off — and bodyOn: what the question says while it is
 // on }. Resolves { toggle, option }, or null when cancelled. `danger` paints OK red.

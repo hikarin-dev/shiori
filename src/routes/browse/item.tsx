@@ -56,13 +56,13 @@ import { Spinner } from '@/components/ui/spinner';
 import { Eyebrow } from '@/components/ui/text';
 import { OrderButton, type ChapterOrder } from '@/components/order-button';
 import { VersionSelect } from '@/components/version-select';
-import { alertNotice, askDownload, intent, rpc, type How } from '@/lib/gallery-actions';
+import { alertNotice, askDownload, intent, rpc } from '@/lib/gallery-actions';
 import type { Translate } from '@/lib/i18n';
 import { jobView, type JobNews, type JobView } from '@/lib/job-view';
 import { goTo } from '@/lib/links';
 import { tagToken } from '@/lib/library-search';
 import { cn } from '@/lib/utils';
-import { releaseLabel, versionLabel, worksView, type Version } from '@/lib/versions';
+import { releaseLabel, worksView, type Version } from '@/lib/versions';
 import { Backdrop } from '../overview/backdrop';
 import { MetaLine, TagTable } from '../overview/details';
 import { rowsOpenedAt, usePageGrids } from '../overview/grids';
@@ -70,9 +70,9 @@ import { DownIcon, DownloadIcon, OpenIcon, ReadIcon } from '../overview/icons';
 import { isEnded, type ChapterJobs } from '../overview/jobs';
 import { PageGrid, type GridEngine } from '../overview/parts';
 import { altTitle, relTime, stampOf, tagRows, type MetaItem } from '../overview/view';
-import { addressOf, failureLine, itemQuery, lacks, loadLanguage, searchIn, sourceName, sources, useHeld, useItem, useLink, useVersion, versionOf, type Chapter, type Held, type Item, type Tagged } from './data';
+import { addressOf, failureLine, itemQuery, lacks, searchIn, sourceName, sources, useHeld, useItem, useLink, useVersion, versionOf, type Chapter, type Held, type Item, type Tagged } from './data';
 import { Asked } from './asked';
-import { askSeries, downloader, opener, seriesLines } from './download';
+import { askSeries, loadVersion, opener, startChapter, startPicked, type Picked } from './download';
 import { useChapterJobs, useJob } from './jobs';
 import { heldCover, useCover } from './covers';
 import { prefs, usePref } from './prefs';
@@ -81,39 +81,41 @@ import { ThumbGrid, Thumbs } from './thumbs';
 
 type Act = 'read' | 'download';
 // (`made`: the gallery a download was started for, by its ref, known here before the library's lookup has it.)
-type Opening = { ref: string | null; what?: Act; failed: { ref: string; what: Act; chapter?: Chapter; error: unknown } | null; made: Record<string, string> };
+// (`again`: what failed, done over.)
+type Opening = { ref: string | null; what?: Act; failed: { ref: string; again: () => void; error: unknown } | null; made: Record<string, string> };
 
 // Opening a chapter (or the work itself: its own ref) in the reader (at page `page`, where one is said), or downloading
-// the work, a chapter or all of a series' `chapters` (its own ref), one at a time.
-function useOpen(source: string, item: Item | undefined, chapters: Chapter[], held: Map<string, Held> | undefined, cover: () => string) {
+// the work, a chapter, or what a series' question picked (under the series' own ref), one at a time.
+function useOpen(source: string, item: Item | undefined, held: Map<string, Held> | undefined, cover: () => string) {
   const navigate = useNavigate();
   const [state, setState] = useState<Opening>({ ref: null, failed: null, made: {} });
-  const act = (what: Act) => async (ref: string, chapter?: Chapter, page?: number, asked?: How) => {
+  const act = async (ref: string, what: Act, again: () => void, start: (item: Item) => Promise<unknown>) => {
     if (!item || state.ref != null) return;
-    const how = asked ?? (what === 'read' ? {} : await askDownload({ source, gid: held?.get(ref)?.gid, about: { detail: chapter && chapter.ref !== item.ref ? [item.title, chapter.title] : [item.title], cover: cover() }, translated: !item.chapters && !!held?.get(ref)?.translated }));
-    if (!how) return;
     setState((was) => ({ ...was, ref, what, failed: null }));
-    try {
-      if (what === 'download' && item.chapters) await downloader(source, item, chapter ? [chapter] : chapters, how.quality);
-      else {
-        // (the cover the page shows, not asked for again)
-        const gid = held?.get(ref)?.gid ?? await opener(source, item, chapter, { cover: heldCover(source, item.cover) });
-        if (what === 'read') goTo(navigate, `reader?g=${encodeURIComponent(gid)}${page ? `&page=${page}` : ''}`);
-        else {
-          setState((was) => ({ ...was, made: { ...was.made, [ref]: gid } }));
-          await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source, ...how });
-        }
-      }
-    } catch (error) {
-      setState((was) => ({ ...was, ref: null, what: undefined, failed: { ref, what, chapter, error } }));
-      return;
-    }
-    setState((was) => ({ ...was, ref: null, what: undefined, failed: null }));
+    let failed: Opening['failed'] = null;
+    try { await start(item); } catch (error) { failed = { ref, again, error }; }
+    setState((was) => ({ ...was, ref: null, what: undefined, failed }));
   };
-  const read = act('read'), download = act('download');
+  // (the cover the page shows, not asked for again)
+  const galleryOf = async (item: Item, ref: string, chapter?: Chapter) => held?.get(ref)?.gid ?? await opener(source, item, chapter, { cover: heldCover(source, item.cover) });
+  const read = (ref: string, chapter?: Chapter, page?: number): Promise<void> => act(ref, 'read', () => void read(ref, chapter), async (item) => {
+    goTo(navigate, `reader?g=${encodeURIComponent(await galleryOf(item, ref, chapter))}${page ? `&page=${page}` : ''}`);
+  });
+  const download = async (ref: string, chapter?: Chapter): Promise<void> => {
+    if (!item || state.ref != null) return;
+    const how = await askDownload({ source, gid: held?.get(ref)?.gid, about: { detail: chapter ? [item.title, chapter.title] : [item.title], cover: cover() }, translated: !chapter && !!held?.get(ref)?.translated });
+    if (!how) return;
+    await act(ref, 'download', () => void download(ref, chapter), async (item) => {
+      if (chapter) { await startChapter(source, item, chapter, how); return; }
+      const gid = await galleryOf(item, ref);
+      setState((was) => ({ ...was, made: { ...was.made, [ref]: gid } }));
+      await rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source, ...how });
+    });
+  };
+  const downloadPicked = (picked: Picked): Promise<void> => act(picked.item.ref, 'download', () => void downloadPicked(picked), () => startPicked(source, picked));
   // What failed, tried again (once the window its site asked for has closed: ./asked.tsx).
-  const retry = () => { const f = state.failed; if (f) (f.what === 'read' ? read : download)(f.ref, f.chapter); };
-  return { ...state, read, download, retry };
+  const retry = () => state.failed?.again();
+  return { ...state, read, download, downloadPicked, retry };
 }
 
 // (The jobs of the item's galleries, a chapter's download: ./jobs.ts, as the overview keeps its rows'.)
@@ -267,14 +269,9 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const order = usePref<ChapterOrder>('chapterOrder');
   const rows = order === 'desc' ? members.toReversed() : members;
   const pick = async (v: Version) => {
-    if (!item || !v.empty) { choose(v.key); return; }
-    setLoading(true);
-    try {
-      const now = (await loadLanguage(client, source, item.ref, v.language).catch((err: unknown) => { console.error(err); return undefined; }));
-      const of = now && versionOf(now).versions.find((x) => !x.empty && x.language === v.language);
-      if (of) choose(of.key);
-      else alertNotice({ title: t('ver.fail_title'), body: t('ver.fail_body'), detail: versionLabel(t, v), tone: 'error' });
-    } finally { setLoading(false); }
+    if (!item) return;
+    if (v.empty) setLoading(true);
+    await loadVersion(client, source, item, v).then((to) => choose(to.key), () => {}).finally(() => setLoading(false));
   };
   const works = useMemo(() => (item && !item.chapters ? worksView(item) : null), [item, t]);
   const pickWork = async (v: Version) => {
@@ -289,7 +286,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   };
   const workPick = works && works.versions.length > 1 && <VersionSelect t={t} versions={works.versions} shown={works.shown} busy={loading} onPick={pickWork} />;
   const cover = useCover(source, item?.cover, true);
-  const opening = useOpen(source, item, unlocked, held, () => cover?.src ?? '');
+  const opening = useOpen(source, item, held, () => cover?.src ?? '');
   const jobs = useChapterJobs();
   const grids = usePageGrids(t);
   const { key: entry } = useLocation();
@@ -298,17 +295,13 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
   const single = item && !item.chapters ? held?.get(item.ref)?.gid ?? opening.made[item.ref] : undefined;
   const { view: singleJob, running: singleRuns } = downloadOf(t, useJob(jobs, single));
   const failedOf = (ref: string) => (opening.failed?.ref === ref ? opening.failed.error : null);
-  // A series' Download, asked as the overview's (./download.ts askSeries): its first chapter not locked the library
-  // lacks (First, or Next), its latest, or all it lacks; First and Latest as that row's Download. The question names
-  // it by its cover as the page shows it, its title and its chapters' count.
-  const wanted = unlocked.filter((c) => lacks(held, c.ref));
+  // A series' Download, asked as the overview's (./download.ts askSeries): which version, and which of its chapters.
+  // The question names it by its cover as the page shows it, its title and its chapters' count.
+  const canDownload = versions.length > 1 || unlocked.some((c) => lacks(held, c.ref));
   const downloadSeries = async () => {
-    if (!item || opening.ref != null || !wanted.length) return;
-    const picked = await askSeries(source, { item, held, choice }, seriesLines(item.title, unlocked.length), cover?.src ?? '');
-    if (!picked) return;
-    const { which, how } = picked;
-    if (which === 'all') await opening.download(item.ref, undefined, undefined, how);
-    else await opening.download(which.ref, which, undefined, how);
+    if (!item || opening.ref != null || !canDownload) return;
+    const picked = await askSeries(client, source, item, { title: item.title, cover: cover?.src ?? '', choice });
+    if (picked) await opening.downloadPicked(picked);
   };
   // Read from start: a series' first chapter not locked, a single work itself.
   const startRef = item ? (item.chapters ? unlocked[0]?.ref : item.ref) : undefined;
@@ -338,7 +331,7 @@ export function ItemView({ t, source, itemRef }: { t: Translate; source: string;
                     {reading && <Spinner size="sm" />}
                   </Button>
                   {item.chapters ? (
-                    <Button id="browseDownload" variant="secondary" size="md" className="ov-btn" disabled={opening.ref != null || !wanted.length}
+                    <Button id="browseDownload" variant="secondary" size="md" className="ov-btn" disabled={opening.ref != null || !canDownload}
                       aria-busy={opening.ref === item.ref || undefined} onClick={downloadSeries}>
                       <DownloadIcon /><span>{t('ov.download')}</span>
                       {opening.ref === item.ref && <Spinner size="sm" />}

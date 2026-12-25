@@ -36,7 +36,7 @@ export interface News {
 }
 export type Publish = (news: News) => unknown;
 /** What starts a download (app/js/submit-job.js, the runner's payload). */
-export interface Asked { galleryId: string | number; overwrite?: boolean; quality?: string }
+export interface Asked { galleryId: string | number; overwrite?: boolean; quality?: string; /** Its pages from this one on alone (not with an overwrite). */ from?: number }
 
 /** A gallery as the queue has it, and the quality it is downloaded in (./reading.ts). */
 interface Units {
@@ -71,7 +71,7 @@ export class Downloads {
   private readonly quality: Units['quality'];
   private readonly publish: Publish;
   private readonly running = new Map<string, Run>();
-  /** What each gallery's latest queue job was: an overwrite or not, and its quality. */
+  /** What each gallery's latest queue job was: an overwrite or not, its quality, and the page it began at. */
   private readonly latest = new Map<string, string>();
   /** Settles once the latest run started has its job in the queue (or has ended without one). */
   private line: Promise<void> = Promise.resolve();
@@ -89,7 +89,7 @@ export class Downloads {
   runs(id: string): Promise<boolean> { return this.installed.find(id).then(() => true, () => false); }
 
   /** Downloads gallery `galleryId`: settles once its job has ended. One already running here is left to run. */
-  async run({ galleryId, overwrite = false, quality: asked }: Asked): Promise<void> {
+  async run({ galleryId, overwrite = false, quality: asked, from: first }: Asked): Promise<void> {
     const gid = String(galleryId);
     if (this.running.has(gid)) return;
     let ended = () => {};
@@ -109,8 +109,11 @@ export class Downloads {
       let quality = await this.quality(source, gid, { asked });
       if (quality?.held != null && meta.translated && !overwrite) quality = { ...quality, use: quality.held };
       if (quality?.held != null && quality.held !== quality.use) { run.overwrite = true; run.quality = quality.use; }
-      const unit = await this.unit(source, gid, quality), what = JSON.stringify([run.overwrite, quality?.use ?? null]);
-      run.counted = unit.pages !== undefined;
+      // (An overwrite is of the whole gallery: its pages are all in the one quality after.)
+      const from = first !== undefined && first > 1 && !run.overwrite ? first : undefined;
+      const unit = { ...await this.unit(source, gid, quality), ...(from ? { from } : {}) }, what = JSON.stringify([run.overwrite, quality?.use ?? null, from ?? null]);
+      // (A part's count is not the gallery's.)
+      run.counted = unit.pages !== undefined || from !== undefined;
       // The source held open while the job runs, as the reader holds it.
       await this.installed.use(source, async () => {
         if (run.stopped) { this.end(run, { status: 'cancelled' }); return; }

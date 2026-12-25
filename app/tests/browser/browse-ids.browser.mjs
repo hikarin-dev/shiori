@@ -9,6 +9,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { lists } from './series-question.mjs';
 import { STAND_IN, standIn } from './stand-in-sources.mjs';
 
 let server, origin, browser;
@@ -148,15 +149,11 @@ test('a grid card is pressed as a library card is: its cover opens the item; its
   assert.deepEqual(await links(), Array(4).fill(null));
 });
 
-// The top question's button named `label` pressed, and the choice dialog's card naming `text` picked.
+// The top question's button named `label` pressed.
 const answer = (page, label) => until(page, (label) => {
   const b = [...(document.querySelector('[role="dialog"], [role="alertdialog"]')?.querySelectorAll('button') ?? [])].find((x) => x.textContent.trim() === label);
   return !!b && (b.click(), true);
 }, label, { what: `the question's ${label}` });
-const pick = (page, text) => until(page, (text) => {
-  const card = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].find((c) => c.textContent.includes(text));
-  return !!card && (card.click(), true);
-}, text, { what: `the choice ${text}` });
 
 test('a chapter kept from a source that reads short ids: its short id on its job in Tasks and on its series\' overview rows, kept by its ref', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
@@ -164,7 +161,7 @@ test('a chapter kept from a source that reads short ids: its short id on its job
   await until(page, () => document.querySelectorAll('.browse-item li').length === 3 && !!document.getElementById('browseDownload'), null, { what: 'the series' });
   await page.evaluate(() => globalThis.__standIn.held('gamma:page'));
   await page.click('#browseDownload');
-  await pick(page, 'First chapter');
+  await lists(page);
   await answer(page, 'Download');
   const held = () => page.evaluate(async () => (await (await import('/app/js/api.js')).galleries.findSource(['gamma-popular-0#0'], 'gamma'))[0]?.gid ?? null);
   const c0 = await poll(held, 'the chapter held');

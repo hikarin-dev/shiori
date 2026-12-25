@@ -20,6 +20,8 @@ export interface Unit {
   of: 'item' | 'chapter';
   /** Its page count, where the item or the chapter list said one. */
   pages?: number;
+  /** Where only its pages from this one on are wanted: what comes before is neither fetched nor counted. */
+  from?: number;
   /** A locked chapter is never asked for (L5.5). */
   locked?: boolean;
   /** What some of the source's settings stand at for its pages, in place of what the person chose (the quality they are fetched in). */
@@ -99,6 +101,9 @@ export function storable(picture: PictureAnswer): PictureAnswer {
   return picture;
 }
 
+/** Whether page `n` of `unit` is wanted, and how many of its `pages` are. */
+const wanted = ({ from = 1 }: Unit) => (n: number) => n >= from;
+const wantedOf = ({ from = 1 }: Unit, pages: number) => Math.max(0, pages - from + 1);
 const settingsFor = ({ settings }: Unit) => (settings ? { settings } : {});
 
 interface Doing {
@@ -145,7 +150,7 @@ export class Queue {
     this.jobs.set(job.id, d);
     if (!job.overwrite) {
       await Promise.all(job.units.map(async (unit, i) => {
-        if (!unit.locked) d.stored[i] = Math.min((await this.host.store.stored(unit.gallery)).size, unit.pages ?? Infinity);
+        if (!unit.locked) d.stored[i] = Math.min([...await this.host.store.stored(unit.gallery)].filter(wanted(unit)).length, unit.pages === undefined ? Infinity : wantedOf(unit, unit.pages));
       }));
     }
     const lane = this.lanes.get(job.source) ?? { jobs: [], last: null, running: false };
@@ -226,10 +231,10 @@ export class Queue {
     try {
       const ask = { priority: PRIORITY.download, ...settingsFor(unit) };
       let pages = await source.pages(unit.ref, unit.kept, ask);
-      d.counts[i] = pages.length;
+      d.counts[i] = wantedOf(unit, pages.length);
       const have = d.job.overwrite ? new Set<number>() : await this.host.store.stored(unit.gallery);
-      let todo = pages.map((_, at) => at + 1).filter((n) => !have.has(n));
-      d.stored[i] = pages.length - todo.length;
+      let todo = pages.map((_, at) => at + 1).filter((n) => wanted(unit)(n) && !have.has(n));
+      d.stored[i] = d.counts[i]! - todo.length;
       this.tell(d);
 
       const rule = source.manifest.refs[unit.of] ?? source.manifest.refs.item;
@@ -342,7 +347,7 @@ export class Queue {
   }
   private measured(d: Doing): Progress {
     const open = d.job.units.map((unit, i) => ({ unit, i })).filter(({ unit }) => !unit.locked);
-    const said = open.map(({ unit, i }) => d.counts[i] ?? unit.pages);
+    const said = open.map(({ unit, i }) => d.counts[i] ?? (unit.pages === undefined ? undefined : wantedOf(unit, unit.pages)));
     const known = said.filter((n): n is number => n !== undefined);
     const guess = known.length ? known.reduce((a, b) => a + b, 0) / known.length : GUESS;
     const done = open.reduce((sum, { i }) => sum + d.stored[i]!, 0);

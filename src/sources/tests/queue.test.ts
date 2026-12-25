@@ -75,6 +75,16 @@ test('L5.1 L5.7 a download skips the pages already stored, and its bar starts wh
   k.close();
 });
 
+test('L5.1 a unit wanted from a page on: what comes before is neither fetched nor counted', async () => {
+  const q = await queueOver(site({ a: 6, b: 2 }));
+  q.shelves.set('a', new Map([[1, 'k1'], [5, 'k5']]));
+  await q.queue.download({ id: 'j', source: 'example', units: [{ gallery: 'a', ref: 'a', of: 'chapter', pages: 6, from: 4 }, { gallery: 'b', ref: 'b', of: 'chapter', pages: 2 }] });
+  assert.deepEqual(q.reports[0]!.pages, { done: 1, of: 5, sure: true }, 'pages 4 to 6, one of them here, and the two of b');
+  const last = await q.ended('j');
+  assert.deepEqual([last.state, last.pages], ['done', { done: 5, of: 5, sure: true }]);
+  assert.deepEqual(q.fetched(), ['a/4.png', 'a/6.png', 'b/1.png', 'b/2.png']);
+});
+
 test('L5.1 overwriting stores each page over its old copy', async () => {
   const k = await queueOver(site({ c1: 3 }));
   k.shelves.set('c1', new Map([[1, 'old'], [2, 'old'], [3, 'old']]));

@@ -289,7 +289,7 @@ export const services = {
         // the desktop app runs its source (it keeps the gallery first). A series (`series`): a job for each
         // chapter of it (of `chapters`, where the page says which: a version's) lacking pages (every one, with
         // `overwrite`), in the series' order, but a locked one —
-        // chapters the library doesn't hold are not looked for.
+        // chapters the library doesn't hold are not looked for. `from`: one gallery's pages from that one on alone.
         const own = await ownSource(msg.source ?? (await api.meta.get(gid).catch(() => null))?.source);
         if (own) {
           if (!own.reachable) return { ok: false, started: false };
@@ -299,7 +299,7 @@ export const services = {
           for (const [i, id] of ids.entries()) {
             const g = shown[i];
             if (msg.series && (String(g?.source ?? '') !== own.id || (!msg.overwrite && g.numPages > 0 && g.count >= g.numPages))) continue;
-            routed = (await submitJob('download', { galleryId: id, overwrite: !!msg.overwrite, source: own.id, ...(msg.quality ? { quality: msg.quality } : {}) })) ?? routed;
+            routed = (await submitJob('download', { galleryId: id, overwrite: !!msg.overwrite, source: own.id, ...(msg.quality ? { quality: msg.quality } : {}), ...(msg.from && !msg.series ? { from: msg.from } : {}) })) ?? routed;
           }
           return { ok: routed != null, started: routed != null };
         }
@@ -308,7 +308,7 @@ export const services = {
         platform.jobs.publish({ gid, kind: 'download', status: 'started', labelKey: 'prog.contacting_helper', runner: { kind: 'helper', host: platform.helperHost } });
         // One forwarded intent. `series` means "this item and whatever belongs with it" — the
         // receiver expands that; the app neither enumerates chapters nor schedules the work.
-        const resp = await extRequest({ type: 'EXT_DOWNLOAD', galleryId: gid, source: msg.source, overwrite: !!msg.overwrite, ...(msg.quality ? { quality: msg.quality } : {}), series: !!msg.series, ...(msg.series && msg.chapters ? { chapters: msg.chapters.map(String) } : {}) });
+        const resp = await extRequest({ type: 'EXT_DOWNLOAD', galleryId: gid, source: msg.source, overwrite: !!msg.overwrite, ...(msg.quality ? { quality: msg.quality } : {}), ...(msg.from ? { from: msg.from } : {}), series: !!msg.series, ...(msg.series && msg.chapters ? { chapters: msg.chapters.map(String) } : {}) });
         // Any failure to hand off — no helper, no reply, or a refusal — must end the job, or the
         // card would sit on the contacting label forever. Error keys keep the copy generic and
         // localized; a helper-supplied error string passes through as-is.

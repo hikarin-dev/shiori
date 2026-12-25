@@ -10,6 +10,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { pickIn } from './series-question.mjs';
 import { STAND_IN, standIn } from './stand-in-sources.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -150,7 +151,7 @@ test('a download waiting to be resumed is carried on; a single work\'s Download 
 });
 
 // The open question (null: none): its title, what it names (its detail's lines; whether its cover shows), whether a
-// spinner shows, its choices ([words, picked, unavailable]), whether OK can be pressed, and its box. `ready`: only once
+// spinner shows, its dropdowns ([name, what is picked, the line under it]), whether OK can be pressed, and its box. `ready`: only once
 // OK can be pressed. (In the page.)
 const question = (ready) => {
   const box = document.querySelector('[data-notice="dialog"]');
@@ -160,7 +161,7 @@ const question = (ready) => {
   return { title: box.querySelector('[data-slot="dialog-title"]').textContent,
     named: box.querySelector('[data-slot="notice-detail"]').innerText.split(/\n/).map((l) => l.trim()).filter(Boolean),
     spinner: !!box.querySelector('[data-slot="spinner"]'),
-    choices: [...box.querySelectorAll('[data-slot="option-card"]')].map((c) => { const radio = c.querySelector('[role="radio"]'); return [c.innerText.replace(/\s+/g, ' ').trim(), radio.getAttribute('aria-checked') === 'true', radio.hasAttribute('data-disabled')]; }),
+    lists: [...box.querySelectorAll('[data-list]')].map((l) => [l.dataset.list, l.querySelector('[data-slot="select-trigger"]').textContent, l.querySelector('p')?.textContent ?? null]),
     ok, box: [r.left, r.top, r.width, r.height].join() };
 };
 // A grid card's download as it shows (in the page): its job's place shown, its button's face (rest, pending, stop,
@@ -218,7 +219,7 @@ test('a grid card\'s Download, the library card\'s quick action: shown as the li
   await page.evaluate(() => globalThis.__standIn.held('single:item'));
   await page.click(`${work} .card-btn-dl`);
   const asking = await until(page, question, null, { what: 'the question, at once' });
-  assert.deepEqual([asking.title, asking.named, asking.spinner, asking.choices, asking.ok], ['Download', ['Single works 0'], true, [], false]);
+  assert.deepEqual([asking.title, asking.named, asking.spinner, asking.lists, asking.ok], ['Download', ['Single works 0'], true, [], false]);
   await page.evaluate(() => globalThis.__standIn.release('single:item'));
   await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the question closed by itself' });
   const gid = await until(page, async () => {
@@ -275,17 +276,14 @@ test('a grid card\'s Download, the library card\'s quick action: shown as the li
   await page.click(`${series} .card-btn-dl`);
   const waiting = await until(page, question, null, { what: 'the question, at once' });
   assert.deepEqual([waiting.title, waiting.named, waiting.spinner], ['Download chapters', ['Counted popular 0', '3 chapters'], true]);
-  assert.deepEqual(waiting.choices, [['First chapter', false, true], ['Latest chapter', false, true], ['All chapters To download: …', false, true]], 'its choices as they will stand, none to pick');
+  assert.deepEqual(waiting.lists, [['chapters', 'Next chapter', 'To download: …']], 'its dropdown as it will stand, nothing to pick');
   assert.equal(waiting.ok, false);
   await page.evaluate(() => globalThis.__standIn.release('counted:item'));
   const come = await until(page, question, true, { what: 'its choices' });
-  assert.deepEqual(come.choices, [['First chapter', true, false], ['Latest chapter', false, false], ['All chapters To download: 3', false, false]]);
+  assert.deepEqual(come.lists, [['chapters', 'Next chapter', 'To download: 1']]);
   assert.equal(come.spinner, false, 'no spinner once they came');
   assert.deepEqual(come.box, waiting.box, 'the box still');
-  await until(page, () => {
-    const card = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].find((c) => c.textContent.includes('Latest chapter'));
-    return !!card && (card.click(), true);
-  }, null, { what: 'Latest chapter picked' });
+  await pickIn(page, 'chapters', 'Latest chapter');
   await pressIn(page, 'Download');
   const latest = await until(page, async () => {
     const api = await import('/app/js/api.js');
@@ -313,10 +311,10 @@ test('a grid card\'s Download, the library card\'s quick action: shown as the li
   await page.evaluate(() => globalThis.__standIn.held('alpha:item'));
   await page.click(`${third} .card-btn-dl`);
   const unsure = await until(page, question, null, { what: 'the question, at once' });
-  assert.deepEqual([unsure.title, unsure.named, unsure.spinner, unsure.choices, unsure.ok], ['Download', ['Alpha popular 0'], true, [], false]);
+  assert.deepEqual([unsure.title, unsure.named, unsure.spinner, unsure.lists, unsure.ok], ['Download', ['Alpha popular 0'], true, [], false]);
   await page.evaluate(() => globalThis.__standIn.release('alpha:item'));
   const read = await until(page, question, true, { what: 'its choices' });
-  assert.deepEqual([read.spinner, read.choices.map(([words]) => words)], [false, ['First chapter', 'Latest chapter', 'All chapters To download: 3']]);
+  assert.deepEqual([read.spinner, read.lists], [false, [['chapters', 'Next chapter', 'To download: 1']]]);
   await pressIn(page, 'Cancel');
   await until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'closed' });
   assert.deepEqual(await page.evaluate((s) => [document.querySelector(`${s} .card-body`).classList.contains('downloading'), document.querySelector(`${s} .card-btn-dl`).textContent === '…'], third), [false, false], 'the card at rest');

@@ -9,11 +9,15 @@ import { t as translate, getLang } from '@lib/i18n.js';
 import { chooseQuality, quality as qualityOf } from '@lib/browse.js';
 import { formatCount } from '@lib/format.js';
 import { pickSeriesTitle, pickTitle } from '@lib/titles.js';
+import { pages, personal } from '@lib/api.js';
+import type { Choice, List, Lists } from './notice-store';
+import { NEXT, lastRead, planOf, type Left, type Listed, type Plan, type Step } from './download-plan';
+import { emptyTag, versionLabel, type Version } from './versions';
 import { alertDialog, choiceDialog, confirmDialog, promptDialog } from '@lib/notice.js';
 
 export type ShownGallery = {
   id: string; isSeries?: boolean; parentId?: unknown; linked?: boolean; source?: string; sourceId?: string | null; sourceUrl?: string;
-  count?: number; numPages?: number; chapterCount?: number; chapters?: { id: string; locked?: boolean }[] | null; translated?: boolean; favorite?: boolean;
+  count?: number; numPages?: number; chapterCount?: number; chapters?: { id: string; title?: string; locked?: boolean }[] | null; translated?: boolean; favorite?: boolean;
   seriesTitle?: unknown; tags?: { type: string; name: string; url?: string }[]; [field: string]: unknown;
 };
 
@@ -22,8 +26,8 @@ export type Ask = { title: string; body?: string; detail?: string | string[]; co
 export const confirmNotice = confirmDialog as unknown as (ask: Ask) => Promise<boolean>;
 export const alertNotice = alertDialog as unknown as (ask: Ask) => Promise<void>;
 export const promptNotice = promptDialog as unknown as (ask: Ask) => Promise<string | null>;
-type Choice = { value: string; label: string; detail?: string; disabled?: boolean };
-export const choose = choiceDialog as unknown as (ask: Ask & { choices: Choice[]; coming?: Promise<Choice[]>; checks: { name: string; label: string; checked?: boolean }[]; select?: { label: string; options: { value: string; label: string }[]; value: string } }) => Promise<{ value: string; checks: Record<string, boolean>; option?: string } | null>;
+export const choose = choiceDialog as unknown as (ask: Ask & { choices?: Choice[]; checks: { name: string; label: string; checked?: boolean }[]; lists?: List[]; coming?: Promise<Lists>; relist?: (name: string, value: string) => Lists | Promise<Lists> | null })
+  => Promise<{ value: string; checks: Record<string, boolean>; lists: Record<string, string> } | null>;
 export const t = translate as (key: string, vars?: Record<string, string | number>) => string;
 export const rpc = (msg: Record<string, unknown>) => platform.rpc(msg) as Promise<{ ok?: boolean } | null>;
 
@@ -49,6 +53,7 @@ export const isWhole = (g: ShownGallery) => (g.numPages ?? 0) > 0 && (g.count ??
 // change it). A gallery whose pages are in another has every page replaced: one with translations is asked about that.
 // `overwrite`: agreed to (a download keeps such a gallery's quality otherwise: src/installed/downloads.ts).
 export type How = { quality?: string; overwrite?: true };
+export type { Step };
 type Qualities = { options: { id: string; name: string }[]; chosen: string | null; held: string | null };
 const qualities = (source?: string, gid: string | null = null) => (qualityOf as unknown as (source?: string, gid?: string | null) => Promise<Qualities | null>)(source, gid).catch(() => null);
 const REMEMBER = () => [{ name: 'remember', label: t('dlg.quality_remember') }];
@@ -99,37 +104,61 @@ export const askDelete = (g: ShownGallery, about: About) => confirmNotice(g.link
 export const askRemoveTag = (kind: string, name: string, title: string, cover: string) => confirmNotice({
   title: t('dlg.tag_title'), body: t('dlg.tag_body'), detail: [`${kind} · ${name}`, title], cover, ok: t('dlg.tag_ok'), danger: true,
 });
-// A series' Download (the overview's, a source's series on Browse): its first chapter not saved, its latest or all
-// of them, by `counts` (`first`, `latest`: whether that one has something to download; `next`: the chapters before
-// the first not saved are saved: Next chapter in place of First chapter; `all`: how many All would start). A choice
-// with nothing left says so and can't be picked, the first that can is picked; All is asked once more, with how
-// many. `counts` may be a promise, for a series whose chapters are still being read: the question shows at once, its
-// choices as they stand while nothing is saved, none to pick until the counts come (a failure closes it, as
-// cancelled); `unsure`: what is being read may be no series (a source's item its card says nothing of): no choices
-// drawn meanwhile, and named a Download, not a series'. The quality (above) is chosen in the same question. Resolves the
-// choice and how it is to be done, or null.
-export type SeriesCounts = { first: boolean; next?: boolean; latest: boolean; all: number };
-export async function askSeriesDownload({ source, counts, detail, cover, unsure = false }: { source?: string; counts: SeriesCounts | Promise<SeriesCounts>; detail?: string | string[]; cover?: string; unsure?: boolean }): Promise<{ which: 'first' | 'latest' | 'all'; how: How } | null> {
-  const found = unsure ? null : await qualities(source), offered = found?.chosen ? null : found;
-  const saved = { detail: t('ov.dl_saved'), disabled: true };
-  const choicesOf = ({ first, next = false, latest, all }: SeriesCounts, n = formatCount(all)) => [
-    { value: 'first', label: t(next ? 'ov.dl_next' : 'ov.dl_first'), ...(first ? {} : saved) },
-    { value: 'latest', label: t('ov.dl_latest'), ...(latest ? {} : saved) },
-    { value: 'all', label: t('ov.dl_all'), ...(all ? { detail: t('ov.dl_all_n', { n }) } : saved) },
-  ];
-  const choices = !(counts instanceof Promise) ? choicesOf(counts) : unsure ? [] : choicesOf({ first: true, latest: true, all: 1 }, '…');
-  const coming = counts instanceof Promise ? counts.then((c) => choicesOf(c)) : undefined;
-  const picked = await choose({ title: t(unsure ? 'ov.download' : 'ov.download_title'), detail, cover, choices, coming, value: choices.find((c) => !c.disabled)?.value, ok: t('ov.download'),
-    checks: offered ? REMEMBER() : [], ...(offered ? { select: { label: t('dlg.quality_title'), options: qualityChoices(offered), value: offered.options[0].id } } : {}) });
+// A series' Download (the overview's, a library card's, a source's series on Browse): which of its chapters, from a
+// dropdown (the owner, 2026-12-25): the next one, 5, 10 or 25 from where the person left off, the latest, or all of
+// them (./download-plan.ts), under it how many that is. One with nothing to download says so in the list and can't be
+// picked; the first that can is picked; All is asked once more, with how many. Over it, where the series has more than
+// one version (`versions`), which one, the one shown picked: another's chapters are asked of `load` as it is picked
+// (one that fails, said by `load`, is not picked). `series` may be a promise, for one whose chapters are still being
+// read: the question shows at once, nothing to pick until they come (a failure closes it, as cancelled), its
+// versions' place kept where it may have some (`versioned`); `unsure`: what is being read may be no series (a source's
+// item its card says nothing of): no list drawn meanwhile, and named a Download, not a series'. The quality (above) is
+// chosen in the same question. Resolves the chapters to download, in reading order (`all`: that it was All), and how,
+// or null.
+export type Series<T> = { chapters: Listed<T>[]; all?: Listed<T>[]; detail?: string[]; versions?: Version[]; version?: string };
+type SeriesAsk<T> = { source?: string; series: Series<T> | Promise<Series<T>>; load?: (version: string) => Promise<Series<T>>; detail?: string | string[]; cover?: string; unsure?: boolean; versioned?: boolean };
+async function planned<T>(series: Series<T>) {
+  const list = series.chapters, marks = await personal.all() as Map<string, Left>, at = lastRead(list, marks), gid = at < 0 ? null : list[at]!.gid!;
+  const stored = gid ? (await pages.list(gid) as { pageNum: number }[]).map((p) => p.pageNum) : [];
+  return { series, plan: planOf(list, { all: series.all, at, left: gid ? marks.get(gid) : undefined, stored }) };
+}
+function choicesOf(plan: Plan<unknown> | null): List['options'] {
+  const next = NEXT.map((n) => ({ value: `next-${n}`, label: n === 1 ? t('ov.dl_next') : t('ov.dl_next_n', { n }) }));
+  return [...next, { value: 'latest', label: t('ov.dl_latest') }, { value: 'all', label: t('ov.dl_all') }].map((o) => {
+    if (!plan) return { ...o, note: t('ov.dl_all_n', { n: '…' }) };
+    const steps = plan[o.value]!, rest = steps.find((s) => s.from), n = formatCount(steps.length - (rest ? 1 : 0));
+    if (!steps.length) { const none = t(next.some((x) => x.value === o.value) ? 'ov.dl_none' : 'ov.dl_saved'); return { ...o, disabled: true, tag: none, note: none }; }
+    return { ...o, note: !rest ? t('ov.dl_all_n', { n }) : t(steps.length > 1 ? 'ov.dl_rest_n' : 'ov.dl_rest', { n, title: rest.title }) };
+  });
+}
+export async function askSeriesDownload<T>({ source, series, load, detail, cover, unsure = false, versioned = false }: SeriesAsk<T>): Promise<{ steps: Step<T>[]; all: boolean; how: How } | null> {
+  const pending = series instanceof Promise;
+  const [found, first] = await Promise.all([unsure ? null : qualities(source), pending ? null : planned(series)]), offered = found?.chosen ? null : found;
+  let now = first;
+  const lists = (): Lists => {
+    const { versions = [], version = '', detail: named } = now?.series ?? {}, chapters = choicesOf(now?.plan ?? null);
+    const offeredVersions = versions.map((v) => ({ value: v.key, label: versionLabel(t, v), tag: emptyTag(t, v) }));
+    return { ...(named ? { detail: named as Lists['detail'] } : {}), lists: [
+      // (Its place taken while they were read: kept, though there be one alone.)
+      ...(versions.length > 1 || (pending && versioned) ? [{ name: 'version', label: t('ver.version'), value: version, disabled: versions.length < 2,
+        options: offeredVersions.length ? offeredVersions : [{ value: version, label: now ? '1' : '…' }] }] : []),
+      { name: 'chapters', label: t('rd.chapters'), options: chapters, value: (chapters.find((o) => !o.disabled) ?? chapters[0]!).value },
+      ...(offered ? [{ name: 'quality', label: t('dlg.quality_title'), options: qualityChoices(offered), value: offered.options[0]!.id }] : []),
+    ] };
+  };
+  const come = async (coming: Promise<Series<T>>) => { now = await planned(await coming); return lists(); };
+  const picked = await choose({ title: t(unsure ? 'ov.download' : 'ov.download_title'), detail, cover, ok: t('ov.download'), checks: offered ? REMEMBER() : [],
+    ...(unsure ? {} : lists() as { lists: List[]; detail?: string[] }), ...(pending ? { coming: come(series) } : {}), relist: (name, value) => (name === 'version' && load ? come(load(value)) : null) });
   if (!picked) return null;
-  const { all } = await counts;
-  if (picked.value === 'all' && !(await confirmNotice({ title: t('ov.dl_all_title'), body: t('ov.dl_all_body', { n: formatCount(all) }), ok: t('ov.download') }))) return null;
-  return { which: picked.value as 'first' | 'latest' | 'all', how: offered ? await decided(source!, picked.option!, picked.checks.remember) : {} };
+  const which = picked.lists.chapters!, all = which === 'all', steps = now!.plan[which]!;
+  if (all && !(await confirmNotice({ title: t('ov.dl_all_title'), body: t('ov.dl_all_body', { n: formatCount(steps.length) }), ok: t('ov.download') }))) return null;
+  return { steps, all, how: offered ? await decided(source!, picked.lists.quality!, picked.checks.remember!) : {} };
 }
 
 // ── The intents ──
 export const intent = {
-  download: (g: ShownGallery, overwrite: boolean, how: How = {}) => rpc({ type: 'CACHE_ALL_PAGES', galleryId: g.id, source: g.source, overwrite, ...how }),
+  // (`how.from`: its pages from that one on alone.)
+  download: (g: ShownGallery, overwrite: boolean, how: How & { from?: number } = {}) => rpc({ type: 'CACHE_ALL_PAGES', galleryId: g.id, source: g.source, overwrite, ...how }),
   // `series`: a series' card's Stop, every chapter's download of it.
   stopDownload: (gid: string, series = false) => rpc({ type: 'STOP_JOB', galleryId: gid, kind: 'download', ...(series ? { series: true } : {}) }),
   translate: (gid: string, forceFrom?: string) => rpc({ type: 'TRANSLATE_GALLERY', galleryId: gid, ...(forceFrom ? { forceFrom } : {}) }),

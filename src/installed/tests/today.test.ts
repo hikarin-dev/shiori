@@ -21,6 +21,7 @@ test('a source as Browse lists it: its lists, search, filters, orders and the ki
   });
   assert.deepEqual(sourceOf({ ...listed(), unreleased: true }), { id: 'example', name: 'Example', unreleased: true, lists: ['popular', 'latest'], search: false, detailsApart: false });
   assert.equal(sourceOf(listed({ settings: [{ id: 'quality', name: 'Quality', kind: 'one', options: ['original', 'light'], default: 'light' }] }))!.quality, true, 'its pictures in more than one quality');
+  assert.equal(sourceOf(listed({ settings: [{ id: 'languages', name: 'Languages', kind: 'many', options: ['en', 'fr'], default: ['en'] }] }))!.languages, true, 'its series may be in several languages');
   assert.deepEqual(sourceOf(listed({ search: { tags: ['group'], people: ['translator', 'art'], languages: ['en'] } }))!.tags, ['group', 'artist', 'language'], 'an artist and a language where its search finds by them');
   assert.equal(sourceOf(listed({ search: { people: ['translator'] } }))!.tags, undefined, 'a translator is no artist');
   assert.equal(sourceOf({ ...listed(), unavailable: [{ why: 'page', says: 'it opens pages of its site' }] }), null);

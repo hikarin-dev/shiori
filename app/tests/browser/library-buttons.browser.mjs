@@ -17,6 +17,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer, chromePath, launch, until } from './harness.mjs';
+import { lists, pickIn } from './series-question.mjs';
 import { startTranslator } from './stand-in-translator.mjs';
 import { openRun, result, press, readDialog, answer, typeInto, readMenu, pickStep, readSeriesWindow, publish, nextBase, card, sleep } from './library-drive.mjs';
 import { record, normalised } from './records.mjs';
@@ -158,18 +159,18 @@ for (const c of CASES) {
 }
 
 // A series lacking pages asks which chapters, as its overview does (the owner, 2026-12-24): only the one picked is asked for.
-test('download: a merged series lacking chapters, which: the first lacking, the latest or all of them', async (t) => {
+test('download: a merged series lacking chapters, which: the next ones, the latest or all of them', async (t) => {
   if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
   const base = nextBase(1790002000000), id = (part) => String(base + { S: 5, S2: 4 }[part]);
   const page = await openRun(browser, origin, NEW, { base, translator: tr.origin });
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   const lack = (...ids) => page.evaluate(async (ids) => { const api = await import('/app/js/api.js'); for (const id of ids) await api.pages.prune(id, []); window.__said.length = 0; }, ids);
   const said = () => page.evaluate(() => window.__said.filter((m) => m.type === 'CACHE_ALL_PAGES'));
-  const pick = (label) => page.evaluate((label) => [...document.querySelectorAll('[data-notice="dialog"] label[data-slot="option-card"]')].find((o) => o.textContent.startsWith(label)).click(), label);
+  const pick = (label) => pickIn(page, 'chapters', label);
   await lack(id('S'), id('S2'));
   await press(page, base, 'S', 'dl');
   const asked = await readDialog(page);
-  assert.deepEqual([asked.title, asked.detail, asked.choices.map((c) => [c.label, c.checked])], ['Download chapters', ['S series', '2 chapters'], [['First chapter', true], ['Latest chapter', false], ['All chapters', false]]]);
+  assert.deepEqual([asked.title, asked.detail, await lists(page)], ['Download chapters', ['S series', '2 chapters'], { chapters: ['Next chapter', 'To download: 1', false] }]);
   await answer(page, 'cancel'); await sleep(400);
   assert.deepEqual(await said(), [], 'cancelled: nothing');
   await press(page, base, 'S', 'dl'); await readDialog(page); await pick('Latest chapter'); await answer(page, 'ok'); await sleep(400);
@@ -180,6 +181,9 @@ test('download: a merged series lacking chapters, which: the first lacking, the 
   await press(page, base, 'S', 'dl'); await readDialog(page); await answer(page, 'ok'); await sleep(400);
   assert.deepEqual((await said()).map((m) => [m.galleryId, m.series ?? false]), [[id('S'), false]], 'the first alone');
   await over(id('S'));
+  await press(page, base, 'S', 'dl'); await readDialog(page); await pick('Next 5 chapters'); await answer(page, 'ok'); await sleep(400);
+  assert.deepEqual((await said()).map((m) => [m.galleryId, m.series ?? false]), [[id('S'), false], [id('S2'), false]], 'the next ones: each alone, in order');
+  await over(id('S')); await over(id('S2'));
   await press(page, base, 'S', 'dl'); await readDialog(page); await pick('All chapters'); await answer(page, 'ok'); await sleep(400);
   await readDialog(page); await answer(page, 'ok'); await sleep(400);
   assert.deepEqual((await said()).map((m) => [m.galleryId, m.series]), [[id('S'), true]], 'all: one intent for the series');

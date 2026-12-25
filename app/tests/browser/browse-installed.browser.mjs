@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { builtSite } from '../../../build/built.mjs';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { lists, options, pickIn } from './series-question.mjs';
 import { helperSays } from './stand-in-browse-helper.mjs';
 
 let server, origin, browser;
@@ -67,7 +68,7 @@ const SOURCES = [{ manifest: manifest('inst', 'Installed') }, { manifest: manife
 function install(spec) {
   if (window !== window.top) return;   // (the page alone: the sources' frames are in it)
   const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
-  // (`slow`: ms each page's picture takes; `holdFrom`: the pictures of pages from that number on wait for release().)
+  // (`waits`: a promise an item's answer waits for; `slow`: ms each page's picture takes; `holdFrom`: the pictures of pages from that number on wait for release().)
   const state = { sent: [], opened: [], answer: null, slow: 0, holdFrom: Infinity, held: [], signIns: [], signOuts: [], checks: [], repositories: [], chosen: {} };
   state.release = () => { state.holdFrom = Infinity; state.held.splice(0).forEach((go) => go()); };
   const bodies = new Map();
@@ -98,6 +99,7 @@ function install(spec) {
     async send(id, request, ask) {
       state.sent.push([id, request.url]);
       const n = /\/(\d+)\.png$/.exec(request.url)?.[1];
+      if (state.waits && request.url.includes('/item/')) await state.waits;
       if (n != null && state.slow) await new Promise((r) => setTimeout(r, state.slow));
       if (n != null && Number(n) >= state.holdFrom) await new Promise((r) => state.held.push(r));
       // (A body 'png': the smallest picture; { png }: a picture's bytes in base64; 'sign-in': the site wants the person
@@ -805,10 +807,7 @@ test('installed sources downloaded: a work from its view, its bar moving up to w
   await page.evaluate(() => { globalThis.__installed.slow = 100; });
   await watch(page, ['li[data-ref="s1-1"] .browse-job', 'li[data-ref="s1-3"] .browse-job']);
   await page.click('#browseDownload');
-  await until(page, () => {
-    const card = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].find((c) => c.textContent.includes('All chapters'));
-    return !!card && (card.click(), true);
-  }, null, { what: 'All chapters picked' });
+  await pickIn(page, 'chapters', 'All chapters');
   assert.match(await press(page, 'Download'), /To download: 2/, 'the two not locked');
   assert.match(await press(page, 'Download'), /Download all chapters\?/);
   const made = (ref) => until(page, async (ref) => (await (await import('/app/js/api.js')).galleries.findSource([ref], 'inst'))[0]?.gid, ref, { what: `${ref} made` });
@@ -920,6 +919,83 @@ test('a source with more than one quality: Download asks which, till one is reme
   assert.equal(await quality(), 'light');
 });
 
+// A series in three languages, each listed as it is asked for: eight chapters in English, three in French; German fails.
+const LANGUAGES = { id: 'languages', name: 'Chapter languages', kind: 'many', options: [{ id: 'en', name: 'English' }, { id: 'fr', name: 'French' }, { id: 'de', name: 'German' }], default: ['en'] };
+const VERSIONS_SCRIPT = SCRIPT.replace(/async item\(ref\) \{.*\n/, `async item(ref) { return (await h.fetch('https://api.example.org/item/' + ref + '/' + (await h.setting('languages'))[0], { as: 'json' })).json; },\n`)
+  .replace(/async pages\(ref, kept\) \{.*\n/, `async pages(ref) { return Array.from({ length: 10 }, (_, i) => ({ picture: 'https://img.cdn.example.net/' + ref + '/' + (i + 1) + '.png' })); },\n`);
+const inLanguage = (l, n) => ({ ref: 'vs', title: { en: 'Series vs' }, cover: 'https://img.cdn.example.net/vs.png', languages: ['en', 'fr', 'de'], chapters: Array.from({ length: n }, (_, i) => ({ ref: `${l}-${i + 1}`, number: i + 1, language: l })) });
+const VERSIONS_SITE = { 'https://api.example.org/list/popular': [{ ...card('vs', 'Series vs'), counts: { chapters: 8 } }], 'https://img.cdn.example.net/vs.png': 'png',
+  'https://api.example.org/item/vs/en': inLanguage('en', 8), 'https://api.example.org/item/vs/fr': inLanguage('fr', 3),
+  ...Object.fromEntries([['en', 8], ['fr', 3]].flatMap(([l, n]) => Array.from({ length: n }, (_, c) => Array.from({ length: 10 }, (_, i) => [`https://img.cdn.example.net/${l}-${c + 1}/${i + 1}.png`, 'png'])).flat())) };
+
+test('a series in several versions: Download asks which over which chapters, one not loaded loaded as it is picked, one that fails not picked; the next ones go on from the page left', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=ve&list=popular', { sources: [{ manifest: manifest('ve', 'Versions', { settings: [LANGUAGES] }) }], site: VERSIONS_SITE, helped: [], script: VERSIONS_SCRIPT });
+  const box = () => page.$eval('[data-notice="dialog"]', (d) => { const r = d.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(); });
+  const named = () => page.$eval('[data-notice="dialog"] [data-slot="notice-detail"]', (d) => d.innerText.split(/\n/).map((l) => l.trim()).filter(Boolean));
+  // The grid's card, its item still being read: the question as it will stand, the versions' place kept.
+  const cardDownload = '.browse-card[data-ref="vs"] .card-btn-dl';
+  await until(page, (s) => !!document.querySelector(s), cardDownload, { what: 'the card' });
+  await until(page, () => /8 chapters/.test(document.querySelector('.browse-card[data-ref="vs"]').textContent), null, { what: 'its count' });
+  await page.evaluate(() => { globalThis.__installed.waits = new Promise((go) => { globalThis.__go = go; }); });
+  await page.$eval(cardDownload, (b) => b.click());
+  await until(page, () => document.querySelectorAll('[data-notice="dialog"][aria-busy] [data-list]').length === 2, null, { what: 'the question, at once' });
+  await sleep(300);
+  const waiting = await box();
+  await page.evaluate(() => { globalThis.__go(); globalThis.__installed.waits = null; });
+  assert.deepEqual(await lists(page), { version: ['English', null, false], chapters: ['Next chapter', 'To download: 1', false] });
+  assert.equal(await box(), waiting, 'the box still as they come');
+  await press(page, 'Cancel');
+
+  await go(page, '/browse?source=ve&item=vs');
+  await until(page, () => document.querySelectorAll('.browse-item li[data-ref]').length === 8 && !document.getElementById('browseDownload').disabled, null, { what: 'the chapters' });
+  // Chapter 1 left at page 3, then chapter 2 at page 6 of 10 (only read: temporary galleries).
+  await page.evaluate(async () => {
+    const { open } = await import('/app/js/browse-read.js'), { personal } = await import('/app/js/api.js');
+    const item = await (await import('/app/js/browse.js')).item('ve', 'vs');
+    for (const [c, at] of [[0, 3], [1, 6]]) { await personal.read(await open('ve', item, item.chapters[c]), at, 10); await new Promise((r) => setTimeout(r, 5)); }
+  });
+  await page.click('#browseDownload');
+  assert.deepEqual(await lists(page), { version: ['English', null, false], chapters: ['Next chapter', 'To download: 1 + the rest of #2', false] });
+  assert.deepEqual(await named(), ['Series vs', '8 chapters']);
+  assert.deepEqual(await options(page, 'version'), [['English', false], ['French not loaded', false], ['German not loaded', false]]);
+  if (process.env.SHOT) { await page.screenshot({ path: `${process.env.SHOT}-1.png` }); await page.click('[data-list="chapters"] [data-slot="select-trigger"]'); await sleep(500); await page.screenshot({ path: `${process.env.SHOT}-2.png` }); await page.keyboard.press('Escape'); await sleep(400); }
+  await pickIn(page, 'chapters', 'Next 5 chapters');
+  const still = await box();
+  assert.deepEqual((await lists(page)).chapters, ['Next 5 chapters', 'To download: 5 + the rest of #2', false]);
+
+  // One that fails is said, and the one before stays picked.
+  await pickIn(page, 'version', 'German');
+  await until(page, () => [...document.querySelectorAll('[data-notice="dialog"]')].length === 2, null, { what: 'its failure said' });
+  await page.$$eval('[data-notice="dialog"]', (all) => all.at(-1).querySelector('[data-slot="dialog-footer"] button').click());
+  await until(page, () => document.querySelectorAll('[data-notice="dialog"]').length === 1, null, { what: 'read' });
+  assert.deepEqual(await lists(page), { version: ['English', null, false], chapters: ['Next 5 chapters', 'To download: 5 + the rest of #2', false] });
+
+  assert.deepEqual(page.problems.splice(0).map((p) => /ve item: the site answered 404/.test(p)), [true], 'its error in the console alone');
+
+  // Another, loaded as it is picked: its own chapters, the choice of them kept.
+  await pickIn(page, 'version', 'French');
+  await until(page, () => document.querySelector('[data-list="chapters"] p').textContent === 'To download: 3', null, { what: 'the French chapters' });
+  assert.deepEqual([await lists(page), await named(), await box()], [{ version: ['French', null, false], chapters: ['Next 5 chapters', 'To download: 3', false] }, ['Series vs', '3 chapters'], still]);
+  await pickIn(page, 'version', 'English');
+  assert.deepEqual([await lists(page), await named()], [{ version: ['English', null, false], chapters: ['Next 5 chapters', 'To download: 5 + the rest of #2', false] }, ['Series vs', '8 chapters']]);
+  await press(page, 'Download');
+  const pagesOf = (ref) => page.evaluate(async (ref) => { const api = await import('/app/js/api.js'), [g] = await api.galleries.findSource([ref], 've'); return g ? (await api.pages.list(g.gid)).map((p) => p.pageNum) : null; }, ref);
+  const whole = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  await until(page, async () => { const api = await import('/app/js/api.js'), [g] = await api.galleries.findSource(['en-7'], 've'); return !!g && (await api.pages.list(g.gid)).length === 10; }, null, { what: 'chapter 7 whole' });
+  assert.deepEqual(await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((n) => pagesOf(`en-${n}`))), [[], [7, 8, 9, 10], whole, whole, whole, whole, whole, []], 'the rest of chapter 2, then 3 to 7');
+  assert.equal(await page.evaluate(async () => { const api = await import('/app/js/api.js'), [g] = await api.galleries.findSource(['en-2'], 've'); return (await api.meta.get(g.gid)).numPages ?? null; }), 10, 'the chapter\'s own page count, not the part\'s');
+
+  // In the other version, the page still showing its own.
+  await until(page, () => !document.querySelector('[data-notice="dialog"]') && !document.getElementById('browseDownload').disabled, null, { what: 'Download again' });
+  await page.click('#browseDownload');
+  await pickIn(page, 'version', 'French');
+  assert.deepEqual((await lists(page)).chapters, ['Next chapter', 'To download: 1', false]);
+  await press(page, 'Download');
+  await until(page, async () => { const api = await import('/app/js/api.js'), [g] = await api.galleries.findSource(['fr-1'], 've'); return !!g && (await api.pages.list(g.gid)).length === 10; }, null, { what: 'the first in French' });
+  assert.deepEqual(await page.$$eval('.browse-item li[data-ref]', (l) => l.map((x) => x.dataset.ref.slice(0, 2))), Array(8).fill('en'), 'the page still on its own');
+});
+
 // A series': which chapters and in which quality, asked at once.
 const QUALITY_SERIES = { 'https://api.example.org/item/qs': { ref: 'qs', title: { en: 'Series qs' }, chapters: [1, 2, 3].map((n) => ({ ref: `qs-${n}`, number: n, extra: { at: `c${n}` } })) },
   ...Object.fromEntries(['original', 'light'].flatMap((q) => [1, 2, 3].flatMap((c) => [1, 2, 3].map((n) => [`https://img.cdn.example.net/${q}/qs-${c}/${n}.png`, 'png'])))) };
@@ -927,20 +1003,14 @@ test('a series of a source with more than one quality: Download asks for the cha
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=se&item=qs', { sources: [{ manifest: manifest('se', 'Series', { settings: [QUALITY] }) }], site: QUALITY_SERIES, helped: [], script: QUALITY_SCRIPT });
   const asked = () => page.evaluate(() => globalThis.__installed.sent.map(([, url]) => url).filter((u) => u.endsWith('.png')).map((u) => u.replace('https://img.cdn.example.net/', '')));
-  const question = async () => {
-    await until(page, () => !!document.querySelector('[data-notice="dialog"] [data-slot="select-trigger"]'), null, { what: 'the question' });
-    return page.$eval('[data-notice="dialog"]', (d) => ({ radios: [...d.querySelectorAll('[data-slot="option-card"] [role="radio"]')].map((r) => r.getAttribute('aria-checked')), quality: d.querySelector('[data-slot="select-trigger"]').textContent, label: d.querySelector('[data-slot="select-trigger"]').getAttribute('aria-label'), remember: [...d.querySelectorAll('label:not([data-slot="option-card"])')].map((l) => l.textContent) }));
-  };
+  const question = async () => ({ lists: await lists(page), ...await page.$eval('[data-notice="dialog"]', (d) => ({ labels: [...d.querySelectorAll('[data-slot="select-trigger"]')].map((b) => b.getAttribute('aria-label')), remember: [...d.querySelectorAll('label')].map((l) => l.textContent) })) });
   const whole = (ref) => until(page, async (ref) => { const api = await import('/app/js/api.js'); const g = (await api.galleries.findSource([ref], 'se'))[0]?.gid; return !!g && (await api.pages.list(g)).length === 3; }, ref, { what: `${ref} whole` });
   const all = (q, c) => [1, 2, 3].map((n) => `${q}/qs-${c}/${n}.png`);
   await until(page, () => !!document.getElementById('browseDownload') && !document.getElementById('browseDownload').disabled, null, { what: 'Download' });
   await page.click('#browseDownload');
-  assert.deepEqual(await question(), { radios: ['true', 'false', 'false'], quality: 'Original', label: 'Picture quality', remember: ['Remember my choice'] });
+  assert.deepEqual(await question(), { lists: { chapters: ['Next chapter', 'To download: 1', false], quality: ['Original', null, false] }, labels: ['Chapters', 'Picture quality'], remember: ['Remember my choice'] });
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
-  await page.click('[data-notice="dialog"] [data-slot="select-trigger"]');
-  await until(page, () => document.querySelectorAll('[data-slot="select-option"]').length === 2, null, { what: 'the qualities' });
-  await page.$$eval('[data-slot="select-option"]', (l) => l.find((o) => o.textContent.includes('Light')).click());
-  await until(page, () => document.querySelector('[data-notice="dialog"] [data-slot="select-trigger"]').textContent === 'Light', null, { what: 'Light picked' });
+  await pickIn(page, 'quality', 'Light');
   await press(page, 'Download');
   await whole('qs-1');
   assert.deepEqual((await asked()).toSorted(), all('light', 1), 'the first chapter, in the quality picked');
@@ -948,7 +1018,7 @@ test('a series of a source with more than one quality: Download asks for the cha
   // The next, in the other.
   await until(page, () => !document.querySelector('[data-notice="dialog"]') && !document.getElementById('browseDownload').disabled, null, { what: 'Download again' });
   await page.click('#browseDownload');
-  assert.equal((await question()).quality, 'Original', 'asked again, the best first');
+  assert.equal((await question()).lists.quality[0], 'Original', 'asked again, the best first');
   await press(page, 'Download');
   await whole('qs-2');
   assert.deepEqual((await asked()).slice(3).toSorted(), all('original', 2));

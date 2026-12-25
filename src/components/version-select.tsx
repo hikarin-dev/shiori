@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Select, type SelectOption } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import type { Translate } from '@/lib/i18n';
-import { versionLabel, type MemberFields, type Version } from '@/lib/versions';
+import { emptyTag, versionLabel, type MemberFields, type Version } from '@/lib/versions';
 
 const ADD = '+';
 
@@ -28,9 +28,8 @@ export function VersionSelect({ t, versions, shown, own, busy = false, onPick, o
     const v = versions.find((x) => x.key === key);
     if (v) (onRename && !v.every ? onRename : onPick)(v);
   };
-  const empty = (v: Version) => (v.empty && !v.version ? <span className="ml-auto pl-[12px] text-11 text-muted-dim">{t('ver.empty')}</span> : undefined);
   const options: SelectOption[] = [
-    ...versions.map((v) => ({ value: v.key, label: versionLabel(t, v, own), tag: empty(v) })),
+    ...versions.map((v) => ({ value: v.key, label: versionLabel(t, v, own), tag: emptyTag(t, v) })),
     ...(onAdd ? [{ value: ADD, label: t('ver.add'), icon: <Plus className="size-[14px] shrink-0" />, className: 'whitespace-nowrap' }] : []),
   ];
   return (
