@@ -41,9 +41,9 @@ export const changes = (f: Filter) => folds(f) || f.kind === 'tags' || f.kind ==
 // The room a row's filter has: the window's, half of it beside another, a phone's.
 const ROOM = { whole: 718, half: 349, phone: 300 };
 // How many of `options` a line of `room` takes, `most` of them at most: as their words fit, a letter some 6.6px and 52 for the
-// tick and the space round it; fewer than asked for, a number that leaves no gap in the last line where there is one.
+// tick and the space round it (a hint wraps, into lines of some 24); fewer than asked for, a number that leaves no gap in the last line where there is one.
 export function columnsIn(options: Named[], most: number, room: number): number {
-  const n = options.length, longest = Math.max(...options.map((o) => o.label.length)), want = Math.min(most, n);
+  const n = options.length, longest = Math.max(...options.map((o) => Math.max(o.label.length, Math.min(o.hint?.length ?? 0, 24)))), want = Math.min(most, n);
   const fit = Math.max(1, Math.min(want, Math.floor((room + 6) / (longest * 6.6 + 52))));
   if (fit === want) return want;
   for (let c = fit; c > 1; c--) if (n % c === 0) return c;
