@@ -24,6 +24,14 @@ export function CollapsibleSpecimens() {
             </Collapsible>
           </div>)} />
       </Shape>
+      <Shape id="choice-collapsible" name="Long list of options" used="A source's filters and settings: a list of more than ten options to tick, under its name (choice.tsx).">
+        <Line label="section, closed" states={STATES} render={(state) => (
+          <div className="w-[578px] max-w-[calc(100vw-200px)]">
+            <Collapsible variant="section" title="Genres" triggerProps={tag('choice-collapsible', 'closed', state)}>
+              <div className="pt-[8px] text-11 text-muted-foreground">…</div>
+            </Collapsible>
+          </div>)} />
+      </Shape>
       <Shape id="pp-details" name="Disclosure" used="Page properties: all settings, the builds, the text table (T7: its triangle drawn, as Chromium's).">
         <Line label="details, closed" states={STATES} render={(state) => (
           <div className="w-[728px] max-w-[calc(100vw-200px)]">

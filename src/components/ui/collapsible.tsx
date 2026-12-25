@@ -5,6 +5,9 @@
 //                     chevron at the end, its text lifting to the text colour under the pointer;
 //            details  page properties' "All settings", "Text": a line of 11px muted text after a
 //                     disclosure triangle, lifting under the pointer, 9px over its part when open;
+//            section  a long list of options to tick (choice.tsx): the Eyebrow of the fields beside it (xs,
+//                     muted), its chevron at the end, its text lifting under the pointer, pressed anywhere
+//                     from 8px over it to 8px under;
 //            box      the benchmark's: the same, inside a frame (radius 6, 10px of padding).
 // Opening shows the part at once: nothing in it fades, moves or grows (rule 11). Closed, the part
 // stays in the document, hidden, as a closed <details> and 1.3's hidden rows did.
@@ -18,8 +21,8 @@ import { Collapsible as CollapsiblePrimitive } from '@base-ui/react/collapsible'
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-type Props = Omit<CollapsiblePrimitive.Root.Props, 'className' | 'children'> & {
-  variant?: 'group' | 'details' | 'box';
+type Props = Omit<CollapsiblePrimitive.Root.Props, 'className' | 'children' | 'title'> & {
+  variant?: 'group' | 'details' | 'section' | 'box';
   title: ReactNode;
   className?: string;
   panelClassName?: string;
@@ -37,7 +40,7 @@ function Triangle() {
 }
 
 function Collapsible({ variant = 'details', title, className, panelClassName, triggerProps, children, ...props }: Props) {
-  const group = variant === 'group';
+  const group = variant === 'group', section = variant === 'section';
   return (
     <CollapsiblePrimitive.Root data-slot="collapsible" data-variant={variant}
       className={cn(variant === 'box' && 'rounded-6 border border-solid border-border p-[10px]', className)} {...props}>
@@ -48,12 +51,13 @@ function Collapsible({ variant = 'details', title, className, panelClassName, tr
           'group/collapsible flex w-full min-w-0 cursor-pointer items-center text-left',
           group
             ? 'justify-between gap-[12px] border-0 border-b border-solid border-border pb-[6px] text-10 leading-[1.45] font-semibold tracking-[.1em] text-warning uppercase [overflow-wrap:anywhere] hover:text-foreground'
+            : section ? '-my-[8px] justify-between gap-[12px] py-[8px] text-9 font-semibold tracking-[.1em] text-muted-foreground uppercase hover:text-foreground'
             : 'text-11 text-muted-foreground hover:text-foreground data-[panel-open]:mb-[9px]',
         )}
       >
-        {!group && <Triangle />}
+        {!group && !section && <Triangle />}
         <span className="min-w-0">{title}</span>
-        {group && <ChevronDown aria-hidden className="w-[12px] shrink-0 text-muted-foreground [height:10px] group-not-data-[panel-open]/collapsible:-rotate-90" />}
+        {(group || section) && <ChevronDown aria-hidden className="w-[12px] shrink-0 text-muted-foreground [height:10px] group-not-data-[panel-open]/collapsible:-rotate-90" />}
       </CollapsiblePrimitive.Trigger>
       <CollapsiblePrimitive.Panel keepMounted data-slot="collapsible-panel" className={panelClassName}>{children}</CollapsiblePrimitive.Panel>
     </CollapsiblePrimitive.Root>

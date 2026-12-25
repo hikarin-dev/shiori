@@ -7,7 +7,7 @@
 // source does; Reset and Escape; each set of them asked once; a phone's toolbar as the library's, in the middle.
 // A list's own filters (`on` it): offered on that list (named by the page where
 // the source names them not, a weekday in the app's language), the list asked with them, kept on another list only
-// where they apply there, and not offered while it searches.
+// where they apply there, and not offered while it searches. A list of more than ten options folded under its name.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
@@ -28,6 +28,7 @@ const FILTERS = [
   { id: 'gone', name: 'Show removed ones', kind: 'toggle' },
   { id: 'not', name: 'Leave out tags', kind: 'text' },
 ];
+const many = (n) => Array.from({ length: n }, (_, i) => ({ id: `o${i + 1}`, name: `Option ${i + 1}` }));
 const SPEC = { sources: [
   { id: 'alpha', name: 'Alpha', lists: { popular: { total: 8, part: 8 } }, search: { cat: 3, '': 5 }, filters: FILTERS, sorts: ['latest', 'popular', { id: 'rated', name: 'Top rated' }] },
   { id: 'beta', name: 'Beta', lists: { popular: { total: 4, part: 4 } }, search: { cat: 2 } },
@@ -42,6 +43,11 @@ const SPEC = { sources: [
   { id: 'epsilon', name: 'Epsilon', lists: { popular: { total: 6, part: 6 } }, search: { cat: 2, '': 5 }, sorts: ['latest', 'popular'], filters: [
     { id: 'hot', name: 'Hot', kind: 'toggle', on: ['popular', 'search'] },
     { id: 'lang', name: 'Language', kind: 'one', options: [{ id: 'any', name: 'Any' }, { id: 'en', name: 'English' }] },
+  ] },
+  { id: 'zeta', name: 'Zeta', lists: { popular: { total: 6, part: 6 } }, search: { '': 5 }, filters: [
+    { id: 'ten', name: 'Ten', kind: 'many', options: many(10) },
+    { id: 'genre', name: 'Genres', kind: 'many', options: many(39) },
+    { id: 'not-genre', name: 'Without genres', kind: 'many', options: many(39) },
   ] },
 ] };
 
@@ -237,4 +243,50 @@ test('a list with some of the search\'s filters offers the others too: its own c
   await page.click('#browseFiltersApply');
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list again' });
   assert.deepEqual(await params(page), ['source=epsilon', 'list=popular', 'f.hot=1']);
+});
+
+test('more than ten options to tick are folded under their name: opened and closed by a press, how many are ticked beside it, open at first where any is; what was pressed stays where it is', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=zeta&list=popular');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list' });
+  const heads = () => page.$$eval('#browseFiltersDialog .choice', (cs) => cs.map((c) => { const b = c.querySelector('[data-slot="collapsible-trigger"]'); return [c.dataset.choice, b && [b.textContent, b.getAttribute('aria-expanded')], c.querySelector('.choice-options').checkVisibility()]; }));
+  const top = (sel) => page.$eval(sel, (el) => el.getBoundingClientRect().top);
+  const genres = '.choice[data-choice="genre"] [data-slot="collapsible-trigger"]';
+  await openDialog(page);
+  assert.deepEqual(await heads(), [['ten', null, true], ['genre', ['Genres', 'false'], false], ['not-genre', ['Without genres', 'false'], false]]);
+  // Its name as the others are: the same type, the same distance to its options once open.
+  const look = () => page.evaluate((sel) => {
+    const type = (el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight, s.letterSpacing, s.textTransform, s.color].join(' '); };
+    const words = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
+    const plain = document.querySelector('.choice[data-choice="ten"]'), folded = document.querySelector('.choice[data-choice="genre"]');
+    const said = [plain.querySelector('[data-slot="eyebrow"]'), folded.querySelector(`${sel.split(' ').pop()} span`)];
+    return [plain, folded].map((c, i) => [type(said[i]), +(words(said[i]).top - c.getBoundingClientRect().top).toFixed(1), +(c.querySelector('.choice-options').getBoundingClientRect().top - words(said[i]).bottom).toFixed(1), +(words(said[i]).left - c.getBoundingClientRect().left).toFixed(1)]);
+  }, genres);
+  const before = [await top('#browseFiltersDialog'), await top(genres)];
+  await page.click(genres);
+  await page.mouse.move(2, 2);
+  assert.deepEqual([await top('#browseFiltersDialog'), await top(genres)], before, 'nothing moved but what is under it');
+  assert.deepEqual((await heads()).map(([, , shown]) => shown), [true, true, false]);
+  const [plain, folded] = await look();
+  assert.equal(folded[0], plain[0]);
+  for (const i of [2, 3]) assert.ok(Math.abs(folded[i] - plain[i]) <= 1, `${plain} | ${folded}`);
+  await page.click('.choice[data-choice="genre"] .choice-option[data-value="o2"]');
+  await page.click('.choice[data-choice="genre"] .choice-option[data-value="o5"]');
+  await page.click(genres);
+  assert.deepEqual((await heads())[1], ['genre', ['Genres2', 'false'], false], 'closed, it says how many are ticked');
+  await page.click('#browseFiltersApply');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 5, null, { what: 'the filtered browse' });
+  assert.deepEqual(await params(page), ['source=zeta', 'list=popular', 'f.genre=o2', 'f.genre=o5']);
+  await openDialog(page);
+  assert.deepEqual((await heads()).map(([, head, shown]) => [head?.[1] ?? null, shown]), [[null, true], ['true', true], ['false', false]], 'opened again: the one with some ticked is open');
+  // By the keyboard, and in a short window: or a narrow one, the dialog stays inside it.
+  await page.focus(genres);
+  await page.keyboard.press('Enter');
+  assert.equal((await heads())[1][1][1], 'false');
+  await page.keyboard.press('Space');
+  for (const viewport of [{ width: 1280, height: 420 }, { width: 390, height: 844 }]) {
+    await page.setViewport(viewport);
+    const [box, inner] = [await page.$eval('#browseFiltersDialog', (el) => { const r = el.getBoundingClientRect(); return [r.top, r.bottom, r.left, r.right]; }), await page.evaluate(() => [innerWidth, innerHeight])];
+    assert.ok(box[0] >= 0 && box[1] <= inner[1] && box[2] >= 0 && box[3] <= inner[0], `${box} in ${inner}`);
+  }
 });
