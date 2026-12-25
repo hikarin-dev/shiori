@@ -9,8 +9,8 @@
 //   browse?source=…&list=…         one list, as a grid that loads its next parts
 //   browse?source=…&list=…&q=…     a search of that source alone, as a grid the same (the list the one it returns to)
 //     …&f.<id>=…&sort=…            that search with the source's filters (a many-of's each its own f.<id>) and an order
-//                                  of its search chosen; with no q, the list with its own filters, or, a list with none,
-//                                  a filtered browse (its search of nothing): whereOf
+//                                  of its search chosen; with no q, the list with its own filters, or, with any
+//                                  the list hasn't, a filtered browse (its search of nothing): whereOf
 //     …&page=n                     either grid's page n, where the grid is in pages (none: its first)
 //   browse?source=…&item=…         an item: its title, cover, tags and chapters
 // (a source's id, a list's kind and an item's ref are the engine's, opaque here, encoded in the address; an item's
@@ -70,19 +70,27 @@ export const idOf = (source: string, entry: Entry) => engine.shortId(source, ent
 export type How = { filters?: Record<string, string[]>; sort?: string };
 export const choosing = (how?: How) => !!how && (Object.keys(how.filters ?? {}).length > 0 || !!how.sort);
 
-// Where a list's grid's filters apply: the source's search while the grid has words, or where its list has no filters
-// of its own (chosen, a filtered browse: the search of nothing); else that list. The filters it offers: those that
-// apply there.
+// Where a list's grid's filters apply: the source's search while the grid has words, where its list has no filters of
+// its own, or where one chosen is the search's and not the list's (a filtered browse: the search of nothing); else that
+// list.
 const sourceOf = (id: string) => sources().find((s) => s.id === id);
-export const whereOf = (source: string, list: string, q?: string) =>
-  (q || !sourceOf(source)?.filters.some((f) => f.on.includes(list)) ? 'search' : list);
-export const offered = (source: string, where: string) => (sourceOf(source)?.filters ?? []).filter((f) => f.on.includes(where));
+const applying = (source: string, where: string) => (sourceOf(source)?.filters ?? []).filter((f) => f.on.includes(where));
+export function whereOf(source: string, list: string, q?: string, how?: How): string {
+  const beyond = applying(source, 'search').some((f) => how?.filters?.[f.id] && !f.on.includes(list));
+  return q || beyond || !applying(source, list).length ? 'search' : list;
+}
+// The filters a grid offers: those that apply there, and on a list the search's others too, so none is hidden for the
+// list having some; but where the list has one the search hasn't, its own alone, as the two can't be chosen together.
+export function offered(source: string, list: string, q?: string): Filter[] {
+  const where = whereOf(source, list, q), here = applying(source, where);
+  return here.every((f) => f.on.includes('search')) ? applying(source, 'search') : here;
+}
 // Whether the grid is the source's search: its words, or filters or an order chosen that are the search's.
-export const isSearch = (source: string, list: string, q?: string, how?: How) => !!q || (choosing(how) && whereOf(source, list) === 'search');
+export const isSearch = (source: string, list: string, q?: string, how?: How) => !!q || (choosing(how) && whereOf(source, list, q, how) === 'search');
 // What stays of `how` where it is taken (`where`, as whereOf says): the filters that apply there, the order where that
 // is the search; undefined where nothing does.
 export function kept(source: string, where: string, how?: How): How | undefined {
-  const filters = offered(source, where);
+  const filters = applying(source, where);
   const values = Object.entries(how?.filters ?? {}).filter(([id]) => filters.some((f) => f.id === id));
   const out: How = { ...(values.length ? { filters: Object.fromEntries(values) } : {}), ...(how?.sort && where === 'search' ? { sort: how.sort } : {}) };
   return choosing(out) ? out : undefined;

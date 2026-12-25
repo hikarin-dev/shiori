@@ -1,8 +1,8 @@
 // A source's filters and its search's order, in a grid's toolbar (./place.tsx Toolbar), for a source that declares
 // them (app/js/browse.js filtersOf, sortsOf; app/js/sources/README.md):
 //
-// Filters: the library's filter button (its funnel alone, on while any is set; how many, in its tip), where the grid's source has filters that apply
-// there (data.ts whereOf: its search's while it searches, else its list's own, else its search's: a filtered browse),
+// Filters: the library's filter button (its funnel alone, on while any is set; how many, in its tip), where the grid's source has filters to offer
+// there (data.ts offered: its search's, on a list too: one the list hasn't makes it a filtered browse, whereOf),
 // opening a dialog of the app's, as the library's filter is (../library/filter-dialog.tsx): a section a filter, by its
 // kind (a one-of's Select, a many-of's options to tick, a toggle's switch, a text's field); Apply goes to the grid
 // with them (the query kept), Reset puts every one back to its default (Apply then goes to it without them). Closing
@@ -35,7 +35,7 @@ type Place = { source: string; list: string; q?: string; how?: How };
 const sourceOf = (id: string) => sources().find((s) => s.id === id);
 
 // How many of the filters the grid offers the address sets (not at their defaults).
-export const filtersSet = (place: Place) => Object.keys(normal(offered(place.source, whereOf(place.source, place.list, place.q)), place.how?.filters)).length;
+export const filtersSet = (place: Place) => Object.keys(normal(offered(place.source, place.list, place.q), place.how?.filters)).length;
 
 // A filter's name and an option's: the source's, else the page's own word (browse.filter.<id>, browse.option.<id>; a
 // weekday's, mon … sun, in the app's language), else the id.
@@ -53,8 +53,7 @@ function optionName(t: Translate, o: { id: string; name: string | null }) {
 export function FiltersButton({ t, place }: { t: Translate; place: Place }) {
   const navigate = useNavigate();
   const source = sourceOf(place.source);
-  const where = whereOf(place.source, place.list, place.q);
-  const filters = offered(place.source, where);
+  const filters = offered(place.source, place.list, place.q);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Values>({});
   if (!source || !filters.length) return null;
@@ -63,7 +62,7 @@ export function FiltersButton({ t, place }: { t: Translate; place: Place }) {
   const apply = () => {
     setOpen(false);
     const chosen = addressed(normal(filters, draft as Record<string, unknown>));
-    const how: How = { ...(Object.keys(chosen).length ? { filters: chosen } : {}), ...(place.how?.sort && where === 'search' ? { sort: place.how.sort } : {}) };
+    const how: How = { ...(Object.keys(chosen).length ? { filters: chosen } : {}), ...(place.how?.sort && whereOf(place.source, place.list, place.q, { filters: chosen }) === 'search' ? { sort: place.how.sort } : {}) };
     const to = addressOf({ kind: 'list', source: place.source, list: place.list, ...(place.q ? { q: place.q } : {}), ...(how.filters || how.sort ? { how } : {}) });
     if (`/${to}` !== `${location.pathname}${location.search}`) goTo(navigate, to);
   };

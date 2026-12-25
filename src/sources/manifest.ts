@@ -332,8 +332,11 @@ export const ratesOf = (rates?: Rates): Required<Rates> => ({ ...DEFAULT_RATES, 
 export interface SignedIn { pace?: FullPace; buckets?: Bucket[] }
 export const signedInOf = (auth?: Pick<Auth, 'pace' | 'buckets'>): SignedIn | undefined => (auth?.pace || auth?.buckets
   ? { ...(auth.pace ? { pace: paceOf(auth.pace) } : {}), ...(auth.buckets ? { buckets: auth.buckets } : {}) } : undefined);
-/** A bucket's interval, whichever way it was declared. */
-export const bucketInterval = (bucket: Bucket): number => bucket.interval ?? Math.ceil(60000 / bucket.perMinute!);
+/**
+ * A bucket's interval, whichever way it was declared. The number a minute a site publishes is spent with a fifth to spare: a
+ * site counts arrivals, and requests sent right at its limit arrive closer than they left.
+ */
+export const bucketInterval = (bucket: Bucket): number => bucket.interval ?? Math.ceil((bucket.basis.from === 'published' ? 75000 : 60000) / bucket.perMinute!);
 
 /** The headers a source may set, and so the only ones the gate takes from it. */
 export const mayset = (name: string): boolean => (SOURCE_HEADERS as readonly string[]).includes(name.toLowerCase());
