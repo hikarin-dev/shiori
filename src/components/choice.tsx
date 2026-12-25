@@ -30,7 +30,7 @@ export function Choice({ name, id, choice, kind, options = [], min, max, value, 
   const ticks = (
     <div id={id} role="group" aria-label={name} className="choice-options">
       {options.map((o) => (
-        <label key={o.id} className="choice-option" data-value={o.id}>
+        <label key={o.id} className="choice-option" data-value={o.id} data-tip-cut={o.label}>
           <Checkbox checked={chosen.includes(o.id)} onCheckedChange={(on) => onChange(options.map((x) => x.id).filter((x) => (x === o.id ? on : chosen.includes(x))))} />
           <span className="min-w-0 truncate">{o.label}</span>
         </label>

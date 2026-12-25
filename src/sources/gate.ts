@@ -72,6 +72,8 @@ interface Raw {
   incoming: Incoming; url: URL; rule: HostRule; bytes: ArrayBuffer | null; text?: string; means: Meaning; took: number;
   /** The site refused the token a page earned for this host (or the lack of one): which page, and the token sent. */
   refused?: { page: Earner; token: string | undefined };
+  /** Why a redirect wasn't followed. */
+  led?: string;
 }
 const FAILED = Symbol('failed');   // the network failed, or the answer didn't come in time
 
@@ -315,7 +317,7 @@ export class Gate {
           await clock.wait(raw.rule.retry.wait).done;
           continue;
         } else if (means.is === 'redirect' || incoming.status < 500) {
-          throw new SourceError('unavailable', means.is === 'redirect' ? 'the site redirects outside its declared hosts' : `the site answered ${incoming.status}`, { status: incoming.status });
+          throw new SourceError('unavailable', raw.led ?? `the site answered ${incoming.status}`, { status: incoming.status });
         }
       }
 
@@ -348,7 +350,7 @@ export class Gate {
         if (means.is === 'redirect') {
           const next = to ? httpsAddress(to) : null;
           const nextRule = next && this.hosts.ruleFor(next);
-          if (!next || !nextRule || hop >= HOPS) return { incoming, url, rule, bytes: null, means, took: clock.now() - started };
+          if (!next || !nextRule || hop >= HOPS) return { incoming, url, rule, bytes: null, means, took: clock.now() - started, led: nextRule ? `the site redirects more than ${HOPS} times` : 'the site redirects outside its declared hosts' };
           if (incoming.status !== 307 && incoming.status !== 308) { how = 'GET'; sent = undefined; sentHeaders = Object.fromEntries(Object.entries(headers).filter(([name]) => name !== 'content-type')); }
           url = next; rule = nextRule;
           continue;

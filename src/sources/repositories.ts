@@ -58,14 +58,16 @@ type Kept = IndexEntry & { from: string };
 interface Added { url: string; index: IndexEntry[]; failed?: true }
 
 const INCOMING = 'incoming/';
-const ICON_MOST = 128 * 1024, INDEX_MOST = 4 * 1024 * 1024, FILE_MOST = 8 * 1024 * 1024, LONGEST = 30_000;
+/** The largest an icon may be. */
+export const ICON_MOST = 128 * 1024;
+const INDEX_MOST = 4 * 1024 * 1024, FILE_MOST = 8 * 1024 * 1024, LONGEST = 30_000;
 const FOLDER = 'packages', LIST = 'repositories.json', INDEX = 'index.json';
 
 const words = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const base64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));
 
-// The type of an icon, by its first bytes; null where it is no picture.
-function pictureType(b: Uint8Array): string | null {
+/** The type of an icon, by its first bytes; null where it is no picture. */
+export function iconType(b: Uint8Array): string | null {
   const start = String.fromCharCode(...b.subarray(0, 12));
   if (start.startsWith('\x89PNG')) return 'image/png';
   if (start.startsWith('\xff\xd8\xff')) return 'image/jpeg';
@@ -268,7 +270,7 @@ export function sourceRepositories(o: {
     if (/^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/.test(named.icon)) return named.icon;
     if (!httpsAddress(named.icon) || !declaredHosts(named.hosts).fits(new URL(named.icon))) return null;
     const got = await get(named.icon, ICON_MOST, 'error');
-    const type = got instanceof Uint8Array ? pictureType(got) : null;
+    const type = got instanceof Uint8Array ? iconType(got) : null;
     return type ? `data:${type};base64,${base64(got as Uint8Array)}` : null;
   }
 
