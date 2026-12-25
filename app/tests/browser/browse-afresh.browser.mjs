@@ -117,6 +117,22 @@ test('the name dragged down opens its list: let go over an option chooses it, le
   assert.equal(await listOpen(), false);
 });
 
+test('on a touch screen the name dragged down opens the system\'s picker as the finger lifts, and goes nowhere', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=alpha&list=popular', { viewport: { width: 820, height: 1180, hasTouch: true, isMobile: true } });
+  await grid(page, '?source=alpha&list=popular', 30);
+  await page.evaluate(() => { globalThis.__picked = []; HTMLSelectElement.prototype.showPicker = function () { __picked.push([this.id, navigator.userActivation.isActive]); }; });
+  const [x, y] = await page.$eval(SOURCE, (b) => { const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  const asked = await count(page, 'standin://x/alpha/list/popular');
+  await page.touchscreen.touchStart(x, y);
+  for (const down of [8, 20, 45]) await page.touchscreen.touchMove(x, y + down);
+  assert.deepEqual(await page.evaluate(() => __picked), [], 'not before it lifts');
+  await page.touchscreen.touchEnd();
+  await until(page, () => __picked.length === 1, null, { what: 'the picker asked for' });
+  assert.deepEqual(await page.evaluate(() => __picked), [['browseSourceNav', true]]);
+  assert.deepEqual([await count(page, 'standin://x/alpha/list/popular'), await page.evaluate(() => scrollY)], [asked, 0]);
+});
+
 test('the pair: one frame with a line between its pieces, drawn under the pointer and by the keyboard, nothing moving; its chevron alone opens the list, hung off the whole; the same on every page', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&list=popular');
