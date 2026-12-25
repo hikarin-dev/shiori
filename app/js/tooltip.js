@@ -124,13 +124,23 @@ let _listOpen = false;
 const _tipOf = (el) => {
   if (!el || _listOpen) return '';
   const alt = !el.disabled && _alt && el.dataset.tipAlt;
-  const tip = alt || (!el.disabled && _shift && el.dataset.tipShift) || el.dataset.tip;
+  const tip = alt || (!el.disabled && _shift && el.dataset.tipShift) || el.dataset.tip || _cut(el);
   if (!tip) return '';
   if (alt) _altShown = true;
   return el.dataset.tipBadge ? `${el.dataset.tipBadge}\0${tip}` : tip;
 };
 
-const TIP_SELECTOR = '[data-tip], [data-tip-shift], [data-tip-alt]';
+// data-tip-cut: words that show in full in the element but where its place is too narrow (its .truncate): the tip says
+// them only while they are cut.
+function _cut(el) {
+  const words = el.dataset.tipCut && el.querySelector('.truncate');
+  if (!words) return '';
+  const whole = document.createRange();
+  whole.selectNodeContents(words);
+  return whole.getBoundingClientRect().width > words.getBoundingClientRect().width + .1 ? el.dataset.tipCut : '';
+}
+
+const TIP_SELECTOR = '[data-tip], [data-tip-shift], [data-tip-alt], [data-tip-cut]';
 const _tipTarget = (el) => (el?.closest && el.closest(TIP_SELECTOR)) || null;
 
 // A tip that changes while the cursor rests on its element (a toggle's label after a click, a value

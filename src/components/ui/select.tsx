@@ -15,7 +15,8 @@
 //            longest row, inside the window.
 //   split    (`onPress`; the ghost's) two pieces in one frame, as a file manager's address bar has them: the
 //            chosen label, a button of its own that goes where it says, and the chevron, which opens the
-//            list. Nothing is drawn round them until they are pointed at: then one frame with a line
+//            list. Dragging the label down opens it too (the owner, 2026-12-25: the chevron is small to aim at): let go over
+//            an option, that one is chosen; let go anywhere else, the list stays. Nothing is drawn round them until they are pointed at: then one frame with a line
 //            between the two, the piece pointed at raised. The list hangs off the pair. As wide as the ghost's
 //            one box, so nothing beside it moves.
 //   width    fill (its place), widest (held at its widest option, so it never jumps between picks:
@@ -53,7 +54,7 @@
 // put in that same stuck box, placed against it (position: absolute): the two then move as one and
 // nothing of the list's place is left to paint. Elsewhere the list is on the window, where the only
 // shift is the page's own scrolling.
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { ChevronDown } from 'lucide-react';
 import { cva } from 'class-variance-authority';
@@ -203,6 +204,33 @@ function Label({ options, value, width }: { options: SelectOption[]; value: stri
   );
 }
 
+const PULL = 6;   // how far down a press is dragged, in px, before it is a pull on the list and no press
+
+// The label of a split pair pulled down: `pulled` as it passes PULL, `released` as it is let go after that. The press
+// it began as is then no press (`wasPull`, asked by its click).
+function usePull(pulled: () => void, released?: () => void) {
+  const pull = useRef(false), stop = useRef(() => {});
+  useEffect(() => () => stop.current(), []);
+  return {
+    wasPull: () => pull.current,
+    onPointerDown: (e: PointerEvent) => {
+      pull.current = false;
+      if (e.button !== 0 || !e.isPrimary) return;
+      const { clientX: x, clientY: y, pointerId } = e, watching = new AbortController();
+      stop.current = () => watching.abort();
+      const on = (type: 'pointermove' | 'pointerup' | 'pointercancel', then: (e: globalThis.PointerEvent) => void) =>
+        document.addEventListener(type, (e) => { if (e.pointerId === pointerId) then(e); }, { signal: watching.signal });
+      on('pointermove', (e) => {
+        if (pull.current || e.clientY - y < PULL || e.clientY - y < Math.abs(e.clientX - x)) return;
+        pull.current = true;
+        pulled();
+      });
+      on('pointerup', () => { watching.abort(); if (pull.current) released?.(); });
+      on('pointercancel', () => watching.abort());
+    },
+  };
+}
+
 function Select({ options, value, defaultValue, onValueChange, onReselect, onPress, variant = 'field', stand = variant === 'ghost' ? 'start' : undefined, size, width, disabled, name, id, className, native, ...rest }: Props) {
   const s: Size = size ?? (variant === 'toolbar' ? 'toolbar' : variant === 'ghost' ? 'xs' : 'default');
   const w = width ?? (variant === 'toolbar' ? 'widest' : variant === 'ghost' ? 'content' : 'fill');
@@ -233,22 +261,50 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
   const boxClass = cn(box({ variant, size: s, width: w }), TEXT[s], cursor, cursor === 'cursor-pointer' && 'disabled:cursor-default data-disabled:cursor-default', BOX_STATES, !stand && JOINED_EDGE, className);
   const trigger = useRef<HTMLButtonElement>(null);
 
+  const system = !ANCHORS || (native ?? coarse);
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLSelectElement>(null);
+  // As its list starts to show.
+  const opening = () => {
+    setUnrolled(true);
+    setDp(devicePixel());
+    // Which way it opens, settled as it opens: down, unless only the space above can hold it.
+    if (trigger.current) {
+      setInPage(!!trigger.current.closest('main') && !trigger.current.closest('header'));
+      let stuck = trigger.current.parentElement;
+      while (stuck && getComputedStyle(stuck).position !== 'sticky') stuck = stuck.parentElement;
+      // (Only a box stuck to the window itself: inside something that cuts off what leaves it, a
+      // list in the stuck box would be cut off too, so there it stays over the page as any other.)
+      for (let el = stuck?.parentElement; stuck && el && el !== document.body; el = el.parentElement) {
+        const { overflowX, overflowY } = getComputedStyle(el);
+        if (overflowX !== 'visible' || overflowY !== 'visible') stuck = null;
+      }
+      setHolder(stuck);
+      const r = trigger.current.getBoundingClientRect(), below = innerHeight - r.bottom;
+      setUp(variant !== 'ghost' && below < Math.min(options.length, MAX_ROWS) * ROW + 10 && r.top > below);
+    }
+  };
+  // (The system's picker opens only where a press ends.)
+  const { wasPull, onPointerDown } = usePull(() => { if (!system && !disabled && !open) { opening(); setOpen(true); } },
+    () => { if (system) picker.current?.showPicker?.(); });
+
   // The split pair's frame round its two pieces, its label's button in it.
   const pair = (chevron: ReactNode) => (
     <span data-slot="select-split" className={cn(SPLIT, TEXT[s], className)} style={{ anchorName: anchor } as CSSProperties}>
-      <button type="button" data-slot="select-press" disabled={disabled} onClick={onPress} className={cn(PIECE, SPLIT_START, 'min-w-0 shrink pr-[4px] pl-[6px]')}>
+      <button type="button" data-slot="select-press" disabled={disabled} onPointerDown={onPointerDown} onClick={() => { if (!wasPull()) onPress?.(); }}
+        className={cn(PIECE, SPLIT_START, 'min-w-0 shrink pr-[4px] pl-[6px]', system && 'touch-pan-x')}>
         <Label options={options} value={current} width={w} />
       </button>
       {chevron}
     </span>
   );
 
-  if (onPress && (!ANCHORS || (native ?? coarse))) {
+  if (onPress && system) {
     // The system's picker, over the chevron's piece alone (a finger's 40 tall there, and 8px past its end).
     return pair(
       <span className={cn(PIECE, SPLIT_LINE, SPLIT_END, 'relative w-[18px] justify-center has-focus-visible:outline-2 has-focus-visible:outline-solid has-focus-visible:outline-ring')}>
         <Chevron className="ml-0" />
-        <select id={id} name={name} disabled={disabled} value={current} onChange={(e) => choose(e.target.value)}
+        <select ref={picker} id={id} name={name} disabled={disabled} value={current} onChange={(e) => choose(e.target.value)}
           className="absolute left-0 -right-[8px] -inset-y-[8px] w-[calc(100%+8px)] cursor-pointer appearance-none opacity-0" {...rest}>
           {options.map((o) => <option key={o.value} value={o.value} className={o.className} title={o.title} disabled={o.disabled} hidden={o.hidden}>{o.label}</option>)}
         </select>
@@ -256,7 +312,7 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
     );
   }
 
-  if (!ANCHORS || (native ?? coarse)) {
+  if (system) {
     // The system's picker, over a box drawn as the other's.
     return (
       <span data-slot="select" className={cn('relative inline-grid min-w-0', w === 'fill' && 'w-full')}>
@@ -277,26 +333,9 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
       value={current}
       // (Base UI says the option already chosen too, pressed again.)
       onValueChange={(v) => { if (typeof v === 'string') (onReselect && v === current ? onReselect : choose)(v); }}
-      onOpenChange={(open) => {
-        if (!open) return;
-        setUnrolled(true);
-        setDp(devicePixel());
-        // Which way it opens, settled as it opens: down, unless only the space above can hold it.
-        if (trigger.current) {
-          setInPage(!!trigger.current.closest('main') && !trigger.current.closest('header'));
-          let stuck = trigger.current.parentElement;
-          while (stuck && getComputedStyle(stuck).position !== 'sticky') stuck = stuck.parentElement;
-          // (Only a box stuck to the window itself: inside something that cuts off what leaves it, a
-          // list in the stuck box would be cut off too, so there it stays over the page as any other.)
-          for (let el = stuck?.parentElement; stuck && el && el !== document.body; el = el.parentElement) {
-            const { overflowX, overflowY } = getComputedStyle(el);
-            if (overflowX !== 'visible' || overflowY !== 'visible') stuck = null;
-          }
-          setHolder(stuck);
-          const r = trigger.current.getBoundingClientRect(), below = innerHeight - r.bottom;
-          setUp(variant !== 'ghost' && below < Math.min(options.length, MAX_ROWS) * ROW + 10 && r.top > below);
-        }
-      }}
+      // (Its pair's list is opened by a pull on the label too, so its being open is kept here.)
+      {...(onPress ? { open } : {})}
+      onOpenChange={(open) => { setOpen(open); if (open) opening(); }}
       // (The list rolled up whole: only now is the box on its own again.)
       onOpenChangeComplete={(open) => { if (!open) setUnrolled(false); }}
       items={options}

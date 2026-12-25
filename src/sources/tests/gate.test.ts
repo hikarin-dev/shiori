@@ -21,13 +21,15 @@ test('L1.1 a request goes to a declared host over https, or not at all', async (
 test('L1.1 a redirect is followed only to another declared host, each step checked', async () => {
   const k = gateOver((r) => (r.url.endsWith('/a') ? { status: 302, headers: { location: 'https://api.example.org/b' } }
     : r.url.endsWith('/b') ? { status: 301, headers: { location: '/c' } }
-      : r.url.endsWith('/out') ? { status: 302, headers: { location: 'https://elsewhere.example/' } } : ok('landed')));
+      : r.url.endsWith('/out') ? { status: 302, headers: { location: 'https://elsewhere.example/' } }
+        : r.url.endsWith('/round') ? { status: 302, headers: { location: '/round' } } : ok('landed')));
   const answer = await k.gate.fetch('https://example.org/a');
   assert.equal(answer.text, 'landed');
   assert.equal(answer.url, 'https://api.example.org/c');
   assert.deepEqual(k.sent.map((s) => [s.url, s.as]), [['https://example.org/a', 'browser'], ['https://api.example.org/b', 'client'], ['https://api.example.org/c', 'client']],
     'each step carries what its own host\'s rule declares');
-  assert.equal(await code(k.gate.fetch('https://example.org/out')), 'unavailable');
+  await assert.rejects(k.gate.fetch('https://example.org/out'), { code: 'unavailable', message: 'the site redirects outside its declared hosts' });
+  await assert.rejects(k.gate.fetch('https://example.org/round'), { code: 'unavailable', message: 'the site redirects more than 5 times' });
   assert.ok(!k.sent.some((s) => s.url.includes('elsewhere')));
 });
 

@@ -245,6 +245,18 @@ test('a list with some of the search\'s filters offers the others too: its own c
   assert.deepEqual(await params(page), ['source=epsilon', 'list=popular', 'f.hot=1']);
 });
 
+test('an option whose words are cut says them whole under the pointer, and one whose words fit says nothing', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=zeta&list=popular');
+  await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list' });
+  await openDialog(page);
+  const tip = async (sel) => { await page.mouse.move(2, 2); await page.hover(sel); await sleep(60); return page.evaluate(() => { const el = document.querySelector('.shiori-tip'); return el?.checkVisibility() ? el.textContent : ''; }); };
+  const [first, second] = ['1', '2'].map((n) => `.choice[data-choice="ten"] .choice-option:nth-child(${n})`);
+  const long = 'Rough or machine translations of anything';
+  await page.$eval(second, (el, long) => { el.querySelector('.truncate').textContent = long; el.dataset.tipCut = long; }, long);
+  assert.deepEqual([await tip(first), await tip(second)], ['', long]);
+});
+
 test('more than ten options to tick are folded under their name: opened and closed by a press, how many are ticked beside it, open at first where any is; what was pressed stays where it is', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=zeta&list=popular');

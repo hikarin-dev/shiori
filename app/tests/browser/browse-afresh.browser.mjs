@@ -83,6 +83,40 @@ test('the page\'s name pressed: from a grid, the front; on the front, its rows a
   await until(page, () => document.getElementById('searchBox').textContent === '', null, { what: 'the library\'s search emptied' });
 });
 
+test('the name dragged down opens its list: let go over an option chooses it, let go on the name leaves it open and goes nowhere; a small slip is still a press', async (t) => {
+  if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
+  const page = await open(t, '/browse?source=alpha&list=popular');
+  await grid(page, '?source=alpha&list=popular', 30);
+  const listOpen = () => page.evaluate(() => !!document.querySelector('[data-slot="select-list"][data-open]'));
+  const at = async (sel) => { const b = await (await page.$(sel)).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const [x, y] = await at(SOURCE), asked = await count(page, 'standin://x/alpha/list/popular'), had = await entries(page);
+  await page.mouse.move(x, y - 6); await page.mouse.down(); await page.mouse.move(x, y + 5, { steps: 5 });
+  await page.waitForSelector('[data-slot="select-list"][data-open]');
+  await sleep(300);
+  await page.mouse.up();
+  await sleep(300);
+  assert.equal(await listOpen(), true, 'let go on the name, it stays open');
+  assert.deepEqual([await count(page, 'standin://x/alpha/list/popular'), await entries(page)], [asked, had], 'and it was no press');
+  await page.keyboard.press('Escape');
+  await until(page, () => !document.querySelector('[data-slot="select-list"][data-open]'), null, { what: 'the list closed' });
+  await sleep(300);
+  // Down onto another source, in one drag.
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + 10, { steps: 4 });
+  await page.waitForSelector('[data-slot="select-list"][data-open]');
+  await sleep(250);
+  const option = await page.evaluate(() => { const o = [...document.querySelectorAll('[data-slot="select-option"]')].find((o) => /gamma/i.test(o.textContent)).getBoundingClientRect(); return [o.left + 30, o.top + o.height / 2]; });
+  await page.mouse.move(...option, { steps: 8 });
+  await page.mouse.up();
+  await until(page, () => location.search.includes('source=gamma'), null, { what: 'the source let go on' });
+  assert.equal(await listOpen(), false);
+  // A press whose pointer slips is a press.
+  await until(page, () => document.querySelectorAll('.browse-grid .browse-card[data-ref]').length > 0, null, { what: 'its grid' });
+  const before = await count(page, 'standin://x/gamma/list/'), [px, py] = await at(SOURCE);
+  await page.mouse.move(px, py); await page.mouse.down(); await page.mouse.move(px + 9, py + 4); await page.mouse.up();
+  await until(page, (n) => globalThis.__standIn.requests.filter((u) => u.startsWith('standin://x/gamma/list/')).length > n, before, { what: 'its list asked for again' });
+  assert.equal(await listOpen(), false);
+});
+
 test('the pair: one frame with a line between its pieces, drawn under the pointer and by the keyboard, nothing moving; its chevron alone opens the list, hung off the whole; the same on every page', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/browse?source=alpha&list=popular');
