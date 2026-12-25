@@ -50,9 +50,10 @@ const SPEC = { sources: [
     { id: 'not-genre', name: 'Without genres', kind: 'many', options: many(39) },
   ] },
   { id: 'eta', name: 'Eta', lists: { popular: { total: 6, part: 6 } }, search: { '': 5 },
-    layout: [['cat'], ['spoken', 'without'], ['tags'], ['pages', 'stars'], ['posted', 'liked'], ['year', 'only']],
+    layout: [['cat'], ['where'], ['spoken', 'without'], ['tags'], ['pages', 'stars'], ['posted', 'liked'], ['year', 'only']],
     filters: [
       { id: 'cat', name: 'Category', kind: 'many', columns: 5, options: ['Doujinshi', 'Manga', 'Artist CG', 'Game CG', 'Western', 'Non-H', 'Image Set', 'Cosplay', 'Asian', 'Misc'].map((name, i) => ({ id: `c${i}`, name })) },
+      { id: 'where', name: 'Partition', kind: 'many', columns: 3, options: [{ id: 'w1', name: 'One', hint: 'Official translations and uncensored works' }, { id: 'w2', name: 'Two', hint: 'Mirror' }, { id: 'w3', name: 'Three' }] },
       { id: 'spoken', name: 'Language', kind: 'many', look: 'search', options: [{ id: 'en', name: 'English' }, { id: 'fr', name: 'French' }, { id: 'ja', name: 'Japanese' }] },
       { id: 'without', name: 'Leave out tags', kind: 'words' },
       { id: 'tags', name: 'Tags', kind: 'tags', exclude: true, match: ['all', 'any'], matchOut: ['any', 'all'], groups: [
@@ -325,9 +326,10 @@ test('a source\'s own layout: two side by side, the columns it asks for, a box t
   await until(page, () => document.querySelectorAll('.browse-grid .card-title').length === 6, null, { what: 'the list' });
   await openDialog(page);
   assert.deepEqual(await page.$$eval('#browseFiltersDialog .filter-row', (rows) => rows.map((r) => [...r.children].map((c) => c.dataset.choice))),
-    [['cat'], ['spoken', 'without'], ['tags'], ['pages', 'stars'], ['posted', 'liked'], ['year', 'only']]);
+    [['cat'], ['where'], ['spoken', 'without'], ['tags'], ['pages', 'stars'], ['posted', 'liked'], ['year', 'only']]);
   const lines = (sel) => page.$$eval(sel, (os) => { const tops = os.map((o) => Math.round(o.getBoundingClientRect().top)); return [...new Set(tops)].map((y) => tops.filter((x) => x === y).length); });
   assert.deepEqual(await lines('.choice[data-choice="cat"] .choice-option'), [5, 5]);
+  assert.deepEqual(await lines('.choice[data-choice="where"] .choice-option'), [3]);
   assert.deepEqual(await page.$$eval('#browseFiltersDialog [data-group]', (gs) => gs.map((g) => [g.dataset.group, g.querySelector('[data-slot="collapsible-trigger"]').getAttribute('aria-expanded')])), [['genre', 'true'], ['theme', 'false'], ['warning', 'true']]);
   // A language found by a part of its name, by the keyboard; another by a press; the first taken out again.
   await page.type('#browseFilter-spoken', 'jap');
@@ -377,6 +379,7 @@ test('a source\'s own layout: two side by side, the columns it asks for, a box t
   await page.setViewport({ width: 390, height: 844, hasTouch: true, isMobile: true });
   await openDialog(page);
   assert.deepEqual(await lines('.choice[data-choice="cat"] .choice-option'), [2, 2, 2, 2, 2]);
+  assert.deepEqual(await lines('.choice[data-choice="where"] .choice-option'), [1, 1, 1], 'a note is never broken inside a word');
   const box = await page.$eval('#browseFiltersDialog', (d) => { const r = d.getBoundingClientRect(), inside = d.querySelector('[data-slot="dialog-contents"]');
     return { fits: r.left >= 0 && r.right <= innerWidth, sideways: inside.scrollWidth - inside.clientWidth, low: Math.min(...[...d.querySelectorAll('.choice-option')].map((o) => o.getBoundingClientRect().height)),
       cut: [...d.querySelectorAll('.truncate')].filter((e) => e.scrollWidth > e.clientWidth && e.clientWidth).map((e) => e.textContent) }; });
