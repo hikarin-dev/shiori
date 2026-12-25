@@ -1,8 +1,8 @@
 // series-places.browser.mjs — a series of a built-in source holds every chapter its source lists (browse-series.js),
 // over a made-up source run by the app's own engine (stand-in-sources.mjs): four chapters, the third locked. The
 // overview: a locked row quiet (a lock, its name, no pages, nothing to open, no Download), the empty rows ordinary
-// with their Download, the counts the three not locked. The series' Download at the top: a dialog of First chapter
-// (Next chapter where those before it are saved), Latest chapter and All chapters, a choice with nothing left
+// with their Download, the counts the three not locked. The series' Download at the top: a dialog with a dropdown: the next
+// chapter or more of them, the latest and all, one with nothing left
 // unavailable, All asked once more with how many, what each starts. The reader: the locked chapter in neither the list nor the way on or back; an empty one shown and reached,
 // its pages fetched from the source; an empty chapter of a series of another's source shown, nothing fetched for it.
 // And the layout checklist on the locked row and the dialog: phone widths, a finger's size, nothing darker under the
@@ -10,6 +10,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
+import { options, pickIn } from './series-question.mjs';
 import { STAND_IN, standIn } from './stand-in-sources.mjs';
 import { hoverChanges } from './hover-audit.mjs';
 import { easedTransforms } from './layers.mjs';
@@ -63,16 +64,12 @@ async function seed(page, pages = ALL) {
   }, c0), 'the series of four');
 }
 
-// The dialog's choices ([label, detail, picked, unavailable]) and whether its OK can be pressed.
+// The dialog's title, its chapters' dropdown ([what is picked, the line under it, unavailable]) and whether its OK can be pressed.
 const dialog = (page) => until(page, () => {
-  const box = document.querySelector('[data-notice="dialog"]');
-  const cards = box ? [...box.querySelectorAll('[data-slot="option-card"]')] : [];
-  if (!cards.length) return null;
+  const box = document.querySelector('[data-notice="dialog"]'), list = box?.querySelector('[data-list="chapters"]');
+  if (!list) return null;
   const ok = [...box.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Download');
-  return { title: box.querySelector('[data-slot="dialog-title"]')?.textContent ?? '', ok: !ok.disabled, choices: cards.map((c) => {
-    const radio = c.querySelector('[role="radio"]');
-    return [c.innerText.replace(/\s+/g, ' ').trim(), radio.getAttribute('aria-checked') === 'true', radio.hasAttribute('data-disabled')];
-  }) };
+  return { title: box.querySelector('[data-slot="dialog-title"]')?.textContent ?? '', ok: !ok.disabled, chapters: [list.querySelector('[data-slot^="select"]').textContent, list.querySelector('p').textContent] };
 }, null, { what: 'the dialog' });
 const press = (page, label) => until(page, (label) => {
   const box = document.querySelector('[data-notice="dialog"]');
@@ -82,7 +79,7 @@ const press = (page, label) => until(page, (label) => {
   b.click();
   return words;
 }, label, { what: `the dialog's ${label}` });
-const pick = (page, text) => page.evaluate((text) => [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].find((c) => c.textContent.includes(text)).click(), text);
+const pick = (page, text) => pickIn(page, 'chapters', text);
 const closed = (page) => until(page, () => !document.querySelector('[data-notice="dialog"]'), null, { what: 'the dialog closed' });
 
 test('the overview: the locked row quiet, with no pages, nothing to open and no Download; the empty rows ordinary; the counts the chapters not locked', async (t) => {
@@ -112,29 +109,21 @@ test('the overview: the locked row quiet, with no pages, nothing to open and no 
   assert.equal(colours[0], colours[1]);
 });
 
-test('the series\' Download: First chapter (Next where those before it are saved), Latest chapter, All chapters; one with nothing left unavailable; All asked once more with how many; what each starts, never the locked one', async (t) => {
+test('the series\' Download: the next chapter or more of them, the latest, all; one with nothing left unavailable; All asked once more with how many; what each starts, never the locked one', async (t) => {
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const { page } = await open(t, '/tasks');
   const [c0, c1, c2, c3] = await seed(page);
   await go(page, `/overview?g=${c0}`);
   await until(page, () => document.querySelectorAll('.ch-row').length === 4, null, { what: 'the rows' });
   await page.click('#ovDownload');
-  assert.deepEqual(await dialog(page), { title: 'Download chapters', ok: true, choices: [
-    ['Next chapter', true, false],
-    ['Latest chapter', false, false],
-    ['All chapters To download: 2', false, false],
-  ] }, 'the first whole: Next chapter, the one after it, picked');
+  assert.deepEqual(await dialog(page), { title: 'Download chapters', ok: true, chapters: ['Next chapter', 'To download: 1'] }, 'the next chapter picked');
   await pick(page, 'Latest chapter');
   await press(page, 'Download');
   await closed(page);
   await poll(async () => (await stored(page, c3)) === 6, 'the latest downloaded');
   assert.equal(await stored(page, c1), 0, 'nothing else');
   await page.click('#ovDownload');
-  assert.deepEqual((await dialog(page)).choices, [
-    ['Next chapter', true, false],
-    ['Latest chapter Already saved', false, true],
-    ['All chapters To download: 1', false, false],
-  ]);
+  assert.deepEqual(await options(page, 'chapters'), [['Next chapter', false], ['Next 5 chapters', false], ['Next 10 chapters', false], ['Next 25 chapters', false], ['Latest chapter Already saved', true], ['All chapters', false]]);
   // Cancelled at the second question: nothing starts.
   await pick(page, 'All chapters');
   await press(page, 'Download');
@@ -151,11 +140,8 @@ test('the series\' Download: First chapter (Next where those before it are saved
   assert.deepEqual([await asked(page, 2), await stored(page, c2)], [[], 0], 'nothing of the locked one');
   // Nothing left: every choice unavailable, OK off.
   await page.click('#ovDownload');
-  const none = await dialog(page);
-  assert.deepEqual(none.choices.map(([, , off]) => off), [true, true, true]);
-  assert.equal(none.ok, false);
-  await pick(page, 'All chapters');
-  assert.equal((await dialog(page)).ok, false, 'an unavailable one can\'t be picked');
+  assert.equal((await dialog(page)).ok, false);
+  assert.deepEqual((await options(page, 'chapters')).map(([, off]) => off), Array(6).fill(true));
   await press(page, 'Cancel');
   await closed(page);
 });
@@ -231,7 +217,7 @@ test('the layout checklist on the locked row and the dialog: phone widths, a fin
     await dialog(page);
     const box = await page.evaluate(() => {
       const b = document.querySelector('[data-notice="dialog"]').getBoundingClientRect();
-      const cards = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].map((c) => c.getBoundingClientRect().height);
+      const cards = [...document.querySelectorAll('[data-notice="dialog"] [data-list] :is(select, [data-slot="select-trigger"])')].map((c) => c.getBoundingClientRect().height);
       return { inside: b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight, short: cards.filter((h) => h < 44).length };
     });
     assert.deepEqual(box, { inside: true, short: 0 }, `the dialog at ${width}: in the window, each choice a finger's size`);

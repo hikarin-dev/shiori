@@ -2,11 +2,11 @@
 // download job, for every way a download is started (services.js CACHE_ALL_PAGES, through submit-job.js: on the
 // desktop, in its runner). Knows no source.
 //
-// run({ galleryId, overwrite, source }) keeps the gallery first (api.galleries.keep: a temporary one becomes the
+// run({ galleryId, overwrite, source, from }) keeps the gallery first (api.galleries.keep: a temporary one becomes the
 // library's, so nothing downloaded expires), then fetches each of its pages not stored yet, in order, through the
 // engine — whose gate sets the pace, holds every request while the source asks for slower ones, and retries — storing
 // and announcing each as reading does (browse-read.js fetchPage, with its page values); with `overwrite`, every page
-// again. A gallery made without its page count (a chapter of a series downloaded) is given it. One job a source at a
+// again; with `from`, its pages from that one on alone, counted as the whole job. A gallery made without its page count (a chapter of a series downloaded) is given it. One job a source at a
 // time, first come first served — in the order started, when it is started with its `source` (a series' chapters, one
 // after another); jobs for different sources run together.
 //
@@ -36,7 +36,7 @@ export function createDownloads({ engine, reading, library = api, publish = (job
     return { waits: !!before, ready: before || Promise.resolve(), leave };
   }
 
-  async function run({ galleryId, overwrite = false, source: given = null } = {}) {
+  async function run({ galleryId, overwrite = false, source: given = null, from = 1 } = {}) {
     const gid = String(galleryId);
     if (runs.has(gid)) return;
     let stopped;
@@ -57,14 +57,15 @@ export function createDownloads({ engine, reading, library = api, publish = (job
       await Promise.race([place.ready, job.stop]);
       if (job.stopped) { await say({ status: 'cancelled' }); return; }
 
-      total = (await reading.values(source, ref)).length;
-      if (!(Number(meta.numPages) > 0)) await library.galleries.mutate(gid, { numPages: total }, { touch: false, onlyIfExists: true });
+      const pages = (await reading.values(source, ref)).length, first = overwrite ? 1 : from;
+      total = Math.max(0, pages - first + 1);
+      if (!(Number(meta.numPages) > 0)) await library.galleries.mutate(gid, { numPages: pages }, { touch: false, onlyIfExists: true });
       const stored = overwrite ? new Set() : new Set((await library.pages.list(gid)).map((p) => p.pageNum));
-      const skipped = [...stored].filter((n) => n >= 1 && n <= total).length;
+      const skipped = [...stored].filter((n) => n >= first && n <= pages).length;
       done = skipped;
       await say({ status: 'progress', done, total, skipped });
       const keys = [];
-      for (let n = 1; n <= total; n++) {
+      for (let n = first; n <= pages; n++) {
         if (job.stopped) break;
         if (stored.has(n) || (!overwrite && await library.pages.has(gid, n))) continue;
         const key = await reading.fetchPage(gid, source, ref, n);

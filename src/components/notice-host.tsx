@@ -24,7 +24,7 @@ import { Eyebrow } from './ui/text';
 import { Progress } from './ui/progress';
 import { Spinner } from './ui/spinner';
 import { Toast, ToastRegion } from './ui/toast';
-import { dismissed, finish, getRequests, getToast, getVersion, subscribe, update, type AskRequest, type DialogRequest, type ProgressRequest } from '@/lib/notice-store';
+import { dismissed, finish, getRequests, getToast, getVersion, subscribe, update, type AskRequest, type DialogRequest, type Lists, type ProgressRequest } from '@/lib/notice-store';
 import { cn } from '@/lib/utils';
 
 // The notices' own type: 12.5px on a 1.55 line, as notice.css had it.
@@ -80,32 +80,46 @@ function Detail({ detail, cover }: { detail: DialogRequest['ask']['detail']; cov
 }
 
 function NoticeDialog({ request }: { request: DialogRequest }) {
-  const { title, body, detail, cover, tone, input, form, toggle, ok, cancel } = request.ask;
+  const { title, body, cover, tone, input, form, toggle, ok, cancel } = request.ask;
   const [value, setValue] = useState(input?.value ?? '');
-  // (A question asked before its answers are known: its choices as they will stand until they come, none picked.)
-  const [picked, setPicked] = useState(form?.coming ? undefined : form?.value);
-  const [choices, setChoices] = useState(form?.choices ?? []);
-  const coming = !!form?.coming && choices === form.choices;
+  const [picked, setPicked] = useState(form?.value);
+  // (A question asked before its answers are known: its lists as they will stand until they come, none to pick from.)
+  const [{ lists, detail }, setLists] = useState<Lists>({ lists: form?.lists ?? [], detail: request.ask.detail });
+  const [coming, setComing] = useState(!!form?.coming);
   const [checks, setChecks] = useState(() => Object.fromEntries((form?.checks ?? []).map((c) => [c.name, !!c.checked])));
   const [toggled, setToggled] = useState(false);
-  const [option, setOption] = useState(toggle?.value ?? form?.select?.value);
+  const [option, setOption] = useState(toggle?.value);
   const paused = useRef(false);
   const field = useRef<HTMLInputElement>(null);
   const no = useRef<HTMLButtonElement>(null);
   const yes = useRef<HTMLButtonElement>(null);
 
   const answer = (a: unknown) => { finish(request); request.resolve(a); };
-  const accept = () => answer(input ? value.trim() : form ? { value: picked, checks, ...(form.select ? { option } : {}) } : toggle ? { toggle: toggled, option } : true);
+  const accept = () => answer(input ? value.trim() : form ? { value: picked, checks, ...(lists.length ? { lists: Object.fromEntries(lists.map((l) => [l.name, l.value])) } : {}) } : toggle ? { toggle: toggled, option } : true);
   const dismiss = () => answer(dismissed(request.ask));
   // A toggle's confirm question, asked when it is turned on or its choice changes while on.
   const confirmed = async (o: string | undefined) => { paused.current = true; try { return (await toggle?.confirm?.(o)) !== false; } finally { paused.current = false; } };
 
   const turn = async (on: boolean) => setToggled(on && await confirmed(option));
+  // The lists that take the place of those shown, what is picked in each kept where it still can be.
+  const replace = (next: Lists) => setLists((was) => ({ detail: next.detail ?? was.detail, lists: next.lists.map((l) => {
+    const kept = was.lists.find((o) => o.name === l.name)?.value;
+    return l.options.some((o) => o.value === kept && !o.disabled) ? { ...l, value: kept! } : l;
+  }) }));
   useEffect(() => {
     let live = true;
-    form?.coming?.then((come) => { if (live) { setChoices(come); setPicked(come.find((c) => !c.disabled)?.value); } }, () => { if (live) dismiss(); });
+    form?.coming?.then((come) => { if (live) { replace(come); setComing(false); } }, () => { if (live) dismiss(); });
     return () => { live = false; };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const pickIn = async (name: string, v: string) => {
+    const before = lists, next = form!.relist?.(name, v);
+    setLists((was) => ({ ...was, lists: was.lists.map((l) => (l.name === name ? { ...l, value: v } : l)) }));
+    if (!next) return;
+    if (!(next instanceof Promise)) { replace(next); return; }
+    setComing(true);
+    try { replace(await next); } catch { setLists((was) => ({ ...was, lists: before })); } finally { setComing(false); }
+  };
+  const canPick = (options: { value: string; disabled?: boolean }[], v: string | undefined) => options.some((o) => o.value === v && !o.disabled);
 
   const iconTone = tone && tone in TONE_ICON ? tone as keyof typeof TONE_ICON : null;
   return (
@@ -123,7 +137,7 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         <DialogHeader>
           {iconTone && <ToneIcon tone={iconTone} />}
           <DialogTitle>{title}</DialogTitle>
-          {/* (Its choices still to come: a spinner at the title's end, nothing moving when it goes.) */}
+          {/* (Its lists still to come: a spinner at the title's end, nothing moving when it goes.) */}
           {coming && <Spinner size="sm" className="ml-auto" />}
         </DialogHeader>
         {body && <DialogDescription className={SAYS}>{toggle?.bodyOn && toggled ? toggle.bodyOn : body}</DialogDescription>}
@@ -135,17 +149,19 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         )}
         {form && (
           <>
-            {choices.length > 0 && (
-              <RadioGroup value={picked ?? null} onValueChange={(v) => setPicked(v as string)} aria-label={title} aria-busy={coming || undefined} className={cn('gap-[8px]', detail && 'mt-[12px]')}>
-                {choices.map((c) => <OptionCardRadio key={c.value} value={c.value} title={c.label} detail={c.detail} disabled={coming || c.disabled} />)}
+            {form.choices.length > 0 && (
+              <RadioGroup value={picked ?? null} onValueChange={(v) => setPicked(v as string)} aria-label={title} className={cn('gap-[8px]', detail && 'mt-[12px]')}>
+                {form.choices.map((c) => <OptionCardRadio key={c.value} value={c.value} title={c.label} detail={c.detail} disabled={c.disabled} />)}
               </RadioGroup>
             )}
-            {form.select && (
-              <div className="mt-[14px] flex flex-col gap-[6px]">
-                <Eyebrow>{form.select.label}</Eyebrow>
-                <Select variant="inset" options={form.select.options} value={option} aria-label={form.select.label} onValueChange={setOption} />
+            {lists.map((l) => (
+              <div key={l.name} data-list={l.name} className="mt-[14px] flex flex-col gap-[6px]">
+                <Eyebrow>{l.label}</Eyebrow>
+                <Select variant="inset" className="pointer-coarse:min-h-[44px]" options={l.options} value={l.value} disabled={coming || l.disabled} aria-label={l.label} onValueChange={(v) => void pickIn(l.name, v)} />
+                {/* (Its line kept where any option has a note, so nothing moves from one to another.) */}
+                {l.options.some((o) => o.note) && <p className="m-0 min-h-[1.4em] truncate text-12 leading-[1.4] text-muted-foreground">{l.options.find((o) => o.value === l.value)?.note}</p>}
               </div>
-            )}
+            ))}
             {form.checks.length > 0 && (
               <div className="mt-[14px] flex flex-col gap-[8px]">
                 {form.checks.map((c) => (
@@ -173,7 +189,7 @@ function NoticeDialog({ request }: { request: DialogRequest }) {
         <DialogFooter>
           {cancel && <Button ref={no} onClick={dismiss}>{cancel}</Button>}
           <Button ref={yes} variant={tone === 'danger' ? 'danger' : 'primary'} onClick={accept}
-            disabled={!!form && (coming || !choices.some((c) => c.value === picked && !c.disabled))}>{ok}</Button>
+            disabled={!!form && (coming || (form.choices.length > 0 ? !canPick(form.choices, picked) : !lists.length) || lists.some((l) => !canPick(l.options, l.value)))}>{ok}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

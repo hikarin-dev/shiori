@@ -400,6 +400,16 @@ test('a whole series downloaded: every chapter not locked the library\'s (none m
   assert.deepEqual((await api.pages.list(c4)).map((x) => x.pageNum), [1, 2]);
 });
 
+test('chapters of a series downloaded, one of them from a page on: its job alone is told so', async (t) => {
+  const s = standIn({ chapters: 3 });
+  const started = [];
+  const p = page(t, s.engine, { start: async (...args) => { started.push(args); return 'tab'; } });
+  const item = await s.engine.item('alpha', 'parts');
+  await p.series.download('alpha', item, item.chapters.slice(1), undefined, new Map([[item.chapters[1].ref, 4]]));
+  const [c1, c2] = await gidsOf('parts', [1, 2]);
+  assert.deepEqual(started, [[c1, 'alpha', undefined, 4], [c2, 'alpha', undefined, undefined]]);
+});
+
 test('downloads started one after another with their source run in that order', async () => {
   const s = standIn({ chapters: 3 });
   const reading = createReading({ engine: s.engine, signal: () => {}, observe: () => () => {} });

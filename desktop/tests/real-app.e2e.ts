@@ -148,6 +148,16 @@ const watch = (page: Page, selector: string) => page.evaluate((selector) => {
   }, 10);
 }, selector);
 // A question's button named `label` pressed, once it shows; the question's words.
+// "All chapters" picked in a series' Download question.
+async function pickAll(page: Page) {
+  const at = '[data-notice="dialog"] [data-list="chapters"] [data-slot="select-trigger"]';
+  await until(page, (at) => { const b = document.querySelector<HTMLButtonElement>(at); return !!b && !b.disabled && !b.hasAttribute('data-disabled'); }, at, { what: 'the chapters to pick from' });
+  await page.click(at);
+  await until(page, () => {
+    const all = [...document.querySelectorAll<HTMLElement>('[data-slot="select-list"][data-open] [role="option"]')].find((o) => o.textContent?.startsWith('All chapters'));
+    return !!all && (all.click(), true);
+  }, null, { what: 'All chapters picked' });
+}
 const press = (page: Page, label: string) => until(page, (label) => {
   const box = document.querySelector('[role="dialog"], [role="alertdialog"]');
   const b = box && [...box.querySelectorAll('button')].find((x) => x.textContent?.trim() === label);
@@ -267,10 +277,7 @@ test('the real app, hidden: an installed source in its working folder listed, re
     await item(page, origin, 's2');
     await hear(page);
     await page.click('#browseDownload');
-    await until(page, () => {
-      const card = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].find((c) => c.textContent?.includes('All chapters')) as HTMLElement | undefined;
-      return !!card && (card.click(), true);
-    }, null, { what: 'All chapters picked' });
+    await pickAll(page);
     assert.match(await press(page, 'Download'), /To download: 3/);
     assert.match(await press(page, 'Download'), /Download all chapters\?/);
     const chapters = [await galleryOf(page, 's2-1', 5), await galleryOf(page, 's2-2', 5), await galleryOf(page, 's2-3', 5)];
@@ -319,10 +326,7 @@ test('the real app, hidden: an installed source in its working folder listed, re
     // shuts down): both taken up again by themselves when it starts again.
     await item(page, origin, 's3');
     await page.click('#browseDownload');
-    await until(page, () => {
-      const card = [...document.querySelectorAll('[data-notice="dialog"] [data-slot="option-card"]')].find((c) => c.textContent?.includes('All chapters')) as HTMLElement | undefined;
-      return !!card && (card.click(), true);
-    }, null, { what: 'All chapters picked' });
+    await pickAll(page);
     assert.match(await press(page, 'Download'), /To download: 2/);
     await press(page, 'Download');
     const [first, next] = [await galleryOf(page, 's3-1', 2), await galleryOf(page, 's3-2')];
@@ -339,7 +343,7 @@ test('the real app, hidden: an installed source in its working folder listed, re
 
     // ── 5. Its site signs in in a window: the sign-in line on an item that needs it, and in Settings (not opened here). ──
     await page.goto(`${origin}/browse?source=${ID}&item=locked`, { waitUntil: 'load' });
-    await until(page, () => !!document.querySelector('.browse-item .browse-sign-in'), null, { what: 'the sign-in line' });
+    await until(page, () => !!document.querySelector('.browse-item .browse-asked[data-action="sign-in"]'), null, { what: 'the sign-in line' });
     assert.match(await page.$eval('.browse-item .browse-info', (e) => e.textContent ?? ''), /Sign-in required\.\s*Sign in/);
     await page.goto(`${origin}/settings`, { waitUntil: 'load' });
     await until(page, () => {

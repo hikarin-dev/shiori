@@ -112,6 +112,18 @@ test('a download keeps first, asks only for the pages not stored, in order, stor
   assert.ok(d.news.every((n) => n.kind === 'download'));
 });
 
+test('from a page on: only that page and those after it, counted as the whole job; the gallery\'s own page count is all of them', async () => {
+  const s = standIn({ pages: 6 });
+  const d = downloads(s.engine);
+  const gid = await temporary(d.reading, 'alpha', 'rest-1');
+  await api.pages.put(gid, 2, picture(2));
+  await api.pages.put(gid, 5, picture(5));
+  await d.run({ galleryId: gid, from: 4 });
+  assert.deepEqual(pageNums(s.asked.page), [4, 6]);
+  assert.equal((await api.meta.get(gid)).numPages, 6);
+  assert.deepEqual(d.said(gid).at(-1), { status: 'done', done: 3, total: 3, skipped: 1 });
+});
+
 test('stopped, a download ends after the page it is storing and keeps it; run again it asks only for the rest', async () => {
   const s = standIn({ pages: 6 });
   const d = downloads(s.engine);

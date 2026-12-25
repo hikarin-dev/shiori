@@ -54,7 +54,7 @@ import type { Reading } from './reading.ts';
 type Named = string | { id: string; name: string };
 export interface TodaySource {
   id: string; name: string; names?: Record<string, string>; unreleased?: true;
-  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean | 'each'; signIn?: true; quality?: true;
+  lists: Named[]; search: boolean; filters?: TodayFilter[]; sorts?: Named[]; tags?: string[]; detailsApart: boolean | 'each'; signIn?: true; quality?: true; languages?: true;
 }
 export interface TodayFilter { id: string; name?: string; kind: Filter['kind']; on?: string[]; options?: Named[]; default?: Json }
 export interface Tagged { type: string; name: string }
@@ -84,7 +84,7 @@ export function sourceOf(p: Listed): TodaySource | null {
     ...(m.search?.sorts ? { sorts: m.search.sorts.map(named) } : {}),
     ...(searched(m).length ? { tags: searched(m) } : {}),
     detailsApart: m.details === 'each' ? 'each' : m.details === 'apart',
-    ...(signsIn(p) ? { signIn: true } : {}), ...(qualitySetting(m) ? { quality: true } : {}),
+    ...(signsIn(p) ? { signIn: true } : {}), ...(qualitySetting(m) ? { quality: true } : {}), ...(languageOptions(m).length ? { languages: true } : {}),
   };
 }
 /** Whether its site is signed in to in a window of Shiori Desktop's: its manifest's sign-in is the site's page there or

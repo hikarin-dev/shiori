@@ -12,11 +12,14 @@ import { setNoticeHost } from '@lib/notice.js';
 export type Tone = 'danger' | 'error' | 'success' | 'info' | null | undefined;
 export type Choice = { value: string; label: string; detail?: string; disabled?: boolean };
 export type Check = { name: string; label: string; checked?: boolean; for?: string };
+// A thing chosen from a dropdown, and what takes the place of a form's lists (notice.js choiceDialog).
+export type List = { name: string; label: string; options: { value: string; label: string; tag?: string; note?: string; disabled?: boolean }[]; value: string; disabled?: boolean };
+export type Lists = { lists: List[]; detail?: DialogAsk['detail'] };
 export type DialogAsk = {
   title: string; body?: string; detail?: string | [string, string?]; cover?: string | Promise<string> | null;
   tone?: Tone; ok: string; cancel?: string;
   input?: { value: string; placeholder: string };
-  form?: { choices: Choice[]; coming?: Promise<Choice[]>; value: string; checks: Check[]; select?: { label: string; options: { value: string; label: string }[]; value: string } };
+  form?: { choices: Choice[]; value: string; checks: Check[]; lists: List[]; coming?: Promise<Lists>; relist?: (name: string, value: string) => Lists | Promise<Lists> | null | undefined };
   toggle?: { label: string; options?: { value: string; label: string }[]; value?: string; confirm?: (option: string | undefined) => unknown; bodyOn?: string };
 };
 

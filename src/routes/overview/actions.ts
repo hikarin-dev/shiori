@@ -200,28 +200,27 @@ export function overviewActions(deps: OverviewDeps) {
     },
     addTag: () => deps.tagEditor(null),
 
-    // The series' Download (askSeriesDownload). A locked chapter is never one of them. First (Next where
-    // the chapters before it are saved: the first with something to download) and Latest start that
-    // chapter as its row's Download does; All is the library card's series Download (every chapter of the
-    // version shown lacking pages).
+    // The series' Download (askSeriesDownload), of the version shown. A locked chapter is never one of them. The next
+    // ones and the latest each start as their row's Download does, one after another; All is the library card's
+    // series Download (every chapter of the version shown lacking pages).
     async downloadSeries() {
       const frame = deps.frame(), owner = deps.ownerId();
       if (!frame || !owner) return;
       const open = deps.shown().filter((r) => !r.locked).map((r) => ({ ref: r, e: deps.entity(r.id) }));
       const can = (x: { e: Entity | null } | undefined): x is { ref: Ref; e: Entity } => !!x?.e && deps.canDownload(x.e) && !isWhole(x.e);
-      const chapters = open.filter((x) => memberKind(x.ref) === deps.kind());
-      const first = chapters.find(can), latest = chapters[chapters.length - 1];
-      const asked = await askSeriesDownload({ source: deps.entity(owner)?.source, counts: { first: !!first, next: !!first && first !== chapters[0], latest: can(latest), all: open.filter(can).length }, detail: deps.heading(), cover: deps.heroCover() });
+      const all = open.map((x) => ({ chapter: x, title: x.ref.title || (x.e ? galleryDetail(x.e as never)[0]! : ''), gid: x.ref.id, lacks: can(x) }));
+      const source = deps.entity(owner)?.source;
+      const asked = await askSeriesDownload({ source, series: { chapters: all.filter((x) => memberKind(x.chapter.ref) === deps.kind()), all }, detail: deps.heading(), cover: deps.heroCover() });
       if (!asked) return;
-      const { which: picked, how } = asked, one = picked === 'first' ? first : latest, source = deps.entity(owner)?.source;
-      if (picked !== 'all' && !can(one)) return;
-      if (picked === 'all') {
+      const { steps, how } = asked;
+      if (asked.all) {
         await rpc({ type: 'CACHE_ALL_PAGES', galleryId: owner, source, series: true, chapters: open.map((x) => x.ref.id), ...how });
         return;
       }
-      if (!can(one)) return;
-      jobs.begin(one.ref.id, 'download', t('prog.fetching_meta'));
-      if (notTaken(await answer(intent.download(one.e as never, false, how)))) jobs.discard(one.ref.id);
+      for (const { chapter } of steps) jobs.begin(chapter.ref.id, 'download', t('prog.fetching_meta'));
+      for (const { chapter, from } of steps) {
+        if (notTaken(await answer(intent.download(chapter.e as never, false, { ...how, ...(from ? { from } : {}) })))) jobs.discard(chapter.ref.id);
+      }
     },
 
     // ── A row ──

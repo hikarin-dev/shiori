@@ -46,6 +46,9 @@ export function versionLabel(t: Translate, v: Version, own: MemberFields = {}): 
   return versionName(v, lang) || versionName(own, lang) || '1';
 }
 
+/** What stands after a version's name in a list: that nothing of it is here yet. */
+export const emptyTag = (t: Translate, v: Version) => (v.empty && !v.version ? t('ver.empty') : undefined);
+
 /** What a gallery joined into version `v` is said to be: in that version. */
 export const fieldsOf = (v: Version | null): MemberFields => (!v ? {} : v.version ? { version: v.version }
   : { ...(v.language ? { language: v.language } : {}), ...(v.groups.length ? { groups: v.groups } : {}) });

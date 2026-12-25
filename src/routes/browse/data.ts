@@ -27,9 +27,9 @@ import { versionView, type MemberFields } from '@/lib/versions';
 export type Filter = { id: string; name: string | null; kind: 'one' | 'many' | 'toggle' | 'text'; on: string[];
   options?: { id: string; name: string | null }[]; default: string | string[] | boolean };
 // (`detailsApart`: its lists' and searches' details come by an ask of their own: usePartDetails. `tags`: the kinds of tag
-// its search takes, in the library's types: app/js/browse.js tagsOf.)
+// its search takes, in the library's types: app/js/browse.js tagsOf. `languages`: its series may be in several, each a version.)
 export type Source = { id: string; name: string; lists: { id: string; name: string | null }[]; search: boolean; signIn: boolean;
-  filters: Filter[]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean | 'each'; legacy?: boolean };
+  filters: Filter[]; sorts: { id: string; name: string | null }[]; tags: string[]; detailsApart?: boolean | 'each'; languages?: boolean; legacy?: boolean };
 // `details`: what an answer says of an item beyond its title (app/js/sources/README.md), in the library's terms: its
 // page count, its tags, its title in Japanese, when it was posted (Unix seconds). A list's or a search's shown on a
 // grid; an item's on its view, as the overview shows a gallery's.
@@ -288,6 +288,7 @@ export function useVersion(source: string, ref: string) {
   const { data } = useQuery<string | null>({ queryKey: choiceKey(source, ref), queryFn: () => null, staleTime: Infinity, gcTime: KEPT });
   return [data ?? null, (key: string) => { client.setQueryData(choiceKey(source, ref), key); }] as const;
 }
+export const chosenVersion = (client: QueryClient, source: string, ref: string) => client.getQueryData<string | null>(choiceKey(source, ref)) ?? null;
 // The item with its chapters in `language` read too, into what its view and its card's Download read.
 export async function loadLanguage(client: QueryClient, source: string, ref: string, language: string) {
   const { joinedItem } = await import('@lib/browse-series.js') as unknown as { joinedItem(item: Item, more: Item): Item };

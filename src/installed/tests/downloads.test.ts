@@ -63,6 +63,20 @@ test('a gallery with its page count says it from the first word, and keeps it', 
   assert.deepEqual([k.of('g1')[0]!.total, changed, ended(k.of('g1'))[0]!.status], [4, 0, 'done']);
 });
 
+test('from a page on: those pages alone, counted as the job; an overwrite is of the whole gallery', async () => {
+  const k = downloading();
+  await k.gallery('g1', 'y', {}, [1, 2]);
+  await k.downloads.run({ galleryId: 'g1', from: 7 });
+  assert.deepEqual(k.pictures(), ['y/7.png', 'y/8.png']);
+  assert.deepEqual([ended(k.of('g1'))[0]!.done, ended(k.of('g1'))[0]!.total], [2, 2]);
+  assert.equal(k.metas.get('g1')!.numPages, undefined, 'a part\'s count is never taken for the gallery\'s');
+  await k.downloads.run({ galleryId: 'g1' });
+  assert.deepEqual([...k.shelves.get('g1')!.keys()].sort(), [1, 2, 3, 4, 5, 6, 7, 8], 'downloaded whole after');
+  await k.gallery('g2', 'v', {}, [1]);
+  await k.downloads.run({ galleryId: 'g2', from: 3, overwrite: true });
+  assert.deepEqual(k.pictures().filter((p) => p.startsWith('v/')), ['v/1.png', 'v/2.png', 'v/3.png']);
+});
+
 test('stopped part-way it ends cancelled, what was arriving stored; started again its first word says where it stands, and it ends whole', async () => {
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });

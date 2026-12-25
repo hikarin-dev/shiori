@@ -309,8 +309,8 @@ export function createBrowse({
     return list.map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , s]) => s);
   };
   // (`detailsApart`: its lists' and searches' details come by an ask of their own, list() and search() below; an
-  // installed source's where it says so; 'each', an ask a card, where it says each costs it a request. `signIn`: an installed source's where the desktop app's window signs in to it.)
-  const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: s.detailsApart === 'each' ? 'each' : true, ...asking(s) });
+  // installed source's where it says so; 'each', an ask a card, where it says each costs it a request. `signIn`: an installed source's where the desktop app's window signs in to it. `languages`: its series may be in several, each a version.)
+  const provided = (s) => ({ id: s.id, name: s.name, lists: listsOf(s), search: !!s.search, signIn: false, detailsApart: s.detailsApart === 'each' ? 'each' : true, ...(s.languages === true ? { languages: true } : {}), ...asking(s) });
   // `legacy`: it isn't an installed source, but one from before them (the app's own, or the helper's own).
   const all = () => ordered([...reached().map((s) => ({ ...s, legacy: true })),
     ...installedListed().map((s) => ({ ...provided(s), name: s.unreleased ? t('browse.unreleased', { source: nameOf(s) }) : nameOf(s),
