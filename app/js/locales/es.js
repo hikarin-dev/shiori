@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': 'Dónde está la barra en el teléfono.',
   'set.dock_bottom': 'Abajo',
   'set.dock_top': 'Arriba',
+  'set.fullscreen': 'Pantalla completa',
+  'set.fullscreen_desc': 'Oculta las barras del navegador y la barra de estado.',
   'set.border': 'Bordes',
   'set.border_desc': 'Cómo destacan las tarjetas y las secciones.',
   'set.border_solid': 'Línea',

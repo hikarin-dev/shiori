@@ -225,7 +225,7 @@ for (const [path, drawn] of [['/library', () => !!document.querySelector('.libra
     });
     const painted = await seen();
     assert.deepEqual([painted.header, painted.mounted], [false, false], 'the bar alone, before the app');
-    assert.deepEqual([painted.bar, painted.logo], [[16, 768, 358, 60], [32, 784, 28, 28]]);
+    assert.deepEqual([painted.bar, painted.logo], [[16, 768, 358, 60], [39.5, 784, 28, 28]]);
     page.release();
     await until(page, drawn, undefined, { what: 'the page drawn' });
     await until(page, () => !!document.getElementById('phoneSearch'), undefined, { what: 'the bar whole' });

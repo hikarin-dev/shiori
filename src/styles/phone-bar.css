@@ -4,7 +4,8 @@
 
    One inset for all that stands in the bar (the owner, 2026-12-25: concentric with it): 60px high, everything in it 48
    high and 6 off its edge, so the end circles (r 24) and the search box share their centres with the bar's own ends
-   (r 30). It stands 16px off the window's edges, further where the system draws its own bar or a camera sits.
+   (r 30). The logo is a square in that round end: it stands further in, to where its corners are as far from the bar's curve
+   as its top and bottom are from its edges, and the rest space themselves evenly from there (--lead). The bar stands 16px off the window's edges, further where the system draws its own bar or a camera sits.
 
    Its motion is made of named keyframes, a move in and one out, a few stops that pass the mark and settle, each part an
    element of its own (the method of yui540's works, github.com/yui540/css-animations). */
@@ -41,6 +42,7 @@
 }
 
 .phone-bar {
+  --tile-round: 6.5px; --lead: calc(14px - var(--tile-round));
   position: relative; container-type: inline-size; pointer-events: auto;
   display: flex; justify-content: space-between; height: 60px; padding: 6px;
   border-radius: var(--radius-pill); background: var(--header-ground, var(--card));
@@ -56,13 +58,16 @@
   transition: background-color var(--transition-duration-fast) var(--ease-standard);
 }
 /* (Pressed anywhere up to half way to the next one.) */
-.phone-item::after { content: ''; position: absolute; inset: -6px calc((100cqi - 240px) / -8); }
+.phone-item::after { content: ''; position: absolute; inset: -6px calc((100cqi - 240px - var(--lead)) / -8); }
 @media (hover: hover) { .phone-item:hover { background: var(--secondary); } }
 .phone-item:is(:active, [data-popup-open]) { background: var(--secondary); }
 .phone-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .phone-item[aria-current] { color: var(--primary); }
 .phone-item svg { width: 22px; height: 22px; }
-.phone-bar .brand-icon { width: 28px; height: 28px; }
+/* The logo: in a round end of r 30, with 16px over and under it, a square whose
+   corners are --tile-round has its corners' centres on the end's own at 30 less that round. */
+.phone-bar > .brand-wrap { margin-left: var(--lead); }
+.phone-bar .brand-icon { width: 28px; height: 28px; border-radius: var(--tile-round); }
 
 /* Where the page is: its icon, the one before it leaving as it comes. */
 .phone-here { position: relative; width: 28px; height: 28px; overflow: hidden; }
@@ -74,48 +79,78 @@
 @keyframes phone-out { from { transform: translateY(0); } to { transform: translateY(-105%); } }
 
 /* A search is on. */
-.phone-dot { position: absolute; top: 9px; left: 32px; display: none; width: 8px; height: 8px; border-radius: var(--radius-circle); background: var(--primary); }
+.phone-dot { position: absolute; top: 9px; left: 31px; display: none; width: 8px; height: 8px; border-radius: var(--radius-circle); background: var(--primary); }
 .phone-bar:not([data-search="open"]):has(.search-wrap[data-filled]) .phone-dot { display: block; }
 
 /* The magnifier is the search box, drawn small: its ring stretches to the box, a little too wide, and settles; back, it
-   goes narrow and tall, then short and wide, then round. --from-w and --from-h are the size it has when turned back half
-   way (phone-bar.tsx), so that it turns from there. */
-.phone-find {
-  position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; transform: translate(calc(-50% - 1px), calc(-50% - 1px));
-  border: 2px solid var(--foreground); border-radius: var(--radius-pill); background: var(--header-ground, var(--card)); pointer-events: none;
+   goes narrow and tall, then short and wide, then round.
+
+   Drawn so that the graphics chip moves it alone (a width or a height eased is laid out and painted again every frame,
+   which a phone can't keep up with; the owner, 2026-12-25): a pill is two discs and the band between their middles, once
+   in the line's colour and once 4px smaller in the ground's, each at its open size and moved by transform only. So a pill
+   W wide and H high is discs scaled to H, (W - H) / 2 either side of the middle. In the box's own measures: open, W is
+   100cqi and H 48. --t is what a piece is smaller by, --side its side; --from-* is where it is when turned back half way
+   (phone-bar.tsx), so that it turns from there. */
+.phone-find { --rest: calc(var(--lead) / 2 - 1px); position: absolute; inset: 6px; pointer-events: none; }
+[data-search="open"] > .phone-find { pointer-events: auto; }
+.phone-ring {
+  --t: 0; position: absolute; top: calc(var(--t) / 2 * 1px); left: calc(50% - 24px + var(--t) / 2 * 1px); width: calc((48 - var(--t)) * 1px); height: calc((48 - var(--t)) * 1px);
+  border-radius: var(--radius-circle); background: var(--foreground);
+  transform: translate(var(--rest), -1px) scale(calc((18 - var(--t)) / (48 - var(--t))));
 }
-[data-search="open"] > .phone-find {
-  width: calc(100% - 12px); height: 48px; transform: translate(-50%, -50%); border-color: var(--ring); background: var(--background); pointer-events: auto;
-  animation: find-in .6s ease-in-out both;
+.phone-ring.in { --t: 4; background: var(--header-ground, var(--card)); }
+.phone-ring.l { --side: -1; }
+.phone-ring.r { --side: 1; }
+.phone-ring.m { left: 24px; width: calc(100% - 48px); border-radius: 0; transform: translate(var(--rest), -1px) scale(0, calc((18 - var(--t)) / (48 - var(--t)))); }
+[data-search="open"] .phone-ring { transform: translateX(calc(var(--side) * (50cqi - 24px))); animation: disc-in .6s backwards; }
+[data-search="open"] .phone-ring.m { transform: none; animation-name: band-in; }
+[data-search="shut"] .phone-ring { animation: disc-out .8s ease-in-out backwards; }
+[data-search="shut"] .phone-ring.m { animation-name: band-out; }
+@keyframes disc-in {
+  from {
+    transform: translate(calc(var(--side) * var(--from-x, 0px) + var(--from-c, var(--rest))), var(--from-y, -1px)) scale(calc((var(--from-w, 18) - var(--t)) / (48 - var(--t))), calc((var(--from-h, 18) - var(--t)) / (48 - var(--t))));
+    animation-timing-function: ease-in;
+  }
+  30% { transform: translate(calc(var(--side) * (22cqi - 11px)), 0) scale(calc((50 - var(--t)) / (48 - var(--t)))); animation-timing-function: ease-out; }
+  60% { transform: translate(calc(var(--side) * (50cqi - 20px)), 0) scale(calc((47 - var(--t)) / (48 - var(--t)))); animation-timing-function: ease-in-out; }
+  to { transform: translate(calc(var(--side) * (50cqi - 24px)), 0) scale(1); }
 }
-[data-search="shut"] > .phone-find { animation: find-out .8s ease-in-out both; }
-@keyframes find-in {
-  from { width: var(--from-w, 18px); height: var(--from-h, 18px); transform: translate(calc(-50% - 1px), calc(-50% - 1px)); border-color: var(--foreground); background: var(--header-ground, var(--card)); }
-  30% { height: 50px; border-color: var(--foreground); }
-  60% { width: calc(100% - 5px); height: 47px; transform: translate(-50%, -50%); }
-  to { width: calc(100% - 12px); height: 48px; transform: translate(-50%, -50%); }
+@keyframes band-in {
+  from { transform: translate(var(--from-c, var(--rest)), var(--from-y, -1px)) scale(var(--from-m, 0), calc((var(--from-h, 18) - var(--t)) / (48 - var(--t)))); animation-timing-function: ease-in; }
+  30% { transform: translate(0, 0) scale(.44, calc((50 - var(--t)) / (48 - var(--t)))); animation-timing-function: ease-out; }
+  60% { transform: translate(0, 0) scale(1.02, calc((47 - var(--t)) / (48 - var(--t)))); animation-timing-function: ease-in-out; }
+  to { transform: translate(0, 0) scale(1); }
 }
-@keyframes find-out {
-  from { width: var(--from-w, calc(100% - 12px)); height: var(--from-h, 48px); transform: translate(-50%, -50%); border-color: var(--ring); background: var(--background); }
-  50% { width: 14px; height: 22px; transform: translate(calc(-50% - 1px), calc(-50% - 1px)); border-color: var(--foreground); }
-  75% { width: 20px; height: 16px; }
-  to { width: 18px; height: 18px; transform: translate(calc(-50% - 1px), calc(-50% - 1px)); border-color: var(--foreground); background: var(--header-ground, var(--card)); }
+@keyframes disc-out {
+  from { transform: translate(calc(var(--side) * var(--from-x, calc(50cqi - 24px)) + var(--from-c, 0px)), var(--from-y, 0px)) scale(calc((var(--from-w, 48) - var(--t)) / (48 - var(--t))), calc((var(--from-h, 48) - var(--t)) / (48 - var(--t)))); }
+  50% { transform: translate(var(--rest), -1px) scale(calc((14 - var(--t)) / (48 - var(--t))), calc((22 - var(--t)) / (48 - var(--t)))); }
+  75% { transform: translate(var(--rest), -1px) scale(calc((20 - var(--t)) / (48 - var(--t))), calc((16 - var(--t)) / (48 - var(--t)))); }
+  to { transform: translate(var(--rest), -1px) scale(calc((18 - var(--t)) / (48 - var(--t)))); }
 }
-/* Its handle, on a square as tall as the ring at its right end: on the curve at any width. */
-.phone-find-cap { position: absolute; top: -2px; right: -2px; height: calc(100% + 4px); aspect-ratio: 1; pointer-events: none; }
-.phone-find-cap > i {
-  position: absolute; top: 83%; left: 83%; width: 42%; height: 2.2px; margin-top: -1.1px; border-radius: 2px;
-  background: var(--foreground); transform-origin: 0 50%; transform: rotate(45deg);
+@keyframes band-out {
+  from { transform: translate(var(--from-c, 0px), var(--from-y, 0px)) scale(var(--from-m, 1), calc((var(--from-h, 48) - var(--t)) / (48 - var(--t)))); }
+  50% { transform: translate(var(--rest), -1px) scale(0, calc((22 - var(--t)) / (48 - var(--t)))); }
+  to { transform: translate(var(--rest), -1px) scale(0, calc((18 - var(--t)) / (48 - var(--t)))); }
 }
-[data-search="open"] .phone-find-cap > i { transform: rotate(45deg) scaleX(0); animation: handle-in .6s ease-in-out both; }
-[data-search="shut"] .phone-find-cap > i { animation: handle-out .8s ease-in-out both; }
-@keyframes handle-in { from { transform: rotate(45deg) scaleX(1); } 35%, to { transform: rotate(45deg) scaleX(0); } }
-@keyframes handle-out { from, 34% { transform: rotate(45deg) scaleX(0); } 58% { transform: rotate(45deg) scaleX(1.25); } 78% { transform: rotate(45deg) scaleX(.92); } to { transform: rotate(45deg) scaleX(1); } }
-/* What stands in the box is there from the start, and shows as the ring uncovers it. */
-.phone-find-clip { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius-pill); visibility: hidden; }
-[data-search="open"] .phone-find-clip { visibility: visible; }
-[data-search="shut"] .phone-find-clip { animation: clip-out .8s both; }
-@keyframes clip-out { from, 42% { visibility: visible; } 43%, to { visibility: hidden; } }
+/* Its handle, behind the ring: a third of the ring out from its middle, both ways. */
+.phone-find-handle {
+  --at: translate(calc(var(--rest) + 6px), 5px) rotate(45deg); position: absolute; top: 50%; left: 50%; width: 7.6px; height: 2.2px; margin-top: -1.1px;
+  border-radius: 2px; background: var(--foreground); transform-origin: 0 50%; transform: var(--at);
+}
+[data-search="open"] .phone-find-handle { transform: translate(16cqi, 16px) rotate(45deg) scaleX(0); animation: handle-in .14s ease-in backwards; }
+[data-search="shut"] .phone-find-handle { animation: handle-out .8s ease-in-out backwards; }
+@keyframes handle-in { from { transform: var(--at) scaleX(1); } to { transform: translate(16cqi, 16px) rotate(45deg) scaleX(0); } }
+@keyframes handle-out { from, 46% { transform: var(--at) scaleX(0); } 62% { transform: var(--at) scaleX(1.25); } 78% { transform: var(--at) scaleX(.92); } to { transform: var(--at) scaleX(1); } }
+/* What stands in the box, and the line it has while it is typed in, come as the ring has reached them. */
+.phone-find-clip { position: absolute; inset: 2px; overflow: hidden; border-radius: var(--radius-pill); background: var(--background); visibility: hidden; }
+.phone-find-line { position: absolute; inset: 0; border: 2px solid var(--ring); border-radius: var(--radius-pill); opacity: 0; pointer-events: none; }
+[data-search="open"] .phone-find-clip { visibility: visible; animation: show .16s ease-out .32s backwards; }
+[data-search="open"] .phone-find-line { opacity: 1; animation: show .1s ease-out .5s backwards; }
+[data-search="shut"] .phone-find-clip { animation: hide .07s linear backwards, gone .07s step-end backwards; }
+[data-search="shut"] .phone-find-line { animation: hide .07s linear backwards; }
+@keyframes show { from { opacity: 0; } to { opacity: 1; } }
+@keyframes hide { from { opacity: 1; } to { opacity: 0; } }
+@keyframes gone { from { visibility: visible; } to { visibility: hidden; } }
 /* The button at its end pops up once the ring has come that far; its line is drawn from the middle. */
 .phone-go {
   position: absolute; top: 0; right: 0; bottom: 0; display: grid; place-items: center; width: 52px; padding: 0 4px 0 0; border: 0;
@@ -126,18 +161,23 @@
 @media (hover: hover) { .phone-go:hover { background: var(--secondary); } }
 .phone-go:active { background: var(--secondary); }
 .phone-go:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -4px; }
-[data-search="open"] .phone-go::before { animation: line-in .4s ease-in-out .32s both; }
-[data-search="open"] .phone-go > svg { animation: pop-in .5s ease-in-out .32s both; }
-[data-search="shut"] .phone-go::before { animation: line-out .15s ease-in-out both; }
-[data-search="shut"] .phone-go > svg { animation: pop-out .15s ease-in-out both; }
+[data-search="open"] .phone-go::before { animation: line-in .4s ease-in-out .32s backwards; }
+[data-search="open"] .phone-go > svg { animation: pop-in .5s ease-in-out .32s backwards; }
+[data-search="shut"] .phone-go::before { animation: line-out .15s ease-in-out backwards; }
+[data-search="shut"] .phone-go > svg { animation: pop-out .15s ease-in-out backwards; }
 @keyframes line-in { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @keyframes line-out { from { transform: scaleY(1); } to { transform: scaleY(0); } }
 @keyframes pop-in { from { transform: scale(0); } 50% { transform: scale(1.2); } 75% { transform: scale(.94); } to { transform: scale(1); } }
 @keyframes pop-out { from { transform: scale(1); } to { transform: scale(0); } }
 @media (prefers-reduced-motion: reduce) {
-  .phone-here > span, .phone-find, .phone-find-cap > i, .phone-find-clip, .phone-go::before, .phone-go > svg { animation: none !important; }
+  .phone-here > span, .phone-ring, .phone-find-handle, .phone-find-clip, .phone-find-line, .phone-go::before, .phone-go > svg { animation: none !important; }
   .phone-here > .out { display: none; }
 }
+
+/* Its lists slide out from behind its edge and back (menu.tsx's touch), moved whole by the graphics chip where the other
+   lists are uncovered (a clip is painted again every frame). */
+@keyframes list-rise { from { transform: translateY(var(--behind)); } 70% { transform: translateY(calc(var(--behind) * -.012)); } to { transform: translateY(0); } }
+@keyframes list-sink { from { transform: translateY(0); } to { transform: translateY(var(--behind)); } }
 
 /* The app's search box (search-field.tsx) in the ring: the ring is its frame. (16px words: under that a phone zooms the
    page in on a box as it is typed in.) Its suggestions stand over the bar, or under it at the window's top, 4px off. */

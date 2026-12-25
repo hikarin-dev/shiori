@@ -72,12 +72,19 @@ test('one inset for everything in it, 16px off the window, at every phone width;
       return {
         bar: [bar.left, innerWidth - bar.right, innerHeight - bar.bottom, bar.height],
         size: items.map((r) => [r.width, r.height]), top: items.map((r) => r.top - bar.top), ends: [items[0].left - bar.left, bar.right - items.at(-1).right],
+        logo: (() => {
+          const el = document.querySelector('.phone-bar .brand-icon'), l = box(el), round = parseFloat(getComputedStyle(el).borderTopLeftRadius);
+          const x = l.left - bar.left + round - 30, y = l.top - bar.top + round - 30;   // its corner's centre from the end's own
+          return { over: l.top - bar.top, under: bar.bottom - l.bottom, corner: 30 - Math.hypot(x, y) - round };
+        })(),
         even: Math.max(...gaps) - Math.min(...gaps), wide: document.documentElement.scrollWidth - innerWidth, header: document.querySelectorAll('.app-header').length,
       };
     });
     assert.deepEqual(at.bar, [16, 16, 16, 60], `${width}: where it stands`);
     assert.deepEqual(at.size, Array(5).fill([48, 48]), `${width}: five round items`);
-    assert.deepEqual([...at.top, ...at.ends], Array(7).fill(6), `${width}: 6px in on every side`);
+    assert.deepEqual([...at.top, at.ends[1]], Array(6).fill(6), `${width}: 6px in on every side`);
+    // The logo, a square in a round end: its corners as far from the bar's curve as it is from the edges over and under it.
+    assert.ok(Math.abs(at.logo.over - 16) < 0.1 && Math.abs(at.logo.under - 16) < 0.1 && Math.abs(at.logo.corner - 16) < 0.1, `${width}: 16px round the logo (${JSON.stringify(at.logo)})`);
     assert.ok(at.even < 0.1, `${width}: evenly apart`);
     assert.deepEqual([at.wide, at.header], [0, 0], `${width}: nothing sideways, no header`);
   }
@@ -108,13 +115,14 @@ test('every page has it, its own icon in it, and its last line clear of it', { s
 test('the ring opens into the search box, 6px in all round; turned back half way it goes on from there; Escape, Enter and a press outside close it', { skip: !chromePath() }, async (t) => {
   const page = await open(t, '/library');
   await page.waitForSelector('.card');
-  const ring = () => page.$eval('.phone-find', (el) => { const r = el.getBoundingClientRect(), b = el.parentElement.getBoundingClientRect(); return { insets: [r.left - b.left, r.top - b.top, b.right - r.right, b.bottom - r.bottom], w: r.width, h: r.height }; });
+  // (Its two ends, drawn apart: phone-bar.css.)
+  const ring = () => page.$eval('.phone-find', (el) => { const [l, e] = [...el.querySelectorAll('.phone-ring.out:not(.m)')].map((d) => d.getBoundingClientRect()), r = { left: l.left, top: l.top, right: e.right, bottom: e.bottom, width: e.right - l.left, height: l.height }, b = el.parentElement.getBoundingClientRect(); return { insets: [r.left - b.left, r.top - b.top, b.right - r.right, b.bottom - r.bottom], w: r.width, h: r.height }; });
   const small = await ring();
-  assert.deepEqual([small.w, small.h], [18, 18]);
+  assert.deepEqual([small.w, small.h].map(Math.round), [18, 18]);
   await page.click('#phoneSearch');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'searchBox', 'the box is typed in at once');
   await still(page);
-  assert.deepEqual((await ring()).insets, [6, 6, 6, 6]);
+  assert.deepEqual((await ring()).insets.map((n) => +n.toFixed(2)), [6, 6, 6, 6]);
   await shot(page, 'search-open');
   assert.equal(await page.$eval('#searchBox', (el) => getComputedStyle(el).fontSize), '16px', 'a phone does not zoom in on it');
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.phone-item')].every((el) => !!el.closest('[inert]'))), true, 'what the box covers is out of reach');
@@ -139,9 +147,9 @@ test('the ring opens into the search box, 6px in all round; turned back half way
   await page.click('#phoneSearch');
   await sleep(150);
   const jump = await page.evaluate(() => {
-    const el = document.querySelector('.phone-find'), was = el.getBoundingClientRect().width;
+    const [l, r] = document.querySelectorAll('.phone-ring.out:not(.m)'), wide = () => r.getBoundingClientRect().right - l.getBoundingClientRect().left, was = wide();
     document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-    return [was, el.getBoundingClientRect().width, document.querySelector('.phone-bar').dataset.search];
+    return [was, wide(), document.querySelector('.phone-bar').dataset.search];
   });
   assert.equal(jump[2], 'shut', 'a press outside closes it');
   assert.ok(jump[0] > 20 && Math.abs(jump[0] - jump[1]) < 3, `no jump: ${jump}`);
@@ -280,3 +288,57 @@ for (const look of [['classic', 'dark'], ['mochi', 'dark'], ['marshmallow', 'dar
     await shot(page, `look-${look.join('-')}`);
   });
 }
+
+// The owner (2026-12-25): "the animation of the navbar's search and dropdown are also quite laggy". What moves is moved by
+// the graphics chip alone: a transform or an opacity, never a size, a place or a clip, which is laid out or painted again
+// every frame; and the lists are built before they are pressed for.
+test('the search and the lists move by transform and opacity alone, and the lists are there before the press', { skip: !chromePath() }, async (t) => {
+  const page = await open(t, '/library');
+  await page.waitForSelector('.card');
+  await until(page, () => !!document.querySelector('#phonePlaces') && !!document.querySelector('.import-menu'), null, { what: 'the lists, unopened' });
+  assert.equal(await page.$eval('#phonePlaces', (el) => el.checkVisibility()), false);
+  const eased = () => page.evaluate(() => [...new Set(document.getAnimations().filter((a) => a.playState === 'running' && a.effect.target.closest('.phone-find, [data-slot="menu"][data-variant^="touch"]') && !a.effect.target.closest('.search-wrap, [data-slot="menu-item"]'))
+    .flatMap((a) => a.effect.getKeyframes().flatMap((k) => Object.keys(k))).filter((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k)))].sort());
+  await page.evaluate(() => document.querySelector('#phoneSearch').click());
+  assert.deepEqual(await eased(), ['opacity', 'transform'], 'the search opening');
+  await still(page);
+  await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  assert.deepEqual(await eased(), ['opacity', 'transform', 'visibility'], 'and closing (its contents gone at once when faded)');
+  await still(page);
+  await page.click('#phoneHere');
+  assert.deepEqual(await eased(), ['transform'], 'a list opening');
+  await until(page, () => !document.querySelector('#phonePlaces').getAnimations().some((a) => a.playState === 'running'), null, { what: 'the list open' });
+  await page.keyboard.press('Escape');
+  await until(page, () => !document.querySelector('#phonePlaces').checkVisibility(), null, { what: 'the list gone' });
+});
+
+// Where Shiori can't be installed (http from another device: Shiori Desktop's library on the home network), a switch
+// gives it the whole screen, from the press itself, and at the first press of each visit after; left, it stays left.
+test('Settings: Full screen, on a page that no browser would install; taken again at the next visit\'s first press', { skip: !chromePath() }, async (t) => {
+  const page = await open(t, '/settings');
+  await page.click('#navAppearance');
+  await page.waitForSelector('#fullScreen');
+  const full = () => page.evaluate(() => !!document.fullscreenElement);
+  const press = async () => (await page.evaluateHandle(() => document.querySelector('#fullScreen').parentElement.querySelector('[role="switch"]'))).click();
+  const pressed = async (on, what) => { await until(page, (on) => !!document.fullscreenElement === on, on, { what }); };
+  await press();
+  await pressed(true, 'the whole screen');
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#phoneSearch');
+  assert.equal(await full(), false, 'a browser gives it only at a press');
+  await page.click('.phone-title');
+  await pressed(true, 'taken again');
+  await page.evaluate(() => document.exitFullscreen());
+  await pressed(false, 'left');
+  await page.click('.phone-title');
+  await sleep(300);
+  assert.equal(await full(), false, 'left by the person, it stays left');
+  await page.click('#navAppearance');
+  await page.waitForSelector('#fullScreen');
+  await press();
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#phoneSearch');
+  await page.click('.phone-title');
+  await sleep(300);
+  assert.equal(await full(), false, 'switched off');
+});

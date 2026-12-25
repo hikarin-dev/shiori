@@ -393,6 +393,8 @@ export default {
   'set.dock_desc': 'Where the bar stands on a phone.',
   'set.dock_bottom': 'Bottom',
   'set.dock_top': 'Top',
+  'set.fullscreen': 'Full screen',
+  'set.fullscreen_desc': 'Hide the browser\'s bars and the status bar.',
   'set.border': 'Borders',
   'set.border_desc': 'How cards and sections stand out.',
   'set.border_solid': 'Solid',

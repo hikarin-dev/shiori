@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': 'Position de la barre sur téléphone.',
   'set.dock_bottom': 'En bas',
   'set.dock_top': 'En haut',
+  'set.fullscreen': 'Plein écran',
+  'set.fullscreen_desc': 'Masque les barres du navigateur et la barre d’état.',
   'set.border': 'Bordures',
   'set.border_desc': 'Comment les cartes et les sections se détachent.',
   'set.border_solid': 'Trait',

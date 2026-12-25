@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': 'Vị trí của thanh trên điện thoại.',
   'set.dock_bottom': 'Dưới',
   'set.dock_top': 'Trên',
+  'set.fullscreen': 'Toàn màn hình',
+  'set.fullscreen_desc': 'Ẩn các thanh của trình duyệt và thanh trạng thái.',
   'set.border': 'Viền',
   'set.border_desc': 'Cách thẻ và các mục nổi bật.',
   'set.border_solid': 'Nét liền',

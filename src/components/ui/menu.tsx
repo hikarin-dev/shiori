@@ -36,20 +36,20 @@ import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { ContextMenu as ContextMenuPrimitive } from '@base-ui/react/context-menu';
 import { cva } from 'class-variance-authority';
 import { POSITIONER } from './popover';
-import { FRAME, LIT, ROW, STANDING, STAND_OFF, UNROLL, UNROLL_BY_SIDE } from './dropdown';
+import { FRAME, LIT, ROW, RISE, RISE_CUT, STANDING, STAND_OFF, UNROLL, UNROLL_BY_SIDE } from './dropdown';
 import { Kbd } from './kbd';
 import { Separator } from './separator';
 import { cn } from '@/lib/utils';
 
 type Variant = 'context' | 'checklist' | 'touch' | 'touch-wide';
 
-const popup = cva(cn(FRAME, STANDING, 'p-(--list-inset)', UNROLL, UNROLL_BY_SIDE), {
+const popup = cva(cn(FRAME, STANDING, 'p-(--list-inset)'), {
   variants: {
     variant: {
-      context: 'max-w-[320px]',
-      checklist: 'w-[290px]',
-      touch: 'scroll-box max-h-(--available-height) min-w-[200px]',
-      'touch-wide': 'scroll-box max-h-(--available-height) w-(--anchor-width)',
+      context: cn(UNROLL, UNROLL_BY_SIDE, 'max-w-[320px]'),
+      checklist: cn(UNROLL, UNROLL_BY_SIDE, 'w-[290px]'),
+      touch: cn(RISE, 'scroll-box max-h-(--available-height) min-w-[200px]'),
+      'touch-wide': cn(RISE, 'scroll-box max-h-(--available-height) w-(--anchor-width)'),
     },
   },
 });
@@ -134,9 +134,11 @@ function MenuContent({ variant = 'context', side = 'bottom', align = 'start', co
   const atPoint = useMemo(() => (x == null || y == null ? null : { getBoundingClientRect: () => DOMRect.fromRect({ x, y, width: 0, height: 0 }) }), [x, y]);
   const place = context ? AT_POINTER : atPoint ? AT_POINT : { side, align, sideOffset: STAND_OFF };
   const at = anchor ?? atPoint;
+  const touch = variant === 'touch' || variant === 'touch-wide';
+  // (A phone's bar's lists are there before they are opened: built in the press, they came late.)
   return (
-    <MenuPrimitive.Portal>
-      <Positioner {...POSITIONER} {...place} {...(at ? { anchor: at } : {})} className="z-menu">
+    <MenuPrimitive.Portal keepMounted={touch}>
+      <Positioner {...POSITIONER} {...place} {...(at ? { anchor: at } : {})} className={cn('z-menu', touch && RISE_CUT)}>
         <MenuPrimitive.Popup data-slot="menu" data-variant={variant} className={cn(popup({ variant }), className)} {...props} />
       </Positioner>
     </MenuPrimitive.Portal>

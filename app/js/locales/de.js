@@ -361,6 +361,8 @@ export default {
   'set.dock_desc': 'Wo die Leiste auf dem Handy steht.',
   'set.dock_bottom': 'Unten',
   'set.dock_top': 'Oben',
+  'set.fullscreen': 'Vollbild',
+  'set.fullscreen_desc': 'Blendet die Leisten des Browsers und die Statusleiste aus.',
   'set.border': 'Rahmen',
   'set.border_desc': 'Wie Karten und Abschnitte hervortreten.',
   'set.border_solid': 'Linie',
