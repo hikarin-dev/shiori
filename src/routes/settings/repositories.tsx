@@ -5,6 +5,7 @@
 //     to choose has a gear that opens them (source-settings.tsx). A box above narrows
 //     the list as it is typed in, by name or site. A source's version tag says, under the pointer, which repository
 //     added it; one whose repository was removed stays among the installed.
+//     Installed ones that wait for something the person turns on are greyed, under one line that says it, with its button.
 //   - Repositories: a box to paste a repository's address into, and each one added, to be removed.
 // It does the work (src/sources/repositories.ts) and answers how things stand; what was installed is
 // listed by the engine at once (Settings → Browse, the Browse page). The repositories are asked again as the page is
@@ -20,13 +21,16 @@ import { Input } from '@/components/ui/input';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { confirmNotice } from '@/lib/gallery-actions';
 import { useT } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import { Section } from './parts';
 import { SourceIcon } from './source-icon';
 import { SourceSettings, type SourceSetting } from './source-settings';
 
 type Offer = { id: string; name: string; names?: Record<string, string>; adult: boolean; site: string; installed: string | null; version: string; from: string; by: string; update?: true; unavailable?: 'update' | 'here'; settings?: true };
 type Repository = { url: string; name: string; failed?: true };
-type State = { repositories: Repository[]; sources: Offer[] };
+// (Installed ones that wait for something the person turns on, in the words of the helper they wait in, by language.)
+type Waiting = { ids: string[]; says: Record<string, string>; does: Record<string, string> };
+type State = { repositories: Repository[]; sources: Offer[]; waiting?: Waiting };
 type Answer = { ok: true; state: State; settings?: SourceSetting[] } | { ok: false; code: string; hosts?: string[] };
 type Ask = (action: string, ...args: unknown[]) => Promise<Answer>;
 const inWindow = sourceRepositories as unknown as Ask | null;
@@ -118,12 +122,13 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
   const found = sorted.filter(({ words }) => words.includes(wanted)).map(({ source }) => source);
   const groups = [{ key: 'installed', sources: found.filter((s) => s.installed !== null) }, { key: 'available', sources: found.filter((s) => s.installed === null) }].filter((g) => g.sources.length);
 
+  const waiting = state?.waiting, inWords = (words: Record<string, string>) => words[lang] ?? words.en;
   const line = (at: string) => failed?.at === at && <span role="alert" className="text-11.5 leading-[1.6] text-destructive">{failed.line}</span>;
   const row = (s: Offer) => {
-    const name = nameIn(s), here = s.installed !== null;
+    const name = nameIn(s), here = s.installed !== null, waits = here && !!waiting?.ids.includes(s.id);
     return (
-      <div key={s.id} role="listitem" data-offer={s.id} className={ROW}>
-        <div className="grid min-w-0 flex-[1_1_150px] gap-[2px]">
+      <div key={s.id} role="listitem" data-offer={s.id} data-waits={waits || undefined} className={ROW}>
+        <div className={cn('grid min-w-0 flex-[1_1_150px] gap-[2px]', waits && 'opacity-45 grayscale')}>
           <span className="flex min-w-0 items-center gap-[8px] text-12 leading-[1.45] font-semibold text-foreground">
             <SourceIcon source={s.id} />
             <span className="flex min-w-0 flex-wrap items-center gap-x-[6px] gap-y-[2px] [overflow-wrap:anywhere]">
@@ -169,6 +174,12 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
         {groups.map(({ key, sources }) => (
           <div key={key} data-group={key}>
             <h3 id={`sources-${key}`} className={`m-0 border-0 border-t border-solid border-border bg-surface-subtle py-[7px] text-11 leading-[1.5] font-semibold text-muted-foreground ${PAD}`}>{t(`repo.${key}`)}</h3>
+            {key === 'installed' && waiting && (
+              <div data-slot="sources-waiting" className={ROW}>
+                <p className="m-0 min-w-0 flex-[1_1_150px] text-11.5 leading-[1.6] text-warning">{inWords(waiting.says)}</p>
+                <Button variant="solid" size="sm" coarse="40" className="ml-auto flex-none" data-action="allow" disabled={!!busy} onClick={() => run('waiting', t('repo.err.failed'), 'allow')}>{inWords(waiting.does)}</Button>
+              </div>
+            )}
             <div role="list" aria-labelledby={`sources-${key}`}>{sources.map(row)}</div>
           </div>
         ))}
