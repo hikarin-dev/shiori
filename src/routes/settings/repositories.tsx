@@ -78,7 +78,8 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
     if (live.current) {
       setBusy('');
       if (answer.ok) setState(answer.state);
-      else if (answer.code !== 'hosts') setFailed({ at, line: ERRORS.includes(answer.code) && at === 'add' ? t(`repo.err.${answer.code}`) : line });
+      // (Asked something on the way, the person said no: nothing failed.)
+      else if (answer.code !== 'hosts' && answer.code !== 'declined') setFailed({ at, line: ERRORS.includes(answer.code) && at === 'add' ? t(`repo.err.${answer.code}`) : line });
     }
     return answer;
   }, [t, ask]);

@@ -18,6 +18,8 @@ export interface Host {
   gives: readonly string[];
   /** What it asks of every source, whatever the source says of itself: a need, as a source's own are. */
   asks?: readonly string[];
+  /** What it doesn't give yet and has the person let it, as they install a source: a source that needs it can be installed. */
+  grants?: readonly string[];
   /** Why it can't give a need it knows. */
   lacks: Record<string, string>;
   /** Why a source with a sign-in runs signed out in it, or null where it signs in. */
@@ -110,7 +112,7 @@ export function readWorking(parts: Parts, host: Host, gives: string[] = []): Omi
  * a need this one doesn't know), `here` for a need it knows it doesn't give.
  */
 export function cantRun(entry: { spec?: unknown; needs?: unknown }, host: Host): false | 'update' | 'here' {
-  const lacking = [...(host.asks ?? []), ...(Array.isArray(entry.needs) ? entry.needs.map(String) : [])].filter((need) => !host.gives.includes(need));
+  const lacking = [...(host.asks ?? []), ...(Array.isArray(entry.needs) ? entry.needs.map(String) : [])].filter((need) => !host.gives.includes(need) && !host.grants?.includes(need));
   if (specReason(entry.spec, host) || lacking.some((need) => !(need in host.lacks))) return 'update';
   return lacking.length ? 'here' : false;
 }
