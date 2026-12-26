@@ -116,7 +116,8 @@ test('the overview, reached from the library by a change of route: a row moved a
   const quiet = (what, seen) => { assert.deepEqual(seen.animated, [], `${what}: no layer is there for an animation`); assert.deepEqual(seen.gained, [], `${what}: nothing got a layer`); };
   const row = `.ch-row[data-chapter-id="${base + PARTS.S2}"]`;
   await page.hover(`${row} .ch-main`);
-  const moved = await watch.during(() => page.click(`${row} [data-up]`));
+  // (The last chapter is listed first, so it goes down.)
+  const moved = await watch.during(() => page.click(`${row} [data-down]`));
   assert.ok(moved.running.length > 0, 'met mid-way, the rows sliding');
   quiet('a row moved by its arrow', moved);
   await page.mouse.move(640, 880);
