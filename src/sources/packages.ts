@@ -16,6 +16,8 @@ export interface Host {
   name: string;
   /** What it gives beyond requests (`needs`): site pages that ask for a source, or earn it a token or a pass. */
   gives: readonly string[];
+  /** What it asks of every source, whatever the source says of itself: a need, as a source's own are. */
+  asks?: readonly string[];
   /** Why it can't give a need it knows. */
   lacks: Record<string, string>;
   /** Why a source with a sign-in runs signed out in it, or null where it signs in. */
@@ -108,7 +110,7 @@ export function readWorking(parts: Parts, host: Host, gives: string[] = []): Omi
  * a need this one doesn't know), `here` for a need it knows it doesn't give.
  */
 export function cantRun(entry: { spec?: unknown; needs?: unknown }, host: Host): false | 'update' | 'here' {
-  const lacking = (Array.isArray(entry.needs) ? entry.needs.map(String) : []).filter((need) => !host.gives.includes(need));
+  const lacking = [...(host.asks ?? []), ...(Array.isArray(entry.needs) ? entry.needs.map(String) : [])].filter((need) => !host.gives.includes(need));
   if (specReason(entry.spec, host) || lacking.some((need) => !(need in host.lacks))) return 'update';
   return lacking.length ? 'here' : false;
 }
@@ -134,7 +136,7 @@ function fromFiles({ manifest, script, page, capture }: Parts, faultsOf: typeof 
 // What it can't do here (H6), and what it runs without.
 function ruled({ manifest, script, page, capture }: Found, indexNeeds: unknown, host: Host, gives: string[] = []): Installed {
   const declared = [(manifest as Partial<Published>).needs, indexNeeds].flatMap((needs) => (Array.isArray(needs) ? needs.map(String) : []));
-  const needs = [...new Set([...needsOf(manifest), ...declared])].filter((need) => !host.gives.includes(need) && !gives.includes(need));
+  const needs = [...new Set([...(host.asks ?? []), ...needsOf(manifest), ...declared])].filter((need) => !host.gives.includes(need) && !gives.includes(need));
   const unavailable = needs.map((need) => ({ why: need in host.lacks ? need : 'needs', says: host.lacks[need] ?? `it needs "${need}", which this ${host.name} doesn't know: it needs an update` }));
   const signedOut = manifest.auth ? host.signedOut(manifest) : null;
   return {
