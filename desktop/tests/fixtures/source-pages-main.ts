@@ -123,6 +123,11 @@ app.whenReady().then(async () => {
     result.afterIdle = onSite().length;
     result.reopened = await ask('late', 'after');
     result.madeAfterIdle = made.length - count;
+    // The site's page, left with a service worker, closed and opened again.
+    const first = await ask('worker', 'one');
+    hand.move(IDLE);
+    await pause(300);
+    result.worker = [first, await ask('worker', 'two')];
     pages.close('pages');
     await pause(300);
     result.afterClose = onSite().length;

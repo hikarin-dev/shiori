@@ -99,7 +99,14 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
         page(html(`${CLIENT}
           setTimeout(() => { window.open('https://www.example.org/other'); location.href = 'https://elsewhere.example.net/'; }, 50);`,
         `<img src="https://localhost:${site!.port}/private"><img src="https://counter.example.net/hit.png"><link rel="stylesheet" href="https://fonts.example.net/face.css">`));
-      } else if (path === '/away') res.writeHead(302, { location: 'https://elsewhere.example.net/x' }).end();
+      // A page that leaves a service worker behind, which answers every later visit with a page of its own.
+      } else if (path === '/worker') page(html(`${CLIENT}
+        siteClient.pages = async (v) => { await navigator.serviceWorker.ready; return { items: [{ ref: v, title: document.title }], cookie: '' }; };
+        navigator.serviceWorker.register('/worker.js');`));
+      else if (path === '/worker.js') { res.setHeader('content-type', 'text/javascript'); res.end(`addEventListener('fetch', (e) => {
+        if (e.request.mode === 'navigate') e.respondWith(new Response('<!doctype html><title>You are offline</title>', { headers: { 'content-type': 'text/html' } }));
+      });`); }
+      else if (path === '/away') res.writeHead(302, { location: 'https://elsewhere.example.net/x' }).end();
       else if (path === '/missing') res.writeHead(404, { 'content-type': 'text/html' }).end('<p>gone');
       else if (path === '/warned') page('<!doctype html><title>Before you go on</title><p>This gallery has a content warning.');
       // A check the site's own script passes by itself in a moment, its pass a cookie kept for the site's own pages
@@ -118,7 +125,7 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
 
     const at = (name: string, path: string, more: Partial<SitePage> = {}): SitePage => ({ name, url: `https://www.example.org${path}`, run: 'read', routes: ['pages'], ...more });
     const direct = manifest({ id: 'pages', pages: [at('early', '/read', { at: 'start' }), at('late', '/read', { at: 'ready' }), at('wander', '/wander', { hosts: ['fonts.example.net'] }),
-      at('away', '/away'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned'), at('waiting', '/read'),
+      at('away', '/away'), at('worker', '/worker'), at('missing', '/missing'), at('slow', '/never'), at('warned', '/warned'), at('waiting', '/read'),
       { name: 'stuck', url: 'https://www.example.org/stuck', earns: 'session' }, { name: 'gone', url: 'https://www.example.org/missing', earns: 'session' }],
       // A sign that reads a page's words: on a page that loaded, by its title and the text it shows.
       signs: [{ is: 'check', text: 'content warning', page: '{url}' }, { is: 'check', text: 'not a bot' }] });
@@ -171,6 +178,9 @@ test('a source\'s site pages: its function put in unseen, the session shared, th
       assert.deepEqual(noted.filter(([what]) => what !== 'loaded' && what !== 'during').filter(([what, data]) => !((what === 'post' || what === 'message') && JSON.stringify(data) === '{"ok":"forged"}')), [],
         'only its own forgeries');
     }
+
+    // A service worker the site left at one visit doesn't answer the next in its place.
+    for (const visit of r.worker) assert.deepEqual(visit.ok && visit.value.pages.items[0].title, 'Site', JSON.stringify(visit));
 
     // A function that throws: its code where it gives one, else changed; a route the manifest doesn't list never asked.
     assert.deepEqual([r.locked.ok, r.locked.code, r.locked.message], [false, 'sign-in', 'locked']);
