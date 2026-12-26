@@ -152,6 +152,13 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
     if (!open.win.isDestroyed()) open.win.destroy();
   };
 
+  // Opens the site's page from the site itself: a service worker an earlier visit left may answer in its place, with an
+  // "offline" page of its own.
+  async function visit(contents: WebContents, page: SitePage): Promise<void> {
+    await o.session.clearStorageData({ origin: new URL(page.url).origin, storages: ['serviceworkers'] }).catch(() => {});
+    if (!contents.isDestroyed()) await contents.loadURL(page.url).catch(() => {});
+  }
+
   // A hidden window for `page`, held to its hosts; `refused` hears of a navigation led off the source's.
   function hidden(source: PagedSource, page: SitePage, refused: (why: Failed) => void): BrowserWindow {
     const win = new o.BrowserWindow({ show: false, focusable: false, skipTaskbar: true, webPreferences: {
@@ -242,7 +249,7 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
       }, () => fail(new Failed('unavailable', 'the site\'s page went away while its function was put in')));
     })());
     // (An initial load the page itself leads on to another document is aborted, and isn't a failure.)
-    await contents.loadURL(page.url).catch(() => {});
+    await visit(contents, page);
   }
 
   // `page` opened until a document of it is read as clear of the site's check: each document is read as it's ready (no
@@ -271,7 +278,7 @@ export function sitePages(o: { session: Session; BrowserWindow: typeof BrowserWi
           if (!why) resolve();
           else if (why.code !== 'check') reject(why);
         })());
-        void contents.loadURL(page.url).catch(() => {});
+        void visit(contents, page);
       });
     } finally {
       limit.cancel();
