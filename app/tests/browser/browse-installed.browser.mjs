@@ -132,12 +132,15 @@ function install(spec) {
     surface.changed = (heard) => { state.runner = heard; };
     globalThis.shioriDesktop.repositories = async (action, ...args) => {
       state.repositories.push([action, ...args]);
-      if (action === 'allow') [state.waiting, state.then] = [state.then, undefined];
+      if (action === 'allow' && !args.length) [state.waiting, state.then] = [state.then, undefined];
       if (action === 'icon') return args[0] === 'grown' ? 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=' : null;
       const made = spec.repository.find((s) => s.manifest.id === args[1]);
       if (action === 'add' && !String(args[0]).includes('repo.example.org')) return { ok: false, code: 'no-index' };
       if (action === 'add') added.push(url);
       if (action === 'remove') added.splice(0);
+      // (`asks`: what its host asks first; its yes comes back as `allow`, with what to install.)
+      if (action === 'install' && state.asks) return { ok: false, code: 'ask', asks: state.asks };
+      if (action === 'allow' && args.length) { state.asks = undefined; return globalThis.shioriDesktop.repositories('install', ...args); }
       if (action === 'install') {
         if (has(args[1]) && made.hosts && !args[2]) return { ok: false, code: 'hosts', hosts: made.hosts };
         spec.sources = [...spec.sources.filter((s) => s.manifest.id !== args[1]), { ...made }];
@@ -385,7 +388,21 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
   await answered(page, 'Add');
   await page.evaluate(() => { globalThis.__installed.waiting = { ids: ['plain'], says: { en: 'Turn it on.' }, does: { en: 'Turn on' } };
     globalThis.__installed.then = { ids: ['plain'], says: { en: 'Turn it on for this one.' }, does: { en: 'Turn on' }, each: true }; });
-  for (const id of ['inst', 'plain']) {
+  // Its host asks something first: in the app's dialog, a warning that is no danger; a no leaves it, with nothing said.
+  await page.evaluate(() => { globalThis.__installed.asks = { title: { en: 'Allow it?' }, body: { en: 'On the page that opens.' }, ok: { en: 'Go on' } }; });
+  const asked = async () => {
+    await until(page, () => !document.querySelector('[data-notice="dialog"]') && !!document.querySelector('[data-offer="inst"] [data-action="install"]:not([disabled])'), null, { what: 'inst offered' });
+    await page.click('[data-offer="inst"] [data-action="install"]');
+    await page.waitForSelector('[data-notice="dialog"] [data-slot="notice-icon"].text-warning');
+    return page.$eval('[data-notice="dialog"]', (d) => d.innerText.split(/\n+/));
+  };
+  assert.deepEqual(await asked(), ['Allow it?', 'On the page that opens.', 'Cancel', 'Go on']);
+  await answered(page, 'Cancel');
+  assert.deepEqual(await page.evaluate(() => [document.querySelector('[role="alert"]'), document.querySelector('[data-group="installed"]')]), [null, null]);
+  await asked();
+  await answered(page, 'Go on');
+  await until(page, () => !!document.querySelector('[data-group="installed"] [data-offer="inst"]'), null, { what: 'inst installed' });
+  for (const id of ['plain']) {
     await until(page, (id) => !document.querySelector('[data-notice="dialog"]') && !!document.querySelector(`[data-offer="${id}"] [data-action="install"]:not([disabled])`), id, { what: `${id} offered` });
     await page.click(`[data-offer="${id}"] [data-action="install"]`);
     await until(page, (id) => !!document.querySelector(`[data-group="installed"] [data-offer="${id}"]`), id, { what: `${id} installed` });

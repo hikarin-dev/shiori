@@ -31,8 +31,8 @@ import { cn } from '@/lib/utils';
 const BOX = 'text-12.5 leading-[1.55]';
 const SAYS = 'mt-0 mb-[12px] text-12.5 leading-[1.55] whitespace-pre-line text-muted-foreground';
 
-const TONE_ICON = { danger: TriangleAlert, error: CircleAlert, success: CircleCheck, info: Info } as const;
-const TONE_COLOUR = { danger: 'text-destructive', error: 'text-destructive', success: 'text-success', info: 'text-muted-foreground' } as const;
+const TONE_ICON = { danger: TriangleAlert, warning: TriangleAlert, error: CircleAlert, success: CircleCheck, info: Info } as const;
+const TONE_COLOUR = { danger: 'text-destructive', warning: 'text-warning', error: 'text-destructive', success: 'text-success', info: 'text-muted-foreground' } as const;
 
 function ToneIcon({ tone }: { tone: keyof typeof TONE_ICON }) {
   const Icon = TONE_ICON[tone];

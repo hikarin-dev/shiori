@@ -9,7 +9,7 @@
 // What is not drawing stays here too: an operation's lock on the page behind it.
 import { setNoticeHost } from '@lib/notice.js';
 
-export type Tone = 'danger' | 'error' | 'success' | 'info' | null | undefined;
+export type Tone = 'danger' | 'warning' | 'error' | 'success' | 'info' | null | undefined;
 export type Choice = { value: string; label: string; detail?: string; disabled?: boolean };
 export type Check = { name: string; label: string; checked?: boolean; for?: string };
 // A thing chosen from a dropdown, and what takes the place of a form's lists (notice.js choiceDialog).
