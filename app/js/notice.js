@@ -50,15 +50,15 @@ export function showOperation({ title, body = '', stopLabel, onStop }) {
 //           [main, secondary] for a two-line box
 //   cover   when detail names a gallery: its cover — a url, or a promise of one ('' for none) —
 //           shown at the box's left, like a chapter row
-//   tone    'danger' (destructive confirm), 'error', 'success' or 'info' — an icon beside the title
+//   tone    'danger' (destructive confirm), 'warning', 'error', 'success' or 'info' — an icon beside the title
 // Esc or a click outside cancels, Tab stays inside, the page behind can't scroll.
 function _dialog({ title, body, detail, cover, tone, input, form, toggle, ok, cancel }) {
   return _drawer().dialog({ title, body, detail, cover, tone, input, form, toggle, ok: ok || t('common.ok'), cancel });
 }
 
-// Resolves true when confirmed. `danger` paints OK red and starts focus on Cancel.
-export const confirmDialog = ({ title, body, detail, cover, ok, cancel, danger = false }) =>
-  _dialog({ title, body, detail, cover, tone: danger ? 'danger' : null, ok, cancel: cancel || t('common.cancel') });
+// Resolves true when confirmed. `danger` paints OK red and starts focus on Cancel; `warning` only warns.
+export const confirmDialog = ({ title, body, detail, cover, ok, cancel, danger = false, warning = false }) =>
+  _dialog({ title, body, detail, cover, tone: danger ? 'danger' : warning ? 'warning' : null, ok, cancel: cancel || t('common.cancel') });
 // Resolves once dismissed.
 export const alertDialog = ({ title, body, detail, cover, tone = 'info' }) =>
   _dialog({ title, body, detail, cover, tone });

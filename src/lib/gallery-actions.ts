@@ -22,7 +22,7 @@ export type ShownGallery = {
 };
 
 // notice.js's JSDoc leaves its fields loose; the page asks with these.
-export type Ask = { title: string; body?: string; detail?: string | string[]; cover?: string; ok?: string; cancel?: string; danger?: boolean; tone?: string; value?: string; placeholder?: string };
+export type Ask = { title: string; body?: string; detail?: string | string[]; cover?: string; ok?: string; cancel?: string; danger?: boolean; warning?: boolean; tone?: string; value?: string; placeholder?: string };
 export const confirmNotice = confirmDialog as unknown as (ask: Ask) => Promise<boolean>;
 export const alertNotice = alertDialog as unknown as (ask: Ask) => Promise<void>;
 export const promptNotice = promptDialog as unknown as (ask: Ask) => Promise<string | null>;

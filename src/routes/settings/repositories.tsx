@@ -30,9 +30,10 @@ type Offer = { id: string; name: string; names?: Record<string, string>; adult: 
 type Repository = { url: string; name: string; failed?: true };
 // (Installed ones that wait for something the person turns on, in the words of the helper they wait in, by language:
 // said once over them, or at `each`.)
-type Waiting = { ids: string[]; says: Record<string, string>; does: Record<string, string>; each?: true };
+type Words = Record<string, string>;
+type Waiting = { ids: string[]; says: Words; does: Words; each?: true };
 type State = { repositories: Repository[]; sources: Offer[]; waiting?: Waiting };
-type Answer = { ok: true; state: State; settings?: SourceSetting[] } | { ok: false; code: string; hosts?: string[] };
+type Answer = { ok: true; state: State; settings?: SourceSetting[] } | { ok: false; code: string; hosts?: string[]; /** For 'ask': what the person is asked first, in the helper's words. */ asks?: { title: Words; body: Words; ok: Words } };
 type Ask = (action: string, ...args: unknown[]) => Promise<Answer>;
 const inWindow = sourceRepositories as unknown as Ask | null;
 // (An install fetches a package's files: longer than a word of the bridge's takes.)
@@ -70,9 +71,12 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
     live.current = true;
     const take = (answer: Answer) => { if (live.current && answer.ok) setState(answer.state); return answer; };
     ask('state').then(take).then((answer) => { if (answer.ok && answer.state.repositories.length) return ask('refresh').then(take); return null; }).catch(() => {});
-    // (A helper's may change by a hand elsewhere: what the browser lets it run.)
-    const stop = helper ? onReady(() => { ask('state').then(take).catch(() => {}); }) : null;
-    return () => { live.current = false; stop?.(); };
+    // (A helper's may change by a hand elsewhere, what the browser lets it run: it says so where it is told, and is asked
+    // as the person comes back to this tab.)
+    const again = () => { if (helper && document.visibilityState === 'visible') ask('state').then(take).catch(() => {}); };
+    const stop = onReady(again);
+    document.addEventListener('visibilitychange', again);
+    return () => { live.current = false; stop(); document.removeEventListener('visibilitychange', again); };
   }, [ask, helper]);
 
   // One ask at a time, `at` the row it is of (its button busy meanwhile, and its line where it fails). Whether it was done.
@@ -84,7 +88,7 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
       setBusy('');
       if (answer.ok) setState(answer.state);
       // (Asked something on the way, the person said no: nothing failed.)
-      else if (answer.code !== 'hosts' && answer.code !== 'declined') setFailed({ at, line: ERRORS.includes(answer.code) && at === 'add' ? t(`repo.err.${answer.code}`) : line });
+      else if (!['hosts', 'declined', 'ask'].includes(answer.code)) setFailed({ at, line: ERRORS.includes(answer.code) && at === 'add' ? t(`repo.err.${answer.code}`) : line });
     }
     return answer;
   }, [t, ask]);
@@ -100,7 +104,14 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
   };
   const install = async (source: Offer, accepted?: string[]) => {
     const answer = await run(source.id, t('repo.err.failed'), 'install', source.from, source.id, accepted);
-    if (answer.ok || answer.code !== 'hosts') return;
+    if (answer.ok) return;
+    if (answer.asks) {
+      const { title, body, ok } = answer.asks;
+      // (It installs it once the person has allowed what it opens.)
+      if (await confirmNotice({ title: inWords(title), body: inWords(body), ok: inWords(ok), warning: true })) await run(source.id, t('repo.err.failed'), 'allow', source.from, source.id, accepted);
+      return;
+    }
+    if (answer.code !== 'hosts') return;
     const hosts = answer.hosts ?? [];
     if (await confirmNotice({ title: t('repo.hosts_title', { source: nameIn(source) }), body: t('repo.hosts_body'), detail: hosts.join(', '), ok: t('repo.update') })) await install(source, hosts);
   };
@@ -123,7 +134,7 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
   const found = sorted.filter(({ words }) => words.includes(wanted)).map(({ source }) => source);
   const groups = [{ key: 'installed', sources: found.filter((s) => s.installed !== null) }, { key: 'available', sources: found.filter((s) => s.installed === null) }].filter((g) => g.sources.length);
 
-  const waiting = state?.waiting, inWords = (words: Record<string, string>) => words[lang] ?? words.en;
+  const waiting = state?.waiting, inWords = (words: Words) => words[lang] ?? words.en;
   const allow = ({ does }: Waiting, at: string, name?: string) => <Button variant="solid" size="sm" coarse="40" className="ml-auto flex-none" data-action="allow" aria-label={name && `${inWords(does)}: ${name}`} disabled={!!busy} onClick={() => run(at, t('repo.err.failed'), 'allow')}>{inWords(does)}</Button>;
   const line = (at: string) => failed?.at === at && <span role="alert" className="text-11.5 leading-[1.6] text-destructive">{failed.line}</span>;
   const row = (s: Offer) => {
