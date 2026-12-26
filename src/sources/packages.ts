@@ -117,9 +117,9 @@ export function cantRun(entry: { spec?: unknown; needs?: unknown }, host: Host):
   return lacking.length ? 'here' : false;
 }
 
-/** Whether the person is to let `host` have something its package needs before it is installed (Host `grants`). */
-export const asksFirst = (entry: { needs?: unknown }, host: Host): boolean =>
-  [...(host.asks ?? []), ...(Array.isArray(entry.needs) ? entry.needs.map(String) : [])].some((need) => !host.gives.includes(need) && !!host.grants?.includes(need));
+/** Those of its package's needs the person is to let `host` have before it is installed (Host `grants`). */
+export const asksFirst = (entry: { needs?: unknown }, host: Host): string[] =>
+  [...(host.asks ?? []), ...(Array.isArray(entry.needs) ? entry.needs.map(String) : [])].filter((need) => !host.gives.includes(need) && !!host.grants?.includes(need));
 
 interface Parts { manifest: Uint8Array; script: Uint8Array; page?: Uint8Array | undefined; capture?: Uint8Array | undefined }
 interface Found { manifest: Manifest; script: string; page?: string; capture?: string }

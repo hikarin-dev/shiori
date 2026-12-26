@@ -28,8 +28,9 @@ import { SourceSettings, type SourceSetting } from './source-settings';
 
 type Offer = { id: string; name: string; names?: Record<string, string>; adult: boolean; site: string; installed: string | null; version: string; from: string; by: string; update?: true; unavailable?: 'update' | 'here'; settings?: true };
 type Repository = { url: string; name: string; failed?: true };
-// (Installed ones that wait for something the person turns on, in the words of the helper they wait in, by language.)
-type Waiting = { ids: string[]; says: Record<string, string>; does: Record<string, string> };
+// (Installed ones that wait for something the person turns on, in the words of the helper they wait in, by language:
+// said once over them, or at `each`.)
+type Waiting = { ids: string[]; says: Record<string, string>; does: Record<string, string>; each?: true };
 type State = { repositories: Repository[]; sources: Offer[]; waiting?: Waiting };
 type Answer = { ok: true; state: State; settings?: SourceSetting[] } | { ok: false; code: string; hosts?: string[] };
 type Ask = (action: string, ...args: unknown[]) => Promise<Answer>;
@@ -123,13 +124,14 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
   const groups = [{ key: 'installed', sources: found.filter((s) => s.installed !== null) }, { key: 'available', sources: found.filter((s) => s.installed === null) }].filter((g) => g.sources.length);
 
   const waiting = state?.waiting, inWords = (words: Record<string, string>) => words[lang] ?? words.en;
+  const allow = ({ does }: Waiting, at: string, name?: string) => <Button variant="solid" size="sm" coarse="40" className="ml-auto flex-none" data-action="allow" aria-label={name && `${inWords(does)}: ${name}`} disabled={!!busy} onClick={() => run(at, t('repo.err.failed'), 'allow')}>{inWords(does)}</Button>;
   const line = (at: string) => failed?.at === at && <span role="alert" className="text-11.5 leading-[1.6] text-destructive">{failed.line}</span>;
   const row = (s: Offer) => {
     const name = nameIn(s), here = s.installed !== null, waits = here && !!waiting?.ids.includes(s.id);
     return (
       <div key={s.id} role="listitem" data-offer={s.id} data-waits={waits || undefined} className={ROW}>
-        <div className={cn('grid min-w-0 flex-[1_1_150px] gap-[2px]', waits && 'opacity-45 grayscale')}>
-          <span className="flex min-w-0 items-center gap-[8px] text-12 leading-[1.45] font-semibold text-foreground">
+        <div className="grid min-w-0 flex-[1_1_150px] gap-[2px]">
+          <span className={cn('flex min-w-0 items-center gap-[8px] text-12 leading-[1.45] font-semibold text-foreground', waits && 'opacity-45 grayscale')}>
             <SourceIcon source={s.id} />
             <span className="flex min-w-0 flex-wrap items-center gap-x-[6px] gap-y-[2px] [overflow-wrap:anywhere]">
               {name}
@@ -137,10 +139,12 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
               <Badge variant="quiet" size="xs" data-slot="version" className="cursor-default" data-tip={t('repo.added_by', { repository: s.by })}>{`v.${s.installed ?? s.version}`}</Badge>
             </span>
           </span>
-          <span className="min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]">{s.unavailable ? t(helper ? 'repo.unavailable_open' : s.unavailable === 'update' ? 'repo.unavailable' : 'repo.only_extension') : s.site}</span>
+          <span className={cn('min-w-0 pl-[24px] text-11 leading-[1.5] text-muted-foreground [overflow-wrap:anywhere]', waits && 'opacity-45 grayscale')}>{s.unavailable ? t(helper ? 'repo.unavailable_open' : s.unavailable === 'update' ? 'repo.unavailable' : 'repo.only_extension') : s.site}</span>
+          {waits && waiting?.each && <span data-slot="source-waiting" className="min-w-0 pl-[24px] text-11.5 leading-[1.6] text-warning">{inWords(waiting.says)}</span>}
           {line(s.id)}
         </div>
         <div className="ml-auto flex flex-none items-center gap-[8px]">
+          {waits && waiting?.each && allow(waiting, s.id, name)}
           {(here ? s.update : !s.unavailable) && (
             <Button variant={here ? 'solid' : 'subtle'} size="sm" coarse="40" data-action={here ? 'update' : 'install'} data-tip={here ? `v.${s.version}` : undefined}
               aria-label={`${t(here ? 'repo.update' : 'repo.install')}: ${name}`} disabled={!!busy} aria-busy={busy === s.id || undefined}
@@ -174,10 +178,10 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
         {groups.map(({ key, sources }) => (
           <div key={key} data-group={key}>
             <h3 id={`sources-${key}`} className={`m-0 border-0 border-t border-solid border-border bg-surface-subtle py-[7px] text-11 leading-[1.5] font-semibold text-muted-foreground ${PAD}`}>{t(`repo.${key}`)}</h3>
-            {key === 'installed' && waiting && (
+            {key === 'installed' && waiting && !waiting.each && (
               <div data-slot="sources-waiting" className={ROW}>
                 <p className="m-0 min-w-0 flex-[1_1_150px] text-11.5 leading-[1.6] text-warning">{inWords(waiting.says)}</p>
-                <Button variant="solid" size="sm" coarse="40" className="ml-auto flex-none" data-action="allow" disabled={!!busy} onClick={() => run('waiting', t('repo.err.failed'), 'allow')}>{inWords(waiting.does)}</Button>
+                {allow(waiting, 'waiting')}
               </div>
             )}
             <div role="list" aria-labelledby={`sources-${key}`}>{sources.map(row)}</div>
