@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.4.11 — 2026-12-27
+
+### Added
+
+- When your browser no longer lets installed sources run, they are greyed out in **Settings → Extension**, with a message that says what to allow and a button for it.
+
+### Changed
+
+- In Firefox, sources that load through a tab of their own site now keep that tab hidden. Firefox asks you to allow this when you install one. If you already have one installed, press **Allow** beside it in **Settings → Extension** to keep using it. The tab only shows if the site has a check for you to pass.
+
+### Fixed
+
+- In Firefox, the extension's popup no longer opens without its border now and then.
+
 ## v1.4.10 — 2026-12-27
 
 ### Added
