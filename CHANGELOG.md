@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.4.12 — 2026-12-27
+
+### Changed
+
+- Installing sources now works the same way in Chrome and Firefox. In Chrome, if user scripts are off, Shiori asks in its own dialog when you press **Install**, opens the page with the switch, and installs the source once you turn it on.
+- In Chrome, every source now needs user scripts allowed, as in Firefox. If you turn them off, all installed sources are greyed out in **Settings → Extension** until you allow them again, with a button that takes you there.
+- User scripts are no longer listed under **Behaviour** in **Settings → Extension**. The message above your installed sources replaces it.
+
+### Fixed
+
+- Choosing which chapters of a series to download, such as the next 5, now downloads only those. With the browser extension, it downloaded the whole series.
+- **Settings → Extension** shows what your browser allows as soon as you come back to the tab, without a reload.
+
 ## v1.4.11 — 2026-12-27
 
 ### Added
