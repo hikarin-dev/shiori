@@ -132,7 +132,7 @@ function install(spec) {
     surface.changed = (heard) => { state.runner = heard; };
     globalThis.shioriDesktop.repositories = async (action, ...args) => {
       state.repositories.push([action, ...args]);
-      if (action === 'allow') delete state.waiting;
+      if (action === 'allow') [state.waiting, state.then] = [state.then, undefined];
       if (action === 'icon') return args[0] === 'grown' ? 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=' : null;
       const made = spec.repository.find((s) => s.manifest.id === args[1]);
       if (action === 'add' && !String(args[0]).includes('repo.example.org')) return { ok: false, code: 'no-index' };
@@ -383,7 +383,8 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
   await page.type('#repositoryAddress', 'https://repo.example.org');
   await page.click('#repositoryAdd');
   await answered(page, 'Add');
-  await page.evaluate(() => { globalThis.__installed.waiting = { ids: ['plain'], says: { en: 'Turn it on.' }, does: { en: 'Turn on' } }; });
+  await page.evaluate(() => { globalThis.__installed.waiting = { ids: ['plain'], says: { en: 'Turn it on.' }, does: { en: 'Turn on' } };
+    globalThis.__installed.then = { ids: ['plain'], says: { en: 'Turn it on for this one.' }, does: { en: 'Turn on' }, each: true }; });
   for (const id of ['inst', 'plain']) {
     await until(page, (id) => !document.querySelector('[data-notice="dialog"]') && !!document.querySelector(`[data-offer="${id}"] [data-action="install"]:not([disabled])`), id, { what: `${id} offered` });
     await page.click(`[data-offer="${id}"] [data-action="install"]`);
@@ -403,11 +404,16 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
 
   // One that waits for something the person turns on is greyed, under a line in its host's words with the button for it.
   const waits = () => page.evaluate(() => ({ line: document.querySelector('[data-group="installed"] [data-slot="sources-waiting"]')?.innerText.split(/\n+/) ?? null,
-    greyed: [...document.querySelectorAll('[data-offer]')].filter((r) => getComputedStyle(r.firstElementChild).opacity < 1).map((r) => r.dataset.offer) }));
-  assert.deepEqual(await waits(), { line: ['Turn it on.', 'Turn on'], greyed: ['plain'] });
+    at: [...document.querySelectorAll('[data-slot="source-waiting"]')].map((l) => [l.closest('[data-offer]').dataset.offer, l.textContent, getComputedStyle(l).opacity]),
+    greyed: [...document.querySelectorAll('[data-offer]')].filter((r) => getComputedStyle(r.firstElementChild.firstElementChild).opacity < 1).map((r) => r.dataset.offer) }));
+  assert.deepEqual(await waits(), { line: ['Turn it on.', 'Turn on'], at: [], greyed: ['plain'] });
   await page.click('[data-action="allow"]');
   await until(page, () => !document.querySelector('[data-slot="sources-waiting"]'), null, { what: 'the line gone' });
-  assert.deepEqual(await waits(), { line: null, greyed: [] });
+  // What waits for something the others don't: the line and the button at it.
+  assert.deepEqual(await waits(), { line: null, at: [['plain', 'Turn it on for this one.', '1']], greyed: ['plain'] });
+  await page.click('[data-offer="plain"] [data-action="allow"]');
+  await until(page, () => !document.querySelector('[data-slot="source-waiting"]'), null, { what: 'its line gone' });
+  assert.deepEqual(await waits(), { line: null, at: [], greyed: [] });
 
   const opened = async () => {
     await choose(page, 'inst', 'settings');

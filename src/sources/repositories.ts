@@ -46,8 +46,8 @@ export interface Offer {
   update?: true;
   /** It isn't installed, and can't run in this host: whether a newer one may run it (packages.ts `cantRun`). */
   unavailable?: 'update' | 'here';
-  /** To install it, the person first lets the host have something it needs (packages.ts `asksFirst`). */
-  asks?: true;
+  /** To install it, the person first lets the host have these it needs (packages.ts `asksFirst`). */
+  asks?: string[];
   /** It is installed, and has settings to choose. */
   settings?: true;
 }
@@ -155,12 +155,12 @@ export function sourceRepositories(o: {
     const offered = repositories.flatMap(({ url, index }) => index.map((entry) => ({ entry, url })));
     const sources = new Map<string, Offer>();
     const offer = (e: IndexEntry, url: string, own?: Kept): Offer => {
-      const cant = cantRun(e, o.host);
+      const cant = cantRun(e, o.host), asks = asksFirst(e, o.host);
       return {
         id: e.id, name: e.name, ...(e.names ? { names: e.names } : {}), adult: !!e.adult, site: (e.hosts[0] ?? e.id).replace(/^\*\./, ''),
         installed: own?.version ?? null, version: e.version, from: url, by: o.addresses.nameOf(url),
         ...(own ? (isLater(e.version, own.version) && !cant ? { update: true as const } : {}) : cant ? { unavailable: cant } : {}),
-        ...(asksFirst(e, o.host) ? { asks: true as const } : {}),
+        ...(asks.length ? { asks } : {}),
       };
     };
     // (One installed is its own repository's, as that has it now, or as it was installed where that has it no more.)
