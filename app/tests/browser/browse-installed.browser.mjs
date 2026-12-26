@@ -128,10 +128,11 @@ function install(spec) {
     const has = (id) => spec.sources.find((s) => s.manifest.id === id);
     const changed = (id) => { state.runner?.([id]); state.heard?.(); };
     const offer = ({ manifest, version, settings, unavailable }) => ({ id: manifest.id, name: manifest.name, adult: manifest.adult, version, installed: has(manifest.id)?.version ?? null, site: 'example.org', from: url, by: 'repo.example.org', ...(has(manifest.id) && settings ? { settings: true } : {}), ...(unavailable ? { unavailable } : {}), ...(has(manifest.id) && has(manifest.id).version !== version ? { update: true } : {}) });
-    const answer = () => ({ ok: true, state: { repositories: added.map((url) => ({ url, name: 'repo.example.org' })), sources: spec.repository.filter((s) => added.length || has(s.manifest.id)).map(offer) } });
+    const answer = () => ({ ok: true, state: { repositories: added.map((url) => ({ url, name: 'repo.example.org' })), sources: spec.repository.filter((s) => added.length || has(s.manifest.id)).map(offer), ...(state.waiting ? { waiting: state.waiting } : {}) } });
     surface.changed = (heard) => { state.runner = heard; };
     globalThis.shioriDesktop.repositories = async (action, ...args) => {
       state.repositories.push([action, ...args]);
+      if (action === 'allow') delete state.waiting;
       if (action === 'icon') return args[0] === 'grown' ? 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=' : null;
       const made = spec.repository.find((s) => s.manifest.id === args[1]);
       if (action === 'add' && !String(args[0]).includes('repo.example.org')) return { ok: false, code: 'no-index' };
@@ -382,6 +383,7 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
   await page.type('#repositoryAddress', 'https://repo.example.org');
   await page.click('#repositoryAdd');
   await answered(page, 'Add');
+  await page.evaluate(() => { globalThis.__installed.waiting = { ids: ['plain'], says: { en: 'Turn it on.' }, does: { en: 'Turn on' } }; });
   for (const id of ['inst', 'plain']) {
     await until(page, (id) => !document.querySelector('[data-notice="dialog"]') && !!document.querySelector(`[data-offer="${id}"] [data-action="install"]:not([disabled])`), id, { what: `${id} offered` });
     await page.click(`[data-offer="${id}"] [data-action="install"]`);
@@ -398,6 +400,14 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
     return items;
   };
   assert.deepEqual([await inMenu('inst'), await inMenu('plain')], [['Settings', 'Uninstall'], ['Uninstall']], 'Settings only where there is something to choose');
+
+  // One that waits for something the person turns on is greyed, under a line in its host's words with the button for it.
+  const waits = () => page.evaluate(() => ({ line: document.querySelector('[data-group="installed"] [data-slot="sources-waiting"]')?.innerText.split(/\n+/) ?? null,
+    greyed: [...document.querySelectorAll('[data-offer]')].filter((r) => getComputedStyle(r.firstElementChild).opacity < 1).map((r) => r.dataset.offer) }));
+  assert.deepEqual(await waits(), { line: ['Turn it on.', 'Turn on'], greyed: ['plain'] });
+  await page.click('[data-action="allow"]');
+  await until(page, () => !document.querySelector('[data-slot="sources-waiting"]'), null, { what: 'the line gone' });
+  assert.deepEqual(await waits(), { line: null, greyed: [] });
 
   const opened = async () => {
     await choose(page, 'inst', 'settings');
