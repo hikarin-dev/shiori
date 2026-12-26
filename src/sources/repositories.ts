@@ -12,7 +12,7 @@
 // Every address asked is https, asked with no cookies; an answer over its size is refused. Calls run one after another.
 import { declaredHosts, httpsAddress } from './hosts.ts';
 import { ID } from './manifest.ts';
-import { cantRun, readIndex, type Files, type Host } from './packages.ts';
+import { asksFirst, cantRun, readIndex, type Files, type Host } from './packages.ts';
 import { settingsOf, sourceSettings, type Secrets, type Shown } from './settings.ts';
 import type { Index, IndexEntry, Json, Manifest } from './types.ts';
 import { isLater, versionIn } from './version.ts';
@@ -46,6 +46,8 @@ export interface Offer {
   update?: true;
   /** It isn't installed, and can't run in this host: whether a newer one may run it (packages.ts `cantRun`). */
   unavailable?: 'update' | 'here';
+  /** To install it, the person first lets the host have something it needs (packages.ts `asksFirst`). */
+  asks?: true;
   /** It is installed, and has settings to choose. */
   settings?: true;
 }
@@ -158,6 +160,7 @@ export function sourceRepositories(o: {
         id: e.id, name: e.name, ...(e.names ? { names: e.names } : {}), adult: !!e.adult, site: (e.hosts[0] ?? e.id).replace(/^\*\./, ''),
         installed: own?.version ?? null, version: e.version, from: url, by: o.addresses.nameOf(url),
         ...(own ? (isLater(e.version, own.version) && !cant ? { update: true as const } : {}) : cant ? { unavailable: cant } : {}),
+        ...(asksFirst(e, o.host) ? { asks: true as const } : {}),
       };
     };
     // (One installed is its own repository's, as that has it now, or as it was installed where that has it no more.)
