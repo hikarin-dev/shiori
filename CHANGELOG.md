@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.4.10 — 2026-12-27
+
+### Added
+
+- **Sources you install yourself.** In **Settings → Extension**, add the address of a repository, then install, update or uninstall the sources it offers. They work in Shiori Desktop, and in Chrome and Firefox with the browser extension. A source can have settings of its own, such as a key for its site.
+- **Versions of a series.** Where a source has a series in several languages or from several groups, its page has a dropdown to switch between them, and you can add and name versions of your own in edit mode. A single gallery's other languages are listed the same way.
+- **Browse** opens with every source's icon at the top, can search as you type (**Settings → Browse**), and a chapter's pages open under its row before you read it.
+- **Better filters in Browse:** tags to include or leave out, ranges of numbers and dates, and a search inside long lists. Long groups fold and say how many you picked.
+- **Download asks which chapters:** the next one, the next 5, 10 or 25, the latest, or all, in the version you choose. The next ones carry on from the page you left. Where a source has more than one picture quality, it asks which, and can remember your choice.
+- **Library upgrades** in **Settings → Storage**: one button that brings an older library up to date.
+- **On phones, the navigation is a bar at the bottom of the screen**, or at the top if you prefer. Shiori can be installed as an app again and fills the whole screen, and **Settings** can go full screen where it can't be installed.
+- Choose how many pages are loaded ahead as you read, or the whole chapter.
+
+### Changed
+
+- **The browser extension no longer comes with sources of its own.** After updating, add a repository in **Settings → Extension** and install the ones you use. What you have already saved stays in your library.
+- The extension for Firefox is back. It needs Firefox 140 or later (142 on Android), and asks for permission to run sources the first time you install one. From this version on, Firefox updates it by itself.
+- Chapters are listed newest first. One button switches the order for every list.
+- The page name in the header goes to that page or reloads it, and the arrow beside it opens the list. Dragging down on a button that has a list opens the list too.
+
+### Fixed
+
+- In fit height, translated pages no longer flash a scrollbar and shift for a moment as you turn pages.
+- Shiori can be installed from the browser again.
+
 ## v1.4.9 — 2026-12-14
 
 ### Fixed
