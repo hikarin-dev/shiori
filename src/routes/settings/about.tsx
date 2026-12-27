@@ -1,5 +1,6 @@
 // The About dialog (Settings' header): the brand, the app's version and a link to its repository, then
-// the changelog, which scrolls on its own. A sectioned dialog 520px wide (lg): focus held inside it
+// the changelog, which scrolls on its own. A sectioned dialog 520px wide (lg), 3:4 (shorter in a window
+// that is): focus held inside it
 // and taken first by its close (1.3's), Escape or a press beside it closes it, and focus goes back to
 // About. Its text on Settings' 1.5 line; the changelog drawn as 1.3's (./changelog.css). The version,
 // pressed seven times in a row, turns developer mode on or off (app/js/dev-mode.js), the last three
@@ -56,7 +57,7 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const { said, press } = useVersionPresses(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent id="aboutBox" size="lg" layout="sectioned" className="leading-[1.5]" initialFocus={() => document.getElementById('aboutClose')}>
+      <DialogContent id="aboutBox" size="lg" layout="sectioned" className="aspect-[3/4] leading-[1.5]" initialFocus={() => document.getElementById('aboutClose')}>
         <DialogHeader>
           <div className="about-brand flex min-w-0 items-center gap-[8px]">
             <div className="brand-icon"><img alt="" src="icons/shiori-logo.svg" /></div>

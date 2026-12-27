@@ -420,7 +420,7 @@ test('continuing in this browser for now: the location says so, and Retry says t
   assert.deepEqual(now, was);
 });
 
-test('a library the desktop app keeps, seen from a site: only the location, every gallery\'s upgrade alone, its own write count', async (t) => {
+test('a library the desktop app keeps, seen from a site: only the location, its own write count', async (t) => {
   if (skip(t)) return;
   const storage = { 'shiori:libraryLocation': JSON.stringify({ kind: 'desktop', url: AWAY, token: 't' }) };
   const now = await one(t, async (page) => {
@@ -429,8 +429,7 @@ test('a library the desktop app keeps, seen from a site: only the location, ever
     return run(page, () => ({
       card: document.getElementById('foldersSection').textContent.replace(/\s+/g, ''),
       rows: !!document.getElementById('lfRows'), add: !!document.getElementById('lfAdd'), rescan: !!document.getElementById('lfRescan'),
-      upgrades: document.getElementById('upgradesSection').getClientRects().length > 0,
-      upgradeButtons: [...document.querySelectorAll('#upgradesSection button')].map((b) => b.id),
+      upgrades: !!document.getElementById('upgradesSection'),
       stats: document.getElementById('statsSection').getClientRects().length > 0,
       statsText: document.getElementById('statsSection').textContent.replace(/\s+/g, ''),
       // (The app's own question while the desktop app can't be reached, over the page.)
@@ -438,9 +437,36 @@ test('a library the desktop app keeps, seen from a site: only the location, ever
     }));
   }, { library: false, storage });
   const was = record(FILE, 'desktop-library');
-  // (1.3 hid the section here: every gallery's upgrade is for a library kept as files too.)
-  assert.deepEqual(now, { ...was, upgrades: true, upgradeButtons: ['upgradeBtn'] });
+  assert.deepEqual(now, { ...was, upgrades: false }, 'no upgrade while none is known of');
   assert.equal(was.rows, false);
+});
+
+test('what is stored: the library\'s own totals, split by kind in the ring and on its rows; read again as the library changes', async (t) => {
+  if (skip(t)) return;
+  const out = await one(t, async (page) => {
+    const shown = () => run(page, () => ({
+      total: document.querySelector('.stored-total b').textContent, counts: [...document.querySelectorAll('.stored-counts dd')].map((d) => d.textContent),
+      rows: [...document.querySelectorAll('.stored-list li')].map((li) => [li.dataset.part, li.querySelector('b').textContent, li.querySelector('em').textContent]),
+      ring: [...document.querySelectorAll('.stored-part')].map((c) => [c.dataset.part, Number(c.style.getPropertyValue('--at')), Number(c.style.getPropertyValue('--size'))]),
+    }));
+    const held = () => run(page, async () => {
+      const [{ galleries }, { formatBytes }] = await Promise.all([import('/app/js/api.js'), import('/app/js/format.js')]), s = await galleries.stats(), thumbs = s.totalThumbs || 0;
+      return { total: formatBytes(s.totalSize + thumbs), counts: [String(Object.keys(s.galleries).length), String(s.totalImages)], bytes: [s.totalOrig, s.totalSize - s.totalOrig, thumbs].map(formatBytes) };
+    });
+    await until(page, () => document.querySelector('.stored-total b').textContent !== '—', null, { what: 'the totals' });
+    const first = { shown: await shown(), held: await held() };
+    const id = await run(page, async () => { const { galleries } = await import('/app/js/api.js'); return Object.keys((await galleries.stats()).galleries)[0]; });
+    await run(page, async (id) => { const { galleries } = await import('/app/js/api.js'); await galleries.delete(id); }, id);
+    await until(page, (n) => document.querySelector('.stored-counts dd').textContent !== n, first.shown.counts[0], { what: 'read again', timeout: 5000 });
+    return { first, then: { shown: await shown(), held: await held() } };
+  });
+  for (const { shown, held } of [out.first, out.then]) {
+    assert.equal(shown.total, held.total);
+    assert.deepEqual(shown.counts, held.counts);
+    assert.deepEqual(shown.rows.map(([, bytes]) => bytes), held.bytes);
+    assert.ok(Math.abs(shown.ring.reduce((n, [, , size]) => n + size, 0) - (shown.ring.length ? 100 : 0)) < .01, 'the ring is the whole');
+    shown.ring.reduce((at, [part, from, size]) => { assert.ok(Math.abs(from - at) < .01, part); return at + size; }, 0);
+  }
 });
 
 test('Export: the choice opens with its first card focused; Escape closes it and focus goes back; each choice starts what 1.3 starts', async (t) => {
@@ -651,7 +677,7 @@ test('page thumbnails: the row says what is stored; Clear thumbnails clears them
   assert.equal((await make()).count, 2, 'made again when asked for');
 });
 
-test('the library upgrade: one button that does all there is to do, no file downloaded, then nothing left', async (t) => {
+test('the library upgrade: one button that does all there is to do, no file downloaded, then nothing left and its card gone', async (t) => {
   if (skip(t)) return;
   // An earlier version's library: no gallery says its form.
   const older = () => run(page, async () => {
@@ -670,17 +696,16 @@ test('the library upgrade: one button that does all there is to do, no file down
     const response = type === 'PING' ? { ok: true } : type === 'EXT_DERIVE_META' ? { ok: true, tags: [{ type: 'rating', name: 'safe' }, { type: 'category', name: 'misc' }] } : null;
     window.postMessage({ __shiori: 'from-ext', replyTo: e.data.id, response }, location.origin);
   });
-  const row = () => words(page, ['upgradeStatus', 'upgradeBtn']).then((w) => [w.upgradeStatus.text, w.upgradeBtn.text, w.upgradeBtn.disabled]);
-  const upToDate = () => until(page, () => document.getElementById('upgradeStatus').textContent === 'Your library is up to date.' && !window.__s.dialog(), null, { what: 'up to date', timeout: 30000 });
+  const upToDate = () => until(page, () => !document.getElementById('upgradesSection') && !window.__s.dialog(), null, { what: 'up to date', timeout: 30000 });
   let page;
   await one(t, async (p) => {
     page = p;
-    assert.equal(await run(page, () => document.querySelectorAll('#upgradesSection button').length), 1, 'the one button');
     await older();
     await page.reload({ waitUntil: 'load' });
     await shownStorage(page);
-    await until(page, () => !document.getElementById('upgradeBtn')?.disabled, null, { what: 'something to update' });
-    assert.deepEqual(await row(), ['An update is ready for your library.', 'Update now', false]);
+    await until(page, () => document.getElementById('upgradeBtn')?.disabled === false, null, { what: 'something to update' });
+    assert.match(await run(page, () => document.getElementById('upgradesSection').innerText.replace(/\s+/g, ' ')), /An update is ready for your library\. Update now$/);
+    assert.equal(await run(page, () => document.querySelectorAll('#upgradesSection button').length), 1, 'the one button');
     await run(page, () => {
       window.__saved = [];
       const click = HTMLAnchorElement.prototype.click;
@@ -690,7 +715,6 @@ test('the library upgrade: one button that does all there is to do, no file down
     await upToDate();
     const saved = await run(page, () => window.__saved);
     assert.deepEqual(saved, []);
-    assert.equal((await row())[2], true);
     const left = await run(page, async () => {
       const api = await import('/app/js/api.js');
       const tags = async (id) => (await api.meta.get(id)).tags.map((tg) => `${tg.type}:${tg.name}`);
@@ -786,12 +810,12 @@ test('a change of language redraws the panel in it at once', async (t) => {
       buttons: ['exportBackupBtn', 'importBackupBtn', 'checkBackupBtn', 'upgradeBtn', 'resetWritesBtn', 'clearAllBtn', 'factoryResetBtn'].map((id) => document.getElementById(id).textContent.trim()),
       rows: window.__s.rows().map((r) => [r.name, r.meta, r.badges.map((b) => b[0])]),
       add: document.getElementById('lfAdd').textContent.trim(), location: [...document.querySelectorAll('[data-loc]')].map((b) => b.textContent.trim()),
-      upgrade: document.getElementById('upgradeStatus').textContent,
+      upgrade: document.getElementById('upgradesSection').textContent,
     }));
   });
   const was = record(FILE, 'language');
   // (The upgrade's words, read again in the new language.)
-  assert.equal(now.upgrade, 'ライブラリの更新があります。');
+  assert.match(now.upgrade, /ライブラリの更新があります。/);
   delete now.upgrade;
   assert.deepEqual(now, was);
   assert.notEqual(was.titles[0], 'Library storage');

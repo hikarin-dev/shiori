@@ -8,9 +8,9 @@
       "ZIP"
     ],
     "order": [
+      "storedSection",
       "foldersSection",
-      "archiveSection",
-      "upgradesSection"
+      "archiveSection"
     ]
   },
   "chosen": {
@@ -22,9 +22,9 @@
       "ZIP"
     ],
     "order": [
+      "storedSection",
       "foldersSection",
-      "archiveSection",
-      "upgradesSection"
+      "archiveSection"
     ]
   },
   "status": "New galleries: 2 · Updated: 1 · Missing: 3",

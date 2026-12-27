@@ -127,12 +127,8 @@ export async function resetWrites() {
 }
 
 // ── Library upgrades ──────────────────────────────────────────────────────
-// { text, pending }: what the row says, and whether there is anything to do. (What it is: storage-upgrade.js.)
-export async function upgradeStatus() {
-  const { updatePending } = await import('./storage-upgrade.js');
-  const pending = await updatePending();
-  return { text: t(pending ? 'set.upgrade_status' : 'set.upgrade_done'), pending };
-}
+// Whether there is anything to do. (What it is: storage-upgrade.js.)
+export const updatePending = async () => (await import('./storage-upgrade.js')).updatePending();
 
 export async function upgradeNow() {
   const { updateLibrary } = await import('./storage-upgrade.js');

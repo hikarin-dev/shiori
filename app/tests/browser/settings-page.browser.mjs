@@ -467,7 +467,8 @@ test('turning the drawn scrollbars on applies them at once, and off takes them a
 });
 
 // The study preview says what its four controls say (its data-* state), the text options are off while
-// the original shows as an image, and a bubble shown as an image is drawn on its canvas.
+// the original shows as an image. Its two panels are one drawing (the same figures at the same places in
+// each), the words in the middle of their bubble, at every width.
 test('the study preview follows its four controls', async (t) => {
   const page = await open(t, ADDRESS, { storage: {} });
   if (!page) return;
@@ -475,27 +476,23 @@ test('the study preview follows its four controls', async (t) => {
   const look = () => page.evaluate(() => {
     const preview = document.getElementById('studyPreview');
     const options = document.getElementById('studyTextOptions');
-    const drawn = (which) => {
-      const canvas = preview.querySelector(`canvas[data-raster="${which}"]`);
-      if (!canvas) return null;
-      const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-      for (let i = 3; i < data.length; i += 4) if (data[i]) return true;
-      return false;
-    };
+    const drawn = (which) => (preview.querySelector(`[data-raster="${which}"]`) ? true : null);
     const { original, translation, font, furigana } = preview.dataset;
     return { original, translation, font, furigana, disabled: options.disabled, rasterOriginal: drawn('original'), rasterTranslation: drawn('translation'),
       textOriginal: !!preview.querySelector('.study-dom-original'), textTranslation: !!preview.querySelector('.study-dom-translation'),
       furiganaShown: (() => { const rt = preview.querySelector('.study-dom-original rt'); return rt ? getComputedStyle(rt).display !== 'none' : null; })() };
   });
-  // As nothing is stored: both as images, each drawn; the text options off.
-  const base = await until(page, () => {
-    const c = document.querySelector('#studyPreview canvas[data-raster="original"]');
-    if (!c) return false;
-    const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
-    for (let i = 3; i < data.length; i += 4) if (data[i]) return true;
-    return false;
-  }, null, { what: 'the original drawn as an image' });
-  assert.equal(base, true);
+  const scenes = () => page.evaluate(() => [...document.querySelectorAll('.study-scene')].map((scene) => {
+    const from = scene.getBoundingClientRect(), at = (q) => { const b = scene.querySelector(q).getBoundingClientRect(); return [b.x - from.x, b.y - from.y, b.width, b.height].map((v) => Math.round(v * 10) / 10); };
+    const bubble = scene.querySelector('.study-bubble').getBoundingClientRect(), words = scene.querySelector('.study-words').getBoundingClientRect();
+    return { reader: at('.study-reader'), bubble: at('.study-bubble'), art: scene.querySelector('.study-reader').outerHTML, off: Math.abs(words.x + words.width / 2 - bubble.x - bubble.width / 2), inside: words.left > bubble.left && words.right < bubble.right };
+  }));
+  const same = async (what) => {
+    const [a, b] = await scenes();
+    assert.deepEqual([a.reader, a.bubble, a.art], [b.reader, b.bubble, b.art], `${what}: one drawing, twice`);
+    for (const s of [a, b]) assert.ok(s.off < 6 && s.inside, `${what}: ${JSON.stringify([s.off, s.inside])}`);
+  };
+  // As nothing is stored: both as images; the text options off.
   assert.deepEqual(await look(), { original: 'image', translation: 'hardcoded_images', font: 'yasashisa', furigana: 'off', disabled: true,
     rasterOriginal: true, rasterTranslation: true, textOriginal: false, textTranslation: false, furiganaShown: null });
   // The original as text: its options on, the font and furigana followed.
@@ -515,13 +512,24 @@ test('the study preview follows its four controls', async (t) => {
   await choose(page, TABLE.find((r) => r.key === 'readerStudyOriginal'), 'image');
   await until(page, () => document.getElementById('studyPreview').dataset.original === 'image', null, { what: 'the original as an image again' });
   assert.equal(await page.evaluate(() => document.getElementById('studyTextOptions').disabled), true, 'its options off in the same frame');
-  await until(page, () => {
-    const c = document.querySelector('#studyPreview canvas[data-raster="original"]');
-    const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
-    for (let i = 3; i < data.length; i += 4) if (data[i]) return true;
-    return false;
-  }, null, { what: 'drawn again' });
+  assert.equal((await look()).rasterOriginal, true, 'drawn again');
+  // The font and furigana on one line, the switch at its end; the drawing the same at every width.
+  const line = await page.evaluate(() => { const [f, s, o] = ['[aria-labelledby$="-font"]', '[aria-labelledby$="-furigana"]', '#studyTextOptions'].map((q) => [...document.querySelectorAll(q)].map((el) => el.getBoundingClientRect()).find((r) => r.width > 20)); return { apart: Math.abs(f.y + f.height / 2 - s.y - s.height / 2), end: o.right - s.right }; });
+  assert.ok(line.apart < 1 && line.end < 16, JSON.stringify(line));
+  for (const width of [1280, 760, 390]) { await page.setViewport({ width, height: 900 }); await new Promise((r) => setTimeout(r, 450)); await same(`${width}px`); }
   assert.deepEqual(page.problems, []);
+});
+
+test('About is 3:4 at its width, and shorter where the window is', async (t) => {
+  const page = await open(t, ADDRESS);
+  if (!page) return;
+  await page.evaluate(() => [...document.querySelectorAll('header button')].find((b) => b.textContent.trim() === 'About').click());
+  await until(page, () => !!document.getElementById('aboutBox'), null, { what: 'About' });
+  const size = () => page.evaluate(() => { const b = document.getElementById('aboutBox'); return [b.offsetWidth, b.offsetHeight, document.getElementById('aboutChangelog').scrollHeight > document.getElementById('aboutChangelog').clientHeight]; });
+  await page.setViewport({ width: 1200, height: 1000 });
+  assert.deepEqual(await size(), [520, 693, true]);
+  await page.setViewport({ width: 1200, height: 600 });
+  assert.deepEqual(await size(), [520, 568, true]);
 });
 
 test('the phone form: the nav a column of 96px beside the panels, its items 36 high, nothing wider than the screen', async (t) => {
