@@ -303,9 +303,8 @@ test('Settings → Extension: a repository added by its address; its sources sea
   if (!browser) return t.skip('Chrome not found (set CHROME_PATH)');
   const page = await open(t, '/library', { sources: [], helped: [], site: SIGN_SITE, signIn: true, repository: [{ manifest: SIGN_SOURCES[0].manifest, version: '1', next: { version: '1.1', hosts: ['new.example.net'] } }, { manifest: manifest('grown', 'Grówn Up', { adult: true }), version: '1' }] });
   await panelExtension(page);
-  await until(page, () => !!document.getElementById('repositoryAddress') && !!document.querySelector('#repositorySources p[role="status"]'), null, { what: 'the cards' });
-  assert.deepEqual(await page.$$eval('#panelOptional > [data-slot="card"]:not([hidden])', (l) => l.slice(0, 2).map((c) => c.id)), ['repositorySources', 'repositories'], 'first in the panel, the sources over the repositories');
-  assert.equal(await lineOf(page, '#repositorySources p[role="status"]'), 'Add a repository below to get sources.');
+  await until(page, () => !!document.getElementById('repositoryAddress'), null, { what: 'the cards' });
+  assert.deepEqual(await page.$$eval('#panelOptional > [data-slot="card"]:not([hidden])', (l) => l.slice(0, 1).map((c) => c.id)), ['repositories'], 'no Sources card while there is none to list');
   assert.deepEqual([await page.$('[data-repository]'), await page.$('#sourceSearch')], [null, null]);
   assert.equal(await page.$eval('#repositoryAdd', (b) => b.disabled), true, 'nothing to add yet');
 
@@ -320,6 +319,7 @@ test('Settings → Extension: a repository added by its address; its sources sea
   await answered(page, 'Add');
   await until(page, () => document.querySelectorAll('[data-offer]').length === 2, null, { what: 'its sources' });
   assert.equal(await page.$eval('#repositoryAddress', (i) => i.value), '');
+  assert.deepEqual(await page.$$eval('#panelOptional > [data-slot="card"]:not([hidden])', (l) => l.slice(0, 2).map((c) => c.id)), ['repositorySources', 'repositories'], 'first in the panel, the sources over the repositories');
   assert.deepEqual(await offers(page), [['available', ['grown', 'v.1', ['install']], ['inst', 'v.1', ['install']]]], 'by name');
   await until(page, () => !!document.querySelector('[data-offer="grown"] [data-slot="source-icon"] img'), null, { what: 'the icon its package names' });
   assert.equal(await page.$eval('[data-offer="grown"] [data-slot="source-icon"]', (i) => i.nextElementSibling.textContent), 'Grówn Up18+v.1', 'right before the name');
@@ -382,7 +382,7 @@ test('Settings → Extension: an installed source\'s settings, in its own words,
   ];
   const page = await open(t, '/library', { sources: [], helped: [], repository: [{ manifest: manifest('inst', 'Installed'), version: '1', settings }, { manifest: manifest('plain', 'Plain'), version: '1' }] });
   await panelExtension(page);
-  await until(page, () => !!document.getElementById('repositoryAddress') && !!document.querySelector('#repositorySources p[role="status"]'), null, { what: 'the cards' });
+  await until(page, () => !!document.getElementById('repositoryAddress'), null, { what: 'the cards' });
   await page.type('#repositoryAddress', 'https://repo.example.org');
   await page.click('#repositoryAdd');
   await answered(page, 'Add');

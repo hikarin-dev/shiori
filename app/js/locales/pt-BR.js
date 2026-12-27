@@ -1310,7 +1310,6 @@ export default {
   'repo.always_ask': 'Perguntar sempre',
   'repo.key_kept': 'Salva. Cole uma nova para substituí-la.',
   'repo.added_by': 'Adicionada por {repository}',
-  'repo.none': 'Adicione um repositório abaixo para obter fontes.',
   'repo.unavailable': 'Precisa de uma versão mais nova do Shiori Desktop.',
   'repo.only_extension': 'Disponível apenas em uma extensão do navegador.',
   'repo.hosts_title': 'Atualizar {source}?',

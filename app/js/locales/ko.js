@@ -1310,7 +1310,6 @@ export default {
   'repo.always_ask': '항상 묻기',
   'repo.key_kept': '저장됨. 새로 붙여 넣으면 바뀝니다.',
   'repo.added_by': '추가한 저장소: {repository}',
-  'repo.none': '아래에서 저장소를 추가하면 소스가 표시됩니다.',
   'repo.unavailable': '더 새로운 버전의 Shiori Desktop이 필요합니다.',
   'repo.only_extension': '브라우저 확장 프로그램에서만 사용할 수 있습니다.',
   'repo.hosts_title': '{source}을(를) 업데이트할까요?',

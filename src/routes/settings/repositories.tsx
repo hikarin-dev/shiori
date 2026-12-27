@@ -1,6 +1,6 @@
 // Settings → Extension: two cards, for whatever installs sources here: in the desktop app's window the desktop app
 // (@lib/platform.js sourceRepositories), elsewhere a helper that answers for its own over the bridge.
-//   - Sources: every source the added repositories have, in one list whichever has it, by name: those installed on top
+//   - Sources (only while there is one to list): every source the added repositories have, in one list whichever has it, by name: those installed on top
 //     (Update where its repository has a later version, and Uninstall), the rest under them (Install), one uninstalled among them again. One with settings
 //     to choose has a gear that opens them (source-settings.tsx). A box above narrows
 //     the list as it is typed in, by name or site. A source's version tag says, under the pointer, which repository
@@ -179,13 +179,11 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
     <>
       {tuning && <SourceSettings source={nameIn(tuning.source)} settings={tuning.settings} onClose={() => setTuning(null)}
         save={async (values) => (await ask('set', tuning.source.id, values).catch(() => null))?.ok ?? false} />}
-      <Section id="repositorySources" title={t('set.browse_sources')}>
-        {sorted.length > 0 && (
-          <div className={`pt-[14px] pb-[14px] ${PAD}`}>
-            <Input id="sourceSearch" type="text" inputMode="search" autoComplete="off" spellCheck={false} aria-label={t('repo.search')} placeholder={t('repo.search')}
-              value={query} onChange={(e) => setQuery(e.target.value)} />
-          </div>
-        )}
+      {sorted.length > 0 && <Section id="repositorySources" title={t('set.browse_sources')}>
+        <div className={`pt-[14px] pb-[14px] ${PAD}`}>
+          <Input id="sourceSearch" type="text" inputMode="search" autoComplete="off" spellCheck={false} aria-label={t('repo.search')} placeholder={t('repo.search')}
+            value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
         {groups.map(({ key, sources }) => (
           <div key={key} data-group={key}>
             <h3 id={`sources-${key}`} className={`m-0 border-0 border-t border-solid border-border bg-surface-subtle py-[7px] text-11 leading-[1.5] font-semibold text-muted-foreground ${PAD}`}>{t(`repo.${key}`)}</h3>
@@ -198,10 +196,10 @@ export function RepositoryCards({ ask, helper }: { ask: Ask; helper: boolean }) 
             <div role="list" aria-labelledby={`sources-${key}`}>{sources.map(row)}</div>
           </div>
         ))}
-        {!!state && !groups.length && (
-          <p role="status" className={`m-0 py-[14px] text-11.5 leading-[1.6] text-muted-foreground ${sorted.length ? 'border-0 border-t border-solid border-border' : ''} ${PAD}`}>{t(sorted.length ? 'browse.no_results' : 'repo.none')}</p>
+        {!groups.length && (
+          <p role="status" className={`m-0 border-0 border-t border-solid border-border py-[14px] text-11.5 leading-[1.6] text-muted-foreground ${PAD}`}>{t('browse.no_results')}</p>
         )}
-      </Section>
+      </Section>}
       <Section id="repositories" title={t('repo.title')}>
         <form onSubmit={add} className={`grid gap-[8px] pt-[14px] pb-[16px] ${PAD}`}>
           <label htmlFor="repositoryAddress" className="text-11.5 leading-[1.6] text-muted-foreground">{t('repo.desc')}</label>

@@ -1310,7 +1310,6 @@ export default {
   'repo.always_ask': '每次詢問',
   'repo.key_kept': '已儲存。貼上新的即可取代。',
   'repo.added_by': '由 {repository} 新增',
-  'repo.none': '在下方新增儲存庫即可取得來源。',
   'repo.unavailable': '需要較新版本的 Shiori Desktop。',
   'repo.only_extension': '僅可在瀏覽器擴充功能中使用。',
   'repo.hosts_title': '更新 {source}？',
