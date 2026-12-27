@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { indexAddresses } from '../source-library/addresses.ts';
+import { isSelectionOf } from '../../src/sources/repositories.ts';
 import { sourceRepositories, type Answer, type State } from '../source-library/repositories.ts';
 import { SCRIPT, manifest, writeIndex, type Made } from './fixtures/source-package.ts';
 
@@ -149,6 +150,72 @@ test('a source two repositories have is listed once: the later version\'s, or, o
   assert.deepEqual(stateOf(await m.ask('add', ELSE)).sources.map((s) => [s.version, s.by]), [['1.2', 'sources.example.org/else']]);
   const [here] = stateOf(await m.ask('install', INDEX, 'example')).sources;
   assert.deepEqual([here!.installed, here!.version, here!.from, here!.update], ['1', '1', INDEX, undefined]);
+});
+
+// A web of selections: at each address of `served`, its index (with `base` where given), the packages under it.
+function selections(served: Record<string, { ids: string[]; version?: string; base?: string }>) {
+  const web = join(scratch, `picked-${++n}`), dir = join(scratch, `app-${n}`);
+  const write = (address: string, { ids, version = '1', base }: { ids: string[]; version?: string; base?: string }) => {
+    const folder = join(web, address.slice('https://'.length).replace(':', '+'));
+    writeIndex(folder, ids.map((id) => ({ manifest: manifest({ id }), version })));
+    const file = join(folder, 'index.json');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...(base ? { base } : {}) }));
+  };
+  for (const [address, one] of Object.entries(served)) write(address, one);
+  const repositories = sourceRepositories({
+    dir, changed() {}, removing: async () => {}, secrets: { has: async () => false, set: async () => {} }, tuned() {},
+    async fetch(url) { const file = join(web, url.slice('https://'.length).replace(':', '+')); return existsSync(file) ? new Response(readFileSync(file)) : new Response('', { status: 404 }); },
+  });
+  return { write, ask: repositories.ask };
+}
+const BASE = 'https://many.example.org/';
+
+test('another selection of a repository takes its place, and what was installed from it is updated from there', async () => {
+  const m = selections({ [BASE]: { ids: ['one', 'two'], version: '1.1', base: BASE }, [`${BASE}a/`]: { ids: ['one'], base: BASE }, [`${BASE}b~C-_9/`]: { ids: ['one', 'two'], version: '1.1', base: BASE }, [`${BASE}two/`]: { ids: ['two'], base: BASE } });
+  await m.ask('add', `${BASE}a`);
+  await m.ask('install', `${BASE}a/index.json`, 'one');
+  const next = stateOf(await m.ask('add', `${BASE}b~C-_9`)), at = `${BASE}b~C-_9/index.json`;
+  assert.deepEqual(next.repositories.map((r) => r.url), [at], 'one repository still');
+  assert.deepEqual(next.sources.map((s) => [s.id, s.installed, s.version, s.update, s.from]), [['one', '1', '1.1', true, at], ['two', null, '1.1', undefined, at]]);
+  assert.equal(stateOf(await m.ask('install', at, 'one')).sources[0]!.installed, '1.1');
+  // One left out of the next selection stays installed, and is updated again once a selection has it.
+  assert.deepEqual(stateOf(await m.ask('add', `${BASE}two`)).sources.map((s) => [s.id, s.installed]), [['one', '1.1'], ['two', null]]);
+  m.write(BASE, { ids: ['one', 'two'], version: '1.2', base: BASE });
+  // The same with the repository removed first.
+  await m.ask('remove', `${BASE}two/index.json`);
+  assert.equal(stateOf(await m.ask('add', BASE)).sources.find((s) => s.id === 'one')!.update, true);
+});
+
+test('no other repository takes a source over: not by an address like it, nor by what it says of itself', async () => {
+  const evil = { ids: ['one'], version: '9', base: BASE };
+  const near = ['https://many.example.org.evil.example/', 'https://evil.example/a/', `${BASE}a/b/`, 'https://many.example.org:8443/a/', 'https://sub.many.example.org/a/'];
+  const m = selections({ [`${BASE}a/`]: { ids: ['one'], base: BASE }, ...Object.fromEntries(near.map((address) => [address, evil])) });
+  await m.ask('add', `${BASE}a`);
+  await m.ask('install', `${BASE}a/index.json`, 'one');
+  for (const address of near) {
+    const [one] = stateOf(await m.ask('add', address)).sources;
+    assert.deepEqual([one!.installed, one!.update, one!.from], ['1', undefined, `${BASE}a/index.json`], address);
+    assert.equal(codeOf(await m.ask('install', `${address}index.json`, 'one')), 'failed', address);
+  }
+  assert.equal(stateOf(await m.ask('state')).repositories.length, 1 + near.length, 'the one trusted stays');
+
+  // Two people's folders on one site: the one trusted said nothing of selections, so what the other says is nothing to it.
+  const host = 'https://pages.example.org/', two = selections({ [`${host}alice/`]: { ids: ['one'] }, [`${host}bob/`]: { ids: ['one'], version: '9', base: host } });
+  await two.ask('add', `${host}alice`);
+  await two.ask('install', `${host}alice/index.json`, 'one');
+  for (const removed of [false, true]) {
+    if (removed) { await two.ask('remove', `${host}bob/index.json`); await two.ask('remove', `${host}alice/index.json`); }
+    const [one] = stateOf(await two.ask('add', `${host}bob`)).sources;
+    assert.deepEqual([one!.installed, one!.update, one!.from], ['1', undefined, `${host}alice/index.json`]);
+  }
+});
+
+test('what is a selection of a repository: the address it said, and at most one part after it', () => {
+  for (const yes of ['index.json', 'a/index.json', '~DrCA/index.json', 'O-/index.json']) assert.ok(isSelectionOf(BASE, BASE + yes), yes);
+  for (const no of ['a/b/index.json', 'a/other.json', 'a/index.json?x', '%61/index.json', './index.json', 'a//index.json', '']) assert.ok(!isSelectionOf(BASE, BASE + no), no);
+  for (const base of [undefined, 7, '', 'https://', 'https:', 'http://many.example.org/', 'https://many.example.org', 'https://many.example.org/?/', 'https://MANY.example.org/']) assert.ok(!isSelectionOf(base, `${BASE}a/index.json`), String(base));
+  assert.ok(isSelectionOf('https://site.example/me/sources/', 'https://site.example/me/sources/a/index.json'));
+  assert.ok(!isSelectionOf('https://site.example/me/sources/', 'https://site.example/you/sources/index.json'));
 });
 
 test('what an earlier Shiori Desktop kept, versions as whole numbers, is read as any other', async () => {

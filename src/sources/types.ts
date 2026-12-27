@@ -427,7 +427,7 @@ export interface Continuity { pageKey?: string; moves?: boolean }
 
 // ── The index of published packages ──
 
-export interface Index { format: 1; spec: string; made: string; packages: IndexEntry[] }
+export interface Index { format: 1; spec: string; made: string; /** Where it serves selections (host.md, Selections). */ base?: string; packages: IndexEntry[] }
 export interface IndexEntry {
   id: string;
   version: string;
