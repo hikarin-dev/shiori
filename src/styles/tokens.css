@@ -93,6 +93,8 @@
     --tip-border: #555;
     --tip-muted: #9a9aac;
     --chart-original: #7b8cff;        /* page properties' bar */
+    --chart-other: light-dark(#5566e8, #7f8cf5);    /* what is stored: beside the brand colour, told from it and each */
+    --chart-thumbs: light-dark(#d98f00, #d28e05);   /* other whatever one's colour vision, and from the ground */
     --scrollbar-track: #171717;       /* the drawn scrollbars (scrollbar.js) */
     --scrollbar-thumb: #959595;
     --scrollbar-thumb-active: #787878;

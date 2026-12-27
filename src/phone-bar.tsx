@@ -20,8 +20,9 @@ import { Menu, MenuContent, MenuItem, MenuScroll, MenuSeparator, MenuTrigger } f
 import { SearchField } from './components/ui/search-field';
 import { useAppearance } from './lib/appearance';
 import { useT, type Translate } from './lib/i18n';
+import { searching, useKeptSearch } from './lib/kept-search';
 import { goTo } from './lib/links';
-import { addressOf, askAgain, chosenList, sourceName, sources, useSourcesSeen, viewOf } from './routes/browse/data';
+import { askAgain, sourceAddress, sourceName, sources, useSourcesSeen, viewOf } from './routes/browse/data';
 import { SourceIcon } from './routes/settings/source-icon';
 
 // Each page's icon and name. (The /components page has the library's.)
@@ -61,26 +62,29 @@ function PlaceMenu({ t, place, page, bar, side }: { t: Translate; place: string;
   const listed = canBrowse ? sources().filter((s) => s.lists.length) : [];
   const grid = listed.length > LIST_MOST;
   const { pathname, search } = useLocation();
-  // The place showing, chosen: read again, from its start and its top.
-  const go = (to: string, path: string) => {
-    if (to !== place) { goTo(navigate, path); return; }
+  const kept = useKeptSearch();
+  // Another place, gone to with the search kept (`path`; from a source's item, its own source too); the place showing,
+  // chosen, read again from its start (`start`) and its top.
+  const onItem = page === 'browse' && viewOf(search).kind === 'item';
+  const go = (to: string, path: string, start: string) => {
+    if (to !== place || onItem) { goTo(navigate, path); return; }
     if (to === 'browse') askAgain(client).catch(() => {});
     else if (to.startsWith(SOURCE)) askAgain(client, to.slice(SOURCE.length)).catch(() => {});
     else client.invalidateQueries({ refetchType: 'active' }).catch(() => {});
-    if (`${pathname.replace(/^\//, '')}${search}` !== path) goTo(navigate, path);
+    if (`${pathname.replace(/^\//, '')}${search}` !== start) goTo(navigate, start);
     scrollTo({ top: 0 });
   };
-  const item = (to: string, path: string, form: 'touch' | 'nested' | 'tile' = 'touch') => (
-    <MenuItem key={to} form={form} icon={iconOf(to)} aria-current={to === place ? 'page' : undefined} onClick={() => go(to, path)}>{nameOf(t, to)}</MenuItem>
+  const item = (to: string, path: string, start = path, form: 'touch' | 'nested' | 'tile' = 'touch') => (
+    <MenuItem key={to} form={form} icon={iconOf(to)} aria-current={to === place ? 'page' : undefined} onClick={() => go(to, path, start)}>{nameOf(t, to)}</MenuItem>
   );
-  const rows = listed.map((s) => item(SOURCE + s.id, addressOf({ kind: 'list', source: s.id, list: chosenList(s) }), grid ? 'tile' : 'nested'));
+  const rows = listed.map((s) => item(SOURCE + s.id, sourceAddress(s, kept), sourceAddress(s), grid ? 'tile' : 'nested'));
   return (
     <Menu>
       <MenuTrigger id="phoneHere" className="phone-item" aria-label={`${nameOf(t, place)}. ${t('nav.go_to')}`}><Here place={place} /></MenuTrigger>
       <MenuContent id="phonePlaces" variant={grid ? 'touch-wide' : 'touch'} side={side} align="start" anchor={bar}>
-        {item('library', '')}
+        {item('library', searching('', kept), '')}
         {page === 'overview' && item('overview', `overview${search}`)}
-        {canBrowse && item('browse', 'browse')}
+        {canBrowse && item('browse', searching('browse', kept), 'browse')}
         {grid ? <><MenuSeparator /><MenuScroll id="phoneSources" scrolls={listed.length > GRID_MOST}>{rows}</MenuScroll><MenuSeparator /></> : rows}
         {item('tasks', 'tasks')}
         {item('settings', 'settings')}
@@ -89,11 +93,13 @@ function PlaceMenu({ t, place, page, bar, side }: { t: Translate; place: string;
   );
 }
 
-// The search of a page with none of its own: the library's, its words taken there.
+// The search of a page with none of its own: the library's, holding the search kept (kept-search.ts), its words taken
+// there.
 function LibrarySearch({ t }: { t: Translate }) {
   const navigate = useNavigate();
+  const kept = useKeptSearch();
   const search = () => { const q = searchQuery().trim(); if (q) goTo(navigate, `?q=${encodeURIComponent(q)}`); };
-  return <SearchField placeholder={t('lib.search_ph')} clearLabel={t('lib.clear_search')} onEnter={search} />;
+  return <SearchField placeholder={t('lib.search_ph')} clearLabel={t('lib.clear_search')} query={kept ?? ''} onEnter={search} />;
 }
 
 // The search: its button, and the ring that opens from the magnifier into the box. `open` is null until it first was.

@@ -140,6 +140,10 @@ export const useSourcesSeen = () => useSyncExternalStore(engine.watch, () => JSO
 export const isLegacy = (id: string) => !!sources().find((s) => s.id === id)?.legacy;
 export const sourceName = (id: string) => sources().find((s) => s.id === id)?.name ?? '';
 
+// Where a source is gone to: its grid at the list chosen for it, searching for `q` where it searches.
+export const sourceAddress = (source: Source, q?: string | null) =>
+  addressOf({ kind: 'list', source: source.id, list: chosenList(source), ...(q && source.search ? { q } : {}) });
+
 // The search box's keys for the kinds of tag `of` take (app/js/search-field.js: `female` for tag:female), each once.
 export const tagKeys = (of: Source[]) => [...new Set(of.flatMap((s) => s.tags.map((type) => type.replace(/^tag:/, ''))))];
 // Where a search of `q` in source `id` alone goes: its search's grid (the list chosen for it, which the grid returns

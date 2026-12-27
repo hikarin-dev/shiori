@@ -4,7 +4,7 @@
     "saw": null,
     "calls": [],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Add-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddAdd-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "Automatic",
       "switches": [
         false,
@@ -24,7 +24,7 @@
         ],
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -74,7 +74,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Add-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddAdd-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "Automatic",
       "switches": [
         true,
@@ -94,7 +94,7 @@
         ],
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -151,7 +151,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Add-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddAdd-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -171,7 +171,7 @@
         ],
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -228,7 +228,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Openonanotherdevicehttp://192.0.2.10:41000/http://[2001:db8::1]:41000/ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Add-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Openonanotherdevicehttp://192.0.2.10:41000/http://[2001:db8::1]:41000/ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddAdd-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -248,7 +248,7 @@
         ],
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -305,7 +305,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Add-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.https://a.exampleDisconnecthttp://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddAdd-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -325,7 +325,7 @@
         ],
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -374,7 +374,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.http://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Add-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.http://127.0.0.1:9DisconnectBrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddAdd-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -389,7 +389,7 @@
         ],
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -437,7 +437,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Add-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddAdd-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -447,7 +447,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -493,7 +493,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Add-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveAdded2.0D:\\addedRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddAdd-onOne1.0.0C:\\addons\\oneRemoveC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveAdded2.0D:\\addedRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -503,7 +503,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -556,7 +556,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…C:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveAdded2.0D:\\addedRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddC:\\addons\\brokenCouldn’tload:ManifestfileismissingRemoveAdded2.0D:\\addedRemoveUpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -566,7 +566,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -617,7 +617,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Noextensionadded.UpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddNoextensionadded.UpdatesSeewhetheranewerversionofShioriisout.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -627,7 +627,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -679,7 +679,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Noextensionadded.UpdatesVersion1.4.1isreadytoinstall.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddNoextensionadded.UpdatesVersion1.4.1isreadytoinstall.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -689,7 +689,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -736,7 +736,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Noextensionadded.UpdatesShioriisuptodate.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddNoextensionadded.UpdatesShioriisuptodate.RestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -746,7 +746,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -787,7 +787,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Noextensionadded.UpdatesCouldn’tcheckforupdates:net::ERR_TIMED_OUTRestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddNoextensionadded.UpdatesCouldn’tcheckforupdates:net::ERR_TIMED_OUTRestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -797,7 +797,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -832,7 +832,7 @@
       ]
     ],
     "view": {
-      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.Add…Noextensionadded.UpdatesCouldn’tcheckforupdates:net::ERR_TIMED_OUTRestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
+      "words": "WindowKeeprunninginthetrayClosingthewindowleavesShioriinthesystemtray,whereimportsandtranslationscarryon.Quitfromthetrayicon.ConnectionLocalserverhttp://127.0.0.1:9/PortUsedfromthenextstart.Automatictries41000,thenthenextnine.OpentootherdevicesLetsphones,tabletsandothercomputersonyournetworkopenyourlibraryinabrowser.Anyoneonyournetworkcanthenreadandchangeit.WindowsmayaskwhethertoletShioriuseyournetwork.Thiscomputerisn’tonanetworkrightnow.ConnectedsitesSitesallowedtousethislibraryfromabrowser.Nositeisconnected.BrowserextensionsExtensionsaddedhereruninsideShioriastheywouldinabrowser.Choosethefolderofanunpackedextension.AddNoextensionadded.UpdatesCouldn’tcheckforupdates:net::ERR_TIMED_OUTRestarttoupdateCheckforupdatesDevelopermodeTakesupdatesfrombuildsmadeonthiscomputerinsteadofthepublishedreleases:runnpmrundev-updateinthedesktopfolder,andShiorifindsthemathttp://127.0.0.1:9/feed/.AboutShiori1.4.0Thelibraryindex,cacheandsettingsonthiscomputer:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-indexOpen",
       "port": "41001",
       "switches": [
         true,
@@ -842,7 +842,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "Add…",
+          "Add",
           false
         ],
         [
@@ -873,7 +873,7 @@
     "saw": null,
     "calls": [],
     "view": {
-      "words": "ウィンドウトレイで動作を続けるウィンドウを閉じてもShioriはシステムトレイに残り、インポートや翻訳は続きます。終了はトレイアイコンから行います。接続ローカルサーバーhttp://127.0.0.1:9/ポート次回の起動から使われます。自動では41000、続いて次の9個のポートを試します。他のデバイスに公開ネットワーク上のスマートフォン、タブレット、他のコンピューターからブラウザーでライブラリを開けるようにします。ネットワーク上の誰でもライブラリを閲覧・変更できるようになります。WindowsがShioriのネットワーク使用を許可するか尋ねることがあります。このコンピューターは現在ネットワークに接続されていません。接続中のサイトブラウザーからこのライブラリを使うことを許可したサイトです。接続中のサイトはありません。ブラウザー拡張機能ここで追加した拡張機能は、ブラウザーと同じようにShioriの中で動作します。展開済みの拡張機能のフォルダーを選んでください。追加…追加された拡張機能はありません。アップデートアップデートを確認できませんでした:net::ERR_TIMED_OUT再起動してアップデートアップデートを確認開発者モード公開リリースの代わりに、このコンピューターで作ったビルドからアップデートします。desktopフォルダーでnpmrundev-updateを実行すると、Shioriはhttp://127.0.0.1:9/feed/でそれを見つけます。情報Shiori1.4.0このコンピューター上のライブラリの索引・キャッシュ・設定:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-index開く",
+      "words": "ウィンドウトレイで動作を続けるウィンドウを閉じてもShioriはシステムトレイに残り、インポートや翻訳は続きます。終了はトレイアイコンから行います。接続ローカルサーバーhttp://127.0.0.1:9/ポート次回の起動から使われます。自動では41000、続いて次の9個のポートを試します。他のデバイスに公開ネットワーク上のスマートフォン、タブレット、他のコンピューターからブラウザーでライブラリを開けるようにします。ネットワーク上の誰でもライブラリを閲覧・変更できるようになります。WindowsがShioriのネットワーク使用を許可するか尋ねることがあります。このコンピューターは現在ネットワークに接続されていません。接続中のサイトブラウザーからこのライブラリを使うことを許可したサイトです。接続中のサイトはありません。ブラウザー拡張機能ここで追加した拡張機能は、ブラウザーと同じようにShioriの中で動作します。展開済みの拡張機能のフォルダーを選んでください。追加追加された拡張機能はありません。アップデートアップデートを確認できませんでした:net::ERR_TIMED_OUT再起動してアップデートアップデートを確認開発者モード公開リリースの代わりに、このコンピューターで作ったビルドからアップデートします。desktopフォルダーでnpmrundev-updateを実行すると、Shioriはhttp://127.0.0.1:9/feed/でそれを見つけます。情報Shiori1.4.0このコンピューター上のライブラリの索引・キャッシュ・設定:C:\\Users\\someonewitharatherlongname\\AppData\\Roaming\\Shiori\\afoldernestedquitedeep\\anddeeperstill\\library-index開く",
       "port": "41001",
       "switches": [
         true,
@@ -883,7 +883,7 @@
       "buttons": [
         [
           "deskAddExtension",
-          "追加…",
+          "追加",
           false
         ],
         [

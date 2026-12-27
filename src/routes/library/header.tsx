@@ -15,9 +15,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Menu, Settings, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { TIERS, describePage } from '@lib/page-size.js';
 import { formatBytes, formatCount } from '@lib/format.js';
-import { getLang } from '@lib/i18n.js';
 import { browsable, watchBrowsable } from '@lib/browsable.js';
 import { HeaderSlot } from '@/components/header-slot';
 import { SafeButton } from '@/components/safe-button';
@@ -26,7 +24,9 @@ import { PageMenu } from '@/components/ui/page-menu';
 import { SearchField } from '@/components/ui/search-field';
 import { Stat } from '@/components/ui/stat';
 import type { Translate } from '@/lib/i18n';
+import { searching, useKeptSearch } from '@/lib/kept-search';
 import { goTo } from '@/lib/links';
+import { tierTally } from '@/lib/tier-tally';
 import { cn } from '@/lib/utils';
 import type { Totals } from './data';
 import { ImportMenu } from './import-menu';
@@ -36,34 +36,6 @@ import { ImportMenu } from './import-menu';
 export function sizeSplit(t: Translate, total: number | undefined, original: number | undefined, thumbs?: number) {
   const orig = original ?? total ?? 0;
   return t('lib.size_split', { orig: formatBytes(orig), rest: formatBytes(Math.max(0, (total || 0) - orig)), thumbs: formatBytes(thumbs || 0) });
-}
-
-// The Images total's tip: its images tallied by resolution tier, every tier listed. A gallery's pages
-// count in the tier of its typical (median) page; ones not sized yet are tallied apart. (1.3's
-// _tierTally.)
-type Tier = { id: string; max: number };
-export function tierTally(t: Translate, stats: Totals['stats']) {
-  const tiers = TIERS as unknown as Tier[];
-  const byTier = new Map(tiers.map((tier) => [tier.id, 0]));
-  let unsized = 0;
-  for (const g of Object.values(stats.galleries)) {
-    if (!g.count) continue;
-    const tier = (describePage(g.medianPage as never) as { tier?: string } | null)?.tier;
-    if (tier) byTier.set(tier, byTier.get(tier)! + g.count); else unsized += g.count;
-  }
-  const mp = (n: number) => n.toLocaleString(getLang(), { maximumFractionDigits: 1 });
-  const range = (i: number) => (i === 0 ? `< ${mp(tiers[0].max)} MP`
-    : tiers[i].max === Infinity ? `≥ ${mp(tiers[i - 1].max)} MP` : `${mp(tiers[i - 1].max)}–${mp(tiers[i].max)} MP`);
-  const rows: [string, number][] = tiers.map((tier, i) => [`${tier.id}\v${range(i)}`, byTier.get(tier.id)!]);
-  if (unsized) rows.push([t('lib.tier_unsized'), unsized]);
-  const pct = (n: number) => {
-    const p = stats.totalImages ? n / stats.totalImages * 100 : 0;
-    return n && p < 1 ? '<1%' : `${Math.round(p)}%`;
-  };
-  // Percentages padded to one width with figure spaces (digit-wide, never collapsed), so the
-  // right-aligned values keep their "·" in one column.
-  const width = Math.max(...rows.map(([, n]) => pct(n).length));
-  return [t('lib.images_by_tier'), ...rows.map(([label, n]) => `${label}\t${formatCount(n)} · ${pct(n).padStart(width, ' ')}`)].join('\n');
 }
 
 // 1.3's widths: the totals and Import's word in the bar above 1400px; the menu button at 1400px or
@@ -96,6 +68,7 @@ type Props = {
 export function LibraryHeader({ t, query, onQueryChange, onAgain, totals, showTotals, onImportFiles, onImportFolder, safe, onSafe }: Props) {
   const navigate = useNavigate();
   const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
+  const kept = useKeptSearch();
   const avg = totals && totals.stats.totalImages > 0 ? Math.round(totals.stats.totalSize / totals.stats.totalImages) : 0;
   // The folded totals' list: closed by a press anywhere but on it and its button (1.3's listener on the
   // document's clicks).
@@ -132,7 +105,7 @@ export function LibraryHeader({ t, query, onQueryChange, onAgain, totals, showTo
         {/* Browse: a link of its word alone at every width, in the page menu's size, no frame, a fill under the
             pointer; 28 tall (40 under a finger). */}
         {canBrowse && (
-          <Button id="browseBtn" variant="ghost" size="compact" coarse="40" href="browse" className="btn-browse text-13">
+          <Button id="browseBtn" variant="ghost" size="compact" coarse="40" href={searching('browse', kept)} className="btn-browse text-13">
             {t('nav.browse')}
           </Button>
         )}

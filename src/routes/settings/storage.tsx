@@ -1,6 +1,6 @@
-// Settings → Storage: where the library is kept (./folders.tsx, and in the desktop app's window the
+// Settings → Storage: what is stored (./stored.tsx), where the library is kept (./folders.tsx, and in the desktop app's window the
 // archiving card), the library's backup (Export… asks which, Import…, Check…), the library's
-// upgrade (one button for all there is to do), the stored page thumbnails (their total, Clear thumbnails),
+// upgrade (one button for all there is to do, while there is any), the stored page thumbnails (their total, Clear thumbnails),
 // the total disk writes with its Reset, and the danger zone (Clear All, Factory Reset: each asked twice,
 // never while a backup runs in any window).
 //
@@ -18,7 +18,7 @@ import * as platform from '@lib/platform.js';
 import { checkBackup, exportBackup, importBackups } from '@lib/backup-ui.js';
 import {
   DESK_WRITES_EVERY, FACTORY_RELOAD_MS, browserWrites, clearLibrary, clearThumbnails, desktopWrites,
-  factoryReset, resetWrites, storageSections, thumbnailsStatus, upgradeNow, upgradeStatus,
+  factoryReset, resetWrites, storageSections, thumbnailsStatus, updatePending, upgradeNow,
 } from '@lib/storage-settings.js';
 import { StatusText } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -30,6 +30,7 @@ import { useT } from '@/lib/i18n';
 import { attachNativeBackupOnce } from '@/lib/native-backup';
 import { ArchiveSection, FoldersSection } from './folders';
 import { Section, SectionStatus, useStatus } from './parts';
+import { StoredSection } from './stored';
 
 const BACKUP_FILES = '.shi,.shioridb,.crdownload,.crswap,application/octet-stream,application/json';
 
@@ -39,10 +40,11 @@ export function StoragePanel() {
   useEffect(attachNativeBackupOnce, []);
   return (
     <>
+      <StoredSection />
       <FoldersSection />
       <ArchiveSection />
       <BackupSection />
-      <UpgradesSection shown={sections.upgrades} />
+      {sections.upgrades && <UpgradesSection />}
       <StatsSection shown={sections.stats} />
       <DangerSection />
     </>
@@ -98,20 +100,20 @@ function BackupSection() {
 
 // ── Library upgrades ───────────────────────────────────────────────────────────────────────────
 
-function UpgradesSection({ shown }: { shown: boolean }) {
+// Here only while there is an update to make.
+function UpgradesSection() {
   const t = useT();
-  const [upgrade, setUpgrade] = useState<{ text: string; pending: boolean } | null>(null);
+  const [pending, setPending] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
-  const read = () => upgradeStatus().then((v) => { if (live.current) setUpgrade(v); }).catch(() => {});
-  // Read as the panel is drawn, and again in another language (it is worded as it is read).
-  useEffect(() => { live.current = true; if (shown) read(); }, [t]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const read = () => updatePending().then((v: boolean) => { if (live.current) setPending(v); }).catch(() => {});
+  useEffect(() => { live.current = true; read(); return () => { live.current = false; }; }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (!pending) return null;
   return (
-    <Section id="upgradesSection" title={t('set.layout')} hidden={!shown}>
-      <SettingRow kind="action" label={t('set.upgrade_name')} description={<span id="upgradeStatus">{upgrade?.text ?? '—'}</span>}
+    <Section id="upgradesSection" title={t('set.layout')}>
+      <SettingRow kind="action" label={t('set.upgrade_name')} description={t('set.upgrade_status')}
         control={(
-          <Button id="upgradeBtn" variant="solid" disabled={!upgrade?.pending || upgrading}
+          <Button id="upgradeBtn" variant="solid" disabled={upgrading}
             onClick={async () => { setUpgrading(true); try { await upgradeNow(); } finally { await read(); if (live.current) setUpgrading(false); } }}>{t('set.upgrade_now')}</Button>
         )} />
     </Section>

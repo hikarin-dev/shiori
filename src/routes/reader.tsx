@@ -25,6 +25,7 @@ import { startEngine } from '@/reader-x/pick';
 import { dropOpening, warmOpening } from '@lib/reader-opening.js';
 import { follow } from '@lib/browse-read.js';
 import { applyTranslations } from '@lib/i18n.js';
+import { keptSearch, searching } from '@/lib/kept-search';
 import { goTo } from '@/lib/links';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
 import { FRAME } from './reader/frame';
@@ -76,7 +77,7 @@ const ReaderFrame = memo(function ReaderFrame({ go }: { go: Go }) {
 export default function Reader() {
   const navigate = useNavigate();
   const g = new URLSearchParams(useLocation().search).get('g') ?? '';
-  const go = useRef<Go>((path) => { goTo(navigate, path); }).current;
+  const go = useRef<Go>((path) => { goTo(navigate, path === '' || path === 'browse' ? searching(path, keptSearch()) : path); }).current;
   return (
     <>
       <ReaderFrame key={g} go={go} />

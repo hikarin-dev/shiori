@@ -18,7 +18,8 @@
   .shiori-tip-value { color: var(--tip-muted); }
   .shiori-tip-badge {
     display: inline-block; margin-right: 6px; padding: 0 5px;
-    background: var(--foreground); color: var(--background);
+    /* (The tip's own colours turned round: it is dark in every look, light ones too.) */
+    background: var(--tip-foreground); color: var(--tip-background);
     border-radius: var(--radius-3); font-weight: 700; line-height: 15px;
   }
 }
