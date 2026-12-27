@@ -571,6 +571,8 @@ export default {
   'set.lib_quick_actions_hidden': 'Tersembunyi',
   'set.lib_applang_flag': 'Sembunyikan bendera bahasa aplikasi',
   'set.lib_applang_flag_desc': 'Sembunyikan bendera yang sama dengan bahasa aplikasi.',
+  'set.lib_keep_search': 'Pertahankan pencarian',
+  'set.lib_keep_search_desc': 'Pertahankan teks pencarian saat berpindah antara Pustaka, Jelajahi, dan sumber.',
   'set.lib_nav_stats': 'Tampilkan info penyimpanan',
   'set.lib_nav_stats_desc': 'Tampilkan total galeri, gambar, dan penyimpanan di bilah atas.',
   'set.lib_pin_bar': 'Sematkan bilah atas',

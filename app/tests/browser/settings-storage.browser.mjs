@@ -469,6 +469,31 @@ test('what is stored: the library\'s own totals, split by kind in the ring and o
   }
 });
 
+test('the images stored: pointed at, their breakdown by page resolution, each tier in a box that shows on the tip in every look', async (t) => {
+  if (skip(t)) return;
+  const tips = await one(t, async (page) => {
+    await until(page, () => !!document.querySelector('.stored-counts [data-tip]'), null, { what: 'the totals' });
+    await page.hover('.stored-counts [data-tip]');
+    await until(page, () => document.querySelector('.shiori-tip')?.style.display === 'block', null, { what: 'the tip' });
+    return run(page, () => {
+      const html = document.documentElement, was = { ...html.dataset }, tip = document.querySelector('.shiori-tip'), box = tip.querySelector('.shiori-tip-badge');
+      const rgb = (c) => { const x = new OffscreenCanvas(1, 1).getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (c) => { const [r, g, b] = rgb(c).map((v) => ((v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
+      const contrast = (a, b) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x); return (hi + .05) / (lo + .05); };
+      const looks = {};
+      for (const theme of ['classic', 'marshmallow', 'mochi']) for (const mode of ['light', 'dark']) {
+        html.dataset.theme = theme; html.dataset.mode = mode;
+        const [t, b] = [getComputedStyle(tip), getComputedStyle(box)];
+        looks[`${theme} ${mode}`] = [contrast(t.backgroundColor, b.backgroundColor), contrast(b.color, b.backgroundColor)];
+      }
+      Object.assign(html.dataset, was);
+      return { looks, boxes: [...tip.querySelectorAll('.shiori-tip-badge')].map((b) => b.textContent), head: tip.firstChild.textContent };
+    });
+  });
+  assert.deepEqual([tips.head, tips.boxes], ['Images by page resolution', ['T1', 'T2', 'T3', 'T4', 'T5', 'T6']]);
+  for (const [look, [ground, words]] of Object.entries(tips.looks)) assert.ok(ground > 4.5 && words > 4.5, `${look}: ${ground} ${words}`);
+});
+
 test('Export: the choice opens with its first card focused; Escape closes it and focus goes back; each choice starts what 1.3 starts', async (t) => {
   if (skip(t)) return;
   const open1 = () => !!document.querySelector('#backupBox');

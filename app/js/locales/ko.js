@@ -571,6 +571,8 @@ export default {
   'set.lib_quick_actions_hidden': '숨김',
   'set.lib_applang_flag': '앱 언어 깃발 숨기기',
   'set.lib_applang_flag_desc': '앱 언어와 일치하는 깃발을 숨깁니다.',
+  'set.lib_keep_search': '검색어 유지',
+  'set.lib_keep_search_desc': '라이브러리, 둘러보기, 소스 사이를 이동해도 검색어를 유지합니다.',
   'set.lib_nav_stats': '저장 정보 표시',
   'set.lib_nav_stats_desc': '상단 바에 갤러리, 이미지, 저장 용량 합계를 표시합니다.',
   'set.lib_pin_bar': '상단 바 고정',

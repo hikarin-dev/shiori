@@ -571,6 +571,8 @@ export default {
   'set.lib_quick_actions_hidden': '非表示',
   'set.lib_applang_flag': 'アプリ言語のフラグを隠す',
   'set.lib_applang_flag_desc': 'アプリの言語と一致するフラグを隠します。',
+  'set.lib_keep_search': '検索を維持',
+  'set.lib_keep_search_desc': 'ライブラリ、「探す」、ソースを切り替えても検索文字を維持します。',
   'set.lib_nav_stats': '保存情報を表示',
   'set.lib_nav_stats_desc': '上部バーにギャラリー数・画像数・保存容量の合計を表示します。',
   'set.lib_pin_bar': '上部バーを固定',

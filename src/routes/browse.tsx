@@ -38,10 +38,11 @@ import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { useGridKeys } from '@/lib/grid-keys';
 import { useT, type Translate } from '@/lib/i18n';
+import { useKeptSearch } from '@/lib/kept-search';
 import { goTo } from '@/lib/links';
 import { useSafeMode } from '@/lib/safe-mode';
 import { useTitle } from '@/lib/title';
-import { addressOf, askAgain, chooseList, chosenList, engine, kept, whereOf, listName, sourceName, sources, tagKeys, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
+import { addressOf, askAgain, chooseList, chosenList, engine, kept, whereOf, listName, sourceAddress, sourceName, sources, tagKeys, useListAll, usePartDetails, useSourcesSeen, useListPart, useSearches, viewOf, type How, type Source, type View } from './browse/data';
 import { ItemView } from './browse/item';
 import { RecentRow, useLibraryChanges, useRecent } from './browse/recent';
 import { Failure, Grid, Row, RUN_CARDS, SafeWords, SourceIcon, TagSearch, useNear, useRunDrag, type TagSearchOf } from './browse/parts';
@@ -138,11 +139,12 @@ function SourceRow({ t, source }: { t: Translate; source: Source }) {
 // Every source at the front's top, its icon over its name: a way to its grid (the list its row shows) with no scrolling
 // down to it. None for one source alone: its row is right there.
 function Shortcuts({ t, listing }: { t: Translate; listing: Source[] }) {
+  const kept = useKeptSearch();   // (what is typed above them and not searched)
   if (listing.length < 2) return null;
   return (
     <nav className="browse-shortcuts" aria-label={t('set.browse_sources')}>
       {listing.map((s) => (
-        <a key={s.id} className="browse-shortcut" href={addressOf({ kind: 'list', source: s.id, list: chosenList(s) })} draggable={false}>
+        <a key={s.id} className="browse-shortcut" href={sourceAddress(s, kept)} draggable={false}>
           <SourceIcon source={s.id} /><span>{s.name}</span>
         </a>
       ))}

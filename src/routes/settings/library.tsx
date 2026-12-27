@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/select';
 import { SettingRow } from '@/components/ui/setting-row';
 import { Switch } from '@/components/ui/switch';
 import { useHeaderPinned } from '@/lib/header-pin';
+import { useKeepSearch } from '@/lib/kept-search';
 import { usePhone } from '@/lib/phone';
 import { useT } from '@/lib/i18n';
 import { Section, SectionStatus, usePref, useStatus, type PrefKey } from './parts';
@@ -46,6 +47,13 @@ function PinSwitch({ label, description, saved }: { label: string; description: 
     control={<Switch id="libPinBar" checked={pinned} onCheckedChange={(next) => { setPinned(next); saved(); }} />} />;
 }
 
+// Whether the search goes along from page to page (kept under its own key: kept-search.ts).
+function KeepSearchSwitch({ label, description, saved }: { label: string; description: string; saved: () => void }) {
+  const [keep, setKeep] = useKeepSearch();
+  return <SettingRow kind="switch" label={label} description={description}
+    control={<Switch id="libKeepSearch" checked={keep} onCheckedChange={(next) => { setKeep(next); saved(); }} />} />;
+}
+
 export function LibraryPanel() {
   const t = useT();
   const [bar, showBar] = useStatus();
@@ -64,6 +72,7 @@ export function LibraryPanel() {
       <Section title={t('set.lib_bar')}>
         {/* (A phone's bar always stays.) */}
         {!phone && <PinSwitch label={t('set.lib_pin_bar')} description={t('set.lib_pin_bar_desc')} saved={saved(showBar)} />}
+        <KeepSearchSwitch label={t('set.lib_keep_search')} description={t('set.lib_keep_search_desc')} saved={saved(showBar)} />
         <PrefSwitch pref="libShowNavStats" label={t('set.lib_nav_stats')} description={t('set.lib_nav_stats_desc')} saved={saved(showBar)} />
         <SectionStatus id="libBarStatus" status={bar} />
       </Section>

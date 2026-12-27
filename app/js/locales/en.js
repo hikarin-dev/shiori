@@ -430,6 +430,8 @@ export default {
   'set.lib_quick_actions_hidden': 'Hidden',
   'set.lib_applang_flag': 'Hide app-language flag',
   'set.lib_applang_flag_desc': 'Hide the flag matching the app language.',
+  'set.lib_keep_search': 'Keep search',
+  'set.lib_keep_search_desc': 'Keep the search text when switching between the library, Browse and sources.',
   'set.lib_nav_stats': 'Show storage stats',
   'set.lib_nav_stats_desc': 'Show the gallery, image and storage totals in the top bar.',
   'set.lib_pin_bar': 'Pin the top bar',

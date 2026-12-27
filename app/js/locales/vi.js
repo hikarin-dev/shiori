@@ -571,6 +571,8 @@ export default {
   'set.lib_quick_actions_hidden': 'Ẩn',
   'set.lib_applang_flag': 'Ẩn cờ ngôn ngữ ứng dụng',
   'set.lib_applang_flag_desc': 'Ẩn cờ trùng với ngôn ngữ của ứng dụng.',
+  'set.lib_keep_search': 'Giữ nội dung tìm kiếm',
+  'set.lib_keep_search_desc': 'Giữ nội dung tìm kiếm khi chuyển giữa Thư viện, Khám phá và các nguồn.',
   'set.lib_nav_stats': 'Hiện thông tin lưu trữ',
   'set.lib_nav_stats_desc': 'Hiện tổng số bộ truyện, hình ảnh và dung lượng lưu trữ trên thanh trên cùng.',
   'set.lib_pin_bar': 'Ghim thanh trên cùng',

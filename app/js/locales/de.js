@@ -571,6 +571,8 @@ export default {
   'set.lib_quick_actions_hidden': 'Ausgeblendet',
   'set.lib_applang_flag': 'App-Sprachflagge ausblenden',
   'set.lib_applang_flag_desc': 'Die Flagge ausblenden, die der App-Sprache entspricht.',
+  'set.lib_keep_search': 'Suche beibehalten',
+  'set.lib_keep_search_desc': 'Behält den Suchtext beim Wechsel zwischen Bibliothek, Entdecken und Quellen.',
   'set.lib_nav_stats': 'Speicherangaben anzeigen',
   'set.lib_nav_stats_desc': 'Zeigt die Gesamtzahl der Galerien, Bilder und den belegten Speicher in der oberen Leiste.',
   'set.lib_pin_bar': 'Obere Leiste anheften',

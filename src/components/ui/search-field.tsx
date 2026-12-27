@@ -30,6 +30,7 @@ import { FOCUS_BOX } from './focus';
 import { STAND_OFF } from './dropdown';
 import { Listbox, ListboxHead, ListboxOption, ListboxSeparator, useCombobox } from './listbox';
 import { FILTER_TAG, TAG_KEY, Tag } from './tag';
+import { holdSearch } from '@/lib/kept-search';
 import { cn } from '@/lib/utils';
 
 type Row = { row: unknown; key: string; title?: string; hint?: string; label?: string; count?: string | null };
@@ -116,7 +117,7 @@ function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQu
     });
     if (defaultQuery) setSearchQuery(defaultQuery);
     setQuery(searchQuery());
-    const typed = () => { const q = searchQuery(); setQuery(q); changed.current?.(q, 'typed'); };
+    const typed = () => { const q = searchQuery(); setQuery(q); holdSearch(q); changed.current?.(q, 'typed'); };
     el.addEventListener('input', typed);
     return () => { stop(); el.removeEventListener('input', typed); };
     // (Once: the module holds the box from here on.)
@@ -129,6 +130,8 @@ function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQu
     if (given !== searchQuery()) setSearchQuery(given);
     const q = searchQuery();
     setQuery(q);
+    // (One that takes nothing leaves what the box before it held: kept-search.ts.)
+    if (!disabled) holdSearch(q);
     if (q !== given) changed.current?.(q, 'set');
   }, [given]);
 
@@ -148,6 +151,7 @@ function SearchField({ placeholder, clearLabel, defaultQuery, query: given, onQu
   const clear = () => {
     setSearchQuery('');
     setQuery('');
+    holdSearch('');
     changed.current?.('', 'cleared');
     box.current?.focus();
   };

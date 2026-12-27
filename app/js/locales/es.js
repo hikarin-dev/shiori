@@ -571,6 +571,8 @@ export default {
   'set.lib_quick_actions_hidden': 'Ocultas',
   'set.lib_applang_flag': 'Ocultar la bandera del idioma de la app',
   'set.lib_applang_flag_desc': 'Oculta la bandera que coincide con el idioma de la aplicación.',
+  'set.lib_keep_search': 'Mantener la búsqueda',
+  'set.lib_keep_search_desc': 'Conserva el texto de búsqueda al cambiar entre Biblioteca, Explorar y las fuentes.',
   'set.lib_nav_stats': 'Mostrar datos de almacenamiento',
   'set.lib_nav_stats_desc': 'Muestra el total de galerías, imágenes y almacenamiento en la barra superior.',
   'set.lib_pin_bar': 'Fijar la barra superior',

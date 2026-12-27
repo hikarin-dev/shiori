@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import * as api from '@lib/api.js';
 import { formatBytes, formatCount } from '@lib/format.js';
 import { useT } from '@/lib/i18n';
+import { tierTally } from '@/lib/tier-tally';
 import type { Totals } from '../library/data';
 import { Section } from './parts';
 import './stored.css';
@@ -58,7 +59,7 @@ export function StoredSection() {
         <div className="stored-words">
           <dl className="stored-counts">
             <div><dd>{stats ? formatCount(Object.keys(stats.galleries).length) : '—'}</dd><dt>{t('stat.galleries')}</dt></div>
-            <div><dd>{stats ? formatCount(stats.totalImages) : '—'}</dd><dt>{t('stat.images')}</dt></div>
+            <div data-tip={stats ? tierTally(t, stats) : undefined}><dd>{stats ? formatCount(stats.totalImages) : '—'}</dd><dt>{t('stat.images')}</dt></div>
           </dl>
           <ul className="stored-list">
             {parts.map((p) => (

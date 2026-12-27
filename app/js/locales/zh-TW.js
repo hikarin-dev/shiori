@@ -571,6 +571,8 @@ export default {
   'set.lib_quick_actions_hidden': '隱藏',
   'set.lib_applang_flag': '隱藏應用程式語言旗幟',
   'set.lib_applang_flag_desc': '隱藏與應用程式語言相符的旗幟。',
+  'set.lib_keep_search': '保留搜尋內容',
+  'set.lib_keep_search_desc': '在圖庫、瀏覽與來源之間切換時保留搜尋內容。',
   'set.lib_nav_stats': '顯示儲存資訊',
   'set.lib_nav_stats_desc': '在頂部列顯示畫廊、圖片與儲存空間的總計。',
   'set.lib_pin_bar': '固定頂部列',

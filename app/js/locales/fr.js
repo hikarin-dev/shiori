@@ -571,6 +571,8 @@ export default {
   'set.lib_quick_actions_hidden': 'Masquées',
   'set.lib_applang_flag': 'Masquer le drapeau de la langue de l’app',
   'set.lib_applang_flag_desc': 'Masque le drapeau correspondant à la langue de l’application.',
+  'set.lib_keep_search': 'Conserver la recherche',
+  'set.lib_keep_search_desc': 'Conserve le texte recherché en changeant entre Bibliothèque, Parcourir et les sources.',
   'set.lib_nav_stats': 'Afficher les infos de stockage',
   'set.lib_nav_stats_desc': 'Affiche le total des galeries, des images et du stockage dans la barre du haut.',
   'set.lib_pin_bar': 'Épingler la barre du haut',

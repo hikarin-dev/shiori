@@ -12,10 +12,13 @@
 // (the address decides), so a page left by the back/forward cache comes back showing its own name.
 // `away`: the page shows something below its own start (Browse's grid or item): its entry is then a choice too,
 // going to its start (the box shows the name by a hidden option standing for where it is).
+// The library or Browse gone to from another page, or Browse from one of its sources, opens on the search kept
+// (kept-search.ts); chosen where it shows, on none.
 import { useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { Select } from './select';
+import { keptSearch, searching } from '@/lib/kept-search';
 import { goTo } from '@/lib/links';
 import { useT } from '@/lib/i18n';
 import { browsable, watchBrowsable } from '@lib/browsable.js';
@@ -44,8 +47,13 @@ function PageMenu({ page, id = 'pageNav', away = false, onAgain, ...data }: Prop
   const query = new URLSearchParams(search);
   const canBrowse = useSyncExternalStore(watchBrowsable, browsable);
   const offered = PAGES.filter((p) => p.id === page || (p.id === 'overview' ? !!query.get('g') : p.id === 'browse' ? canBrowse : p.id !== 'reader'));
+  const go = (to: (typeof PAGES)[number]) => {
+    const path = to.path(query, search);
+    const hop = to.id !== page || query.has('source');
+    goTo(navigate, hop && (path === '' || path === 'browse') ? searching(path, keptSearch()) : path);
+  };
   const press = () => {
-    if (away) { goTo(navigate, PAGES.find((p) => p.id === page)!.path(query, search)); return; }
+    if (away) { go(PAGES.find((p) => p.id === page)!); return; }
     if (onAgain) onAgain(); else client.invalidateQueries({ refetchType: 'active' }).catch(() => {});
     scrollTo({ top: 0 });
   };
@@ -64,7 +72,7 @@ function PageMenu({ page, id = 'pageNav', away = false, onAgain, ...data }: Prop
       onPress={press}
       onValueChange={(value) => {
         const next = PAGES.find((p) => p.id === value);
-        if (next && (next.id !== page || away)) goTo(navigate, next.path(query, search));
+        if (next && (next.id !== page || away)) go(next);
       }}
       {...data}
     />

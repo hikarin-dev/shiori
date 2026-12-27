@@ -259,7 +259,8 @@ test('the page menu\'s Browse goes to the front from a grid, a search\'s grid or
     await until(page, ready, null, { what: path });
     assert.equal(await page.evaluate(() => document.querySelector('.app-header .page-nav').textContent), 'Browse', `${path}: the menu says Browse`);
     assert.deepEqual((await choose(page, '#pageNav', 'Browse')).filter((o) => o.startsWith('Browse')), ['Browse'], `${path}: Browse listed once, a choice`);
-    await until(page, () => location.pathname === '/browse' && location.search === '' && !!document.querySelector('.browse-row[data-row] a.browse-card'), null, { what: `the front from ${path}` });
+    // (With the search kept: kept-search.browser.)
+    await until(page, (search) => location.pathname === '/browse' && location.search === search && !!document.querySelector('.browse-row[data-row] a.browse-card'), path.includes('q=cat') ? '?q=cat' : '', { what: `the front from ${path}` });
   }
 });
 
