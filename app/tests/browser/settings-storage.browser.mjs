@@ -20,6 +20,8 @@
 //   - A change of language, the phone form, and leaving the page five times leaving nothing behind.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import puppeteer from 'puppeteer-core';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
 import { record, normalised } from './records.mjs';
 
@@ -467,6 +469,19 @@ test('what is stored: the library\'s own totals, split by kind in the ring and o
     assert.ok(Math.abs(shown.ring.reduce((n, [, , size]) => n + size, 0) - (shown.ring.length ? 100 : 0)) < .01, 'the ring is the whole');
     shown.ring.reduce((at, [part, from, size]) => { assert.ok(Math.abs(from - at) < .01, part); return at + size; }, 0);
   }
+});
+
+// Firefox takes no reckoned plain numbers for a stroke's dashes: each kind was the whole ring there (2026-12-27).
+const FIREFOX = ['C:/Program Files/Mozilla Firefox/firefox.exe', '/usr/bin/firefox', '/Applications/Firefox.app/Contents/MacOS/firefox'].find((path) => existsSync(path));
+test('the ring in Firefox: each kind is drawn as its own share', { skip: !FIREFOX }, async (t) => {
+  const firefox = await puppeteer.launch({ browser: 'firefox', executablePath: FIREFOX, headless: true });
+  t.after(() => firefox.close());
+  const page = await firefox.newPage();
+  const sheet = readFileSync(new URL('../../../src/routes/settings/stored.css', import.meta.url), 'utf8');
+  await page.setContent(`<style>${sheet} .stored-part { transition: none !important; }</style><div class="stored-ring"><svg viewBox="0 0 120 120"><circle class="stored-track" cx="60" cy="60" r="50"/>
+    ${[[0, 90], [90, 6], [96, 4]].map(([at, size]) => `<circle class="stored-part" cx="60" cy="60" r="50" pathLength="100" style="--at:${at};--size:${size}"/>`).join('')}</svg></div>`);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.stored-part')].map((c) => { const s = getComputedStyle(c); return [s.strokeDasharray, s.strokeDashoffset]; })),
+    [['89.5px, 100px', '0px'], ['5.5px, 100px', '-90px'], ['3.5px, 100px', '-96px']]);
 });
 
 test('the images stored: pointed at, their breakdown by page resolution, each tier in a box that shows on the tip in every look', async (t) => {

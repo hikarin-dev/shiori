@@ -13,13 +13,14 @@
   .stored-ring circle { fill: none; stroke-width: 15; }
   .stored-track { stroke: var(--secondary); }
   /* A part, less the gap to the next (2px: of a ring 408px round, .5 of 100); never less than a sliver.
-     Eased as a number: drawn round as it first shows, and to its new share as the library changes. */
+     Eased as a number: drawn round as it first shows, and to its new share as the library changes.
+     (In px, of the 100 the ring counts as its length: Firefox takes no reckoned plain numbers here.) */
   .stored-part {
-    stroke: var(--part); stroke-dasharray: max(.6, var(--size) - .5) 100; stroke-dashoffset: calc(-1 * var(--at));
+    stroke: var(--part); stroke-dasharray: max(.6px, var(--size) * 1px - .5px) 100px; stroke-dashoffset: calc(var(--at) * -1px);
     transition: --size .6s ease-out, stroke-width .12s ease;
   }
   @starting-style { .stored-part { --size: 0; } }
-  .stored-part:only-of-type { stroke-dasharray: none; }
+  .stored-track + .stored-part:last-child { stroke-dasharray: none; }
   .stored-total { position: absolute; inset: 0; display: grid; place-content: center; pointer-events: none; text-align: center; }
   .stored-total b { color: var(--foreground); font-size: 20px; font-weight: 800; line-height: 1.2; letter-spacing: -.3px; }
   .stored-total span { color: var(--muted-foreground); font-size: var(--text-10); line-height: 1.4; }
