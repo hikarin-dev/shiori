@@ -9,6 +9,10 @@
 // the version there keeps running. An update that reaches a site the version before didn't is installed only once the
 // person has accepted those sites. Nothing is installed or updated unasked.
 //
+// A repository may serve selections of its sources, each at an address of its own (host.md, Selections): one added in
+// the place of another is the same repository, so what was installed from it keeps being updated. Which addresses are
+// the same is said by the repository already trusted, never by the one being added (isSelectionOf).
+//
 // Every address asked is https, asked with no cookies; an answer over its size is refused. Calls run one after another.
 import { declaredHosts, httpsAddress } from './hosts.ts';
 import { ID } from './manifest.ts';
@@ -56,8 +60,8 @@ export interface State {
   sources: Offer[];
 }
 
-type Kept = IndexEntry & { from: string };
-interface Added { url: string; index: IndexEntry[]; failed?: true }
+type Kept = IndexEntry & { from: string; /** What its repository said as `base`, once that is removed. */ base?: string };
+interface Added { url: string; index: IndexEntry[]; base?: string; failed?: true }
 
 const INCOMING = 'incoming/';
 /** The largest an icon may be. */
@@ -77,6 +81,24 @@ export function iconType(b: Uint8Array): string | null {
   if (start.startsWith('RIFF') && start.endsWith('WEBP')) return 'image/webp';
   if (start.startsWith('\0\0\x01\0')) return 'image/x-icon';
   return /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)?(?:<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(words(b.subarray(0, 2000))) ? 'image/svg+xml' : null;
+}
+
+/**
+ * Whether index `url` is a selection of the repository that said `base`: that very address, then at most one part more.
+ * Nothing before the last part may differ, so another site, or another folder of the same one, never is.
+ */
+export function isSelectionOf(base: unknown, url: string): base is string {
+  const at = typeof base === 'string' ? URL.parse(base) : null;
+  if (!at || at.protocol !== 'https:' || base !== at.origin + at.pathname || !base.endsWith('/')) return false;
+  return url.startsWith(base) && /^(?:[A-Za-z0-9_~-]+\/)?index\.json$/.test(url.slice(base.length));
+}
+
+// What the index at `url` says, null where it isn't one. Its `base` counts only where `url` itself is of it.
+function indexIn(text: string, url: string): Omit<Added, 'url'> | null {
+  const index = entriesOf(text);
+  if (!index) return null;
+  const { base } = JSON.parse(text) as Partial<Index>;
+  return { index, ...(isSelectionOf(base, url) ? { base } : {}) };
 }
 
 // An index's entries, those of a form Settings can list (what the files say is checked as one is installed).
@@ -176,7 +198,7 @@ export function sourceRepositories(o: {
 
   const calls = {
     state: now,
-    /** Adds the repository at the address written. */
+    /** Adds the repository at the address written: in the place of the one added before, where it is another selection of it. */
     async add(text: unknown): Promise<Answer> {
       const addresses = o.addresses.indexAddresses(String(text ?? ''));
       if (!addresses.length) return { ok: false, code: 'address', message: 'not an https address' };
@@ -186,24 +208,30 @@ export function sourceRepositories(o: {
       for (const url of addresses) {
         const got = await get(url, INDEX_MOST);
         if (!(got instanceof Uint8Array)) { if (!got.missing) why = { ok: false, code: 'unreachable', message: got.message }; continue; }
-        const index = entriesOf(words(got));
-        if (!index) continue;
-        await keep([...repositories, { url, index }]);
+        const said = indexIn(words(got), url);
+        if (!said) continue;
+        const packages = await installed(), baseOf = (p: Kept) => p.base ?? repositories.find((r) => r.url === p.from)?.base;
+        if (packages.some((p) => isSelectionOf(baseOf(p), url))) {
+          await install(packages.map((p) => { if (!isSelectionOf(baseOf(p), url)) return p; const { base: _, ...own } = p; return { ...own, from: url }; }));
+        }
+        await keep([...repositories.filter((r) => !isSelectionOf(r.base, url)), { url, ...said }]);
         return now();
       }
       return why;
     },
     /** Removes a repository. What was installed from it stays. */
     async remove(url: unknown): Promise<Answer> {
-      await keep((await added()).filter((r) => r.url !== url));
+      const repositories = await added(), base = repositories.find((r) => r.url === url)?.base;
+      if (base) await install((await installed()).map((p) => (p.from === url ? { ...p, base } : p)));
+      await keep(repositories.filter((r) => r.url !== url));
       return now();
     },
     /** Asks every repository for its index again; one that can't be read keeps the one it had. */
     async refresh(): Promise<Answer> {
-      await keep(await Promise.all((await added()).map(async ({ url, index }): Promise<Added> => {
+      await keep(await Promise.all((await added()).map(async ({ url, index, base }): Promise<Added> => {
         const got = await get(url, INDEX_MOST);
-        const fresh = got instanceof Uint8Array ? entriesOf(words(got)) : null;
-        return fresh ? { url, index: fresh } : { url, index, failed: true };
+        const fresh = got instanceof Uint8Array ? indexIn(words(got), url) : null;
+        return fresh ? { url, ...fresh } : { url, index, ...(base ? { base } : {}), failed: true };
       })));
       return now();
     },
