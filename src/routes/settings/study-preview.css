@@ -1,15 +1,15 @@
-/* study-preview.css — the strip of a manga page over the study choices (study-preview.tsx). Three
-   colours, each the theme's: its paper (a section's ground), its ink (the words' colour) and its tone
-   (the brand's colour, thinned with the paper). Nothing here is black or white by itself, so in the
-   dark it is a page printed on the dark. */
+/* study-preview.css — the strip of a manga page over the study choices (study-preview.tsx). Its
+   colours are its own, the same in every look and mode, as a page's are in the reader: white paper, dark
+   ink, and a red and its tone (the red thinned with the paper). */
 @property --study-pop { syntax: "<number>"; inherits: false; initial-value: 1; }
 
 @layer components {
   .study-preview {
-    --paper: var(--card);
-    --ink: var(--foreground);
-    --tone: color-mix(in srgb, var(--primary) 34%, var(--paper));
-    --wash: color-mix(in srgb, var(--primary) 9%, var(--paper));
+    --paper: #ffffff;
+    --ink: #2b2030;
+    --red: #ed2754;
+    --tone: color-mix(in srgb, var(--red) 34%, var(--paper));
+    --wash: color-mix(in srgb, var(--red) 9%, var(--paper));
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: 100%; min-width: 0; height: 204px;
     position: relative; isolation: isolate; overflow: hidden;
     border: 2px solid var(--ink); border-radius: var(--radius-8); background: var(--paper);
@@ -44,11 +44,11 @@
 
   .study-reader { position: absolute; left: max(10px, 50% - 184px); bottom: 10px; width: clamp(88px, 34cqi, 132px); overflow: visible; }
   .study-reader :is(path, circle) { stroke-linejoin: round; stroke-linecap: round; }
-  .study-body { fill: var(--primary); stroke: var(--ink); stroke-width: 2.4; }
+  .study-body { fill: var(--red); stroke: var(--ink); stroke-width: 2.4; }
   .study-arm { fill: none; stroke: var(--ink); stroke-width: 3; }
-  .study-book { fill: var(--warning-fill); stroke: var(--ink); stroke-width: 2; }
+  .study-book { fill: #ffc94d; stroke: var(--ink); stroke-width: 2; }
   .study-book-pages { fill: var(--paper); stroke: var(--ink); stroke-width: 1.6; }
-  .study-book-mark { fill: var(--primary); }
+  .study-book-mark { fill: var(--red); }
   .study-cheek { fill: var(--mascot-cheek); }
   .study-eyes, .study-mouth { fill: var(--mascot-ink); }
 
@@ -64,19 +64,21 @@
      right by the room it leaves empty (at its foot; a full-width ！, at its right: .study-full).
      Changed from one kind to the other, they land with a small bounce. */
   .study-words { position: relative; white-space: nowrap; scale: var(--study-pop); animation: study-pop .34s ease-out; }
-  .study-preview-original .study-words { translate: 0 .06em; }
-  .study-preview-translation .study-words { translate: .02em .27em; }
-  .study-lettering { user-select: none; rotate: -5deg; text-shadow: 2px 2px 0 var(--tone); }
-  .study-lettering[data-raster="original"] { font: 700 clamp(16px, 6.6cqi, 26px)/1.2 "Yasashisa Antique", serif; }
-  .study-lettering[data-raster="translation"] { font: 400 clamp(18px, 7.4cqi, 29px)/1.1 "CC Victory Speech", "Comic Sans MS", sans-serif; }
-  .study-dom-original, .study-dom-translation { cursor: text; user-select: text; }
+  .study-words > span { display: inline-block; rotate: -5deg; }
+  .study-preview-original .study-words { font: clamp(16px, 6.6cqi, 26px)/1.2 "Yasashisa Antique", serif; translate: 0 .06em; }
+  .study-preview-translation .study-words { font: clamp(18px, 7.4cqi, 29px)/1.1 "CC Victory Speech", "Comic Sans MS", sans-serif; translate: .06em .24em; }
   .study-full { margin-right: -.38em; }
-  .study-words:not(.study-lettering) > span { padding: 2px 4px; background: color-mix(in srgb, var(--primary) 24%, var(--paper)); box-decoration-break: clone; }
-  .study-preview .study-dom-original { font: clamp(15px, 5.6cqi, 22px)/1.35 "Yasashisa Antique", sans-serif; translate: 0 .12em; }
-  .study-preview .study-dom-translation { font: clamp(16px, 6cqi, 23px)/1.3 "CC Victory Speech", "Comic Sans MS", sans-serif; }
-  .study-preview[data-font="kiwi"] .study-dom-original { font-family: "Kiwi Maru", sans-serif; translate: 0 .2em; }
+
+  /* As an image: its style with it (heavier, a shadow printed under it), its pixels shown as they are. */
+  .study-preview-original .study-lettering { font-weight: 700; }
+  .study-cast { visibility: hidden; }
+  .study-lettering canvas { position: absolute; image-rendering: pixelated; filter: drop-shadow(2px 2px 0 var(--tone)); }
+
+  /* As text. */
+  .study-words:not(.study-lettering) { user-select: none; }
+  .study-preview[data-selecting] .study-words:not(.study-lettering) { cursor: text; user-select: text; }
+  .study-preview[data-font="kiwi"] .study-dom-original { font-family: "Kiwi Maru", sans-serif; }
   .study-dom-original rt { font-size: .45em; line-height: 1; }
-  .study-preview[data-furigana="on"] .study-dom-original > span { padding-top: .5em; }
   .study-preview[data-furigana="off"] rt { display: none; }
 
   /* One over the other, the gutter lying across. */
