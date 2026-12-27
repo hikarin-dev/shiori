@@ -1,8 +1,8 @@
 {
   "focus": "backupMetaBtn",
   "choice": [
-    "Metadata only (.shi) — lightweight",
-    "Full library (.shioridb) — everything, incl. images",
+    "Metadata only (.shi)",
+    "Everything, with images (.shioridb)",
     "Cancel"
   ],
   "back": "exportBackupBtn",

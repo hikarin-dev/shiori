@@ -443,7 +443,7 @@ test('a library the desktop app keeps, seen from a site: only the location, ever
   assert.equal(was.rows, false);
 });
 
-test('Export…: the choice opens with its first card focused; Escape closes it and focus goes back; each choice starts what 1.3 starts', async (t) => {
+test('Export: the choice opens with its first card focused; Escape closes it and focus goes back; each choice starts what 1.3 starts', async (t) => {
   if (skip(t)) return;
   const open1 = () => !!document.querySelector('#backupBox');
   const now = await one(t, async (page) => {
@@ -478,7 +478,7 @@ test('Export…: the choice opens with its first card focused; Escape closes it 
   assert.equal(was.focus, 'backupMetaBtn');
 });
 
-test('Import… and Check… pick a file and say what it is, as 1.3', async (t) => {
+test('Import and Check pick a file and say what it is, as 1.3', async (t) => {
   if (skip(t)) return;
   const now = await one(t, async (page) => {
     const said = {};

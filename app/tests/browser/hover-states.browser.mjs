@@ -6,7 +6,7 @@
 // What it found the first time: the header's name and logo dimmed to 80%; the chosen item of Settings'
 // side nav went to the darker ground of an item merely pointed at, a focused select and a focused
 // title lost their focused frame, Safe Mode's button its green and the overview's Edit its yellow (a
-// hover outweighed every state's look); "Add folder…", the overview's chapter buttons and its "add a
+// hover outweighed every state's look); "Add folder", the overview's chapter buttons and its "add a
 // chapter" results went to a ground darker than the surface they sit on; the chapter being read lost
 // its tint in the reader's chapter list.
 import test, { before, after } from 'node:test';
