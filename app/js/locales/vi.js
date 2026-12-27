@@ -1272,7 +1272,6 @@ export default {
   'repo.always_ask': 'Luôn hỏi',
   'repo.key_kept': 'Đã lưu. Dán khóa mới để thay thế.',
   'repo.added_by': 'Được thêm bởi {repository}',
-  'repo.none': 'Thêm một kho bên dưới để có nguồn.',
   'repo.unavailable': 'Cần phiên bản Shiori Desktop mới hơn.',
   'repo.only_extension': 'Chỉ có trong tiện ích mở rộng của trình duyệt.',
   'repo.hosts_title': 'Cập nhật {source}?',

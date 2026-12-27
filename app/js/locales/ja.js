@@ -1272,7 +1272,6 @@ export default {
   'repo.always_ask': '毎回確認する',
   'repo.key_kept': '保存済み。新しいものを貼り付けると置き換わります。',
   'repo.added_by': '追加元: {repository}',
-  'repo.none': '下でリポジトリを追加すると、ソースが表示されます。',
   'repo.unavailable': '新しいバージョンの Shiori Desktop が必要です。',
   'repo.only_extension': 'ブラウザの拡張機能でのみ利用できます。',
   'repo.hosts_title': '{source} を更新しますか？',

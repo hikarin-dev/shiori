@@ -1272,7 +1272,6 @@ export default {
   'repo.always_ask': 'Selalu tanya',
   'repo.key_kept': 'Tersimpan. Tempel yang baru untuk menggantinya.',
   'repo.added_by': 'Ditambahkan oleh {repository}',
-  'repo.none': 'Tambahkan repositori di bawah untuk mendapatkan sumber.',
   'repo.unavailable': 'Memerlukan versi Shiori Desktop yang lebih baru.',
   'repo.only_extension': 'Hanya tersedia di ekstensi browser.',
   'repo.hosts_title': 'Perbarui {source}?',
