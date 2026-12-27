@@ -508,6 +508,42 @@ test('the study preview follows its four controls', async (t) => {
   await until(page, () => document.getElementById('studyPreview').dataset.translation === 'text', null, { what: 'the translation as text' });
   assert.deepEqual(await look(), { original: 'text', translation: 'text', font: 'kiwi', furigana: 'on', disabled: false,
     rasterOriginal: null, rasterTranslation: null, textOriginal: true, textTranslation: true, furiganaShown: true });
+  // As text: plain letters on the bubble (no ground, no shadow), selected only while Ctrl is held.
+  const text = () => page.evaluate(() => [...document.querySelectorAll('.study-words')].map((w) => [w, w.firstElementChild].flatMap((el) => { const c = getComputedStyle(el); return [c.backgroundColor, c.textShadow, c.userSelect]; })));
+  const plain = (select) => ['rgba(0, 0, 0, 0)', 'none', select, 'rgba(0, 0, 0, 0)', 'none', select].join();
+  assert.deepEqual((await text()).map(String), [plain('none'), plain('none')]);
+  const drag = async () => {
+    const [x, y, w] = await page.$eval('.study-dom-translation', (el) => { const b = el.getBoundingClientRect(); return [b.x, b.y + b.height * .3, b.width]; });
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.mouse.move(x + 4, y + 4); await page.mouse.down(); await page.mouse.move(x + w - 4, y, { steps: 4 }); await page.mouse.up();
+    return page.evaluate(() => getSelection().toString());
+  };
+  await page.$eval('#studyPreview', (el) => el.scrollIntoView({ block: 'center' }));
+  assert.equal(await drag(), '', 'a drag selects nothing');
+  await page.keyboard.down('Control');
+  assert.match(await drag(), /et's kee/, 'with Ctrl held it selects');
+  await page.keyboard.up('Control');
+  assert.deepEqual((await text()).map(String), [plain('none'), plain('none')], 'Ctrl let go');
+  // At one place, size and angle as an image and as text; the strip's colours the same in every look and mode.
+  const set = () => page.$eval('.study-preview-translation .study-words', (w) => { const b = w.getBoundingClientRect(), c = getComputedStyle(w.firstElementChild); return [b.x, b.y, b.width, b.height, c.fontSize, c.rotate, c.lineHeight]; });
+  await new Promise((r) => setTimeout(r, 400));
+  const asWords = await set();
+  await choose(page, TABLE.find((r) => r.key === 'readerStudyDisplay'), 'hardcoded_images');
+  await until(page, () => !!document.querySelector('[data-raster="translation"] canvas')?.width, null, { what: 'the translation as an image' });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual(await set(), asWords);
+  const colours = await page.evaluate(() => {
+    const html = document.documentElement, was = { ...html.dataset }, seen = new Set();
+    for (const theme of ['classic', 'marshmallow', 'mochi']) for (const mode of ['light', 'dark']) for (const accent of ['default', 'crimson']) {
+      Object.assign(html.dataset, { theme, mode, accent });
+      const of = (q, ...names) => { const c = getComputedStyle(document.querySelector(q)); return names.map((n) => c[n]).join(); };
+      seen.add([of('.study-preview', 'backgroundColor', 'borderTopColor'), of('.study-panel', 'backgroundColor'), of('.study-words', 'color'), of('.study-gutter', 'backgroundColor', 'borderLeftColor'),
+        ...['.study-body', '.study-book', '.study-cheek', '.study-mouth', '.study-lines', '.study-bubble-shape', '.study-bubble-tone'].map((q) => of(q, 'fill', 'stroke'))].join('|'));
+    }
+    Object.assign(html.dataset, was);
+    return seen.size;
+  });
+  assert.equal(colours, 1, 'one set of colours');
   // The original as an image again: the options off at once, its canvas drawn again.
   await choose(page, TABLE.find((r) => r.key === 'readerStudyOriginal'), 'image');
   await until(page, () => document.getElementById('studyPreview').dataset.original === 'image', null, { what: 'the original as an image again' });
