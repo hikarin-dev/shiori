@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.4.14 — 2026-12-27
+
+### Changed
+
+- When a repository lets you choose which of its sources a link offers, adding a new link from it now replaces the old one, and the sources you installed keep getting updates. Only links from the same repository can do this.
+
+### Fixed
+
+- In Firefox, the chart in **Settings → Storage** shows each kind of data as its own slice again, not one full ring in a single color.
+
 ## v1.4.13 — 2026-12-27
 
 ### Added

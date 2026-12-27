@@ -210,6 +210,8 @@ test('kept, it is added to the library then: Most Recent lists it before a galle
   const newer = api.newGalleryId();
   await api.galleries.create(newer, { title: title('Made after the read'), numPages: 1 });
   await api.pages.put(newer, 1, webp(9));
+  // (Kept later than that one was made: within one millisecond the two would tie.)
+  for (const made = Date.now(); Date.now() === made;) await new Promise((r) => setTimeout(r, 1));
   const before = Date.now();
   await api.galleries.keep(read);
   await desktop?.files.settle(read);
