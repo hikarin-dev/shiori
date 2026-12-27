@@ -3,6 +3,7 @@
 // the kv surface never exposes credentials or the pairing capability itself.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import 'fake-indexeddb/auto';
 
 class SilentBroadcastChannel {
@@ -333,6 +334,16 @@ test('the agent says where its library is, so its embedder can reach that librar
   }
 });
 
+test('every call the app\'s own code makes of the library for a source is one the embedder may make', async () => {
+  const of = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const listed = of('../js/agent.js').match(/const LIBRARY = \{[\s\S]*?\n\};/)[0];
+  const allowed = new Set([...listed.matchAll(/^ {2}'(\w+\.\w+)':/gm)].map((m) => m[1]));
+  const code = ['../js/browse-read.js', '../js/browse-series.js', '../../src/installed/reading.ts', '../../src/installed/downloads.ts'].map(of).join('\n');
+  const used = new Set([...code.matchAll(/\blibrary\.(\w+\.\w+)\(/g)].map((m) => m[1]));
+  assert.ok(used.size > 15, 'the calls are found');
+  assert.deepEqual([...used].filter((name) => !allowed.has(name)), []);
+});
+
 test('a source\'s library calls: those listed and no other, a gallery never deleted, its series\' fields never set', async () => {
   const port = hello(EXT_ORIGIN, SECRET);
   await tick();
@@ -348,7 +359,8 @@ test('a source\'s library calls: those listed and no other, a gallery never dele
     [['galleries.create', '"><svg>', {}], /invalid gallery id/], [['galleries.resolveSource', '1234567890123', 'example.org'], /collides/],
     [['galleries.makeSource', 'example.org', [{ ref: '1234567890123', meta: {} }]], /collides/],
     [['pages.put', '123', 1, 'not a picture', { key: 'https://img.example.org/1.png' }], /invalid page/], [['covers.put', '123', 'x'], /invalid cover/],
-    [['series.attach', '123', [{ id: '<b>' }]], /invalid gallery id/],
+    [['series.attach', '123', [{ id: '<b>' }]], /invalid gallery id/], [['series.resolve', '<b>'], /invalid gallery id/],
+    [['series.setVersions', '123', { add: [{ version: 'Mine' }] }], /invalid language/],
   ];
   for (const [args, why] of refused) {
     const said = await call(...args);
