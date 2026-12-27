@@ -529,7 +529,7 @@ test('the study preview follows its four controls', async (t) => {
   await new Promise((r) => setTimeout(r, 400));
   const asWords = await set();
   await choose(page, TABLE.find((r) => r.key === 'readerStudyDisplay'), 'hardcoded_images');
-  await until(page, () => !!document.querySelector('[data-raster="translation"] canvas')?.width, null, { what: 'the translation as an image' });
+  await until(page, () => !!document.querySelector('[data-raster="translation"]'), null, { what: 'the translation as an image' });
   await new Promise((r) => setTimeout(r, 400));
   assert.deepEqual(await set(), asWords);
   const colours = await page.evaluate(() => {

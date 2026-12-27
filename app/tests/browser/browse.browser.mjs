@@ -89,7 +89,7 @@ test('a source to browse: the button right after the search, Browse in every pag
     await until(page, (path) => location.pathname === path && document.querySelector('#pageNav')?.dataset.page === path.slice(1), path, { what: path });
     assert.deepEqual(await menu(page), ['Library', 'Settings', 'Tasks', 'Browse'].map((n) => (n === name ? `${n}*` : n)), `${path}'s menu`);
   }
-  // Chosen from a menu: the front of the page, whatever was shown there last.
+  // Chosen from another page's menu: Browse, with the search kept (kept-search.browser).
   await go(page, '/browse?q=cat');
   await until(page, () => document.querySelectorAll('.browse-row').length === 2, null, { what: 'the search' });
   await go(page, '/tasks');
@@ -98,7 +98,7 @@ test('a source to browse: the button right after the search, Browse in every pag
   await page.waitForSelector('[data-slot="select-list"] [data-slot="select-option"]');
   await sleep(300);
   await page.click('[data-slot="select-list"] [data-slot="select-option"]:nth-child(4)');
-  await until(page, () => location.pathname === '/browse' && location.search === '' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the front' });
+  await until(page, () => location.pathname === '/browse' && location.search === '?q=cat' && document.querySelectorAll('.browse-row').length === 2, null, { what: 'the search again' });
   assert.equal(await page.evaluate(() => window.__stayed), true, 'no page load');
 });
 

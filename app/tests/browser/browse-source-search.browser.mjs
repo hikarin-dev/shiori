@@ -94,10 +94,8 @@ test('the source\'s menu keeps the search (a source that doesn\'t search: its li
   await choose(page, '#browseSourceNav', 'Beta');
   await grid(page, '?source=beta&list=ongoing', 6);
   assert.deepEqual(await box(page), { value: '', placeholder: 'Beta has no search', disabled: true });
-  // (Alpha at the list kept for its row: none kept, its first.)
+  // (Alpha at the list kept for its row: none kept, its first; the search kept past Beta: kept-search.browser.)
   await choose(page, '#browseSourceNav', 'Alpha');
-  await grid(page, '?source=alpha&list=popular', 30);
-  await submit(page, 'cat');
   await grid(page, '?source=alpha&list=popular&q=cat', 2);
   await submit(page, '');
   await grid(page, '?source=alpha&list=popular', 30);
