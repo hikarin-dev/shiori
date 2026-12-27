@@ -156,6 +156,7 @@ const _outside = (ref) => { const [s] = _refs([ref]); if (/^\d{13,}$/.test(s)) t
 const _made = (meta) => { if (!meta || typeof meta !== 'object' || meta.parentId != null || meta.chapters) throw new Error('invalid gallery'); return meta; };
 // (A series' own fields go through the series' commands.)
 const _patch = (patch) => { if (GROUPING_FIELDS.some((f) => f in (patch || {}))) throw new Error('a series is changed by its commands'); return patch || {}; };
+const _language = (v) => { const s = String(v ?? ''); if (!/^[A-Za-z0-9-]{1,35}$/.test(s)) throw new Error('invalid language'); return s; };
 const LIBRARY = {
   'galleries.findSource': (refs, source) => api.galleries.findSource(_refs(refs), _source(source)),
   'galleries.resolveSource': (ref, source) => api.galleries.resolveSource(_outside(ref), _source(source)),
@@ -179,6 +180,9 @@ const LIBRARY = {
     if (!(image instanceof Blob) || image.size > MAX_COVER_BYTES) throw new Error('invalid cover');
     return api.covers.put(_id(gid), image, { role: o?.role === 'series' ? 'series' : 'gallery' });
   },
+  'series.resolve': (gid) => api.series.resolve(_id(gid)),
+  // (The languages its source has it in; a version of the person's own making is theirs.)
+  'series.setVersions': (owner, change) => api.series.setVersions(_id(owner), { add: _cap(change?.add, MAX_BATCH, 'versions').map((v) => ({ language: _language(v?.language) })) }),
   'series.attach': (owner, chapters) => api.series.attach(_id(owner), _cap(chapters, MAX_CHAPTERS, 'chapters').map((c) => ({ ...c, id: _id(c?.id) }))),
   'series.reorder': (owner, ids) => api.series.reorder(_id(owner), _cap(ids, MAX_CHAPTERS, 'ids').map(_id)),
   'series.setFields': (owner, fields) => { Object.keys(fields || {}).forEach(_id); return api.series.setFields(_id(owner), fields); },
