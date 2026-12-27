@@ -246,6 +246,12 @@ test('a single work\'s versions, works of their own at the source: its other lan
   assert.deepEqual([w2.temp, shown.numPages, Number(shown.count) || 0], [false, 21, 0], 'the library\'s, with no page asked');
 });
 
+test('a version whose source nothing here supplies is said so at once, not waited for', async () => {
+  await api.meta.put({ galleryId: '1791111111112', source: 'gone.example', sourceId: 'g1', title: { english: 'x', japanese: '', pretty: '' }, tags: [] });
+  const load = createSeries({ engine: { ...standIn().engine, runsInstalled: async () => false }, reading: {} }).load('1791111111112', 'ja');
+  assert.equal(await Promise.race([load, sleep(4000).then(() => 'still waiting')]), false);
+});
+
 test('a gallery no source gave has no other language to load', async () => {
   await api.meta.put({ galleryId: '1791111111111', title: { english: 'x', japanese: '', pretty: '' }, tags: [] });
   assert.equal(await createSeries({ engine: standIn().engine, reading: {} }).load('1791111111111', 'ja'), false);

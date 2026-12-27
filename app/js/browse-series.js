@@ -50,7 +50,7 @@
 import * as api from './api.js';
 import * as browse from './browse.js';
 import { holdAll, open } from './browse-read.js';
-import { request } from './ext-bridge.js';
+import { available, request } from './ext-bridge.js';
 import * as platform from './platform.js';
 import { memberFields, sameFields } from './storage/series-members.js';
 import { submitJob } from './submit-job.js';
@@ -58,7 +58,7 @@ import { submitJob } from './submit-job.js';
 // How long an item's chapters, once asked, are taken as the source's (as the engine keeps a list's answer).
 const KEPT = 5 * 60_000;
 const TRIES = 3;
-// How long whoever supplies a source has to list a series in one more language.
+// How long whoever supplies a source has to list a series in one more language, once it is known to be there.
 const LOAD = 120_000;
 
 const _id = (v) => String(v);
@@ -72,7 +72,7 @@ const whole = (g) => Number(g?.numPages) > 0 && (Number(g?.count) || 0) >= Numbe
 export function createSeries({ engine, reading, library = api, start = (gid, source, quality, from) => submitJob('download', { galleryId: gid, source, ...(quality ? { quality } : {}), ...(from ? { from } : {}) }),
   forward = (gid, source, quality, from) => platform.rpc({ type: 'CACHE_ALL_PAGES', galleryId: gid, source, ...(quality ? { quality } : {}), ...(from ? { from } : {}) }),
   tell = (gid, source) => request({ type: 'EXT_KEPT', galleryId: gid, source }),
-  loadElsewhere = (gid, source, language) => request({ type: 'EXT_VERSION', galleryId: gid, source, language }, LOAD), now = Date.now }) {
+  loadElsewhere = async (gid, source, language) => ((await available()) ? request({ type: 'EXT_VERSION', galleryId: gid, source, language }, LOAD) : null), now = Date.now }) {
   const known = new Map();   // keyOf(source, ref) → { at, item }
   const lines = new Map();   // keyOf(source, ref) → the end of its settles (a promise)
 
