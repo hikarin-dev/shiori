@@ -2,11 +2,10 @@
 // panels, the original and then its translation, a slanted gutter between them (one over the other in a
 // panel of 480px or less). The two are one drawing, so that only the words differ, as on a page.
 //
-// The words stand at one place, size and angle either way, as in the reader. As an image they are pixels of
-// the picture, with the style they were lettered in (Lettering); as text they are plain letters on the
-// bubble, to be selected while Ctrl is held. The strip's colours
-// are its own, whichever look is on, as a page's are.
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+// The words stand at one place, size and angle either way, as in the reader. As an image they have
+// the style they were lettered in; as text they are plain letters on the bubble, to be selected while Ctrl is
+// held. The strip's colours are its own, whichever look is on, as a page's are.
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { addStudyFonts } from '@/lib/study-fonts';
 import { cn } from '@/lib/utils';
@@ -59,51 +58,6 @@ function Panel({ side, children }: { side: 'original' | 'translation'; children:
   );
 }
 
-// The words as the picture has them: drawn into it a little coarser than the screen (GRAIN of its pixels to each of
-// the picture's), so their edges show they are pixels. The same words lie under them unseen, which give the place,
-// the size, the face and the angle (`.study-cast`). `trim`: the blank a last full-width mark leaves at its right,
-// in ems. Drawn again at another size or zoom.
-const GRAIN = 1.25;
-function Lettering({ side, lines, trim = 0, children }: { side: 'original' | 'translation'; lines: string[]; trim?: number; children: ReactNode }) {
-  const cast = useRef<HTMLSpanElement>(null), canvas = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    const words = cast.current!, picture = canvas.current!;
-    let live = true;
-    const draw = () => {
-      if (!live) return;
-      const style = getComputedStyle(words), size = parseFloat(style.fontSize), step = parseFloat(style.lineHeight);
-      const pad = Math.ceil(size), [w, h] = [words.offsetWidth + 2 * pad, words.offsetHeight + 2 * pad];
-      const scale = devicePixelRatio / GRAIN;
-      Object.assign(picture, { width: Math.round(w * scale), height: Math.round(h * scale) });
-      Object.assign(picture.style, { inset: `${-pad}px`, width: `${w}px`, height: `${h}px` });
-      const pen = picture.getContext('2d')!;
-      pen.scale(scale, scale);
-      pen.translate(w / 2, h / 2);
-      pen.rotate((parseFloat(style.rotate) || 0) * Math.PI / 180);
-      pen.font = `${style.fontWeight} ${size}px ${style.fontFamily}`;
-      pen.fillStyle = getComputedStyle(picture).color;
-      lines.forEach((line, i) => {
-        const m = pen.measureText(line);
-        const top = (i - lines.length / 2) * step + (step - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2;
-        pen.fillText(line, (trim * size - m.width) / 2, top + m.fontBoundingBoxAscent);
-      });
-    };
-    // (At once where the face is in, or the words would blink as they change to an image.)
-    const { fontWeight, fontFamily } = getComputedStyle(words), face = `${fontWeight} 20px ${fontFamily}`, text = lines.join('');
-    if (document.fonts.check(face, text)) draw(); else document.fonts.load(face, text).then(draw, draw);
-    const sized = new ResizeObserver(draw);
-    sized.observe(words);
-    addEventListener('resize', draw);
-    return () => { live = false; sized.disconnect(); removeEventListener('resize', draw); };
-  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <span className="study-words study-lettering" data-raster={side}>
-      <span ref={cast} className="study-cast">{children}</span>
-      <canvas ref={canvas} aria-hidden="true" />
-    </span>
-  );
-}
-
 // Ctrl held, the text can be selected, as the reader's can (reader.js _setStudyTextSelectable).
 function useSelecting() {
   const strip = useRef<HTMLDivElement>(null);
@@ -123,19 +77,19 @@ const FULL = <span className="study-full">！</span>;
 const TRANSLATION = <>Let's keep<br />reading!</>;
 
 export function StudyPreview({ original, translation, font, furigana }: { original: string; translation: string; font: string; furigana: boolean }) {
-  useLayoutEffect(addStudyFonts, []);
+  useEffect(addStudyFonts, []);
   const strip = useSelecting();
   return (
     <div ref={strip} id="studyPreview" className="study-preview" data-original={original} data-translation={translation} data-font={font} data-furigana={furigana ? 'on' : 'off'}>
       <Panel side="original">
         {original === 'image'
-          ? <Lettering key="image" side="original" lines={['続きを読もう！']} trim={.38}>続きを読もう{FULL}</Lettering>
+          ? <span key="image" className="study-words study-lettering" data-raster="original"><span>続きを読もう{FULL}</span></span>
           : <span key="text" className="study-words study-dom-original"><span><ruby>続<rt>つづ</rt></ruby>きを<ruby>読<rt>よ</rt></ruby>もう{FULL}</span></span>}
       </Panel>
       <div className="study-gutter"><span><ArrowRight aria-hidden strokeWidth={2.4} /></span></div>
       <Panel side="translation">
         {translation === 'hardcoded_images'
-          ? <Lettering key="image" side="translation" lines={["Let's keep", 'reading!']}>{TRANSLATION}</Lettering>
+          ? <span key="image" className="study-words study-lettering" data-raster="translation"><span>{TRANSLATION}</span></span>
           : <span key="text" className="study-words study-dom-translation"><span>{TRANSLATION}</span></span>}
       </Panel>
     </div>

@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.4.13 — 2026-12-27
+
+### Added
+
+- **Your search stays with you** as you move between the library, Browse and a source, also after a stop in Settings or the reader. It clears when you press the Shiori logo, choose the page you are already on, or open Shiori's own address. You can turn this off with **Keep search** in **Settings → Library**.
+- **Settings → Storage** opens with a chart of what is stored: original pages, translations and details, and page thumbnails, with the number of galleries and images. Point at the images to see them by page resolution.
+
+### Changed
+
+- The extension's own settings are redesigned, with shorter wording: saving the pages you read, how many pages to load ahead, and the Shiori addresses it works with.
+- **Settings → Reader:** Study Mode has a new preview, drawn as a strip of manga, and the font and furigana options share a line. As text, the words can be selected while you hold **Ctrl**, as in the reader.
+- **Settings → Storage:** backup descriptions are shorter, and **Library upgrades** only shows when there is something to upgrade.
+- **Settings → Extension:** the **Sources** card only shows once a repository offers a source.
+- The **About** window no longer fills the height of the screen.
+
+### Fixed
+
+- In the browser extension's settings, you can add Shiori addresses and change the default one again.
+- In Firefox, the extension connects to a Shiori at an address with a port, such as one on your own network, once you add it.
+- In light looks, the resolution labels in the image count's tooltip show their boxes again.
+
 ## v1.4.12 — 2026-12-27
 
 ### Changed

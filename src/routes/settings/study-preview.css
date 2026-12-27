@@ -69,13 +69,12 @@
   .study-preview-translation .study-words { font: clamp(18px, 7.4cqi, 29px)/1.1 "CC Victory Speech", "Comic Sans MS", sans-serif; translate: .06em .24em; }
   .study-full { margin-right: -.38em; }
 
-  /* As an image: its style with it (heavier, a shadow printed under it), its pixels shown as they are. */
+  /* As an image, the style it was lettered in: heavier, a shadow printed under it. */
+  .study-lettering { text-shadow: 2px 2px 0 var(--tone); }
   .study-preview-original .study-lettering { font-weight: 700; }
-  .study-cast { visibility: hidden; }
-  .study-lettering canvas { position: absolute; image-rendering: pixelated; filter: drop-shadow(2px 2px 0 var(--tone)); }
 
-  /* As text. */
-  .study-words:not(.study-lettering) { user-select: none; }
+  /* As text. (Neither is selected by itself.) */
+  .study-words { user-select: none; }
   .study-preview[data-selecting] .study-words:not(.study-lettering) { cursor: text; user-select: text; }
   .study-preview[data-font="kiwi"] .study-dom-original { font-family: "Kiwi Maru", sans-serif; }
   .study-dom-original rt { font-size: .45em; line-height: 1; }
