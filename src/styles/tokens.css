@@ -304,7 +304,7 @@
 }
 
 /* ── The screen's edges ──
-   The page runs under them (index.html: viewport-fit=cover), and the installed app has the whole screen: how far in
+   The page runs under them (index.html: viewport-fit=cover), and so may the installed app's window: how far in
    from each a camera, a rounded corner or the system's own bar reaches. Grounds and pictures run under them; controls
    keep clear by these. 0 in a window with none. */
 :root {

@@ -1,6 +1,7 @@
 // installed-app.browser.mjs — Shiori as an app a phone or a computer installs (the owner, 2026-12-25: installing had
 // gone since the pages became one, whose head did not name the manifest). Chrome finds nothing against installing it,
-// from any page. And opened so, it has the whole screen: grounds and pictures run under a camera at the top and the
+// from any page. It keeps the phone's status bar, on the page's own ground (2026-12-29). And where the page has the
+// screen's edges too, grounds and pictures run under a camera at the top and the
 // system's bar at the bottom, and every control stands clear of them, in the phone's bar, the header and the reader
 // (the screen's edges stood in for by Chrome's own override of the safe areas).
 import test, { before, after } from 'node:test';
@@ -38,19 +39,43 @@ async function open(t, path, { viewport = PHONE, edges = EDGES, keep = {} } = {}
 }
 const box = (page, sel) => page.$eval(sel, (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: innerHeight - r.bottom, left: r.left, right: innerWidth - r.right, height: r.height }; });
 
-test('Chrome finds nothing against installing it, from any page; it opens over the whole screen', { skip: !chromePath() }, async (t) => {
+test('Chrome finds nothing against installing it, from any page; it opens in a window of its own, the status bar kept', { skip: !chromePath() }, async (t) => {
   for (const path of ['/', '/settings', `/overview?g=${GID}`, `/reader?g=${GID}`]) {
     const page = await open(t, path, { edges: null });
     const { url, errors, data } = await page.cdp.send('Page.getAppManifest');
     assert.equal(url, `${origin}/app/manifest.webmanifest`, path);
     assert.deepEqual(errors, [], path);
     const app = JSON.parse(data);
-    assert.equal(app.display, 'fullscreen');
+    assert.equal(app.display, 'standalone');
     assert.equal(new URL(app.start_url, url).href, `${origin}/`);
     const { installabilityErrors } = await page.cdp.send('Page.getInstallabilityErrors');
     // (A test's window is a private one, which nothing installs from.)
     assert.deepEqual(installabilityErrors.map((e) => e.errorId).filter((id) => id !== 'in-incognito'), [], path);
   }
+});
+
+test('installed, the status bar is on the page\'s own ground, in the look chosen and in the reader; a browser\'s bars are left alone', { skip: !chromePath() }, async (t) => {
+  const colour = (page) => page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.content ?? null);
+  const ground = (page, name) => page.evaluate((name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim(), name);
+  const page = await openPage(browser, origin);
+  t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
+  await page.setViewport(PHONE);
+  // (Installed: stood in for by the one question the app asks of it.)
+  await page.evaluateOnNewDocument(() => { const asked = window.matchMedia.bind(window); window.matchMedia = (q) => (q === '(display-mode: standalone)' ? { matches: true } : asked(q)); });
+  await page.goto(`${origin}/library`, { waitUntil: 'load' });
+  await page.waitForSelector('.phone-title');
+  const dark = await colour(page);
+  assert.ok(dark);
+  assert.equal(dark, await ground(page, '--background'));
+  await page.evaluate(() => { localStorage.setItem('shiori-mode', 'light'); dispatchEvent(new StorageEvent('storage', { key: 'shiori-mode' })); });
+  await until(page, (dark) => document.querySelector('meta[name="theme-color"]').content !== dark, dark, { what: 'the light ground' });
+  assert.equal(await colour(page), await ground(page, '--background'));
+  await page.goto(`${origin}/reader?g=${GID}`, { waitUntil: 'load' });
+  await until(page, () => 'reader' in document.documentElement.dataset, null, { what: 'the reader' });
+  assert.equal(await colour(page), await ground(page, '--reader-background'));
+  const tab = await open(t, '/library', { edges: null });
+  await tab.waitForSelector('.phone-title');
+  assert.equal(await colour(tab), null);
 });
 
 test('on a phone the bar and the pages\' names clear the screen\'s edges, the overview\'s backdrop runs under them', { skip: !chromePath() }, async (t) => {
