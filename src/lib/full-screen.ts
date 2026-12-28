@@ -1,5 +1,5 @@
 // full-screen.ts — the whole screen for the site as it stands in a browser (Settings → Appearance, on a touch screen; the
-// owner, 2026-12-25): the browser's bars and the phone's status bar put away, as the installed app has it. It is for where
+// owner, 2026-12-25): the browser's bars and the phone's status bar put away. It is for where
 // Shiori can't be installed, which a browser allows only on https: Shiori Desktop's library opened from another device.
 //
 // A browser gives a page the whole screen only as it is pressed, and takes it back as the page goes. So while the switch

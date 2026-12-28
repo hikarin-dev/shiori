@@ -9,8 +9,10 @@ import { AppHeader } from './components/ui/app-header';
 import './lib/appearance';
 import { watchFullScreen } from './lib/full-screen';
 import { isPhone, usePhone } from './lib/phone';
+import { watchStatusBar } from './lib/status-bar';
 
 watchFullScreen();
+watchStatusBar();
 
 // <meta name="shiori-app" content="<page>"> while one of the app's own pages shows, by which an
 // independent observer recognises the app's pages; one element, its content changed with the page,
