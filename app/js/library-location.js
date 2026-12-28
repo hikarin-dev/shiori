@@ -35,17 +35,12 @@ export function setLocation(loc) { _write(LOCATION_KEY, loc ? { kind: 'desktop',
 export function fallback() { const f = _read(FALLBACK_KEY); return f && Number.isFinite(f.since) ? f : null; }
 export function setFallback(on) { _write(FALLBACK_KEY, on ? { since: Date.now() } : null); }
 
-// Whether `host` is a name Tailscale gives a computer on the person's own private network. `tailscale serve` there
-// hands the desktop app's address on over https, by that name and no port (the owner, 2026-12-29): what a browser
-// needs to install Shiori as an app on another device. (desktop/server/server.js lets it in by the same rule.)
-export const onTailnet = (host) => /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(host);
-
 // Whether this page is served by the desktop app at its own address — in the app's window, or
 // opened in a browser, on this computer or (when the app is open to its network) another device.
 // Such a page's library is the desktop app's, always: it never keeps one in the browser.
 export function desktopHosted() {
   const loc = globalThis.location;
-  return (loc?.protocol === 'http:' && DESKTOP_PORTS.includes(Number(loc.port))) || (loc?.protocol === 'https:' && onTailnet(loc.host));
+  return loc?.protocol === 'http:' && DESKTOP_PORTS.includes(Number(loc.port));
 }
 
 // A page the desktop app serves at its own address, handed a site's library token in its address
