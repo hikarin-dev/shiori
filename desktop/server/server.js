@@ -25,7 +25,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
-import { wire, BackendError, UI_DIR, pages, libraryLocation } from './shared.js';
+import { wire, BackendError, UI_DIR, pages } from './shared.js';
 
 export const PROTOCOL = 1;
 
@@ -131,12 +131,6 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
   const hosts = () => new Set(names().map(name => `${name}:${port}`));
   const served = () => new Set(names().map(name => `http://${name}:${port}`));
   const allowed = () => new Set([...served(), ...origins]);
-  // Open to the network, a request `tailscale serve` hands on from the person's own Tailscale network, under this
-  // computer's name there. Never one from the internet (its Funnel, which marks them): the library has no password.
-  const tailnet = (req) => lan && !req.headers['tailscale-funnel-request'] && libraryLocation.onTailnet(String(req.headers.host || ''));
-  const named = (req) => hosts().has(String(req.headers.host || '')) || tailnet(req);
-  // A page served here. By a Tailscale name only to that same name: another computer's page there is another site.
-  const ownPage = (req) => served().has(req.headers.origin) || (tailnet(req) && req.headers.origin === `https://${req.headers.host}`);
 
   async function serveFile(req, res, pathname) {
     // The app's pages at their clean addresses, by the app's own map (app/js/pages.js: its service
@@ -161,7 +155,7 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
 
   const server = http.createServer(async (req, res) => {
     try {
-      if (!named(req)) { res.writeHead(421).end(); return; }
+      if (!hosts().has(String(req.headers.host || ''))) { res.writeHead(421).end(); return; }
       const url = new URL(req.url, `http://127.0.0.1:${port}`);
       const origin = req.headers.origin;
       // A site's page may ask first (CORS, and its browser's check before it reaches a local app).
@@ -203,11 +197,11 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
     // The app's own windows (and a client with no page, as tests are) present the app's token; a
     // site presents the one it was given, from that site or from a page served here; any other page
     // served here comes without one.
-    const own = (!!token && (!origin || allowed().has(origin)) && sameToken(key, token)) || (!key && ownPage(req));
+    const own = (!!token && (!origin || allowed().has(origin)) && sameToken(key, token)) || (!key && served().has(origin));
     const siteToken = origin && clients ? clients.tokenFor(origin) : null;
     let site = siteToken && sameToken(key, siteToken) ? origin : null;
-    if (!site && !own && clients && ownPage(req)) site = clients.siteOf(key);
-    const ok = url.pathname === '/api/ws' && named(req) && (own || !!site);
+    if (!site && !own && clients && served().has(origin)) site = clients.siteOf(key);
+    const ok = url.pathname === '/api/ws' && hosts().has(String(req.headers.host || '')) && (own || !!site);
     if (!ok) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.site = site;
