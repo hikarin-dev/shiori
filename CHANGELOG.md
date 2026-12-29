@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.4.15 — 2026-12-29
+
+### Added
+
+- **Your computer's library on your phone, as an installed app.** Install Shiori from shiori.cc on a phone, tablet or another computer, choose Shiori Desktop under **Location** in **Settings → Storage**, and enter your computer's address. Turn on **Open to other devices** in Shiori Desktop first: it shows the address. After that, it works over your own network without internet. This needs Chrome or a browser like it, as Firefox blocks the connection.
+
+### Changed
+
+- Shiori installed on a phone keeps the phone's status bar, with the time, Wi-Fi and battery, in the color of the page. **Full screen** in **Settings → Appearance** still hides it.
+
+### Fixed
+
+- The other versions of a gallery you kept load again when its source runs in the browser extension.
+- When a version's source isn't available, Shiori says so at once, not after two minutes.
+
 ## v1.4.14 — 2026-12-27
 
 ### Changed
