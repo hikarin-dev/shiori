@@ -41,10 +41,11 @@ export function servedModules(): Plugin {
 
 // The one page's policy, the same as the pages that have a file of their own carry: scripts from
 // the site only (and none inline, so no hash to keep), connections open for the translation server
-// the person configures and for a library on this computer. Written into the built page alone: the
+// the person configures and for a library on this computer or another of the person's (a policy can't
+// name a network's addresses). Written into the built page alone: the
 // dev server's page needs inline scripts for hot reload.
 export const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-  + "font-src 'self'; connect-src 'self' data: blob: http: https: ws://127.0.0.1:*; object-src 'none'; base-uri 'self'";
+  + "font-src 'self'; connect-src 'self' data: blob: http: https: ws:; object-src 'none'; base-uri 'self'";
 
 export function contentSecurityPolicy(): Plugin {
   return {

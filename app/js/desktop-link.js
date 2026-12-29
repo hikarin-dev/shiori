@@ -1,8 +1,8 @@
 // desktop-link.js — a site's use of the Shiori Desktop library, in a browser (never on a page the
 // desktop app serves — its window, or a browser tab at its address — whose library it always is):
 //   • Settings → Storage, the library's card: switching between this browser's library and the
-//     desktop app's (finding the app, asking it to allow this site, offering to move what this
-//     browser holds), moving or deleting what this browser still holds: what the location says and
+//     desktop app's (finding the app on this computer, or at the address typed of another on the
+//     network, asking it to allow this site, offering to move what this browser holds), moving or deleting what this browser still holds: what the location says and
 //     its buttons' flows (locationView, chooseDesktop, chooseBrowser, retryDesktop, moveLeft,
 //     deleteLeft), which Settings' card draws (src/routes/settings/folders.tsx);
 //   • when the desktop app can't be reached: a prompt to open it or continue in this browser alone
@@ -16,8 +16,8 @@ import * as api from './api.js';
 import * as platform from './platform.js';
 import { t } from './i18n.js';
 import { formatCount } from './format.js';
-import { ask, showProgress, confirmDialog, alertDialog, showToast } from './notice.js';
-import { savedLocation, setLocation, fallback, setFallback, findDesktop, pingDesktop, localAccess, requestPairing, desktopHosted } from './library-location.js';
+import { ask, showProgress, confirmDialog, promptDialog, alertDialog, showToast } from './notice.js';
+import { savedLocation, setLocation, fallback, setFallback, findDesktop, pingDesktop, localAccess, requestPairing, desktopHosted, onThisComputer, typedAddress } from './library-location.js';
 import { browserGalleries, moveToDesktop, clearBrowserLibrary } from './library-move.js';
 
 const OPEN_APP = 'shiori://open';
@@ -65,21 +65,48 @@ async function pair(url) {
   return token;
 }
 
+// What to say when nothing answers at `url`, and when the browser doesn't let this site reach it.
+const unreachable = (url) => (url && onThisComputer(url) ? { title: t('gate.title'), body: t('dlg.loc_not_found_body') }
+  : { title: t('dlg.loc_no_answer_title'), body: t('dlg.loc_no_answer_body') });
+const blockedWords = (url) => ({ title: t('dlg.loc_blocked_title'), body: t(!url || onThisComputer(url) ? 'dlg.loc_blocked_body' : 'dlg.loc_blocked_lan_body') });
+
 // ── Starting to use the desktop library ──
-async function useDesktop(status) {
-  if (!(await confirmDialog({ title: t('dlg.loc_connect_title'), body: t('dlg.loc_connect_body'), ok: t('dlg.loc_connect_ok') }))) return;
-  let url = null;
+// The desktop app on another computer, at the address the person types (`value`: what the box starts with).
+// Resolves the address it answers at, or null when they gave up.
+async function findElsewhere(status, value = '') {
+  for (;;) {
+    const typed = await promptDialog({ title: t('dlg.loc_address_title'), body: t('dlg.loc_address_body'), value, placeholder: '192.168.0.2:47153', ok: t('dlg.loc_address_ok') });
+    if (typed == null) return null;
+    value = typed;
+    const at = typedAddress(typed);
+    status(t('set.loc_finding'));
+    const url = at && await findDesktop({ preferred: at });
+    status('');
+    if (url) return url;
+    await alertDialog({ ...(at && await localAccess(at) === 'denied' ? blockedWords(at) : unreachable(at)), tone: 'error' });
+  }
+}
+// The desktop app on this computer, or, from its prompt, on another.
+async function findHere(status) {
+  if (!(await confirmDialog({ title: t('dlg.loc_connect_title'), body: t('dlg.loc_connect_body'), ok: t('dlg.loc_connect_ok') }))) return null;
   for (;;) {
     status(t('set.loc_finding'));
-    url = await findDesktop({ preferred: savedLocation()?.url });
+    const url = await findDesktop();
     status('');
-    if (url) break;
-    if (await localAccess() === 'denied') { await alertDialog({ title: t('dlg.loc_blocked_title'), body: t('dlg.loc_blocked_body'), tone: 'error' }); return; }
+    if (url) return url;
+    if (await localAccess() === 'denied') { await alertDialog({ ...blockedWords(), tone: 'error' }); return null; }
     const choice = await ask({ title: t('dlg.loc_not_found_title'), body: t('dlg.loc_not_found_body'), choices: [
-      { value: 'open', label: t('gate.open') }, { value: 'retry', label: t('dlg.loc_try_again') }, { value: 'cancel', label: t('common.cancel') }] });
-    if (choice === 'cancel') return;
+      { value: 'open', label: t('gate.open') }, { value: 'retry', label: t('dlg.loc_try_again') }, { value: 'elsewhere', label: t('dlg.loc_elsewhere') },
+      { value: 'cancel', label: t('common.cancel') }] });
+    if (choice === 'elsewhere') return findElsewhere(status);
+    if (choice === 'cancel') return null;
     if (choice === 'open') { location.href = OPEN_APP; await sleep(4000); }
   }
+}
+// (Shiori Desktop is a Windows app: from anything else it is on another computer.)
+async function useDesktop(status) {
+  const url = await (/Windows/.test(navigator.userAgent) ? findHere : findElsewhere)(status);
+  if (!url) return;
   const token = await pair(url);
   if (!token) return;
   const config = { url, token };
@@ -131,7 +158,7 @@ let _asking = false;
 // apps on this device) or null (not running). Its last address is asked each time; every one of its
 // ports (it may have started on another) only on a `full` check.
 async function desktopState({ full = true } = {}) {
-  if (await localAccess() === 'denied') return 'blocked';
+  if (await localAccess(savedLocation()?.url) === 'denied') return 'blocked';
   const answers = await pingDesktop(savedLocation()?.url);
   if (!answers && !full) return null;
   if (await api.connection.reachable()) return 'back';
@@ -146,7 +173,7 @@ async function continueInBrowser() {
 
 // The browser doesn't let this site reach apps on this device: say where to allow it.
 async function blocked() {
-  const choice = await ask({ title: t('dlg.loc_blocked_title'), body: t('dlg.loc_blocked_body'), choices: [
+  const choice = await ask({ ...blockedWords(savedLocation()?.url), choices: [
     { value: 'retry', label: t('dlg.loc_try_again') },
     { value: 'browser', label: t('gate.browser'), detail: t('gate.browser_detail') }] });
   if (choice === 'retry') location.reload();
@@ -170,7 +197,7 @@ async function refused() {
 async function offerReturn(saved, { asked = false } = {}) {
   if (_asking) return;
   if (!(await api.desktopReachable(saved))) {
-    if (asked) await alertDialog({ title: t('gate.title'), body: t('dlg.loc_not_found_body'), tone: 'info' });
+    if (asked) await alertDialog({ ...unreachable(saved.url), tone: 'info' });
     return;
   }
   _asking = true;
@@ -215,11 +242,20 @@ export async function initDesktopGate() {
           for (let i = 1; !answered; i++) { await sleep(2000); if (!answered && await desktopState({ full: i % 10 === 0 })) location.reload(); }
         };
         poll();
-        const choice = await ask({ title: t('gate.title'), body: t('gate.body'), choices: [
-          { value: 'open', label: t('gate.open'), detail: t('gate.open_detail') },
+        const here = onThisComputer(saved.url);
+        const choice = await ask({ ...(here ? { title: t('gate.title'), body: t('gate.body') } : unreachable(saved.url)), choices: [
+          ...(here ? [{ value: 'open', label: t('gate.open'), detail: t('gate.open_detail') }]
+            : [{ value: 'retry', label: t('dlg.loc_try_again') }, { value: 'address', label: t('gate.address') }]),
           { value: 'browser', label: t('gate.browser'), detail: t('gate.browser_detail') }] });
         answered = true;
         if (choice === 'browser') { await continueInBrowser(); return; }
+        if (choice === 'retry') { location.reload(); return; }
+        if (choice === 'address') {
+          const url = await findElsewhere(() => {}, saved.url);
+          const token = url && await pair(url);
+          if (token) { switchTo({ url, token }); return; }
+          continue;
+        }
         location.href = OPEN_APP;
         for (let i = 1; i <= 10; i++) { await sleep(2000); if (await desktopState({ full: i % 5 === 0 })) { location.reload(); return; } }
       }

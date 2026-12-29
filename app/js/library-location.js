@@ -1,6 +1,6 @@
 // library-location.js — where this site keeps its library: in this browser (IndexedDB), or in the
-// Shiori Desktop app on this computer, reached over its local server with the token it gave this
-// site when the person allowed it. Kept in localStorage, so it is known synchronously when a page
+// Shiori Desktop app, on this computer or another on the person's network (one open to other devices),
+// reached over its local server with the token it gave this site when the person allowed it. Kept in localStorage, so it is known synchronously when a page
 // loads (api.js picks its backend then) and shared by every page of the site, the pages a helper
 // embeds included. While the desktop app can't be reached the person may continue in this browser
 // alone for a while ("fallback"); what is saved then stays in this browser until it is moved. A page
@@ -67,35 +67,53 @@ export function activeDesktop() {
   return loc && !fallback() ? loc : null;
 }
 
-// Whether the browser lets this site reach apps on this device, which some browsers ask the person
-// first: 'granted', 'prompt' (it will ask), 'denied', or null where the browser has no such
-// permission (and lets the site reach them).
-export async function localAccess() {
-  for (const name of ['loopback-network', 'local-network-access']) {
-    try { return (await navigator.permissions.query({ name })).state; } catch {}
+// Whether `url` is this computer's own, not another's on the network.
+export const onThisComputer = (url) => ['127.0.0.1', 'localhost'].includes(new URL(url).hostname);
+
+// The desktop app's address as a person types it (`192.168.0.2:47153`, with http:// or a path or not, its port left
+// out for the usual one), or null when it is none.
+export function typedAddress(text) {
+  try {
+    const { hostname, port } = new URL(`http://${String(text).trim().replace(/^https?:\/\//i, '')}`);
+    return hostname ? `http://${hostname}:${port || DESKTOP_PORTS[0]}` : null;
+  } catch { return null; }
+}
+
+// Whether the browser lets this site reach apps on this device, or, for a `url` on another, the
+// person's network, which some browsers ask the person first: 'granted', 'prompt' (it will ask),
+// 'denied', or null where the browser has no such permission.
+export const localAccess = async (url) => (await _permission(url))?.state ?? null;
+async function _permission(url) {
+  for (const name of [url && !onThisComputer(url) ? 'local-network' : 'loopback-network', 'local-network-access']) {
+    try { return await navigator.permissions.query({ name }); } catch {}
   }
   return null;
 }
 
-// Whether the desktop app answers at `url`.
-export async function pingDesktop(url, { timeoutMs = 1500 } = {}) {
+// Whether the desktop app answers at `url`. `asking`: the browser's permission, while it is asking the
+// person; the answer is waited for from theirs on.
+const ASK_MS = 120000;
+export async function pingDesktop(url, { timeoutMs = 1500, asking = null } = {}) {
   if (!url) return false;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let timer = setTimeout(() => ctrl.abort(), asking ? ASK_MS : timeoutMs);
+  const answered = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), timeoutMs); };
+  asking?.addEventListener('change', answered);
   try {
     const res = await fetch(`${url}/api/ping`, { signal: ctrl.signal, cache: 'no-store' });
     const body = res.ok ? await res.json() : null;
     return body?.app === 'shiori-desktop';
-  } catch { return false; } finally { clearTimeout(timer); }
+  } catch { return false; } finally { clearTimeout(timer); asking?.removeEventListener('change', answered); }
 }
 
-// The desktop app on this computer: its address, or null when none answers. `preferred` (an
-// address that worked before) is tried first. While the browser is asking the person whether this
-// site may reach apps on this device, the requests wait for the answer.
+// The desktop app's address, or null when none answers: `preferred` (one that worked before, or that the
+// person typed) first, then the other ports of the computer it names, this one with none. While the browser
+// is asking the person whether this site may reach it, the requests wait for the answer.
 export async function findDesktop({ preferred = null, timeoutMs = 1500 } = {}) {
-  if (await localAccess() === 'prompt') timeoutMs = Math.max(timeoutMs, 120000);
-  const urls = [...new Set([preferred, ...DESKTOP_PORTS.map(p => `http://127.0.0.1:${p}`)].filter(Boolean))];
-  const probe = async (url) => ((await pingDesktop(url, { timeoutMs })) ? url : null);
+  const permission = await _permission(preferred);
+  const host = preferred && !onThisComputer(preferred) ? new URL(preferred).hostname : '127.0.0.1';
+  const urls = [...new Set([preferred, ...DESKTOP_PORTS.map(p => `http://${host}:${p}`)].filter(Boolean))];
+  const probe = async (url) => ((await pingDesktop(url, { timeoutMs, asking: permission?.state === 'prompt' ? permission : null })) ? url : null);
   if (preferred && await probe(preferred)) return preferred;
   const found = await Promise.all(urls.filter(u => u !== preferred).map(probe));
   return found.find(Boolean) || null;

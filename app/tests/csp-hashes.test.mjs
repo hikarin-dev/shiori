@@ -63,7 +63,7 @@ test('the entry page has no inline script at all', () => {
 
 // 1.3's pages' policy (the reader's page, the last with a file of its own, until 2026-11-26), less the hash
 // of that page's one inline script.
-const PAGES_POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' data: blob: http: https: ws://127.0.0.1:*; object-src 'none'; base-uri 'self'";
+const PAGES_POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' data: blob: http: https: ws:; object-src 'none'; base-uri 'self'";
 
 test('the built one page carries the policy of the app\'s other pages', () => {
   // The same policy as 1.3's pages had, less a page's hash (the build writes it: the dev server's page
