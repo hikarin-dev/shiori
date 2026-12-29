@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 const _store = new Map();
 globalThis.localStorage = { getItem: (k) => (_store.has(k) ? _store.get(k) : null), setItem: (k, v) => _store.set(k, String(v)), removeItem: (k) => _store.delete(k) };
-const { activeDesktop, servedLibrary, desktopHosted, setLocation, setFallback } = await import('../js/library-location.js');
+const { activeDesktop, servedLibrary, desktopHosted, setLocation, setFallback, typedAddress, findDesktop } = await import('../js/library-location.js');
 
 const at = (href) => { globalThis.location = new URL(href); };
 // (Run as the desktop app's window — npm run test:desktop — these are a browser page's cases.)
@@ -56,4 +56,24 @@ test('a site uses its chosen desktop library unless it continues in the browser 
   assert.deepEqual(activeDesktop(), { kind: 'desktop', url: 'http://127.0.0.1:47153', token: 'site-token-0123456789abcdef' });
   setFallback(true);
   assert.equal(activeDesktop(), null);
+});
+
+test('the desktop app\'s address as a person types it', () => {
+  for (const typed of ['192.168.0.2:47153', ' http://192.168.0.2:47153/library ', 'https://192.168.0.2:47153', '192.168.0.2'])
+    assert.equal(typedAddress(typed), 'http://192.168.0.2:47153', typed);
+  assert.equal(typedAddress('my-pc.local:47160'), 'http://my-pc.local:47160');
+  for (const typed of ['', '   ', 'my pc', '192.168.0.2:port']) assert.equal(typedAddress(typed), null, typed);
+});
+
+test('the desktop app is looked for on the computer its address names, this one with none', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  let asked = [], answers = '';
+  globalThis.fetch = async (url) => { asked.push(new URL(url).host); if (new URL(url).host !== answers) throw new Error('refused'); return { ok: true, json: async () => ({ app: 'shiori-desktop' }) }; };
+  answers = '192.168.0.2:47155';
+  assert.equal(await findDesktop({ preferred: 'http://192.168.0.2:47153' }), 'http://192.168.0.2:47155', 'on another of its ports');
+  assert.ok(asked.every((host) => host.startsWith('192.168.0.2:')), 'nothing else is asked');
+  asked = []; answers = '127.0.0.1:47154';
+  assert.equal(await findDesktop(), 'http://127.0.0.1:47154');
+  assert.ok(asked.every((host) => host.startsWith('127.0.0.1:')));
 });

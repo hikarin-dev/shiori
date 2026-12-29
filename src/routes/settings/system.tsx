@@ -103,6 +103,7 @@ export function SystemPanel() {
           {state.lanUrls && (state.lanUrls.length
             ? row(t('set.desk_lan_at'), state.lanUrls.map((u, i) => <span key={u}>{i > 0 && <br />}<code className={CODE}>{u}</code></span>))
             : row(null, t('set.desk_lan_none')))}
+          {!!state.lanUrls?.length && row(null, t('set.desk_lan_install'))}
         </div>
         {row(t('set.desk_sites'), t('set.desk_sites_desc'))}
         <div id="deskSites">

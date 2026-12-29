@@ -395,7 +395,7 @@ test('the location: choosing the desktop app asks first; cancelled nothing chang
     await asked(page);
     await ok(page);
     // Looked for on this computer (the harness refuses every address: nothing answers), then asked.
-    const asked2 = await until(page, () => { const d = window.__s.dialog(); return d && d.buttons.length === 3 && d; }, null, { what: 'not found', timeout: 30000 });
+    const asked2 = await until(page, () => { const d = window.__s.dialog(); return d && d.buttons.length === 4 && d; }, null, { what: 'not found', timeout: 30000 });
     await until(page, (label) => window.__s.answer(label), asked2.buttons.at(-1), { what: 'Cancel' });
     await noDialog(page);
     return { first, asked1, kept, asked2, after: await location(), stored: await run(page, () => window.__s.stored()),
