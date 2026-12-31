@@ -3,7 +3,8 @@
 // at the computer's plain address can't be). Settings → Storage → Shiori Desktop asks for the computer's address, says
 // so when nothing answers there, and once the computer allows the site shows that library and saves into it. With the
 // computer off, the page says it can't be reached and takes another address. On Windows, where the app may be on the
-// same computer, that is looked for first.
+// same computer, that is looked for first. No WebSocket is opened there: Chrome marks a secure page that does so
+// insecure, and an installed app's address bar comes back.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -58,6 +59,9 @@ test('on a phone: the computer\'s address, its library, and another address once
   const page = await openPage(await visitor(t), origin, { allow: [port, next].map((p) => `http://${ip}:${p}/`) });
   await page.setUserAgent({ userAgent: PHONE });
   await page.setViewport({ width: 390, height: 844, hasTouch: true, isMobile: true });
+  const sockets = [], cdp = await page.createCDPSession();
+  cdp.on('Network.webSocketCreated', ({ url }) => { if (url.includes(ip)) sockets.push(url); });
+  await cdp.send('Network.enable');
 
   await choose(page);
   await type(page, `${ip}:9`);
@@ -79,6 +83,7 @@ test('on a phone: the computer\'s address, its library, and another address once
   await type(page, `${ip}:${app.server.port}`);
   await until(page, (url) => JSON.parse(localStorage.getItem('shiori:libraryLocation')).url === url, `http://${ip}:${app.server.port}`, { what: 'the new address kept' });
   await until(page, () => !!document.querySelector('#grid') && !document.querySelector('[role="alertdialog"]'), null, { what: 'the library' });
+  assert.deepEqual(sockets, []);
 });
 
 test('on Windows the app is looked for on this computer, then on another', { skip }, async (t) => {

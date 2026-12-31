@@ -5,7 +5,8 @@
 // app serves at its own address is handed a site's token, or — opened there in a browser — is let
 // in for being the app's own. Without any, this module stays inactive and opens nothing.
 //
-// Every call is one message over one WebSocket (desktop-wire.js), sent in the order made. What the
+// Every call is one message over one connection (desktop-wire.js), sent in the order made: a WebSocket,
+// or plain requests where that would mark the page insecure (desktop-socket.js). What the
 // library announces arrives on the same connection and is handed to this window's own listeners
 // (platform.feed, platform.control), as db.js's announcements are, and so does what its windows on
 // other origins relay (cover refreshes, job status). If the desktop app goes away,
@@ -17,10 +18,11 @@
 
 import * as platform from './platform.js';
 import { encode, decode } from './desktop-wire.js';
+import { RequestSocket } from './desktop-socket.js';
 import { BackendError } from './backend-error.js';
 import { translatedImage } from './page-image.js';
 import { imageToBlob } from './image-util.js';
-import { activeDesktop, findDesktop, savedLocation, setLocation } from './library-location.js';
+import { activeDesktop, findDesktop, onThisComputer, savedLocation, setLocation } from './library-location.js';
 
 // The operations forwarded as they are (db.js's names).
 const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery', 'getGalleriesByIds', 'getStats', 'tagCounts',
@@ -94,10 +96,17 @@ export function createClient(config, { announce = false, partBytes = PART_BYTES 
   const unavailable = new Set();
   const scope = relayScope();
 
-  const connect = (url) => new Promise((resolve, reject) => {
-    const key = config.token ? `k=${encodeURIComponent(config.token)}&` : '';
-    const ws = new WebSocket(`${url.replace(/^http/, 'ws')}/api/ws?${key}s=${encodeURIComponent(scope)}`);
+  async function connect(url) {
+    const query = `${config.token ? `k=${encodeURIComponent(config.token)}&` : ''}s=${encodeURIComponent(scope)}`;
+    if (globalThis.isSecureContext && !onThisComputer(url)) {
+      const requests = new RequestSocket(url, query);
+      try { return await opened(requests); } catch (e) { if (!requests.fallBack) throw e; }
+    }
+    const ws = new WebSocket(`${url.replace(/^http/, 'ws')}/api/ws?${query}`);
     ws.binaryType = 'arraybuffer';
+    return opened(ws);
+  }
+  const opened = (ws) => new Promise((resolve, reject) => {
     let open = false;
     ws.onopen = () => { open = true; resolve(ws); };
     ws.onmessage = (ev) => receive(ev.data);
