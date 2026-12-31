@@ -10,7 +10,7 @@
 import * as platform from './platform.js';
 import './scrollbar.js';
 import { capabilities, onKept } from './api.js';
-import { savedLocation, desktopHosted } from './library-location.js';
+import { savedLocation, desktopHosted, linkedLibrary } from './library-location.js';
 import { services } from './services.js';
 import { pollActiveTranslations } from './submit-job.js';
 import './app-update.js';
@@ -31,9 +31,11 @@ platform.control.on((msg) => {
   if (msg?.type === 'LIBRARY_RESET' && msg.context !== platform.contextId) location.reload();
 });
 
-// A site that keeps its library in Shiori Desktop, or a browser tab at the app's own address: what
-// to do when the app can't be reached.
-if (desktopHosted() && !capabilities.desktopWindow) import('./desktop-link.js').then(m => m.initHostedGate()).catch(() => {});
+// A page opened by Shiori Desktop's connecting link: its library, once the person says so. A site that keeps
+// its library there already, or a browser tab at the app's own address: what to do when the app can't be
+// reached.
+if (linkedLibrary()) import('./desktop-link.js').then(m => m.connectByLink().then(m.initDesktopGate)).catch(() => {});
+else if (desktopHosted() && !capabilities.desktopWindow) import('./desktop-link.js').then(m => m.initHostedGate()).catch(() => {});
 else if (savedLocation() && !capabilities.desktopWindow) import('./desktop-link.js').then(m => m.initDesktopGate()).catch(() => {});
 
 // A browser library keeping galleries in a folder: asking for it while the browser waits for the

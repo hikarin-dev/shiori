@@ -6,7 +6,7 @@
 // in for being the app's own. Without any, this module stays inactive and opens nothing.
 //
 // Every call is one message over one connection (desktop-wire.js), sent in the order made: a WebSocket,
-// or plain requests where that would mark the page insecure (desktop-socket.js). What the
+// or WebRTC from a page of the site to another computer (desktop-rtc.js says why). What the
 // library announces arrives on the same connection and is handed to this window's own listeners
 // (platform.feed, platform.control), as db.js's announcements are, and so does what its windows on
 // other origins relay (cover refreshes, job status). If the desktop app goes away,
@@ -18,11 +18,11 @@
 
 import * as platform from './platform.js';
 import { encode, decode } from './desktop-wire.js';
-import { RequestSocket } from './desktop-socket.js';
 import { BackendError } from './backend-error.js';
 import { translatedImage } from './page-image.js';
 import { imageToBlob } from './image-util.js';
-import { activeDesktop, findDesktop, onThisComputer, savedLocation, setLocation } from './library-location.js';
+import { RtcSocket } from './desktop-rtc.js';
+import { activeDesktop, certificateAt, findDesktop, onThisComputer, savedLocation, setLocation } from './library-location.js';
 
 // The operations forwarded as they are (db.js's names).
 const OPS = ['galleriesPage', 'galleriesCount', 'galleryIdsSorted', 'getGallery', 'getGalleriesByIds', 'getStats', 'tagCounts',
@@ -89,7 +89,7 @@ function transferParts(bundle, partBytes) {
 }
 
 export function createClient(config, { announce = false, partBytes = PART_BYTES } = {}) {
-  let socket = null, opening = null, connected = false, retry = null, sent = Promise.resolve(), seq = 0, closed = false;
+  let socket = null, opening = null, connected = false, retry = null, sent = Promise.resolve(), seq = 0, closed = false, refused = false;
   let shown = null;   // the gallery this page's reader shows
   const pending = new Map();
   const reconnects = new Set();
@@ -98,19 +98,34 @@ export function createClient(config, { announce = false, partBytes = PART_BYTES 
 
   async function connect(url) {
     const query = `${config.token ? `k=${encodeURIComponent(config.token)}&` : ''}s=${encodeURIComponent(scope)}`;
-    if (globalThis.isSecureContext && !onThisComputer(url)) {
-      const requests = new RequestSocket(url, query);
-      try { return await opened(requests); } catch (e) { if (!requests.fallBack) throw e; }
+    const overRtc = (certificate) => opened(new RtcSocket([url], certificate, query));
+    if (config.certificate) return overRtc(config.certificate);
+    // An app on another computer connected to by a typed address alone: how it is known is asked for, and
+    // kept once it has worked. One from before this has no certificate, and is reached as it was.
+    const certificate = globalThis.isSecureContext && !onThisComputer(url) ? await certificateAt(url) : null;
+    if (certificate) {
+      try {
+        const rtc = await overRtc(certificate);
+        config.certificate = certificate;
+        keep({ url, certificate });
+        return rtc;
+      } catch {}
     }
     const ws = new WebSocket(`${url.replace(/^http/, 'ws')}/api/ws?${query}`);
     ws.binaryType = 'arraybuffer';
     return opened(ws);
+  }
+  // This site's own location, when it is this one.
+  function keep(now) {
+    const saved = savedLocation();
+    if (saved && saved.token === config.token) setLocation({ ...saved, ...now });
   }
   const opened = (ws) => new Promise((resolve, reject) => {
     let open = false;
     ws.onopen = () => { open = true; resolve(ws); };
     ws.onmessage = (ev) => receive(ev.data);
     ws.onclose = () => {
+      refused = !open && !!ws.refused;
       if (!open) { reject(new BackendError('unavailable', 'the desktop app is not running')); return; }
       if (socket === ws) socket = null;
       for (const p of pending.values()) p.reject(new BackendError('unavailable', 'the desktop app closed the connection'));
@@ -132,14 +147,14 @@ export function createClient(config, { announce = false, partBytes = PART_BYTES 
       try {
         let ws;
         try { ws = await connect(config.url); } catch (e) {
-          // A site's desktop app may have started on another of its ports: follow it there.
-          if (config.own) throw e;
+          // A site's desktop app may have started on another of its ports: follow it there. (Not one known by
+          // its certificate: looking asks plain addresses, which the browser may ask the person about.)
+          if (config.own || config.certificate) throw e;
           const url = await findDesktop({ preferred: config.url });
           if (!url || url === config.url) throw e;
           ws = await connect(url);
           config.url = url;
-          const saved = savedLocation();
-          if (saved?.token === config.token) setLocation({ ...saved, url });
+          keep({ url });
         }
         socket = ws;
         const again = connected;
@@ -232,6 +247,8 @@ export function createClient(config, { announce = false, partBytes = PART_BYTES 
     onUnavailable(cb) { unavailable.add(cb); return () => unavailable.delete(cb); },
     // Whether the desktop library can be reached now (opening the connection if need be).
     reachable: () => open_().then(() => true, () => false),
+    // Whether the app answered the last try, over WebRTC, and didn't let this page in.
+    refused: () => refused,
     close() { closed = true; clearTimeout(retry); socket?.close(); },
   });
 }
@@ -391,3 +408,4 @@ export function reading(galleryId) { own?.reading(galleryId); }
 export function onReconnect(cb) { return own ? own.onReconnect(cb) : () => {}; }
 export function onUnavailable(cb) { return own ? own.onUnavailable(cb) : () => {}; }
 export const reachable = () => (own ? own.reachable() : Promise.resolve(false));
+export const refused = () => !!own?.refused();

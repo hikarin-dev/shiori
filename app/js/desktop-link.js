@@ -5,6 +5,7 @@
 //     network, asking it to allow this site, offering to move what this browser holds), moving or deleting what this browser still holds: what the location says and
 //     its buttons' flows (locationView, chooseDesktop, chooseBrowser, retryDesktop, moveLeft,
 //     deleteLeft), which Settings' card draws (src/routes/settings/folders.tsx);
+//   • the connecting link the app shows for other devices (connectByLink), and the same address typed here;
 //   • when the desktop app can't be reached: a prompt to open it or continue in this browser alone
 //     for now, a reminder while continuing, and — once the app is back — an offer to move what was
 //     saved meanwhile and switch back; when it runs but no longer lets this site in, a prompt to
@@ -17,7 +18,8 @@ import * as platform from './platform.js';
 import { t } from './i18n.js';
 import { formatCount } from './format.js';
 import { ask, showProgress, confirmDialog, promptDialog, alertDialog, showToast } from './notice.js';
-import { savedLocation, setLocation, fallback, setFallback, findDesktop, pingDesktop, localAccess, requestPairing, desktopHosted, onThisComputer, typedAddress } from './library-location.js';
+import { savedLocation, setLocation, fallback, setFallback, findDesktop, pingDesktop, localAccess, requestPairing, desktopHosted, onThisComputer, typedAddress, linkedLibrary, connectPage } from './library-location.js';
+import { RtcSocket } from './desktop-rtc.js';
 import { browserGalleries, moveToDesktop, clearBrowserLibrary } from './library-move.js';
 
 const OPEN_APP = 'shiori://open';
@@ -55,9 +57,13 @@ async function move(config, ids) {
   }
 }
 
+// Leaves for the desktop app's own page, which sends the browser back by the connecting link.
+function goTo(page) { location.href = page; return new Promise(() => {}); }
+
 // Ask the desktop app at `url` to let this site use its library, showing that it's waiting for the
 // person's answer there. Resolves the token, or null (said so) when it wasn't allowed.
 async function pair(url) {
+  if (connectPage(url)) return goTo(connectPage(url));
   const waiting = showProgress({ title: t('dlg.loc_pair_title'), body: t('dlg.loc_pair_body') });
   const token = await requestPairing(url);
   waiting.close();
@@ -79,6 +85,7 @@ async function findElsewhere(status, value = '') {
     if (typed == null) return null;
     value = typed;
     const at = typedAddress(typed);
+    if (at && connectPage(at)) return goTo(connectPage(at));
     status(t('set.loc_finding'));
     const url = at && await findDesktop({ preferred: at });
     status('');
@@ -109,13 +116,41 @@ async function useDesktop(status) {
   if (!url) return;
   const token = await pair(url);
   if (!token) return;
-  const config = { url, token };
+  await use({ url, token });
+}
+// The desktop library `config`, now this site's: with what this browser holds, if the person moves it there.
+async function use(config) {
   const ids = await browserGalleries();
   if (ids.length && await confirmDialog({ title: t('dlg.loc_move_title'), body: t('dlg.loc_move_body', { n: formatCount(ids.length) }),
     ok: t('dlg.loc_move_ok'), cancel: t('dlg.loc_move_later') })) {
     if (!(await move(config, ids))) return;
   }
   switchTo(config);
+}
+
+// The page opened by the desktop app's connecting link (its code scanned, or its address opened): that
+// library, once the person says so (any page can lead here), or, already this site's, at its address now.
+export async function connectByLink() {
+  const { urls, certificate, token } = linkedLibrary();
+  history.replaceState(history.state, '', location.pathname + location.search);
+  const known = savedLocation()?.certificate === certificate && !fallback();
+  if (!known && !(await confirmDialog({ title: t('dlg.loc_address_title'), body: t('dlg.loc_link_body', { address: new URL(urls[0]).host }), ok: t('dlg.loc_address_ok') }))) return;
+  for (;;) {
+    const finding = known ? null : showProgress({ title: t('set.loc_finding') });
+    const url = await answering(urls, certificate, token);
+    finding?.close();
+    if (url && known) { switchTo({ url, token, certificate }); return; }
+    if (url) { await use({ url, token, certificate }); return; }
+    if (await ask({ ...unreachable(urls[0]), choices: [{ value: 'retry', label: t('dlg.loc_try_again') }, { value: 'cancel', label: t('common.cancel') }] }) !== 'retry') return;
+  }
+}
+// The one of `urls` the desktop app with that certificate lets this site in at, or null.
+function answering(urls, certificate, token) {
+  return new Promise((resolve) => {
+    const socket = new RtcSocket(urls, certificate, `k=${encodeURIComponent(token)}`);
+    socket.onclose = () => resolve(null);
+    socket.onopen = async () => { const url = await socket.url(); resolve(url); socket.close(); };
+  });
 }
 
 // What the location says now: `saved` (the desktop library chosen, or null: this browser's), `away`
@@ -156,8 +191,9 @@ let _asking = false;
 // The desktop app now: 'back' (its library answers this site), 'refused' (it runs, but no longer lets
 // this site in: the site was disconnected there), 'blocked' (the browser doesn't let this site reach
 // apps on this device) or null (not running). Its last address is asked each time; every one of its
-// ports (it may have started on another) only on a `full` check.
-async function desktopState({ full = true } = {}) {
+// ports (it may have started on another) only on a `full` check. `tried`: the page has just found it can't be reached.
+async function desktopState({ full = true, tried = false } = {}) {
+  if (savedLocation()?.certificate) return !tried && await api.connection.reachable() ? 'back' : api.connection.refused() ? 'refused' : null;
   if (await localAccess(savedLocation()?.url) === 'denied') return 'blocked';
   const answers = await pingDesktop(savedLocation()?.url);
   if (!answers && !full) return null;
@@ -231,7 +267,7 @@ export async function initDesktopGate() {
     if (_asking) return;
     _asking = true;
     try {
-      const state = await desktopState();
+      const state = await desktopState({ tried: true });
       if (state === 'refused') { await refused(); return; }
       if (state === 'blocked') { await blocked(); return; }
       for (;;) {

@@ -20,11 +20,12 @@ import { useT } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useDevMode } from '@/lib/dev-mode';
 import { Section } from './parts';
+import { QrCode } from '@/components/ui/qr-code';
 
 type Update = { status: string; version?: string; percent?: number; error?: string };
 type AddOn = { name?: string; version?: string; dir: string; error?: string };
 type State = {
-  closeToTray: boolean; url: string; port: number; ports: number[]; lan: boolean; lanUrls?: string[] | null;
+  closeToTray: boolean; url: string; port: number; ports: number[]; lan: boolean; lanUrls?: string[] | null; connectLink?: string | null;
   sites: string[]; extensions: AddOn[]; version: string; dataDir: string; devUpdates: boolean; devFeed: string; update?: Update;
 };
 type Ask = (action: string, ...args: unknown[]) => Promise<unknown>;
@@ -103,7 +104,8 @@ export function SystemPanel() {
           {state.lanUrls && (state.lanUrls.length
             ? row(t('set.desk_lan_at'), state.lanUrls.map((u, i) => <span key={u}>{i > 0 && <br />}<code className={CODE}>{u}</code></span>))
             : row(null, t('set.desk_lan_none')))}
-          {!!state.lanUrls?.length && row(null, t('set.desk_lan_install'))}
+          {!!state.lanUrls?.length && state.connectLink
+            && row(null, t('set.desk_lan_install', { address: `${state.lanUrls[0]}/connect` }), <QrCode id="deskConnectCode" text={state.connectLink} />)}
         </div>
         {row(t('set.desk_sites'), t('set.desk_sites_desc'))}
         <div id="deskSites">

@@ -54,7 +54,10 @@ function bridge() {
       case 'state': return state;
       case 'set':
         state = { ...state, [args[0]]: args[1] };
-        if (args[0] === 'lan') state.lanUrls = args[1] ? ['http://192.0.2.10:41000/', 'http://[2001:db8::1]:41000/'] : null;
+        if (args[0] === 'lan') {
+          state.lanUrls = args[1] ? ['http://192.0.2.10:41000/', 'http://[2001:db8::1]:41000/'] : null;
+          state.connectLink = args[1] ? 'https://site.example/#desktop=192.0.2.10,198.51.100.7:41000&certificate=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' : null;
+        }
         return state;
       case 'updateState': return window.__updates.length > 1 ? window.__updates.shift() : window.__updates[0] ?? state.update;
       case 'checkUpdates': return state;
