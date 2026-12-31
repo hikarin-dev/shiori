@@ -1,5 +1,6 @@
 // server.js — the desktop app's local server: the app's own files for its windows, and the library
-// over one WebSocket per window or tab. It listens on 127.0.0.1 only, and every request must name
+// over one connection per window or tab: a WebSocket, or plain requests (request-connection.js) for a
+// site's page on another device. It listens on 127.0.0.1 only, and every request must name
 // this server as its host (so a page that rebinds its own domain to this address gets nowhere).
 // A library connection carries a token: the desktop app's own (for its windows) or the one a site
 // was given when the person allowed it (/api/pair), which opens connections from that site only —
@@ -26,6 +27,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { wire, BackendError, UI_DIR, pages } from './shared.js';
+import { RequestConnection } from './request-connection.js';
 
 export const PROTOCOL = 1;
 
@@ -61,6 +63,9 @@ const RUN_KINDS = new Set(['translate', 'poll', 'download']);
 // then (library.js settle), rather than once the gallery has been left alone a while.
 const JOB_ENDED = new Set(['done', 'error', 'cancelled']);
 const MAX_FRAME = 1 << 30;
+// How many of one browser's pages may be connected by plain requests: each holds one of the six
+// connections a browser opens to an address, and the rest are for what they send.
+const MAX_STREAMS = 3;
 
 // What of the web root is served: the app (its pages, the one page with its first script and its
 // bundle in assets/) and what its pages load, nothing else. The root is the built site; its service
@@ -153,6 +158,46 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
     res.end(await fsp.readFile(file));
   }
 
+  // Whether a library connection may open, and for whom: { site, origin, scope } or null. The app's
+  // own windows (and a client with no page, as tests are) present the app's token; a site presents
+  // the one it was given, from that site or from a page served here; any other page served here
+  // comes without one.
+  function admitted(req, url) {
+    const origin = req.headers.origin;
+    const key = url.searchParams.get('k');
+    const own = (!!token && (!origin || allowed().has(origin)) && sameToken(key, token)) || (!key && served().has(origin));
+    const siteToken = origin && clients ? clients.tokenFor(origin) : null;
+    let site = siteToken && sameToken(key, siteToken) ? origin : null;
+    if (!site && !own && clients && served().has(origin)) site = clients.siteOf(key);
+    if (!own && !site) return null;
+    // scope: the pages that hear one another without this server (the same origin in the same browser).
+    return { site, origin: origin || null, scope: url.searchParams.get('s') || origin || null };
+  }
+
+  // A connection by plain requests: opened, and what its page sends.
+  function openStream(req, res, url) {
+    const origin = req.headers.origin;
+    const who = admitted(req, url);
+    if (!who) { res.writeHead(403, cors(origin)).end(); return; }
+    if ([...connections].filter(c => c instanceof RequestConnection && c.scope === who.scope).length >= MAX_STREAMS) { res.writeHead(429, cors(origin)).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', ...cors(origin) });
+    connected(Object.assign(new RequestConnection(res), who));
+  }
+  async function takeSent(req, res, url) {
+    const origin = req.headers.origin;
+    const connection = [...connections].find(c => c instanceof RequestConnection && c.id === url.searchParams.get('c') && c.origin === (origin || null));
+    if (!connection) { res.writeHead(404, cors(origin)).end(); return; }
+    const parts = [];
+    let size = 0;
+    for await (const part of req) {
+      size += part.length;
+      if (size > MAX_FRAME) { connection.terminate(); req.destroy(); return; }
+      parts.push(part);
+    }
+    if (!connection.receive(Buffer.concat(parts))) connection.terminate();
+    res.writeHead(204, cors(origin)).end();
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       if (!hosts().has(String(req.headers.host || ''))) { res.writeHead(421).end(); return; }
@@ -167,7 +212,7 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
       if (url.pathname === '/api/ping') {
         // Lets any page find the desktop app; it says nothing about the library.
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors(origin) })
-          .end(JSON.stringify({ app: 'shiori-desktop', protocol: PROTOCOL, version }));
+          .end(JSON.stringify({ app: 'shiori-desktop', protocol: PROTOCOL, version, streams: true }));
         return;
       }
       if (url.pathname === '/api/pair') {
@@ -178,6 +223,8 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors(origin) }).end(JSON.stringify({ token: given }));
         return;
       }
+      if (url.pathname === '/api/stream' && req.method === 'GET') { openStream(req, res, url); return; }
+      if (url.pathname === '/api/send' && req.method === 'POST') { await takeSent(req, res, url); return; }
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
       // An old page's file, gone since the app's one page draws its address: sent on to that address.
       const moved = pages.movedTo(url.pathname.slice(1));
@@ -192,36 +239,25 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME });
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
-    const origin = req.headers.origin;
-    const key = url.searchParams.get('k');
-    // The app's own windows (and a client with no page, as tests are) present the app's token; a
-    // site presents the one it was given, from that site or from a page served here; any other page
-    // served here comes without one.
-    const own = (!!token && (!origin || allowed().has(origin)) && sameToken(key, token)) || (!key && served().has(origin));
-    const siteToken = origin && clients ? clients.tokenFor(origin) : null;
-    let site = siteToken && sameToken(key, siteToken) ? origin : null;
-    if (!site && !own && clients && served().has(origin)) site = clients.siteOf(key);
-    const ok = url.pathname === '/api/ws' && hosts().has(String(req.headers.host || '')) && (own || !!site);
-    if (!ok) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.site = site;
-      ws.origin = origin || null;
-      // The pages that hear one another without this server (the same origin in the same browser).
-      ws.scope = url.searchParams.get('s') || ws.origin;
-      wss.emit('connection', ws, req);
-    });
+    const who = url.pathname === '/api/ws' && hosts().has(String(req.headers.host || '')) ? admitted(req, url) : null;
+    if (!who) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => connected(Object.assign(ws, who)));
   });
 
   const send = async (ws, message) => {
     if (ws.readyState !== ws.OPEN) return;
     ws.send(await wire.encode(message));
   };
-  wss.on('connection', (ws) => {
+  // Every library connection open, however it is carried.
+  const connections = new Set();
+  function connected(ws) {
+    connections.add(ws);
     // A gallery arriving in parts (transferWrite's `transfer`) is this connection's own: its id is
     // made unique here, and what its parts wrote goes if the connection does before the last part.
     ws.transferKey = crypto.randomUUID();
     ws.transfers = new Set();
     ws.on('close', () => {
+      connections.delete(ws);
       if (ws.reading) library.leftReader(ws.reading);
       for (const id of ws.transfers) library.transferAbort(id).catch(() => {});
       ws.transfers.clear();
@@ -240,7 +276,7 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
           // (The desktop app's window and a browser tab at its address share an origin, not a scope.)
           const [channel, payload] = Array.isArray(args) ? args : [];
           if (!RELAY_CHANNELS.has(channel) || !payload || typeof payload !== 'object') throw new BackendError('invalid', 'nothing to relay');
-          for (const other of wss.clients) if (other !== ws && other.scope !== ws.scope) send(other, { push: channel, msg: payload }).catch(() => {});
+          for (const other of connections) if (other !== ws && other.scope !== ws.scope) send(other, { push: channel, msg: payload }).catch(() => {});
           if (channel === 'jobs' && payload.gid != null && JOB_ENDED.has(payload.status)) library.settle(String(payload.gid));
           // The tasks page stopping a check of a library folder the app runs.
           if (channel === 'jobs' && payload.type === 'STOP_FOLDER_SCAN') library.stopFolderScan?.(String(payload.folder));
@@ -327,9 +363,9 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
         await send(ws, { id, ok: false, error: errorOf(e) }).catch(() => {});
       }
     });
-  });
+  }
   const offPush = library.onPush((channel, msg) => {
-    for (const ws of wss.clients) send(ws, { push: channel, msg }).catch(() => {});
+    for (const ws of connections) send(ws, { push: channel, msg }).catch(() => {});
   });
 
   for (const candidate of ports) {
@@ -350,10 +386,10 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
     url: `http://127.0.0.1:${port}`,
     lan,
     // Close the library connections a site has open (it was disconnected).
-    dropSite(origin) { for (const ws of wss.clients) if (ws.site === origin) ws.terminate(); },
+    dropSite(origin) { for (const ws of connections) if (ws.site === origin) ws.terminate(); },
     async close() {
       offPush();
-      for (const ws of wss.clients) ws.terminate();
+      for (const ws of connections) ws.terminate();
       await new Promise(resolve => wss.close(() => resolve()));
       await new Promise(resolve => server.close(() => resolve()));
     },
