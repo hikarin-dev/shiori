@@ -30,6 +30,7 @@ const { Library } = await import('./server/library.js');
 const { firstLibrary } = await import('./server/files.js');
 const { removeOutright } = await import('./server/remove.js');
 const { startServer, networkAddresses } = await import('./server/server.js');
+const { identityIn } = await import('./server/identity.js');
 const { BackupJobs, backupName } = await import('./server/backup.js');
 const { sourceRegistry } = await import('./server/shared.js');
 const { sourceFetcher, netSend } = await import('./source-fetch.js');
@@ -55,6 +56,7 @@ const { translator, pickLanguage, isLanguage } = await import('./i18n.js');
 // The address the windows used until 1.0.14: only read now, to carry the settings kept there.
 const APP_SCHEME = 'shiori-app';
 const APP_ORIGIN = `${APP_SCHEME}://shiori`;
+const WEBSITE = 'https://shiori.cc';   // whose pages on other devices connect here
 const DEFAULT_PORT = 47153;   // tried first, then the next nine (D14)
 const PORTS = Array.from({ length: 10 }, (_, i) => DEFAULT_PORT + i);
 const PAGES = new Set(['library', 'reader', 'overview', 'settings', 'tasks']);
@@ -446,7 +448,7 @@ function shellState() {
     archiveAfter: archiveAfterOf(settings), archiveFormat: archiveFormatOf(settings),
     port: settings.port || 0, ports: PORTS, url: server.url, version: app.getVersion(),
     // Open to other devices: from the next start; the addresses they use while it is.
-    lan: !!settings.lan, lanUrls: server.lan ? networkAddresses().map(a => `http://${a}:${server.port}`) : null,
+    lan: !!settings.lan, lanUrls: server.lan ? networkAddresses().map(a => `http://${a}:${server.port}`) : null, connectLink: server.connectLink(),
     sites: Object.keys(settings.sites || {}).sort(),
     devUpdates: !!settings.devUpdates, devFeed: DEV_FEED, update, packaged: app.isPackaged,
     extensions: (settings.extensions || []).map(dir => ({ dir, ...extensionsLoaded.get(dir) })),
@@ -771,7 +773,8 @@ async function start() {
   }
   token = crypto.randomBytes(24).toString('base64url');
   const ports = settings.port ? [settings.port, ...PORTS.filter(p => p !== settings.port), 0] : [...PORTS, 0];
-  server = await startServer({ library, token, ports, webRoot: UI_ROOT, version: app.getVersion(), origins: [APP_ORIGIN], clients, lan: !!settings.lan, jobs, sourceFetch: fetchForSource, installed: installedSources });
+  server = await startServer({ library, token, ports, webRoot: UI_ROOT, version: app.getVersion(), origins: [APP_ORIGIN], clients, lan: !!settings.lan, jobs, sourceFetch: fetchForSource, installed: installedSources,
+    site: WEBSITE, identity: settings.lan ? identityIn(path.join(app.getPath('userData'), 'network-identity.json')) : null });
   // The address used until 1.0.14, served by the local server (prepareAddress reads it once).
   protocol.handle(APP_SCHEME, async (request) => {
     const url = new URL(request.url);

@@ -52,6 +52,7 @@ export const capabilities = { storageLayout: own, browserLibrary: own,
 // desktop app's, being told when the connection to it is lost.
 export const connection = {
   reachable: () => backend.reachable?.() ?? Promise.resolve(true),
+  refused: () => backend.refused?.() ?? false,
   onUnavailable: (cb) => backend.onUnavailable?.(cb) ?? (() => {}),
 };
 

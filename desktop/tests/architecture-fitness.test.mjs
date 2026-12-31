@@ -18,8 +18,8 @@ const FS = /\bfrom\s*['"]node:fs(?:\/promises)?['"]|\b(?:import|require)\s*\(\s*
 test('only the folder store adapter and the modules of the app\'s own files import node:fs', () => {
   // backup.js writes the backups the person saves, wherever they choose; writes.js keeps the write
   // meter in the data folder; server.js serves the window its own files; library.js keeps its index
-  // and thumbnails in the data folder (the test below holds it to that).
-  const own = new Set(['folder-store.js', 'backup.js', 'writes.js', 'server.js', 'library.js']);
+  // and thumbnails in the data folder (the test below holds it to that); identity.js keeps its one file there.
+  const own = new Set(['folder-store.js', 'backup.js', 'writes.js', 'server.js', 'library.js', 'identity.js']);
   const offenders = readdirSync(server).filter((f) => f.endsWith('.js') && !own.has(f) && FS.test(code(read(f))));
   assert.deepEqual(offenders, [], 'go through folder-store.js `disk`');
 });
