@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.4.16 — 2027-01-02
+
+### Added
+
+- **See how many pages you have left to translate.** If your Shiori Translate plan has limits, **Settings → Translation** shows the pages left this hour, today and this month, and when each resets. While you translate, one line on the page shows the same.
+- When a gallery has more pages than you have left, Shiori offers to translate the first ones. Translate it again later to continue with the rest.
+
+### Changed
+
+- If your plan chooses the translation models for you, **Settings → Translation** no longer shows settings for them.
+- If the translation server stops offering a model you chose, Shiori uses one it does offer instead of stopping with an error.
+- When a translation can't start because of a limit, the message says which limit and is in your language.
+
 ## v1.4.15 — 2026-12-29
 
 ### Added
