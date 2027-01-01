@@ -70,6 +70,7 @@ test('a task row: progress and done, by kind', () => {
   }
   assert.deepEqual(task({ kind: 'translate', status: 'progress' }), v(0, 'prog.translating '));
   assert.deepEqual(task({ kind: 'translate', status: 'done', done: 3, total: 3, stale: 1, failed: 2, costNote: 'x' }), v(100, 'prog.translated #3/#3 · prog.stale_pages{n:#1}', true));
+  assert.deepEqual(task({ kind: 'translate', status: 'done', done: 3, total: 9, rest: 6 }), v(100, 'prog.translated #3/#9 · usage.limit_reached', true), 'more pages than were left');
   assert.deepEqual(task({ kind: 'translate', status: 'done' }), v(100, 'prog.translated #0/#0', true));
   // A download's pages are its whole bar; coming out of a file fetched first (unpacking), the bar's last 15%.
   assert.deepEqual(task({ kind: 'download', status: 'progress', done: 1, total: 4 }), v(25, '#1 / #4'));
@@ -90,6 +91,7 @@ test('a library card: progress and done, by kind', () => {
   assert.deepEqual(card({ kind: 'translate', status: 'progress', pct: 40, labelKey: 'prog.translating' }), v(40, 'prog.translating'));
   assert.deepEqual(card({ kind: 'translate', status: 'progress', done: 1, total: 4 }), v(25, 'prog.translating #1 / #4'));
   assert.deepEqual(card({ kind: 'translate', status: 'progress' }), v(0, 'prog.translating #0 / #0'));
+  assert.deepEqual(card({ kind: 'translate', status: 'done', done: 3, total: 9, rest: 6 }), v(33, 'prog.translated #3/#9 · usage.limit_reached', true));
   assert.deepEqual(card({ kind: 'translate', status: 'done', done: 3, total: 3, failed: 2, stale: 1, costNote: '$0.01' }),
     v(100, 'prog.translated #3/#3 (#2 failed) · prog.stale_pages{n:#1} · $0.01', true));
   assert.deepEqual(card({ kind: 'translate', status: 'done', done: 3, total: 3, pct: 100 }), v(100, 'prog.translated #3/#3', true));

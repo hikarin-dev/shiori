@@ -337,12 +337,14 @@ test(`what depends on what`, async (t) => {
   assert.deepEqual(page.problems, []);
 });
 
-test(`the window's note: a kept copy while the server is down, a model it no longer offers`, async (t) => {
+test(`a model the server no longer offers gives way to one it does; the window's note: a kept copy while the server is down`, async (t) => {
   if (skip(t)) return;
   const page = await open(t, NEW, { storage: { ...configured(), 'shiori:translateSettings': JSON.stringify({ schema: 3, serverUrl: tr.origin, params: { 'ocr.ocr': 'gone' } }) } });
   await drawnCaps(page);
   await openWindow(page);
-  assert.match(await page.$eval('#translateCapsNote', (n) => n.textContent), /gone/);
+  const offered = stage('ocr').implementations.map((i) => JSON.stringify(i.id));
+  assert.ok(offered.includes(await value(page, '#step-ocr')), 'one of the offered models in its place');
+  assert.equal(await page.$eval('#translateCapsNote', (n) => n.hidden), true, 'nothing to tell');
   tr.state.online = false;
   t.after(() => { tr.state.online = true; });
   await page.keyboard.press('Escape');

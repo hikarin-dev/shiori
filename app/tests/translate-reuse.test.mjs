@@ -268,10 +268,15 @@ test('a server that can\'t describe its pipeline stops before uploading', async 
   assert.equal(await translateResume.get('90'), null);
 });
 
-test('a model the server no longer offers stops the job with a clear message', async () => {
+test('a model the server no longer offers gives way to one it does; with none left the job stops with a clear message', async () => {
   const trimmed = structuredClone(CAPS);
   const render = trimmed.stages.find(s => s.id === 'render');
   render.implementations = render.implementations.filter(i => i.id !== 'manga2eng');
+  await seed('90', { withData: false });
+  useServer({ caps: trimmed });
+  await startTranslation('90', SETTINGS, () => {});
+  assert.ok(render.implementations.some(i => i.id === server.started.config.render.renderer));
+  render.implementations = [];
   await seed('91', { withData: false });
   useServer({ caps: trimmed });
   const sent = [];

@@ -18,7 +18,9 @@
 //                      looks the same here); or it could not describe its pipeline. Told at once, never
 //                      retried here.
 //   unauthorized / forbidden   the access token or key is missing, wrong or not allowed
-//   rate_limited       an opening refused: too many translations at once, or this hour
+//   page_limit         the account has none of its plan's pages left for now
+//   not_in_plan        the account's plan has no live translation
+//   rate_limited       an opening refused: too many translations at once
 //   queue_full         an add refused: too many pictures wait; add again once some are done
 //   session_full       the session has taken all the pictures it may: close it and open another
 //   too_large          the server refused the request's size
@@ -36,7 +38,7 @@ import { getCapabilities } from './capabilities.js';
 import { BENCHMARK_LOCK } from './benchmark-core.js';
 import { buildConfig, migrateTranslateSettings, batchCap, unavailableChoices } from './translate-config.js';
 import {
-  hasConfiguredServer, serverUrlFromSettings, isLocalServer, authHeaders, errorDetail, fitForUpload, uploadableMagic,
+  hasConfiguredServer, serverUrlFromSettings, isLocalServer, authHeaders, refusal, fitForUpload, uploadableMagic,
   PAGE_BYTE_CAP, resolvePipeline, translationEntry, newJobId, finishGallery, imageMime,
   pollFrames, pageFrame, studyLayers, storeTranslatedPage,
 } from './translate.js';
@@ -61,6 +63,9 @@ async function _settings() {
   return migrateTranslateSettings(translateSettings);
 }
 
+// A limit of the account's plan says which by its own code.
+const LIMIT_CODES = { pages: 'page_limit', live: 'not_in_plan', jobs_at_once: 'rate_limited', spending: 'unavailable' };
+
 function _code(status, route) {
   if (status === 401) return 'unauthorized';
   if (status === 403) return 'forbidden';
@@ -78,7 +83,10 @@ async function _post(s, route, fields) {
   let resp;
   try { resp = await fetch(`${s.serverUrl}/translate/live/${route}`, { method: 'POST', body: form, headers: authHeaders(s.ts) }); }
   catch { throw new LiveError('unreachable', 'could not reach translation server'); }
-  if (!resp.ok) throw new LiveError(_code(resp.status, route), await errorDetail(resp));
+  if (!resp.ok) {
+    const { code, error } = await refusal(resp);
+    throw new LiveError(LIMIT_CODES[code] ?? _code(resp.status, route), error);
+  }
   return resp;
 }
 

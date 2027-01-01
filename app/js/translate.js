@@ -17,12 +17,13 @@
 import * as api from './api.js';
 import { refusedForNow, refusalKey } from './backend-error.js';
 import {
-  decodePageData, encodePageData, planPage, translationGroups, keptConfig, referencedTranslations, contextBefore,
+  decodePageData, encodePageData, planPage, translationGroups, keptConfig, referencedTranslations, contextBefore, keepsTranslation,
 } from './page-data.js';
 import { hasTranslation } from './page-image.js';
 import { translateResume, jobsPending } from './platform.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
 import { getCapabilities } from './capabilities.js';
+import { getUsage, pageWeight, pagesThatFit } from './translate-usage.js';
 import { BENCHMARK_LOCK } from './benchmark-core.js';
 import { TRANSLATE_SERVER, DEV_TRANSLATE_SERVER } from './translate-server.js';
 import {
@@ -109,10 +110,21 @@ async function _fitForUpload(blob) {
   return blob;   // couldn't shrink it — let the server's own limit answer for this page
 }
 
-// The server (and the proxy in front of a remote one) rejects with a JSON {detail} for
-// limits/auth; fall back to a readable label when the body isn't ours (e.g. a proxy page).
-async function _errorDetail(resp) {
-  try { const j = await resp.json(); if (j && j.detail) return String(j.detail); } catch {}
+// What a refusal's code is told as (the server's own words are English): the account's limits, and
+// what its plan doesn't have now.
+const REFUSAL_KEYS = { pages: 'usage.limit_reached', pages_per_job: 'err.limit_job', jobs_at_once: 'err.limit_at_once',
+  spending: 'err.limit_spending', no_pipeline: 'err.no_pipeline', busy: 'err.server_busy' };
+
+// Why the server (or the proxy in front of a remote one) refused, as news tells it: { error,
+// errorKey?, code? }. It rejects with a JSON {detail}, and a code for limits; a readable label when
+// the body isn't ours (e.g. a proxy page).
+async function _refusal(resp) {
+  let said = null;
+  try { said = await resp.json(); } catch {}
+  const code = typeof said?.code === 'string' ? said.code : null, errorKey = REFUSAL_KEYS[code];
+  return { error: said?.detail ? String(said.detail) : _statusLabel(resp), ...(errorKey ? { errorKey } : {}), ...(code ? { code } : {}) };
+}
+function _statusLabel(resp) {
   return resp.status === 401 ? 'access token missing or wrong — check Settings → Translation'
        : resp.status === 413 ? 'gallery too large for the server'
        : resp.status === 429 ? 'server rate limit reached — try again later'
@@ -382,7 +394,7 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
     }
     // What the server offers (models, options, languages). A server that can't say degrades to
     // sending the stored choices as they are.
-    const { doc: capsDoc } = await getCapabilities(serverUrl, ts);
+    const [{ doc: capsDoc }, usage] = await Promise.all([getCapabilities(serverUrl, ts), resume ? null : getUsage(serverUrl, ts)]);
     if (capsDoc && unavailableChoices(ts, capsDoc).length) {
       if (resume?.token) await translateResume.remove(gid, resume.token);
       send({ status: 'error', errorKey: 'err.model_unavailable',
@@ -442,8 +454,24 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
         return;
       }
     }
-    const { config, resolved, plans, pending } = group;
+    const { config, resolved, plans } = group;
+    let { pending } = group;
     if (!resolved) { await noPipeline(); return; }
+    // No more pages than the account has left: the first ones, the rest translated another time
+    // (`rest`, how many). A re-run never picks up where it stopped, so it is all of them or none.
+    const keeps = (r) => keepsTranslation(r.pipeline, plans.get(r.url));
+    let rest = resume?.rest || 0;
+    if (!resume && usage) {
+      const sizes = usage.megapixelsPerPage ? await api.pages.dimensions(gid) : {};
+      const fit = pagesThatFit(usage, pending.map(r => (keeps(r) ? 0 : pageWeight(usage, sizes[r.pageNum]))));
+      const taken = pending.filter((_, i) => fit[i]);
+      rest = pending.length - taken.length;
+      if (rest && (forceFrom || !taken.length)) {
+        send({ status: 'error', errorKey: 'usage.limit_reached', error: 'page limit reached' });
+        return;
+      }
+      pending = taken;
+    }
     const tlName = config.translator.translator;
     const langCode = languageTag(capsDoc, config.translator.target_lang);
     const cap = batchCap(capsDoc, tlName, ts.batchCaps);
@@ -472,8 +500,8 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       // follows it; `config` and `context` let an interrupted upload resume unchanged.
       resume = {
         gid, token: jobToken, job, serverUrl, settings: ts, langCode, translator: tlName, cap,
-        sourceUrl, forceFrom, resolved, config, context, group: group.own, pin: group.pin, more: group.more,
-        after, pages, pendingUrls: pending.map(p => p.url), pendingSources: pending.map(p => sources?.[p.pageNum] ?? ''),
+        sourceUrl, forceFrom, resolved, config, context, group: group.own, pin: group.pin, more: group.more && !rest,
+        after, pages, rest, pendingUrls: pending.map(p => p.url), pendingSources: pending.map(p => sources?.[p.pageNum] ?? ''),
         total, cursor: 0, phase: 'uploading',
       };
       const claimed = await translateResume.claim(resume);
@@ -490,13 +518,14 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       return !!current && current.token === jobToken && current.phase === 'uploading';
     };
     const cancelRemote = () => cancelTranslate({ galleryId: gid, token: jobToken, serverUrl, settings: ts });
-    const failStart = async (message) => {
+    const before = total - pending.length - rest;   // pages translated before this job: through every stage already
+    const failStart = async (why) => {
       const removed = await translateResume.remove(gid, jobToken);
       const current = removed ? null : await translateResume.get(gid);
       cancelRemote();
-      if (removed || current?.token === jobToken) send({ status: 'error', error: message });
+      if (removed || current?.token === jobToken) send({ status: 'error', ...(typeof why === 'string' ? { error: why } : why) });
     };
-    send({ status: 'started', done: total - pending.length, total, labelKey: 'prog.preparing', pct: 0 });
+    send({ status: 'started', done: before, total, labelKey: 'prog.preparing', pct: 0 });
 
     // Upload the pages and create the job — the server runs the worker detached and buffers
     // frames. A remote proxy may cap request bodies, so a big gallery is uploaded as several
@@ -521,10 +550,12 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
     let live = false;
     // Until the job runs the upload is all there is to show; from then on the server says how
     // many pages are in, along with the rest.
-    const before = total - pending.length;       // pages translated before this job: through every stage already
     const sendUploaded = sent => send({ status: 'progress', done: before, total, uploaded: before + sent, read: before,
       labelKey: 'prog.uploading', labelArgs: { done: sent, total: pending.length } });
     if (split) sendUploaded(0);
+    // The pages still to come that only have their lettering done again: they need none of the
+    // pages an account has left.
+    const kept = pending.flatMap((r, i) => (keeps(r) ? [i] : [])).join(',');
 
     const headers = _authHeaders(ts);
     for (let i = 0; i < partCount; i++) {
@@ -558,6 +589,7 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       form.append('parts', String(partCount));
       form.append('first', String(first));
       form.append('total', String(pending.length));
+      if (kept) form.append('kept', kept);
       if (sourceUrl) form.append('source_url', sourceUrl);
       let resp = null;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -574,7 +606,7 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
         break;
       }
       if (!resp) { await failStart('could not reach translation server'); return; }
-      if (!resp.ok) { await failStart(await _errorDetail(resp)); return; }
+      if (!resp.ok) { await failStart(await _refusal(resp)); return; }
       let ack = null;
       try { ack = await resp.json(); } catch {}
       if (!ack || ack.token !== jobToken) { await failStart('translation server returned an invalid job token'); return; }
@@ -602,7 +634,7 @@ async function startTranslationUnlocked(galleryId, ts, send, { forceFrom, pages,
       }
       return;
     }
-    if (!live) send({ status: 'started', done: total - pending.length, total, labelKey: 'prog.starting', pct: 0 });
+    if (!live) send({ status: 'started', done: before, total, labelKey: 'prog.starting', pct: 0 });
   } catch (error) {
     // An unexpected conversion/FormData/IDB failure must not strand an `uploading` record that
     // the poller can never advance. Clean up only the token this invocation owns, then let the
@@ -639,7 +671,8 @@ export async function pollTranslation(galleryId, send = () => {}) {
   const poll = { token: rec.token };
   _polling.set(gid, poll);
   try {
-    const { token, job, serverUrl, pendingUrls, pendingSources, settings, langCode, translator, cap, total } = rec;
+    const { token, job, serverUrl, pendingUrls, pendingSources, settings, langCode, translator, cap, total, rest = 0 } = rec;
+    const startDone = total - pendingUrls.length - rest;   // pages already translated before this job
     if (!_staged.has(token)) _staged.set(token, new Map());
     const staged = _staged.get(token);
     const cursor = rec.cursor || 0;
@@ -649,7 +682,7 @@ export async function pollTranslation(galleryId, send = () => {}) {
     // Pages whose result was refused because the page shows another picture now (its source changed
     // since it was read): kept on the job's record (`stale`: their indexes) so its end can say how many.
     const stale = new Set(rec.stale || []);
-    const before = stale.size;
+    const staleBefore = stale.size;
 
     const form = new FormData();
     form.append('job_token', token);
@@ -660,11 +693,11 @@ export async function pollTranslation(galleryId, send = () => {}) {
     if (!resp.ok) {
       const permanent = resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429;
       if (permanent) {
-        const detail = await _errorDetail(resp);
+        const why = await _refusal(resp);
         if (await translateResume.remove(gid, token)) {
           const entry = _controllers.get(gid);
           if (!entry || entry.jobToken === token) _controllers.delete(gid);
-          send({ status: 'error', error: detail });
+          send({ status: 'error', ...why });
         }
       }
       return;
@@ -723,7 +756,7 @@ export async function pollTranslation(galleryId, send = () => {}) {
       }
       return;
     }
-    if (stale.size > before) await translateResume.patch(gid, token, { stale: [...stale] });
+    if (stale.size > staleBefore) await translateResume.patch(gid, token, { stale: [...stale] });
     if (!meta) return;                       // malformed response — try again next tick
     if (meta.status === 'notfound') {
       // Lost while its pages were still going up: the upload is told so by the server and ends the
@@ -738,7 +771,7 @@ export async function pollTranslation(galleryId, send = () => {}) {
         const key = `${gid}:translate`;
         const payload = { galleryId: gid, settings, forceFrom: rec.forceFrom, pages: rec.pages, after: rec.after };
         if (await jobsPending.add({ key, kind: 'translate', payload })) {
-          send({ status: 'started', done: total - pendingUrls.length, total, labelKey: 'prog.restarting', pct: 0 });
+          send({ status: 'started', done: startDone, total, labelKey: 'prog.restarting', pct: 0 });
         } else {
           send({ status: 'error', error: 'could not save translation restart state' });
         }
@@ -746,7 +779,6 @@ export async function pollTranslation(galleryId, send = () => {}) {
       return;
     }
 
-    const startDone = total - pendingUrls.length;          // pages already translated before this job
     const done = Math.min(startDone + (meta.done || 0), total);   // server's emitted count is authoritative
     if (!await translateResume.advance(gid, token, meta.cursor)) return;
 
@@ -786,7 +818,7 @@ export async function pollTranslation(galleryId, send = () => {}) {
       send({ status: 'error', error: errMsg });
       return;
     }
-    const failed = (summary && Array.isArray(summary.failed)) ? summary.failed.length : Math.max(0, total - done);
+    const failed = (summary && Array.isArray(summary.failed)) ? summary.failed.length : Math.max(0, total - rest - done);
     if (!await ownsToken()) return;
     // Gallery status reflects the pages: only complete output is marked translated; partial
     // output is durably 'partial' — never labeled complete.
@@ -810,7 +842,7 @@ export async function pollTranslation(galleryId, send = () => {}) {
       const usd = (estIn * Number(s.priceIn ?? 1.5) + estOut * Number(s.priceOut ?? 9)) / 1e6;
       costNote = `${batches} call${batches > 1 ? 's' : ''} · ~${((estIn + estOut) / 1000).toFixed(1)}K tokens · ~$${usd.toFixed(2)} est.`;
     }
-    send({ status: 'done', done, total, failed, costNote, stale: stale.size });
+    send({ status: 'done', done, total, failed, costNote, stale: stale.size, ...(rest ? { rest } : {}) });
   } finally {
     if (_polling.get(gid) === poll) _polling.delete(gid);
   }
@@ -818,7 +850,7 @@ export async function pollTranslation(galleryId, send = () => {}) {
 
 // What translating pictures as they come (translate-live.js) shares with gallery translation.
 export {
-  _authHeaders as authHeaders, _errorDetail as errorDetail, _fitForUpload as fitForUpload, _uploadableMagic as uploadableMagic,
+  _authHeaders as authHeaders, _refusal as refusal, _fitForUpload as fitForUpload, _uploadableMagic as uploadableMagic,
   PAGE_BYTE_CAP, _resolve as resolvePipeline, _entry as translationEntry, _jobId as newJobId, _finishGallery as finishGallery,
   _imgMime as imageMime,
 };
