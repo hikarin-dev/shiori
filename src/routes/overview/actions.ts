@@ -288,7 +288,7 @@ export function overviewActions(deps: OverviewDeps) {
       const at = rerunning;
       rerunning = null;
       if (!at || at.ch.id !== gid) return;
-      if (!(await askRerun(stage, about(at.ch, at.e, at.label)))) return;
+      if (!(await askRerun(gid, point, stage, about(at.ch, at.e, at.label)))) return;
       await translateFrom(gid, point);
     },
 

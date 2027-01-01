@@ -10,7 +10,7 @@ import { kv } from './platform.js';
 const STORE_KEY = 'translateCapabilities';
 const _memory = new Map();   // serverUrl → { etag, doc, at }
 
-function _headers(settings) {
+export function serverHeaders(settings) {
   const token = ((settings || {}).serverToken || '').trim();
   return token ? { 'X-Access-Token': token } : {};
 }
@@ -42,7 +42,7 @@ export async function getCapabilities(serverUrl, settings = {}, { timeoutMs = 40
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const headers = _headers(settings);
+    const headers = serverHeaders(settings);
     if (cached?.etag) headers['If-None-Match'] = `"${cached.etag}"`;
     const resp = await fetch(`${serverUrl}/capabilities`, { headers, cache: 'no-store', signal: ctrl.signal });
     if (resp.status === 304 && cached) return { doc: cached.doc, offline: false };

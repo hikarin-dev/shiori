@@ -35,7 +35,7 @@ export async function seriesTranslateAsk(t: Translate, g: { chapters?: Chapter[]
   return { options, value: options[first]?.value ?? '' };
 }
 
-export function SeriesTranslateDialog({ t, ask, onGo, onClose }: { t: Translate; ask: SeriesTranslateAsk | null; onGo: (gid: string) => void; onClose: () => void }) {
+export function SeriesTranslateDialog({ t, ask, onGo, onClose }: { t: Translate; ask: SeriesTranslateAsk | null; onGo: (gid: string, name: string) => void; onClose: () => void }) {
   const [value, setValue] = useState('');
   const [shown, setShown] = useState<SeriesTranslateAsk | null>(null);
   if (ask !== shown) { setShown(ask); if (ask) setValue(ask.value); }
@@ -52,7 +52,7 @@ export function SeriesTranslateDialog({ t, ask, onGo, onClose }: { t: Translate;
           </div>
           <DialogFooter>
             <Button id="_serTrCancel" onClick={onClose}>{t('common.cancel')}</Button>
-            <Button id="_serTrGo" variant="primary" onClick={() => { const gid = value; onClose(); onGo(gid); }}>{t('sertr.go')}</Button>
+            <Button id="_serTrGo" variant="primary" onClick={() => { const gid = value; onClose(); onGo(gid, ask.options.find((o) => o.value === gid)?.label ?? ''); }}>{t('sertr.go')}</Button>
           </DialogFooter>
         </DialogContent>
       )}

@@ -80,7 +80,7 @@ import type { IconStore } from '@/lib/source-icons';
 import { useTitle } from '@/lib/title';
 import { cn } from '@/lib/utils';
 import { cardActions } from './library/actions';
-import { askRerun, galleryDetail, type ShownGallery } from '@/lib/gallery-actions';
+import { askPagesLeft, askRerun, galleryDetail, type ShownGallery } from '@/lib/gallery-actions';
 import { PAGES, TOTALS, pageCount, pageKey, readPage, readStep, readTotals, totalsKey, type PageAsk, type PageData } from './library/data';
 import { FilterDialog } from './library/filter-dialog';
 import { libraryImport, useImportPickers } from '@/components/import-pickers';
@@ -567,7 +567,7 @@ export default function Library() {
   const rerunFrom = async (id: string, point: string, label: string) => {
     const g = galleryOf(id) as ShownGallery | undefined;
     if (!g) return;
-    if (!(await askRerun(label, { detail: galleryDetail(g), cover: coverOf(id) }))) return;
+    if (!(await askRerun(id, point, label, { detail: galleryDetail(g), cover: coverOf(id) }))) return;
     await actions.startTranslation(g, point);
   };
 
@@ -714,7 +714,7 @@ export default function Library() {
       <Suspense fallback={null}>
         {opened.rerun && <RerunMenu t={t} ask={rerun} onClose={() => setRerun(null)} onPick={(id, point, label) => { setRerun(null); rerunFrom(id, point, label).catch(() => {}); }} />}
         {opened.series && <SeriesTranslateDialog t={t} ask={seriesAsk} onClose={() => setSeriesAsk(null)}
-          onGo={(gid) => { platform.rpc({ type: 'TRANSLATE_GALLERY', galleryId: gid }); }} />}
+          onGo={(gid, name) => { askPagesLeft(gid, { detail: [name], cover: '' }).then((go) => { if (go) platform.rpc({ type: 'TRANSLATE_GALLERY', galleryId: gid }); }).catch(() => {}); }} />}
         {opened.tags && <TagEditor gid={tagging} onClose={() => setTagging(null)} />}
       </Suspense>
       {importInputs}
