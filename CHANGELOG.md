@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.19 — 2027-01-03
+
+### Fixed
+
+- Shiori on shiori.cc gets new versions again after you switch its library to Shiori Desktop, or back. It stayed on the old version without telling you.
+
 ## v1.4.18 — 2027-01-02
 
 ### Fixed
