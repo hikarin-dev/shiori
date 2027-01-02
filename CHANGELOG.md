@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.4.17 — 2027-01-02
+
+### Added
+
+- **Connect a phone with a QR code.** In Shiori Desktop, turn on **Open to other devices** in **Settings → System**, then scan the code it shows. You can still type your computer's address instead.
+- Your computer's library on another device now works in Firefox too.
+
+### Changed
+
+- The connection between shiori.cc on another device and Shiori Desktop is now encrypted. Update Shiori Desktop for this.
+
+### Fixed
+
+- Shiori installed from shiori.cc on a phone no longer shows the address bar while it uses your computer's library. If it still does after updating, close Chrome completely and open Shiori again.
+
 ## v1.4.16 — 2027-01-02
 
 ### Added
