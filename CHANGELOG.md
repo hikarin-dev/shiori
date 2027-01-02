@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.18 — 2027-01-02
+
+### Fixed
+
+- The reader settings' tabs no longer show on top of each other in Firefox on a phone.
+
 ## v1.4.17 — 2027-01-02
 
 ### Added
