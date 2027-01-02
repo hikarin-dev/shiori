@@ -83,6 +83,7 @@ function useServer(usage, { refuse = null } = {}) {
     },
   } };
 }
+// The Desktop contract persists these fixtures in folders with numeric gallery IDs.
 async function seed(gid, pages) {
   await api.meta.put({ galleryId: gid, numPages: pages, translated: false });
   // (Real bytes of an accepted type, so nothing is made over for the upload.)
@@ -91,65 +92,70 @@ async function seed(gid, pages) {
 const numbers = (names) => names.map((name) => Number(name.replace(/\D/g, '')));
 
 test('its first pages are translated and counted alone; the rest the next time', async () => {
-  await seed('u1', 5);
+  const gid = '1790000000321';
+  await seed(gid, 5);
   useServer(usageOf(3, [win('hour', 50, 3)]));
   const said = [];
-  await startTranslation('u1', SETTINGS, (m) => said.push(m));
+  await startTranslation(gid, SETTINGS, (m) => said.push(m));
   assert.deepEqual(server.keys, ['shiori_k']);
   assert.equal(server.sent[0].total, 3);
   assert.deepEqual(numbers(server.sent[0].names), [1, 2, 3]);
   assert.equal(said[0].done, 0, 'the two left out are not told as done');
-  await pollTranslation('u1', (m) => said.push(m));
+  await pollTranslation(gid, (m) => said.push(m));
   const end = said.at(-1);
   assert.deepEqual([end.status, end.done, end.total, end.failed, end.rest], ['done', 3, 5, 0, 2]);
-  assert.equal((await api.meta.get('u1')).translated, 'partial');
+  assert.equal((await api.meta.get(gid)).translated, 'partial');
 
   useServer(usageOf(50, [win('hour', 50, 50, null)]));
-  await startTranslation('u1', SETTINGS, () => {});
+  await startTranslation(gid, SETTINGS, () => {});
   assert.deepEqual(numbers(server.sent[0].names), [4, 5]);
   said.length = 0;
-  await pollTranslation('u1', (m) => said.push(m));
+  await pollTranslation(gid, (m) => said.push(m));
   assert.deepEqual([said.at(-1).done, said.at(-1).rest], [5, undefined]);
-  assert.equal((await api.meta.get('u1')).translated, true);
+  assert.equal((await api.meta.get(gid)).translated, true);
 });
 
 test('with none left nothing is sent, and it says so', async () => {
-  await seed('u2', 2);
+  const gid = '1790000000322';
+  await seed(gid, 2);
   useServer(usageOf(0, [win('hour', 50, 0)]));
   const said = [];
-  await startTranslation('u2', SETTINGS, (m) => said.push(m));
+  await startTranslation(gid, SETTINGS, (m) => said.push(m));
   assert.equal(server.sent.length, 0);
   assert.deepEqual([said.at(-1).status, said.at(-1).errorKey], ['error', 'usage.limit_reached']);
-  assert.equal(await translateResume.get('u2'), null, 'no job is left behind');
+  assert.equal(await translateResume.get(gid), null, 'no job is left behind');
 });
 
 test('a re-run is every page or none: it could not go on where it stopped', async () => {
-  await seed('u3', 4);
+  const gid = '1790000000323';
+  await seed(gid, 4);
   useServer(usageOf(3, [win('hour', 50, 3)]));
   const said = [];
-  await startTranslation('u3', SETTINGS, (m) => said.push(m), { forceFrom: 'translate' });
+  await startTranslation(gid, SETTINGS, (m) => said.push(m), { forceFrom: 'translate' });
   assert.equal(server.sent.length, 0);
   assert.equal(said.at(-1).errorKey, 'usage.limit_reached');
 });
 
 test('a server that keeps no count, or limits nothing, is sent everything', async () => {
-  await seed('u4', 4);
+  const gid = '1790000000324';
+  await seed(gid, 4);
   for (const usage of [undefined, null, usageOf(null, [])]) {
     useServer(usage);
-    await startTranslation('u4', SETTINGS, () => {});
+    await startTranslation(gid, SETTINGS, () => {});
     assert.equal(server.sent[0].total, 4);
-    await translateResume.remove('u4');
+    await translateResume.remove(gid);
   }
   assert.equal(await getUsage(S, SETTINGS).then((u) => u.left), null);
 });
 
 test('a limit the server refuses by is told in the app\'s words', async () => {
-  await seed('u5', 2);
+  const gid = '1790000000325';
+  await seed(gid, 2);
   for (const [code, key] of [['pages', 'usage.limit_reached'], ['spending', 'err.limit_spending'], ['jobs_at_once', 'err.limit_at_once'],
     ['pages_per_job', 'err.limit_job'], ['no_pipeline', 'err.no_pipeline'], ['busy', 'err.server_busy'], ['other', undefined]]) {
     useServer(null, { refuse: { status: 429, body: { detail: 'in English', code } } });
     const said = [];
-    await startTranslation('u5', SETTINGS, (m) => said.push(m));
+    await startTranslation(gid, SETTINGS, (m) => said.push(m));
     assert.deepEqual([said.at(-1).status, said.at(-1).error, said.at(-1).errorKey], ['error', 'in English', key], code);
   }
 });
