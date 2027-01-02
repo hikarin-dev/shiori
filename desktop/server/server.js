@@ -1,5 +1,6 @@
 // server.js — the desktop app's local server: the app's own files for its windows, and the library
-// over one WebSocket per window or tab. It listens on 127.0.0.1 only, and every request must name
+// over one connection per window or tab: a WebSocket, or WebRTC for the website's pages on another device
+// (rtc.js). It listens on 127.0.0.1 only, and every request must name
 // this server as its host (so a page that rebinds its own domain to this address gets nowhere).
 // A library connection carries a token: the desktop app's own (for its windows) or the one a site
 // was given when the person allowed it (/api/pair), which opens connections from that site only —
@@ -18,7 +19,9 @@
 // Opened to the person's network (`lan`), it listens on every address of this computer, and its
 // addresses and name there count as its own: any device on that network that reaches it is let in
 // as a page it served — the person's choice, made knowing that. A domain rebound to one of those
-// addresses still gets nowhere.
+// addresses still gets nowhere. The website's own pages on those devices connect by the link the app
+// shows (connectLink; /connect leads there from a typed address), which carries this computer's
+// addresses, the fingerprint of its certificate and a key: a page with that key is the website's.
 import http from 'node:http';
 import os from 'node:os';
 import fsp from 'node:fs/promises';
@@ -26,6 +29,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { wire, BackendError, UI_DIR, pages } from './shared.js';
+import { listenRtc } from './rtc.js';
 
 export const PROTOCOL = 1;
 
@@ -122,10 +126,11 @@ export function networkAddresses() {
 // person's network as well. `sourceFetch(sourceId, request)`, when given, makes a built-in source's
 // request (desktop/source-fetch.js) for the library's pages. `installed`, when given, asks the installed sources
 // (desktop/source-library/asking.ts: sources(), call(source, call, args), each answering { ok, value } or
-// { ok: false, code, message }).
-export async function startServer({ library, token, ports = [0], webRoot = path.dirname(UI_DIR), origins = [], version = '', clients = null, lan = false, jobs = null, sourceFetch = null, installed = null }) {
+// { ok: false, code, message }). `site` and `identity` (identity.js), for the website's pages on other
+// devices while it is open to them: the website's address, and what they know this computer by.
+export async function startServer({ library, token, ports = [0], webRoot = path.dirname(UI_DIR), origins = [], version = '', clients = null, lan = false, jobs = null, sourceFetch = null, installed = null, site = null, identity = null }) {
   const root = path.resolve(webRoot);
-  let port = 0;
+  let port = 0, rtc = null;
   const names = () => (lan ? ['127.0.0.1', 'localhost', ...networkAddresses(), os.hostname().toLowerCase(), `${os.hostname().toLowerCase()}.local`]
     : ['127.0.0.1', 'localhost']);
   const hosts = () => new Set(names().map(name => `${name}:${port}`));
@@ -153,6 +158,13 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
     res.end(await fsp.readFile(file));
   }
 
+  // Where a page of the website connects to this library (app/js/library-location.js linkedLibrary), or
+  // null while no other device can.
+  function connectLink() {
+    const addresses = rtc ? networkAddresses() : [];
+    return addresses.length ? `${site}/#desktop=${addresses.join(',')}:${port}&certificate=${identity.fingerprint}&key=${identity.linkKey}` : null;
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       if (!hosts().has(String(req.headers.host || ''))) { res.writeHead(421).end(); return; }
@@ -167,7 +179,7 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
       if (url.pathname === '/api/ping') {
         // Lets any page find the desktop app; it says nothing about the library.
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors(origin) })
-          .end(JSON.stringify({ app: 'shiori-desktop', protocol: PROTOCOL, version }));
+          .end(JSON.stringify({ app: 'shiori-desktop', protocol: PROTOCOL, version, ...(rtc ? { certificate: identity.fingerprint } : {}) }));
         return;
       }
       if (url.pathname === '/api/pair') {
@@ -179,6 +191,7 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
         return;
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
+      if (url.pathname === '/connect' && connectLink()) { res.writeHead(302, { Location: connectLink(), 'Cache-Control': 'no-store' }).end(); return; }
       // An old page's file, gone since the app's one page draws its address: sent on to that address.
       const moved = pages.movedTo(url.pathname.slice(1));
       if (moved != null) { res.writeHead(301, { Location: `/${moved}${url.search}`, 'Cache-Control': 'no-cache' }).end(); return; }
@@ -203,25 +216,24 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
     if (!site && !own && clients && served().has(origin)) site = clients.siteOf(key);
     const ok = url.pathname === '/api/ws' && hosts().has(String(req.headers.host || '')) && (own || !!site);
     if (!ok) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.site = site;
-      ws.origin = origin || null;
-      // The pages that hear one another without this server (the same origin in the same browser).
-      ws.scope = url.searchParams.get('s') || ws.origin;
-      wss.emit('connection', ws, req);
-    });
+    // scope: the pages that hear one another without this server (the same origin in the same browser).
+    wss.handleUpgrade(req, socket, head, (ws) => connected(Object.assign(ws, { site, scope: url.searchParams.get('s') || origin || null })));
   });
 
   const send = async (ws, message) => {
     if (ws.readyState !== ws.OPEN) return;
     ws.send(await wire.encode(message));
   };
-  wss.on('connection', (ws) => {
+  // Every library connection open, however it is carried.
+  const connections = new Set();
+  function connected(ws) {
+    connections.add(ws);
     // A gallery arriving in parts (transferWrite's `transfer`) is this connection's own: its id is
     // made unique here, and what its parts wrote goes if the connection does before the last part.
     ws.transferKey = crypto.randomUUID();
     ws.transfers = new Set();
     ws.on('close', () => {
+      connections.delete(ws);
       if (ws.reading) library.leftReader(ws.reading);
       for (const id of ws.transfers) library.transferAbort(id).catch(() => {});
       ws.transfers.clear();
@@ -240,7 +252,7 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
           // (The desktop app's window and a browser tab at its address share an origin, not a scope.)
           const [channel, payload] = Array.isArray(args) ? args : [];
           if (!RELAY_CHANNELS.has(channel) || !payload || typeof payload !== 'object') throw new BackendError('invalid', 'nothing to relay');
-          for (const other of wss.clients) if (other !== ws && other.scope !== ws.scope) send(other, { push: channel, msg: payload }).catch(() => {});
+          for (const other of connections) if (other !== ws && other.scope !== ws.scope) send(other, { push: channel, msg: payload }).catch(() => {});
           if (channel === 'jobs' && payload.gid != null && JOB_ENDED.has(payload.status)) library.settle(String(payload.gid));
           // The tasks page stopping a check of a library folder the app runs.
           if (channel === 'jobs' && payload.type === 'STOP_FOLDER_SCAN') library.stopFolderScan?.(String(payload.folder));
@@ -327,9 +339,9 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
         await send(ws, { id, ok: false, error: errorOf(e) }).catch(() => {});
       }
     });
-  });
+  }
   const offPush = library.onPush((channel, msg) => {
-    for (const ws of wss.clients) send(ws, { push: channel, msg }).catch(() => {});
+    for (const ws of connections) send(ws, { push: channel, msg }).catch(() => {});
   });
 
   for (const candidate of ports) {
@@ -344,16 +356,27 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
       if (e.code !== 'EADDRINUSE' || candidate === ports.at(-1)) throw e;
     }
   }
+  // The website's pages on other devices. Without it (the port taken for UDP, say) they connect as before it.
+  if (lan && site && identity) {
+    const admit = (query) => {
+      const of = sameToken(query.get('k'), identity.linkKey) ? site : clients?.siteOf(query.get('k'));
+      return of ? { site: of, scope: query.get('s') || of } : null;
+    };
+    rtc = await listenRtc({ port, identity, maxFrame: MAX_FRAME, admit, connected })
+      .catch((e) => { console.warn('[shiori] no connections over WebRTC:', String(e?.message || e)); return null; });
+  }
 
   return {
     port,
     url: `http://127.0.0.1:${port}`,
     lan,
+    connectLink,
     // Close the library connections a site has open (it was disconnected).
-    dropSite(origin) { for (const ws of wss.clients) if (ws.site === origin) ws.terminate(); },
+    dropSite(origin) { for (const ws of connections) if (ws.site === origin) ws.terminate(); },
     async close() {
       offPush();
-      for (const ws of wss.clients) ws.terminate();
+      for (const ws of connections) ws.terminate();
+      await rtc?.close();
       await new Promise(resolve => wss.close(() => resolve()));
       await new Promise(resolve => server.close(() => resolve()));
     },

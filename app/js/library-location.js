@@ -6,6 +6,9 @@
 // alone for a while ("fallback"); what is saved then stays in this browser until it is moved. A page
 // the desktop app serves at its own address (desktopHosted) has no choice: its library is the app's.
 //
+// On another computer, it is also known by its certificate (desktop-rtc.js), which its connecting link hands
+// this site together with its addresses and a token (linkedLibrary), or its answer to a ping does.
+//
 // Also: finding the desktop app (it answers /api/ping on one of its ports), whether the browser lets
 // this site reach it, and asking it to let this site use its library (/api/pair, which the desktop
 // app confirms with the person).
@@ -24,12 +27,14 @@ function _write(key, value) {
   } catch {}
 }
 
-// { kind: 'desktop', url, token } when this site uses the desktop library, else null (this browser).
+// { kind: 'desktop', url, token, certificate? } when this site uses the desktop library, else null (this browser).
 export function savedLocation() {
   const loc = _read(LOCATION_KEY);
   return loc?.kind === 'desktop' && typeof loc.url === 'string' && typeof loc.token === 'string' ? loc : null;
 }
-export function setLocation(loc) { _write(LOCATION_KEY, loc ? { kind: 'desktop', url: loc.url, token: loc.token } : null); }
+export function setLocation(loc) {
+  _write(LOCATION_KEY, loc ? { kind: 'desktop', url: loc.url, token: loc.token, ...(loc.certificate ? { certificate: loc.certificate } : {}) } : null);
+}
 
 // { since } while this site continues in this browser alone, else null.
 export function fallback() { const f = _read(FALLBACK_KEY); return f && Number.isFinite(f.since) ? f : null; }
@@ -79,6 +84,19 @@ export function typedAddress(text) {
   } catch { return null; }
 }
 
+// The library the desktop app's connecting link names (server.js connectLink), which opened this page:
+// { urls (its computer's addresses), certificate, token }, or null when none did.
+export function linkedLibrary() {
+  if (desktopHosted()) return null;
+  const link = new URLSearchParams(String(globalThis.location?.hash || '').slice(1));
+  const [, hosts, port] = /^([\d.,]+):(\d+)$/.exec(link.get('desktop') || '') || [];
+  const certificate = link.get('certificate') || '', token = link.get('key') || '';
+  return hosts && token && /^[\w-]{43}$/.test(certificate) ? { urls: hosts.split(',').map(host => `http://${host}:${port}`), certificate, token } : null;
+}
+// Where the app at `url` hands over that link itself. Only Chromium lets a page of this site ask a plain
+// address anything (pingDesktop, requestPairing); in another browser, the way to one is to go there.
+export const connectPage = (url) => (globalThis.navigator?.userAgentData || onThisComputer(url) ? null : `${url}/connect`);
+
 // Whether the browser lets this site reach apps on this device, or, for a `url` on another, the
 // person's network, which some browsers ask the person first: 'granted', 'prompt' (it will ask),
 // 'denied', or null where the browser has no such permission.
@@ -88,6 +106,14 @@ async function _permission(url) {
     try { return await navigator.permissions.query({ name }); } catch {}
   }
   return null;
+}
+
+// The certificate a desktop app open to its network says it has, asked at `url`, or null.
+export async function certificateAt(url) {
+  try {
+    const { certificate } = await (await fetch(`${url}/api/ping`, { signal: AbortSignal.timeout(1500), cache: 'no-store' })).json();
+    return /^[\w-]{43}$/.test(certificate) ? certificate : null;
+  } catch { return null; }
 }
 
 // Whether the desktop app answers at `url`. `asking`: the browser's permission, while it is asking the
