@@ -35,6 +35,23 @@ test('pipeline cutoffs share the input clock and only credit the uploaded job af
   assert.equal(empty.decodeToUpload.p95ms, null);
 });
 
+test('decodes crossing the actual reversal are tracked through the deadline by job, including retries', () => {
+  const trace = steps();
+  const back = trace.find(v => v.back);
+  back.sent = 45; // Scheduled at 240, actually sent at 245, trial ends at 280.
+  const events = {
+    origin: 0, stages: [], fileLog: [],
+    decodeLog: [[0, 220, 244], [1, 230, 245], [2, 245, 250],
+      [3, 240, 255], [3, 258, 270], [4, 241, 262], [5, 235], [6, 237, 281], [7, 233, 278]],
+    putLog: [[3, 275, 258], [4, 280, 241], [7, 281, 233]],
+  };
+  const timing = pipelineTiming(events, trace, 200);
+  assert.deepEqual(timing.inFlightAtReversal, { uploaded: 1, decodedOnly: 2, unfinished: 2 });
+  assert.equal(timing.reversal.decoded, 0);
+  back.sent = 81;
+  assert.equal(pipelineTiming(events, trace, 200).inFlightAtReversal, null);
+});
+
 test('image progress uses the slower half, excludes the deadline and follows drops and replacements', () => {
   const events = {
     origin: 100, stages: [], fileLog: [[2, 180], [3, 187], [4, 213], [5, 228]],

@@ -128,15 +128,32 @@ export function pipelineTiming(events, trace, t0) {
   const timing = rows => ({ p50ms: percentile(rows, 0.5), p95ms: percentile(rows, 0.95) });
   const jobs = decodeLog.filter(([, , at]) => at <= t0 + limit);
   const completed = new Map(jobs.map(([i, sent, at]) => [i + '/' + sent, at]));
+  const uploadedJobs = new Set();
   const waits = [];
   for (const [i, at, sent] of putLog) {
-    const done = completed.get(i + '/' + sent);
-    if (done !== undefined && at <= t0 + limit) waits.push(at - done);
+    const key = i + '/' + sent;
+    const done = completed.get(key);
+    if (done !== undefined && at <= t0 + limit) {
+      waits.push(at - done);
+      uploadedJobs.add(key);
+    }
+  }
+  // Count overlap at the actual input. A delayed driver can leave the
+  // initial direction active past the scheduled reversal cutoff below.
+  const back = trace.find(v => v.back);
+  const turn = t0 + (back.sent ?? back.due);
+  const crossing = turn > t0 + limit ? null : { uploaded: 0, decodedOnly: 0, unfinished: 0 };
+  if (crossing) for (const [i, sent, done] of decodeLog) {
+    if (sent >= turn || done <= turn) continue;
+    if (uploadedJobs.has(i + '/' + sent)) crossing.uploaded++;
+    else if (done <= t0 + limit) crossing.decodedOnly++;
+    else crossing.unfinished++;
   }
   const first = fileLog.find(([i]) => i === 0)?.[1];
   const uploaded = putLog.find(([i]) => i === 0)?.[1];
   return {
-    beforeInput: by(0), first120ms: by(Math.min(120, limit)), reversal: by(trace.find(v => v.back).due), end: by(limit),
+    beforeInput: by(0), first120ms: by(Math.min(120, limit)), reversal: by(back.due), end: by(limit),
+    inFlightAtReversal: crossing,
     promotedDecodes: jobs.filter(job => job[4] === 1).length,
     atDeadline: targetProgress(events, trace, t0),
     firstFileToUploadMs: uploaded !== undefined && first !== undefined ? uploaded - first : null,
