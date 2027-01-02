@@ -76,6 +76,7 @@ for (const engine of ['current', 'x']) {
       for (const [width, height, dpr] of WINDOWS) for (const [pos, pin] of PLACES) {
         await page.setViewport({ width, height, deviceScaleFactor: dpr });
         await page.evaluateOnNewDocument((o) => {
+          localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
           localStorage.setItem('shiori:readerEngineX', String(o.engine === 'x'));
           localStorage.setItem('shiori-reader-nav', 'top');
           localStorage.setItem('shiori-reader-pin', o.pin);

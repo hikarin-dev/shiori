@@ -56,6 +56,7 @@ async function open(t, { x, mode, view, display }) {
   const page = await openPage(browser, origin);
   t.after(async () => { await zoomer.evaluate(() => globalThis.zoomTo(1)).catch(() => {}); await page.close(); });
   await page.evaluateOnNewDocument((o) => {
+    localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
     localStorage.setItem('shiori:readerEngineX', String(o.x));
     localStorage.setItem('shiori-reader-nav', 'side');
     localStorage.setItem('shiori:readerMode', JSON.stringify(o.mode));

@@ -154,7 +154,7 @@ test('a local change in a dense interactive wrap preserves the exact glyphs of t
     await page.evaluate(seed, { id, first: 1, last: 2, count: 2, codec: 'jpeg', varied: true });
     await page.evaluateOnNewDocument(() => {
       window.__rxTest = 'geometry';
-      const prefs = { readerMode: 'single', readerEngineX: true, readerEngineXBackend: 'webgl2', readerFitMode: 'height',
+      const prefs = { devMode: 1, readerMode: 'single', readerEngineX: true, readerEngineXBackend: 'webgl2', readerFitMode: 'height',
         readerStudyOriginal: 'text', readerStudyDisplay: 'text', readerTranslateDisplay: 'text' };
       for (const [k, v] of Object.entries(prefs)) localStorage.setItem('shiori:' + k, JSON.stringify(v));
     });

@@ -28,6 +28,7 @@ for (const mode of ['strip', 'single']) {
     const page = await openPage(ctx, origin, { browse: STAND_IN });
     t.after(async () => { await page.close().catch(() => {}); assert.deepEqual(page.problems, []); });
     await page.evaluateOnNewDocument((mode) => {
+      localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
       localStorage.setItem('shiori:readerEngineX', 'true');
       localStorage.setItem('shiori:readerMode', JSON.stringify(mode));
       localStorage.setItem('shiori:readerFitMode', '"height"');

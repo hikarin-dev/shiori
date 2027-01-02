@@ -1146,12 +1146,13 @@ test('the reader settings keep their top from tab to tab and end with the tab sh
   }
   const { reading, pages, display } = boxes;
   assert.ok(reading.top === pages.top && pages.top === display.top, `the top stays put: ${JSON.stringify(boxes)}`);
-  assert.ok(pages.bottom < display.bottom, 'a shorter tab, a shorter box');
+  const byHeight = Object.entries(boxes).sort(([, a], [, b]) => a.bottom - b.bottom), [shortest, short] = byHeight[0], [, tallest] = byHeight.at(-1);
+  assert.ok(short.bottom < tallest.bottom - 20, 'a shorter tab, a shorter box');
   // Centred as the tallest tab would be.
-  assert.ok(Math.abs((display.top + display.bottom) / 2 - 450) <= 1, `the tallest tab centred: ${display.top}–${display.bottom}`);
+  assert.ok(Math.abs((tallest.top + tallest.bottom) / 2 - 450) <= 1, `the tallest tab centred: ${tallest.top}–${tallest.bottom}`);
   // Below a shorter tab is the backdrop's: a click there closes the settings.
-  await page.$eval('[data-rs-tab="pages"]', el => el.click());
-  await page.mouse.click(700, display.bottom - 10);
+  await page.$eval(`[data-rs-tab="${shortest}"]`, el => el.click());
+  await page.mouse.click(700, tallest.bottom - 10);
   await until(page, (sel) => !document.querySelector(sel), SETTINGS, { what: 'a click under a shorter tab to close them' });
   await openSettings(page, 'reading');
   // The fit choices show their keys, as the reading modes do; the page gap is with them.
@@ -1291,7 +1292,7 @@ test('the display tab: the navigation bar, the progress bars, and study mode in 
   const page = await reader(t);
   await openSettings(page, 'display');
   assert.deepEqual(await page.$$eval('[data-rs-panel="display"] [data-rs="heading"]', hs => hs.map(h => h.textContent)),
-    ['Navigation bar', 'Progress bars', 'Translation', 'Study Mode', 'Debug', 'Experimental']);
+    ['Navigation bar', 'Progress bars', 'Translation', 'Study Mode', 'Debug']);
   assert.equal(await page.$eval('#readerProgressLabel', el => el.textContent), 'Page bar');
   const [original, translation] = await page.$$eval('[data-rs="col"]', cols => cols.map(c => { const r = c.getBoundingClientRect(); return { left: r.left, top: r.top }; }));
   assert.ok(original.top === translation.top && original.left < translation.left, 'the original and the translation side by side');

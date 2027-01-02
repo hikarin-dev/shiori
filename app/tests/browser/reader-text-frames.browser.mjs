@@ -245,6 +245,7 @@ test('single page: pages are read ahead at most a few at a time, and what was no
   assert.ok(most <= 6, `at most six pages read at once (${most})`);
   const ahead = reads.filter((r) => r.t < at).map((r) => r.page);
   assert.ok(Math.max(...ahead) > 15, `the held key read ahead (to page ${Math.max(...ahead)})`);
-  const after = reads.filter((r) => r.t > at + 5).map((r) => r.page);
+  // (From a quarter of a second at rest on, the thumbnails' warm-up reads the pages it has none of: not the turns'.)
+  const after = reads.filter((r) => r.t > at + 5 && r.t < at + 250).map((r) => r.page);
   assert.deepEqual(after.filter((n) => n > 5), [], `after the jump back to page 1 nothing far ahead of the old page was read (${after.join(', ')})`);
 });

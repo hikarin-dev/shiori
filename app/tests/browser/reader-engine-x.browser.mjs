@@ -69,6 +69,7 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {}, siz
       for (const k of Object.keys(localStorage)) if (k.startsWith('shiori:reader') || k.startsWith('shiori-reader-')) localStorage.removeItem(k);
       sessionStorage.setItem('readerFixture', '1');
     }
+    localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
     localStorage.setItem('shiori:readerEngineX', 'true');
     localStorage.setItem('shiori-reader-nav', o.nav);
     localStorage.setItem('shiori:readerMode', '"single"');
@@ -604,6 +605,18 @@ for (const [nav, handed] of [['top', false], ['side', false], ['side', true]]) {
   });
 }
 
+test('without developer mode the reader\'s own engine draws, though the experimental one was turned on, and its switch isn\'t offered', { skip: !chromePath() }, async (t) => {
+  const page = await reader(t, { extra: { 'shiori:devMode': '0', 'shiori-reader-pin': '1' } });
+  await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none', null, { what: 'the first page' });
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('reader-engine-x') || !!window.__rx), false);
+  await page.click('#readerSettingsBtn');
+  await until(page, () => !!document.getElementById('readerDisplaySize'), null, { what: 'the reader\'s settings' });
+  assert.equal(await page.$('#readerEngineX'), null, 'in the reader\'s settings');
+  await page.goto(`${origin}/settings#reader`, { waitUntil: 'load' });
+  await until(page, () => !!document.getElementById('readerStudyOriginal'), null, { what: 'Settings → Reader' });
+  assert.equal(await page.$('#readerEngineX'), null, 'in Settings');
+});
+
 test('while the experimental engine draws, the debug view\'s loaded pages are purple', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { extra: { 'shiori:readerDebugLoaded': 'true' } });
   assert.ok(await runsX(page), 'the experimental engine draws');
@@ -653,6 +666,7 @@ for (const declared of [true, false]) {
     const page = await openPage(browser, origin);
     t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
     await page.evaluateOnNewDocument(() => {
+      localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
       localStorage.setItem('shiori:readerEngineX', 'true');
       localStorage.setItem('shiori:readerMode', '"single"');
       localStorage.setItem('shiori:readerFitMode', '"height"');
@@ -1085,7 +1099,7 @@ async function seriesReader(t, { at, mode, transitions = true, view = 'off', flo
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.setViewport({ width: 1280, height: 900 });
   await page.evaluateOnNewDocument((o) => {
-    for (const [k, v] of Object.entries({ readerEngineX: true, readerMode: o.mode, readerFitMode: 'height', readerThumbsOpen: false, readerView: o.view, readerTranslateDisplay: 'text', readerDim: 0,
+    for (const [k, v] of Object.entries({ devMode: 1, readerEngineX: true, readerMode: o.mode, readerFitMode: 'height', readerThumbsOpen: false, readerView: o.view, readerTranslateDisplay: 'text', readerDim: 0,
       readerChapterDivider: o.transitions, readerStripMode: o.flow, readerSmoothScroll: false, readerProgressPosition: 'bottom' })) localStorage.setItem(`shiori:${k}`, JSON.stringify(v));
     localStorage.setItem('shiori-reader-nav', 'top');
   }, { mode, transitions, view, flow });

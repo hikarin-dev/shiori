@@ -43,6 +43,7 @@ async function reader(t, { engineX, gid, view, display, displaySize = true, mode
   await page.setViewport({ width: 1280, height: 900 });
   await page.evaluateOnNewDocument((o) => {
     if (o.inspect) window.__rxTest = 'geometry';
+    localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
     localStorage.setItem('shiori:readerEngineX', String(o.engineX));
     localStorage.setItem('shiori:readerDisplaySize', String(o.displaySize));
     localStorage.setItem('shiori:readerMode', JSON.stringify(o.mode));

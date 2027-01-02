@@ -125,6 +125,7 @@ async function run(t, x) {
   t.after(() => page.close());
   await page.evaluateOnNewDocument((x) => {
     window.__rxTest = true;
+    localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
     localStorage.setItem('shiori:readerEngineX', String(x));
     localStorage.setItem('shiori-reader-nav', 'side');
     localStorage.setItem('shiori:readerMode', '"strip"');
@@ -220,6 +221,7 @@ async function zoomRun(t, { mode, view, how, rest = 2000 }) {
   await page.setViewport({ width: 1280, height: 900 });
   await page.evaluateOnNewDocument((o) => {
     window.__rxTest = true;
+    localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
     localStorage.setItem('shiori:readerEngineX', 'true');
     localStorage.setItem('shiori-reader-nav', 'side');
     localStorage.setItem('shiori:readerMode', JSON.stringify(o.mode));

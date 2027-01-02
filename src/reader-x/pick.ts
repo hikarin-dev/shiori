@@ -1,12 +1,14 @@
 // reader-x/pick.ts — which engine draws the reader: the current one (app/js/reader.js), or engine X where the
 // person turned on "Experimental reader engine" (Settings → Reader, or the reader's own settings; this device
-// only, off by default). Both take the same hosts and the same frame. Engine X hands a gallery or a control it
-// can't do yet to the current engine (`handOff`), and the switch in reader settings changes engine in place:
-// the engine running stops (it saves the place, and the address keeps the page), the frame is drawn again as
-// new, and the other starts on the same page.
+// only, off by default). It is developer mode's: without that the current one draws, whatever was turned on.
+// Both take the same hosts and the same frame. Engine X hands a gallery or a control it can't do yet to the
+// current engine (`handOff`), and the switch in reader settings changes engine in place: the engine running
+// stops (it saves the place, and the address keeps the page), the frame is drawn again as new, and the other
+// starts on the same page.
 import { startReader } from '@lib/reader.js';
 import { applyTranslations } from '@lib/i18n.js';
 import * as platform from '@lib/platform.js';
+import { devMode } from '@lib/dev-mode.js';
 import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
 import { FRAME } from '@/routes/reader/frame';
 import type { Hosts } from './engine';
@@ -16,7 +18,7 @@ import { t } from '@lib/i18n.js';
 import { GPU_KEY, RAM_KEY } from './budget';
 
 export const ENGINE_X_KEY = 'readerEngineX';
-export const engineXOn = () => { try { return localStorage.getItem(`shiori:${ENGINE_X_KEY}`) === 'true'; } catch { return false; } };
+export const engineXOn = () => { try { return devMode() && localStorage.getItem(`shiori:${ENGINE_X_KEY}`) === 'true'; } catch { return false; } };
 
 const ADVANCED = { threads: 'readerEngineXThreads', gpu: GPU_KEY, ram: RAM_KEY } as const;
 const advanced = () => {

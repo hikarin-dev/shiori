@@ -64,6 +64,7 @@ async function reader(t, settings) {
   t.after(() => assert.deepEqual(problems, []));
   await page.evaluateOnNewDocument((s) => {
     globalThis.__rxTest = true;
+    localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
     localStorage.setItem('shiori:readerEngineX', 'true');
     localStorage.setItem('shiori:readerFitMode', '"height"');
     localStorage.setItem('shiori:readerThumbsOpen', 'false');
@@ -157,7 +158,7 @@ test('Firefox: a translation lettered in a face that shapes words by context, a 
   t.after(() => page.close());
   await page.evaluateOnNewDocument(() => {
     globalThis.__rxTest = true;
-    for (const [k, v] of Object.entries({ readerEngineX: 'true', readerMode: '"single"', readerFitMode: '"height"', readerThumbsOpen: 'false', readerView: '"translate"', readerTranslateDisplay: '"text"' })) localStorage.setItem(`shiori:${k}`, v);
+    for (const [k, v] of Object.entries({ devMode: '1', readerEngineX: 'true', readerMode: '"single"', readerFitMode: '"height"', readerThumbsOpen: 'false', readerView: '"translate"', readerTranslateDisplay: '"text"' })) localStorage.setItem(`shiori:${k}`, v);
   });
   await page.goto(`${origin}/reader?g=${CTX}&page=1`, { waitUntil: 'load' });
   await until(page, () => document.documentElement.classList.contains('reader-engine-x') && !!window.__rx?.tier && !window.__rx.tier.startsWith('/'), null, 'the experimental engine drawing');

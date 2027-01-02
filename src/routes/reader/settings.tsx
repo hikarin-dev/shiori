@@ -495,7 +495,7 @@ const FONTS = [
 
 const Display = memo(function Display({ act, t, pickers }: { act: SettingsActions; t: Translate; pickers: Pickers }) {
   const ids = useId();
-  const dev = useDevMode();   // (Show loaded pages: developer mode's)
+  const dev = useDevMode();   // (Show loaded pages and the experimental engine: developer mode's)
   const imageOrText = (value: string, image: string, attr: string, onPick: (v: string) => void) => (
     <Choices value={value} size="sm" attr={attr} onPick={onPick} items={[{ value: image, label: t('set.image') }, { value: 'text', label: t('set.text') }]} />
   );
@@ -562,7 +562,7 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
         <BoundSwitch pick={(v) => v.displaySize} id="readerDisplaySize" label={t('rd.debug_display_size')} tip={t('rd.debug_display_size_desc')} onChange={act.displaySize} />
       </Section>
       {/* not on a touch screen, where the sheet would grow to the whole window: there it is Settings → Reader's */}
-      <Section title={t('set.experimental')} className="pointer-coarse:hidden">
+      {dev && <Section title={t('set.experimental')} className="pointer-coarse:hidden">
         <BoundSwitch pick={(v) => v.engineX} id="readerEngineX" label={t('set.engine_x')} tip={t('set.engine_x_desc')} onChange={act.engineX} />
         {/* its advanced settings, as Settings → Reader has them (taken the next time a gallery opens) */}
         <div className="mt-[16px] grid grid-cols-3 items-end gap-[12px] max-[440px]:grid-cols-1">
@@ -575,7 +575,7 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
             </div>
           ))}
         </div>
-      </Section>
+      </Section>}
     </>
   );
 });

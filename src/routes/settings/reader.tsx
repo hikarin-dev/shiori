@@ -12,6 +12,7 @@ import { SettingRow } from '@/components/ui/setting-row';
 import { Switch } from '@/components/ui/switch';
 import { Eyebrow } from '@/components/ui/text';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useDevMode } from '@/lib/dev-mode';
 import { useT } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { threadOptions, gpuOptions, ramOptions } from '@/reader-x/advanced-options';
@@ -35,6 +36,7 @@ const FONTS = [{ value: 'yasashisa', label: 'やさしさアンチック' }, { v
 export function ReaderPanel() {
   const t = useT();
   const ids = useId();
+  const dev = useDevMode();
   const [status, show] = useStatus();
   const saved = () => show(t('common.saved'));
   const [display, setDisplay] = usePref<string>('readerTranslateDisplay');
@@ -57,13 +59,13 @@ export function ReaderPanel() {
           </ToggleGroup>
         )} />
       </Section>
-      {/* The experimental reader engine and its advanced settings (plans/reader-engine-x.md §3b). */}
-      <Section title={t('set.experimental')}>
+      {/* The experimental reader engine and its advanced settings, in developer mode (plans/reader-engine-x.md §3b). */}
+      {dev && <Section title={t('set.experimental')}>
         <PrefSwitch pref="readerEngineX" label={t('set.engine_x')} description={t('set.engine_x_desc')} saved={saved} />
         <PrefSelect pref="readerEngineXThreads" label={t('set.engine_x_threads')} description={t('set.engine_x_threads_desc')} saved={saved} options={threadOptions(t)} />
         <PrefSelect pref="readerEngineXGpu" label={t('set.engine_x_gpu')} description={t('set.engine_x_gpu_desc')} saved={saved} options={gpuOptions(t)} />
         <PrefSelect pref="readerEngineXRam" label={t('set.engine_x_ram')} description={t('set.engine_x_ram_desc')} saved={saved} options={ramOptions(t)} />
-      </Section>
+      </Section>}
       <Section title={t('set.study')}>
         <div className={cn('study-section-body flex w-full min-w-0 flex-col gap-[18px] p-[20px]', '@max-[480.02px]/settings-panel:p-[14px]')}>
           <StudyPreview original={original} translation={translation} font={font} furigana={furigana} />

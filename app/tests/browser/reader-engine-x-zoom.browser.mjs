@@ -45,6 +45,7 @@ async function open(t, scale, { x, mode, bar, custom, backend = 'auto' }) {
   t.after(() => page.close());
   await page.setViewport({ width: 2000, height: 1000, deviceScaleFactor: scale });   // (the browser's own scale kept: a viewport set alone resets it to 1)
   await page.evaluateOnNewDocument((o) => {
+    localStorage.setItem('shiori:devMode', '1');   // (the experimental engine is developer mode's)
     localStorage.setItem('shiori:readerEngineX', String(o.x));
     localStorage.setItem('shiori:readerEngineXBackend', JSON.stringify(o.backend));
     localStorage.setItem('shiori-reader-nav', 'side');

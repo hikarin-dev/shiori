@@ -40,7 +40,7 @@ async function open(t, engine, mode, extra = {}, device = null) {
   await p.evaluateOnNewDocument(({ engine, mode, extra }) => {
     window.__rxTest = 'geometry';
     const settings = {
-      readerEngineX: engine !== 'classic', readerEngineXBackend: engine, readerMode: mode, readerCoverOffset: false,
+      devMode: 1, readerEngineX: engine !== 'classic', readerEngineXBackend: engine, readerMode: mode, readerCoverOffset: false,
       readerNavDirection: 'ltr', readerPageDirection: 'ltr', readerFitMode: mode === 'strip' ? 'width' : 'height',
       readerThumbsOpen: false, readerDim: 0, readerSmoothScroll: true, readerView: 'off',
       readerStudyOriginal: 'text', readerStudyDisplay: 'text', readerTranslateDisplay: 'text',

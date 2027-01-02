@@ -1,7 +1,7 @@
 // dev-mode.js — developer mode: the tools for working on Shiori itself (a translation server of one's own
-// and its benchmark, the reader's loaded pages, Shiori Desktop's updates from local builds). Hidden on
-// purpose: pressing the version in About seven times turns it on, and seven more turn it off
-// (src/routes/settings/about.tsx). Kept per device.
+// and its benchmark, the reader's loaded pages and its experimental engine, Shiori Desktop's updates from
+// local builds). Hidden on purpose: pressing the version in About seven times turns it on, and seven more
+// turn it off (src/routes/settings/about.tsx). Kept per device.
 const KEY = 'shiori:devMode';
 const listeners = new Set();
 

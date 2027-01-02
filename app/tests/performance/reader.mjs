@@ -67,7 +67,7 @@ async function trial(page, origin, { engine, view, mode, rate }, evidence) {
   await page.evaluateOnNewDocument(({ engine, mode, view, probe, pipeline }) => {
     window.__rxTest = pipeline ? 'pipeline' : probe ? 'frames' : 'geometry';
     const settings = {
-      readerEngineX: engine !== 'classic', readerEngineXBackend: engine, readerMode: mode,
+      devMode: 1, readerEngineX: engine !== 'classic', readerEngineXBackend: engine, readerMode: mode,
       readerPageZoom: 1, readerFitMode: mode === 'strip' || mode === 'double-strip' ? 'off' : 'height', readerSmoothScroll: false,
       readerCoverOffset: false, readerPageDirection: 'ltr', readerThumbsOpen: false, readerDim: 0,
       readerStudyOriginal: 'text', readerStudyDisplay: 'text', readerView: view === 'rendered' ? 'translate' : view,
