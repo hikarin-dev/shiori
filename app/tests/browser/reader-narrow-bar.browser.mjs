@@ -334,7 +334,10 @@ test('the narrow bar of a gallery with a translation and study shows the same bu
     const cdp = await page.createCDPSession();
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
     await page.goto(`${origin}/reader?g=${G.ts}&page=2`, { waitUntil: 'load' });
-    await until(page, () => !document.getElementById('studySeg').classList.contains('disabled'), null, { what: 'study known', timeout: 30000 });
+    // Metadata can arrive before the first image on a throttled CPU. Keep
+    // recording from document creation and require a visible sample too.
+    await until(page, () => window.__bars.length && !document.getElementById('studySeg').classList.contains('disabled'),
+      null, { what: 'the first visible bar and Study available', timeout: 30000 });
     await sleep(500);
     assert.deepEqual(await page.evaluate(() => window.__bars), [CASES.ts.bar.join(' ')], `CPU ×${cpu}: one set of buttons in every frame the bar was seen in`);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
