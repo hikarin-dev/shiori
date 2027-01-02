@@ -16,6 +16,40 @@ globalThis.document = {
 };
 const { _buildStudyText, _buildStudySrc, _buildBubbleShape, _sharedShapes, _positionBubbleIndicator } =
   await import('../js/reader-study.js');
+
+test('only Study text over a clean page waits for the selected original font, once per family', async t => {
+  const { facesReady, loadStudyRecords, forgetStudy, setStudyPrefs, studyPrefs } = await import('../js/reader-study.js');
+  const saved = studyPrefs(), waiting = [];
+  document.fonts = { load: family => new Promise((resolve, reject) => waiting.push({ family, resolve, reject })) };
+  t.after(() => {
+    delete document.fonts;
+    setStudyPrefs(saved);
+    forgetStudy(['clean', 'original']);
+  });
+  const bubbles = [{ src: '言葉', tr: 'Words' }];
+  await loadStudyRecords(['g'], new Map([['g', [
+    { url: 'clean', bg: true, bubbles }, { url: 'original', bg: null, bubbles },
+  ]]]));
+  setStudyPrefs({ original: 'image', srcFont: 'kiwi' });
+  assert.equal(facesReady('clean', true), null);
+  setStudyPrefs({ original: 'text' });
+  assert.equal(facesReady('clean', false), null);
+  assert.equal(facesReady('original', true), null);
+  assert.equal(waiting.length, 0);
+  const first = facesReady('clean', true), second = facesReady('clean', true);
+  assert.equal(waiting.length, 1);
+  assert.match(waiting[0].family, /Kiwi Maru/);
+  waiting[0].resolve([]);
+  await Promise.all([first, second]);
+  assert.equal(facesReady('clean', true), null);
+  setStudyPrefs({ srcFont: 'yasashisa' });
+  const other = facesReady('clean', true);
+  assert.match(waiting[1].family, /Yasashisa Antique/);
+  waiting[1].reject(new Error('unavailable'));
+  await other;
+  assert.equal(facesReady('clean', true), null, 'a failed font must not block future visits');
+});
+
 test('live study reads only the stored page and a late notification from a stale job cannot cancel the current page', async (t) => {
   const { liveStudyPages } = await import('../js/reader-study.js');
   const { pages } = await import('../js/api.js');
@@ -50,6 +84,44 @@ test('live study reads only the stored page and a late notification from a stale
   pending[5]({ ...stored('no background'), studyBg: null });
   await noBg;
   assert.deepEqual(backgrounds, [true, true, null], 'the page source check treats any non-null background as present');
+});
+
+test('a live page keeps its editable data separate from pictures and wins over a delayed chapter list', async t => {
+  const { liveStudyPages, studyFor, loadStudyRecords, forgetStudy, picturesMissing, notePictures, _layerUrls } =
+    await import('../js/reader-study.js');
+  const { pages, derived } = await import('../js/api.js');
+  const bg = new Blob(['clean']), sprite = new Blob(['ink']);
+  const { promise, resolve } = Promise.withResolvers();
+  t.mock.method(derived, 'studyList', () => promise);
+  const list = loadStudyRecords(['g']);
+  const calls = [];
+  t.mock.method(pages, 'get', async (_g, _n, url, fields) => {
+    calls.push(fields);
+    // In the browser even a metadata-only request can include Blobs.
+    return { pipeline: { job: 'j' }, studyBg: bg, bubbles: [{ tr: url, text: sprite }] };
+  });
+  const receive = liveStudyPages(async (g, n, url, study, rec) => {
+    assert.equal(study.bubbles[0].text, true);
+    assert.equal(study.bg, true);
+    assert.equal(rec?.studyBg ?? null, n === 1 ? bg : null);
+    forgetStudy([url]);
+    await loadStudyRecords([g], new Map([[g, [study]]]));
+  }, (url, part) => url === 'visible' && part === 'study' ? ['studyBg'] : []);
+  await receive('g', 1, 'visible', 'j', 'study');
+  await receive('g', 2, 'far', 'j', 'study');
+  assert.deepEqual(calls, [['studyBg'], []]);
+  resolve([{ url: 'visible', bubbles: [{ tr: 'stale' }] }, { url: 'other', bubbles: [] }]);
+  await list;
+  assert.equal(studyFor('visible').bubbles[0].tr, 'visible');
+  assert.ok(studyFor('other'));
+  notePictures('visible', { studyBg: bg, bubbles: [{ text: true }] });
+  assert.equal(picturesMissing('visible', false), false);
+  assert.equal(picturesMissing('visible', true), true);
+  assert.ok(_layerUrls('visible').bgUrl);
+  notePictures('visible', { studyBg: bg, bubbles: [{ text: sprite }] });
+  assert.equal(picturesMissing('visible', true), false);
+  assert.ok(_layerUrls('visible').textUrls[0]);
+  forgetStudy(['visible', 'far', 'other']);
 });
 
 const box = { x: 0, y: 0, w: 0.2, h: 0.3 };

@@ -103,15 +103,18 @@ test('a translated gallery\'s study data comes without its pictures; each page\'
   }, null, { what: 'the first page\'s balloon text layer drawn over it' });
   // Study, the original as text over the cleaned page: the page's background under its text.
   const study = await reader(t, LAYERS, { readerMode: 'single', readerView: 'study', readerStudyOriginal: 'text', readerStudyDisplay: 'text' });
-  await until(study, () => {
-    const bg = document.querySelector('.bubble-layer img.study-page-bg');
-    return !!bg && bg.src.startsWith('blob:') && bg.complete && bg.naturalWidth === 600 && !!document.querySelector('.bubble-layer .study-text');
-  }, null, { what: 'study\'s cleaned page under the original text' });
+  const cleanPage = n => {
+    const wrap = document.querySelector('.bubble-layer')?.closest('.page-wrap');
+    const bg = wrap?.querySelector(':scope > img');
+    if (wrap?.dataset.feedbackPage !== String(n) || !bg?.src.startsWith('blob:') || !bg.complete || bg.naturalWidth !== 600 ||
+        !wrap.querySelector('.bubble-layer .study-text') || wrap.querySelector('.study-page-bg')) return false;
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+    ctx.drawImage(bg, -599, -899);
+    return ctx.getImageData(0, 0, 1, 1).data.slice(0, 3).every(v => v === 255);
+  };
+  await until(study, cleanPage, 1, { what: 'one decoded clean page under the original text' });
   await study.keyboard.press('ArrowRight');
-  await until(study, () => {
-    const bg = document.querySelector('.bubble-layer img.study-page-bg');
-    return document.querySelector('.bubble-layer')?.closest('.page-wrap')?.dataset.feedbackPage === '2' && !!bg && bg.complete && bg.naturalWidth === 600;
-  }, null, { what: 'the next page\'s, after a turn' });
+  await until(study, cleanPage, 2, { what: 'the next clean page after a turn' });
 });
 
 // The library reads a reader's opening makes, each with where the page was when it was asked (the overview, or
@@ -140,10 +143,13 @@ const firstPageShown = () => {
   return !!img && img.getAttribute('src')?.startsWith('blob:') && img.complete && img.naturalWidth > 0;
 };
 
-test('from the overview: resting on Read reads the reader\'s opening ahead, and the reader takes it, reading none of it again', { skip: !chromePath() }, async (t) => {
+for (const view of ['off', 'study']) test(`resting on Read opens the reader with ${view} selected and reuses every prefetched item`, { skip: !chromePath() }, async (t) => {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
-  await page.evaluateOnNewDocument(() => { localStorage.setItem('shiori:readerMode', JSON.stringify('strip')); });
+  await page.evaluateOnNewDocument(view => {
+    localStorage.setItem('shiori:readerMode', JSON.stringify('strip'));
+    localStorage.setItem('shiori:readerView', JSON.stringify(view));
+  }, view);
   await page.goto(`${origin}/overview?g=${SHAPES}`, { waitUntil: 'load' });
   await until(page, () => !!document.getElementById('readStart'), null, { what: 'the overview\'s Read' });
   await recordReads(page);
@@ -156,9 +162,14 @@ test('from the overview: resting on Read reads the reader\'s opening ahead, and 
   await page.mouse.down();
   await page.mouse.up();
   await until(page, firstPageShown, null, { what: 'the reader\'s first page' });
+  // With Study off its list is first requested from an idle callback.
+  // That callback can run either side of the first picture becoming visible.
+  assert.equal(ahead.filter(read => read === 'study').length, view === 'study' ? 1 : 0);
+  if (view === 'off') await until(page, gid => __reads.some(r => r.gid === gid && r.read === 'study'),
+    SHAPES, { what: 'the deferred Study list' });
   const again = await page.evaluate((gid) => globalThis.__reads
     .filter((r) => r.at === 'reader' && (r.read === 'settings' || r.gid === gid) && (r.read !== 'page' || r.page === 1)).map((r) => r.read), SHAPES);
-  assert.deepEqual(again, [], 'the reader read none of its opening again');
+  assert.deepEqual(again, view === 'off' ? ['study'] : [], 'the reader read none of its opening again');
   assert.equal(await page.evaluate(async () => (await import('/app/js/reader-opening.js')).openingHeld()), null, 'taken: nothing left held');
 });
 

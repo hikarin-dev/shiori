@@ -163,6 +163,9 @@ type Props = {
   value?: string;
   defaultValue?: string;
   onValueChange?: (value: string) => void;
+  // Preview a row in the drawn list until the pointer leaves it or the list closes.
+  onPreview?: (value: string | null) => void;
+  pointer?: boolean;
   // The option already chosen picked again from the drawn list (no change of value). The system's picker says
   // nothing of it: a native <select> tells only a change.
   onReselect?: (value: string) => void;
@@ -231,7 +234,7 @@ function usePull(pulled: () => void, released?: () => void) {
   };
 }
 
-function Select({ options, value, defaultValue, onValueChange, onReselect, onPress, variant = 'field', stand = variant === 'ghost' ? 'start' : undefined, size, width, disabled, name, id, className, native, ...rest }: Props) {
+function Select({ options, value, defaultValue, onValueChange, onPreview, pointer, onReselect, onPress, variant = 'field', stand = variant === 'ghost' ? 'start' : undefined, size, width, disabled, name, id, className, native, ...rest }: Props) {
   const s: Size = size ?? (variant === 'toolbar' ? 'toolbar' : variant === 'ghost' ? 'xs' : 'default');
   const w = width ?? (variant === 'toolbar' ? 'widest' : variant === 'ghost' ? 'content' : 'fill');
   const coarse = useSyncExternalStore(subscribe, isCoarse, () => false);
@@ -257,7 +260,7 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
     query.addEventListener('change', changed);
     return () => query.removeEventListener('change', changed);
   }, [unrolled, dp]);
-  const cursor = CURSOR[variant];
+  const cursor = pointer ? 'cursor-pointer' : CURSOR[variant];
   const boxClass = cn(box({ variant, size: s, width: w }), TEXT[s], cursor, cursor === 'cursor-pointer' && 'disabled:cursor-default data-disabled:cursor-default', BOX_STATES, !stand && JOINED_EDGE, className);
   const trigger = useRef<HTMLButtonElement>(null);
 
@@ -335,7 +338,7 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
       onValueChange={(v) => { if (typeof v === 'string') (onReselect && v === current ? onReselect : choose)(v); }}
       // (Its pair's list is opened by a pull on the label too, so its being open is kept here.)
       {...(onPress ? { open } : {})}
-      onOpenChange={(open) => { setOpen(open); if (open) opening(); }}
+      onOpenChange={(open) => { setOpen(open); if (open) opening(); else onPreview?.(null); }}
       // (The list rolled up whole: only now is the box on its own again.)
       onOpenChangeComplete={(open) => { if (!open) setUnrolled(false); }}
       items={options}
@@ -420,6 +423,8 @@ function Select({ options, value, defaultValue, onValueChange, onReselect, onPre
                   title={o.title}
                   disabled={o.disabled}
                   data-slot="select-option"
+                  onPointerEnter={open && onPreview && !o.disabled ? e => { if (e.pointerType !== 'touch') onPreview(o.value); } : undefined}
+                  onPointerLeave={onPreview && (() => onPreview(null))}
                   className={cn(
                     LIST_ROW, 'py-[6px] whitespace-normal text-muted-foreground', cursor,
                     // Lit under the pointer, or reached by the keyboard (not merely the one the list

@@ -333,6 +333,16 @@ export async function startServer({ library, token, ports = [0], webRoot = path.
           }
           return;
         }
+        if (op === 'pageGet') {
+          const result = await library.pageGet(args[0], args[1], args[2], args[3], wire.pageBytes, args[4]);
+          const parts = await wire.encodePage({ id, ok: true, result });
+          // No await between fragments. A simultaneous reply cannot enter
+          // this message, even when several page reads finish together.
+          if (ws.readyState === ws.OPEN) {
+            for (let i = 0; i < parts.length; i++) ws.send(parts[i], { fin: i === parts.length - 1 });
+          }
+          return;
+        }
         const result = await library[op](...args);
         await send(ws, { id, ok: true, result });
       } catch (e) {

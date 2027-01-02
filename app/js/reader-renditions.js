@@ -39,6 +39,13 @@ export function paintedSpan(start, length, d) {
   return edge(start + length) - edge(start);
 }
 
+// The line can reach an edge before the next decode finishes. Both the
+// loading window and the workers must consider that last row eligible.
+export function stripLead(lead, current, first, count, dir, limit) {
+  const left = dir > 0 ? first + count - 1 - current : current - first;
+  return Math.max(0, Math.min(left, limit, lead));
+}
+
 export function renditionsSupported() {
   try {
     return typeof Worker === 'function' && typeof createImageBitmap === 'function'
@@ -62,6 +69,7 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
   let enabled = true, suspended = false, closed = false;
   const byUrl = new Map();        // url → { url, bw, bh, dpr, nw, nh, el, canvas, bytes, img, used }
   const jobs = new Map();         // url → the copy being made { url, bw, bh, dpr, promise, done, worker }
+  const animated = new Set();    // keep the native image visible at every zoom
   const naturals = new Map();     // url → { naturalWidth, naturalHeight }
   const queue = [];
   let workers = null;
@@ -163,10 +171,11 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
     }
   }
 
-  function finish(job, { nw, nh, bitmap, error }) {
+  function finish(job, { nw, nh, bitmap, error, animated: moving }) {
     if (nw && nh) naturals.set(job.url, { naturalWidth: nw, naturalHeight: nh });
     if (bitmap && job.began) { took.push(performance.now() - job.began); if (took.length > 16) took.shift(); }
     const current = jobs.get(job.url) === job;
+    if (current && moving) animated.add(job.url);
     if (current) jobs.delete(job.url);
     if (error || !bitmap || !current || closed || !on()) { bitmap?.close(); job.done(false); return; }
     const old = byUrl.get(job.url);
@@ -197,7 +206,7 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
   // Whether a copy is the way to show url in a box of w × h CSS px: the switch is on and the page is larger
   // than the box both ways (or its size isn't known yet: the worker will say).
   function applies(url, w, h) {
-    if (!on() || !url || !w || !h) return false;
+    if (!on() || !url || !w || !h || animated.has(url)) return false;
     const n = naturals.get(url);
     const d = dpr();
     return !n || (w * d < n.naturalWidth && h * d < n.naturalHeight);
@@ -234,8 +243,17 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
   }
 
   // Every copy held that isn't on screen and `keep(url)` doesn't want let go.
-  function keepOnly(keep) {
-    for (const e of [...byUrl.values()]) if (!e.img && !keep(e.url)) drop(e);
+  function keepOnly(keep, returnBytes = 0) {
+    const outside = [];
+    for (const e of byUrl.values()) {
+      e.spare = !e.img && !keep(e.url);
+      if (e.spare) outside.push(e);
+    }
+    if (returnBytes) outside.sort((a, b) => b.used - a.used);
+    for (const e of outside) {
+      if (e.bytes <= returnBytes) returnBytes -= e.bytes;
+      else drop(e);
+    }
   }
 
   // img's copy let go though img stays (its page went out of the reach the reader keeps decoded): the
@@ -256,7 +274,10 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
 
   function trim() {
     if (byUrl.size <= KEEP && bytes <= KEEP_BYTES) return;
-    const loose = [...byUrl.values()].filter((e) => !e.img).sort((a, b) => a.used - b.used);
+    // A page decoded ahead can be older than the spare copies behind the
+    // reader. Give those up first when a new decode fills the cache.
+    const loose = [...byUrl.values()].filter(e => !e.img)
+      .sort((a, b) => Number(!!b.spare) - Number(!!a.spare) || a.used - b.used);
     for (const e of loose) {
       if (byUrl.size <= KEEP && bytes <= KEEP_BYTES) break;
       drop(e);
@@ -440,12 +461,12 @@ export function createRenditions({ Worker, ResizeObserver, setTimeout, clearTime
     serviceMs: () => (took.length ? [...took].sort((a, b) => a - b)[Math.floor(took.length * 0.8)] : 0),
     // How many are made at once.
     atOnce: () => (workers?.length || WORKERS) * AT_ONCE,
-    applies, held, making, make, release, keepOnly, letGo, show, render, watch, unwatch, revalidate, measure, predict, boxAt,
+    applies, held, making, make, release, keepOnly, letGo, show, render, watch, unwatch, unattach, revalidate, measure, predict, boxAt,
     natural: (url) => naturals.get(url) || null,
     noteNatural(url, nw, nh) { if (url && nw > 0 && nh > 0 && !naturals.has(url)) naturals.set(url, { naturalWidth: nw, naturalHeight: nh }); },
     holds: (url) => byUrl.has(url),
     // url is revoked: nothing of it is kept.
-    forget(url) { release(url); naturals.delete(url); },
+    forget(url) { release(url); naturals.delete(url); animated.delete(url); },
     heldBytes: () => bytes,
     setEnabled(next) {
       enabled = !!next;

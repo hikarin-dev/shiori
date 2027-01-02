@@ -27,8 +27,8 @@ test.after(async () => { await server.close(); library.close(); fs.rmSync(dir, {
 
 // A window: its connection (`query` its address's), and what reaches it unasked.
 const connect = (origin, key) => connectWith(origin, `k=${encodeURIComponent(key)}`);
-async function connectWith(origin, query, headers = {}) {
-  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/ws?${query}`, { origin, headers });
+async function connectWith(origin, query, headers = {}, port = server.port) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/ws?${query}`, { origin, headers });
   ws.pushes = [];
   ws.replies = new Map();
   ws.on('message', (data) => {
@@ -47,6 +47,89 @@ async function call(ws, op, ...args) {
   return reply;
 }
 const settle = () => new Promise((r) => setTimeout(r, 100));
+
+test('concurrent large page reads and metadata replies each arrive as one complete binary message',
+  { timeout: 15000 }, async t => {
+    // Writes can announce changes after the last read. Keep that feed
+    // separate from the windows used to test announcement delivery.
+    const pages = await new Library({ dataDir: path.join(dir, 'reads'), libraryDir: path.join(dir, 'pages') }).open();
+    const endpoint = await startServer({ library: pages, token: WINDOW_TOKEN, origins: [APP], clients });
+    t.after(async () => { await endpoint.close(); pages.close(); });
+    const gid = '1790400000900', ws = await connectWith(SITE, `k=${SITE_TOKEN}`, {}, endpoint.port);
+    try {
+      await pages.metaPut({ galleryId: gid, title: { english: 'Concurrent reads' }, numPages: 4 });
+      const pictures = [];
+      for (let n = 1; n <= 4; n++) {
+        const bytes = Buffer.alloc(300000 + n * 10000, n);
+        bytes.set([0x89, 0x50, 0x4e, 0x47]);
+        pictures[n] = bytes;
+        await pages.pagePut(gid, n, new Blob([bytes], { type: 'image/png' }));
+      }
+      const at = { galleryId: gid, pageNum: 2 };
+      const layer = n => new Blob([pictures[n]], { type: 'image/png' });
+      await pages.putTranslatedPage(at, layer(3), { job: 'a', lines: ['saved'] });
+      await pages.putPageStudy(at, { bg: layer(1), page: { w: 10, h: 12 },
+        bubbles: [{ tr: 'first', src: 'original' }, { tr: 'second', text: layer(4) }] });
+      await pages.files.flush();
+      await Promise.all(Array.from({ length: 16 }, async (_, k) => {
+        const n = k % 4 + 1, tiny = k % 3 === 0;
+        const reply = await call(ws, 'pageGet', gid, n, undefined, tiny ? [] : ['blob']);
+        assert.equal(reply.ok, true);
+        assert.equal(reply.result.pageNum, n);
+        if (tiny) assert.equal(reply.result.blob, true);
+        else {
+          assert.equal(reply.result.blob.type, 'image/png');
+          assert.deepEqual(Buffer.from(await reply.result.blob.arrayBuffer()), pictures[n]);
+        }
+      }));
+        const { createClient } = await import('../../app/js/desktop-backend.js');
+        const client = createClient({ url: endpoint.url, token: WINDOW_TOKEN });
+        try {
+          // The byte view is local to its request. Another reader on the
+          // same connection still gets a Blob, even for the same picture.
+          const [direct, ordinary, multi, metadata] = await Promise.all([
+            client.pageForDecoder(gid, 2, undefined, ['blob']),
+            client.pageGet(gid, 2, undefined, ['blob']),
+            client.pageForDecoder(gid, 3, undefined, ['blob', 'studyBg']),
+            client.pageForDecoder(gid, 4, undefined, []),
+          ]);
+          const file = direct.blob;
+          assert.equal(file.type, 'image/png');
+          assert.equal(file.size, pictures[2].length);
+          assert.equal(file.frameBytes, file.data.buffer.byteLength);
+          assert.ok(file.frameBytes > file.size);
+          const sent = structuredClone(file, { transfer: [file.data.buffer] });
+          assert.equal(file.data.byteLength, 0);
+          assert.deepEqual(Buffer.from(sent.data), pictures[2]);
+          assert.deepEqual(Buffer.from(await ordinary.blob.arrayBuffer()), pictures[2]);
+          assert.deepEqual(Buffer.from(await multi.blob.arrayBuffer()), pictures[3]);
+          assert.equal(metadata.blob, true);
+
+          // Decoder selection can change after the study list was fetched.
+          // Keep the alternate image flags and the same order of bubble images.
+          assert.deepEqual(direct.bubbles, [null, { text: true }]);
+          assert.equal(direct.studyBg, true);
+          assert.equal(direct.translated, true);
+          assert.equal(direct.pipeline, undefined);
+          assert.equal(ordinary.bubbles[1].tr, 'second');
+          assert.deepEqual(ordinary.pipeline.lines, ['saved']);
+          const clean = await client.pageForDecoder(gid, 2, undefined, ['studyBg']);
+          assert.deepEqual(Buffer.from(clean.studyBg.data), pictures[1]);
+          const translated = await client.pageForDecoder(gid, 2, undefined, ['translated']);
+          assert.deepEqual(Buffer.from(translated.translated.data), pictures[3]);
+          const layers = await client.pageForDecoder(gid, 2, undefined, ['studyBg', 'texts']);
+          assert.equal(layers.bubbles[0].tr, 'first');
+          assert.deepEqual(Buffer.from(await layers.bubbles[1].text.arrayBuffer()), pictures[4]);
+          const read = await client.pageGet(gid, 2, undefined, []);
+          assert.equal(read.bubbles[0].src, 'original');
+          assert.equal(read.bubbles[1].text, true);
+          await pages.putPageStudy(at, { bg: layer(4), bubbles: [{ tr: 'new' }] });
+          const changed = await client.pageForDecoder(gid, 2, undefined, ['studyBg']);
+          assert.deepEqual(changed.bubbles, [null]);
+          assert.deepEqual(Buffer.from(changed.studyBg.data), pictures[4]);
+        } finally { client.close(); }
+    } finally { ws.close(); }
+  });
 
 test('what a window relays reaches the library\'s windows on other origins only', async () => {
   const tab = await connect(SITE, SITE_TOKEN);

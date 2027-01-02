@@ -114,7 +114,7 @@ export const PORTABLE_SETTINGS = new Set([
   'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth',
   'readerNavDirection', 'readerPageDirection', 'readerDirection', 'readerCoverOffset', 'readerPageGap',
   'readerProgressPosition', 'readerView', 'readerAutoScrollSpeed', 'readerDim', 'readerAutoBarPosition',
-  'readerAutoPauseOnUp', 'readerSmoothScroll',
+  'readerAutoPauseOnUp', 'readerSmoothScroll', 'readerTapPages', 'readerTapStrip', 'readerTapOverlay',
   'translateSettings',
   'browseSourcesOff', 'browseSourcesOrder',
 ]);

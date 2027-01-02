@@ -5,6 +5,7 @@
 // shown as an image is its own, not handed over.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { crc32, deflateSync } from 'node:zlib';
 import { startServer, chromePath, launch, openPage, until } from './harness.mjs';
 
 const GID = '1790000000971', TR = '1790000000972', ST = '1790000000973', N = 8, LONG = '1790000000974', NL = 60, BIG = '1790000000975';
@@ -54,10 +55,11 @@ before(async () => {
 
 after(async () => { await browser?.close(); server?.close(); });
 
-async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {}, size = [1280, 900] } = {}) {
+async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {}, size = [1280, 900], beforeOpen } = {}) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); assert.deepEqual(page.problems, []); });
   await page.setViewport({ width: size[0], height: size[1] });
+  if (beforeOpen) await page.evaluateOnNewDocument(beforeOpen);
   await page.evaluateOnNewDocument((o) => {
     // A previous test may have forced a small atlas, a different study display or a
     // zoom. The profile shares settings between tabs, including with the reference engine.
@@ -92,8 +94,8 @@ async function reader(t, { nav = 'top', gid = GID, view = 'off', extra = {}, siz
 }
 const runsX = (page) => page.evaluate(() => document.documentElement.classList.contains('reader-engine-x'));
 // The colour on screen at the window's middle (the page: drawn there in single page, fit height).
-async function middle(page) {
-  const y = await page.evaluate(() => scrollY + 440);   // a strip uses the document's native scroll position
+async function middle(page, screenY = 450) {
+  const y = await page.evaluate(y => scrollY + y - 10, screenY);   // a strip uses the document's native scroll position
   const shot = await page.screenshot({ encoding: 'base64', clip: { x: 630, y, width: 20, height: 20 }, captureBeyondViewport: false });   // (beyond the viewport, the page is resized for the shot)
   return page.evaluate(async (b64) => {
     const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
@@ -103,13 +105,416 @@ async function middle(page) {
   }, shot);
 }
 
+async function seedMovingPages() {
+  const seed = await openPage(browser, origin);
+  await seed.goto(origin + '/tasks');
+  const id = await seed.evaluate(async () => {
+    const api = await import('/app/js/api.js');
+    const gid = '1790000001241';
+    await api.meta.put({ galleryId: gid, title: { english: 'Moving pages' }, numPages: 4, translated: true });
+    const c = new OffscreenCanvas(1200, 1800), g = c.getContext('2d');
+    g.fillStyle = '#00ff00'; g.fillRect(0, 0, 1200, 1800);
+    const still = await c.convertToBlob();
+    await api.pages.put(gid, 1, still);
+    await api.pages.put(gid, 4, still);
+    // A GIF with two 180 ms frames, deliberately missing its MIME type.
+    const frame = pixel => [33, 249, 4, 0, 18, 0, 0, 0, 44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, pixel, 1, 0];
+    const gif = new Blob(['GIF89a', new Uint8Array([1, 0, 1, 0, 128, 0, 0, 255, 0, 0, 0, 0, 255]),
+      new Uint8Array([33, 255, 11]), 'NETSCAPE2.0', new Uint8Array([3, 1, 0, 0, 0, ...frame(68), ...frame(76), 59])]);
+    await api.pages.put(gid, 2, gif);
+    await api.derived.putTranslation(gid, 2, { image: still, pipeline: { job: 'moving', lines: [], read: [], regions: [] } });
+    // Multiplex two real WebP frames, large enough for both screen-size paths.
+    const bytes = (...a) => new Uint8Array(a);
+    const length = n => bytes(n, n >> 8, n >> 16, n >> 24);
+    const dimensions = bytes(1199, 1199 >> 8, 0, 1799, 1799 >> 8, 0);
+    const chunk = (tag, ...parts) => {
+      const data = new Blob(parts);
+      return new Blob([tag, length(data.size), data, bytes(...(data.size % 2 ? [0] : []))]);
+    };
+    const parts = ['WEBP', chunk('VP8X', bytes(2, 0, 0, 0), dimensions), chunk('ANIM', bytes(0, 0, 0, 0, 0, 0))];
+    for (const fill of ['#ff0000', '#0000ff']) {
+      g.fillStyle = fill; g.fillRect(0, 0, 1200, 1800);
+      const image = await c.convertToBlob({ type: 'image/webp' });
+      const data = new DataView(await image.arrayBuffer());
+      let p = 12;
+      // Colour profiles and the still container's VP8X stay outside ANMF.
+      while (data.getUint32(p) !== 0x56503820 && data.getUint32(p) !== 0x5650384c) {
+        const size = data.getUint32(p + 4, true);
+        p += 8 + size + size % 2;
+      }
+      parts.push(chunk('ANMF', bytes(0, 0, 0, 0, 0, 0), dimensions, bytes(180, 0, 0, 2),
+        image.slice(p, p + 8 + data.getUint32(p + 4, true) + data.getUint32(p + 4, true) % 2)));
+    }
+    await api.pages.put(gid, 3, new Blob([chunk('RIFF', ...parts)], { type: 'image/webp' }));
+    return gid;
+  });
+  await seed.close();
+  return id;
+}
+
+async function checkMovingPage(page, label) {
+  const seen = new Set();
+  for (let n = 0; n < 22 && seen.size < 2; n++) {
+    const [r, , b] = await middle(page);
+    if (r > 200 && b < 50) seen.add('red');
+    if (b > 200 && r < 50) seen.add('blue');
+    await sleep(55);
+  }
+  assert.equal(seen.size, 2, label + ' showed ' + [...seen]);
+}
+
+for (const backend of ['webgpu', 'webgl2', 'none']) test(backend + ' animates GIF and fitted WebP pages only while visible',
+  { skip: !chromePath() }, async t => {
+    const page = await reader(t, { gid: await seedMovingPages(), extra: {
+      'shiori:readerEngineXBackend': JSON.stringify(backend), 'shiori:readerSmoothScroll': 'false',
+    } });
+    if (!await page.evaluate(() => !!window.ImageDecoder)) return t.skip('requires ImageDecoder');
+    const tier = await page.evaluate(() => window.__rx?.tier);
+    assert.ok(tier, 'still running Engine X');
+    if (!tier.startsWith((backend === 'none' ? 'canvas2d' : backend) + '/')) return t.skip('requires ' + backend);
+    await checkMovingPage(page, 'GIF');
+    if (backend === 'webgpu') {
+      for (const hide of [true, false]) {
+        await page.evaluate(hide => {
+          if (hide) Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          else delete document.hidden;
+          window.__rxDump = null;
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, hide);
+        await until(page, hide => {
+          __rx.dump();
+          return window.__rxDump?.animating.join() === (hide ? '' : '1');
+        }, hide, { what: hide ? 'stop playback when hidden' : 'restart playback when shown' });
+      }
+      await checkMovingPage(page, 'resumed GIF');
+    }
+    for (const n of [3, 4, 2]) {
+      await page.evaluate(n => { window.__rxDump = null; __rx.goTo(n); }, n);
+      await until(page, n => {
+        __rx.dump();
+        return __rx.drawn(n) && window.__rxDump?.animating.join() === (n === 4 ? '' : String(n - 1));
+      }, n, { what: 'animation follows the visible texture on page ' + n });
+      if (n === 4) assert.ok((await middle(page))[1] > 220);
+      else await checkMovingPage(page, 'page ' + n);
+    }
+    assert.equal(await page.evaluate(() => window.__rx?.tier), tier);
+  });
+
+test('a static translation replaces a playing original until the view switches back', { skip: !chromePath() }, async t => {
+  const page = await reader(t, { gid: await seedMovingPages() });
+  if (!await page.evaluate(() => !!window.ImageDecoder)) return t.skip('requires ImageDecoder');
+  await checkMovingPage(page, 'original');
+  for (const original of [false, true]) {
+    await page.keyboard.press('t');
+    await until(page, original => {
+      __rx.dump();
+      const d = window.__rxDump;
+      return d && !d.flip && __rx.drawn(2) && d.picKey === (original ? 'o' : 't') &&
+        d.animating.join() === (original ? '1' : '');
+    }, original, { what: original ? 'resume the cached original' : 'stop playback on the translated picture' });
+    if (original) await checkMovingPage(page, 'restored original');
+    else {
+      await sleep(450);
+      assert.ok((await middle(page))[1] > 220, 'late animation frames cannot overwrite the translation');
+    }
+  }
+});
+
+test('a finite animated PNG finishes on its last frame and releases its decoder', { skip: !chromePath() }, async t => {
+  const num = n => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+  const chunk = (key, ...parts) => {
+    const data = Buffer.concat([Buffer.from(key), ...parts]);
+    return Buffer.concat([num(data.length - 4), data, num(crc32(data))]);
+  };
+  const control = index => chunk('fcTL', num(index), num(1), num(1), num(0), num(0), Buffer.from([0, 1, 0, 5, 0, 0]));
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', num(1), num(1), Buffer.from([8, 6, 0, 0, 0])),
+    chunk('acTL', num(2), num(1)),
+    control(0), chunk('IDAT', deflateSync(Buffer.from([0, 255, 0, 0, 255]))),
+    control(1), chunk('fdAT', num(2), deflateSync(Buffer.from([0, 0, 0, 255, 255]))),
+    chunk('IEND'),
+  ]);
+  const gid = '1790000001242';
+  const seed = await openPage(browser, origin);
+  await seed.goto(origin + '/tasks');
+  await seed.evaluate(async ({ gid, data }) => {
+    const api = await import('/app/js/api.js');
+    await api.meta.put({ galleryId: gid, title: { english: 'Play once' }, numPages: 2 });
+    const blob = new Blob([new Uint8Array(data)], { type: 'image/png' });
+    for (const n of [1, 2]) await api.pages.put(gid, n, blob);
+  }, { gid, data: [...png] });
+  await seed.close();
+  const page = await reader(t, { gid });
+  if (!await page.evaluate(() => !!window.ImageDecoder)) return t.skip('requires ImageDecoder');
+  await until(page, () => {
+    __rx.dump();
+    return __rx.drawn(2) && window.__rxDump?.animating.length === 0;
+  }, null, { what: 'finished animation' });
+  for (let i = 0; i < 5; i++) {
+    assert.ok((await middle(page))[2] > 220, 'holds the final blue frame');
+    await sleep(95);
+  }
+});
+
+test('Classic keeps a fitted animation on the native image when playback falls back', { skip: !chromePath() }, async t => {
+  const page = await reader(t, { gid: await seedMovingPages(), extra: {
+    'shiori:readerEngineXThread': '"main"', 'shiori:readerSmoothScroll': 'false',
+  }, beforeOpen: () => Object.defineProperty(window, 'ImageDecoder', { value: undefined }) });
+  await until(page, () => !window.__rx && !document.documentElement.classList.contains('reader-engine-x'),
+    null, { what: 'Classic fallback for the visible animation' });
+  await checkMovingPage(page, 'native GIF');
+  await page.keyboard.press('ArrowRight');
+  await until(page, () => document.querySelector('#pageCounter').textContent.trim().startsWith('3'), null, { what: 'fitted animated WebP' });
+  await sleep(800);
+  await checkMovingPage(page, 'native WebP');
+});
+
+for (const mode of ['double', 'double-strip']) test(mode + ' keeps both animated pages playing across a resize', { skip: !chromePath() }, async t => {
+  const page = await reader(t, { gid: await seedMovingPages(), extra: {
+    'shiori:readerMode': JSON.stringify(mode), 'shiori:readerCoverOffset': 'true',
+  } });
+  if (!await page.evaluate(() => !!window.ImageDecoder)) return t.skip('requires ImageDecoder');
+  for (const width of [1280, 1100]) {
+    await page.setViewport({ width, height: 900 });
+    await until(page, () => {
+      __rx.dump();
+      return __rx.drawn(2) && __rx.drawn(3) && window.__rxDump?.animating.slice().sort().join() === '1,2';
+    }, null, { what: 'both visible animations active' });
+    const points = await page.evaluate(() => [2, 3].map(n => { const b = __rx.box(n); return [b.x + b.w / 2, b.y + b.h / 2]; }));
+    const seen = [new Set(), new Set()];
+    for (let n = 0; n < 20 && seen.some(s => s.size < 2); n++) {
+      (await colourAt(page, points)).forEach(([r, , b], i) => {
+        if (r > 200 && b < 50) seen[i].add('red');
+        if (b > 200 && r < 50) seen[i].add('blue');
+      });
+      await sleep(60);
+    }
+    assert.deepEqual(seen.map(s => s.size), [2, 2]);
+  }
+});
+
+test('a transferred picture returns to the cache for another decode after resizing', { skip: !chromePath() }, async t => {
+  const page = await reader(t, { gid: LONG });
+  await page.evaluate(async n => {
+    const { pages } = await import('/app/js/api.js');
+    const { encode, decode } = await import('/app/js/desktop-wire.js');
+    const get = pages.forDecoder;
+    window.sentPictures = [];
+    pages.forDecoder = async (...args) => {
+      const record = await get(...args);
+      if (args[1] !== n) return record;
+      const frame = await encode({ id: 1, ok: true, result: record });
+      const { result } = decode(frame, () => 'blob');
+      sentPictures.push(result.blob.data);
+      return result;
+    };
+    __rx.goTo(n);
+  }, NL);
+  const size = () => until(page, n => {
+    __rx.dump();
+    const d = window.__rxDump;
+    return d?.sizes[n - 1] && __rx.drawn(n) && !d.busy.includes(n - 1) && d.sizes[n - 1][1];
+  }, NL, { what: 'the last page decoded at the window height' });
+  const before = await size();
+  await page.setViewport({ width: 1280, height: 680 });
+  await until(page, ({ n, before }) => {
+    __rx.dump();
+    return __rxDump.sizes[n - 1]?.[1] < before && __rx.drawn(n);
+  }, { n: NL, before }, { what: 'the same compressed file decoded at the new size' });
+  const result = await page.evaluate(() => ({
+    sent: sentPictures.map(bytes => bytes.byteLength),
+    failed: __rxDump.textEv.filter(e => e[1] === 'decodeFail'),
+  }));
+  assert.deepEqual(result, { sent: [0], failed: [] });
+});
+
+for (const backend of ['webgpu', 'webgl2']) test(backend + ' strip prefetch keeps native page coordinates and loads the rest before showing lower rows or a spread', { skip: !chromePath() }, async t => {
+  const gid = backend === 'webgpu' ? '1790000000942' : '1790000000899';
+  const seed = await openPage(browser, origin);
+  await seed.goto(origin + '/tasks');
+  await seed.evaluate(async gid => {
+    const api = await import('/app/js/api.js');
+    await api.meta.put({ galleryId: gid, title: { english: 'Strip prefetch' }, numPages: 8 });
+    const c = new OffscreenCanvas(1280, 2400), g = c.getContext('2d');
+    for (let n = 1; n <= 8; n++) {
+      c.width = n === 6 || n === 7 ? 1279 : 1280;
+      c.height = n === 7 ? 2399 : 2400;
+      g.fillStyle = '#111'; g.fillRect(0, 0, 1280, 2400);
+      g.fillStyle = '#eee'; g.fillRect(0, 480, 1280, 580);
+      g.fillStyle = '#787878'; g.fillRect(0, 1200, 1280, 1200);
+      if (n !== 6 && n !== 7) {
+        await api.pages.put(gid, n, await c.convertToBlob({ type: 'image/png' }));
+        continue;
+      }
+      // Two odd widths, one odd height, distinct colours above and below
+      // the prefetch boundary. Keep the opaque VP8 chunk of the sRGB canvas.
+      g.fillStyle = '#df5527'; g.fillRect(0, 480, 1280, 580);
+      g.fillStyle = '#4272db'; g.fillRect(0, 1200, 1280, 1200);
+      const bytes = await (await c.convertToBlob({ type: 'image/webp', quality: 0.9 })).arrayBuffer();
+      const view = new DataView(bytes);
+      let at = 12;
+      while (at + 8 <= bytes.byteLength && view.getUint32(at) !== 0x56503820) {
+        const size = view.getUint32(at + 4, true);
+        at += 8 + size + (size & 1);
+      }
+      if (at + 8 > bytes.byteLength) throw Error('no VP8 payload');
+      const size = view.getUint32(at + 4, true), length = 8 + size + (size & 1);
+      view.setUint32(4, 4 + length, true);
+      await api.pages.put(gid, n, new Blob([bytes.slice(0, 12), bytes.slice(at, at + length)], { type: 'image/webp' }));
+    }
+  }, gid);
+  await seed.close();
+  const page = await reader(t, { gid, extra: {
+    'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1',
+    'shiori:readerSmoothScroll': 'false', 'shiori:readerEngineXMemory': '8',
+    'shiori:readerEngineXBackend': JSON.stringify(backend),
+  } });
+  await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 }));
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => window.__rx?.drawn(2), null, { what: 'opening page' });
+  if (!await page.evaluate(b => __rx.tier.startsWith(b + '/') && !!window.ImageDecoder, backend)) return t.skip('requires ' + backend + ' and ImageDecoder');
+  const state = await until(page, () => {
+    __rx.dump();
+    const d = window.__rxDump;
+    return d?.tex.length === 8 && { rows: d.topRows, indexed: d.indexed, bytes: d.texBytes, sizes: d.sizes };
+  }, null, { what: 'neighbouring native strip images' });
+  assert.ok(state.rows[5] && !state.rows[1], JSON.stringify(state));
+  assert.deepEqual(state.sizes[5], [1279, 2400]);
+  assert.deepEqual(state.sizes[6], [1279, 2399]);
+  assert.ok(state.rows[6], 'a partial texture also fits the odd height');
+  if (backend === 'webgl2') assert.ok(state.indexed.includes(2), 'the plain PNG uses its exact palette');
+  let expected = 0;
+  for (const [i, [w, h]] of Object.entries(state.sizes)) {
+    const rows = state.rows[i] || h;
+    if (state.rows[i]) assert.ok(rows >= 902 && rows < 930 && !(rows % 2), JSON.stringify(state));
+    // Both chroma planes together need 1280 columns even for odd widths.
+    if (backend === 'webgl2') expected += state.indexed.includes(+i) ? w * (rows + 1) : w * rows * 4;
+    else expected += 1280 * (rows + (+i === 5 || +i === 6 ? Math.ceil(rows / 2) : 1));
+  }
+  assert.equal(state.bytes, expected);
+  await page.evaluate(() => __rx.goTo(6));
+  await until(page, () => __rx.drawn(6), null, { what: 'prefetched page' });
+  const band = await middle(page, 650);
+  assert.ok([223, 85, 39].every((v, k) => Math.abs(band[k] - v) <= 5), 'orange band at full page coordinate ' + band);
+  await page.evaluate(() => { window.__rxDump = null; scrollBy(0, 1160); });
+  await until(page, () => {
+    __rx.dump();
+    return __rx.drawn(6) && window.__rxDump && !__rxDump.topRows[5];
+  }, null, { what: 'full picture after a scroll into the lower half' });
+  const lower = await middle(page);
+  assert.ok([66, 114, 219].every((v, k) => Math.abs(lower[k] - v) <= 5), JSON.stringify(lower));
+  await page.keyboard.press('1');
+  await until(page, () => __rx.mode === 'single', null, { what: 'single page' });
+  await page.evaluate(() => __rx.goTo(8));
+  await until(page, () => __rx.drawn(8), null, { what: 'whole last page' });
+  assert.equal(await page.evaluate(() => __rx.losses), 0);
+});
+
+for (const backend of ['webgpu', 'webgl2']) test(backend + ' resized JPEG strip pages retain the exact grey row count and keep colour below the fold', { skip: !chromePath() }, async t => {
+  const gid = backend === 'webgpu' ? '1790000000944' : '1790000001199';
+  const seed = await openPage(browser, origin);
+  await seed.goto(origin + '/tasks');
+  await seed.evaluate(async gid => {
+    const api = await import('/app/js/api.js');
+    await api.meta.put({ galleryId: gid, title: { english: 'Resized JPEG' }, numPages: 8 });
+    const c = new OffscreenCanvas(1920, 2852), g = c.getContext('2d');
+    g.fillStyle = '#444'; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#ccc'; g.fillRect(0, 1500, c.width, 1400);
+    const jpeg = () => c.convertToBlob({ type: 'image/jpeg', quality: 0.95 });
+    const grey = await jpeg();
+    for (let n = 1; n <= 7; n++) await api.pages.put(gid, n, grey);
+    g.fillStyle = '#cc4422'; g.fillRect(0, 1500, c.width, 1400);
+    await api.pages.put(gid, 8, await jpeg());
+  }, gid);
+  await seed.close();
+  const page = await reader(t, { gid, extra: {
+    'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1',
+    'shiori:readerSmoothScroll': 'false', 'shiori:readerEngineXMemory': '8', 'shiori:readerEngineXBackend': JSON.stringify(backend),
+  } });
+  await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 }));
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => window.__rx?.drawn(2), null, { what: 'opening JPEG' });
+  if (!await page.evaluate(b => __rx.tier.startsWith(b + '/') && !!window.ImageDecoder, backend)) return t.skip('requires ' + backend + ' and ImageDecoder');
+  const d = await until(page, () => {
+    __rx.dump();
+    const d = window.__rxDump;
+    return d?.tex.length === 8 && { rows: d.topRows, sizes: d.sizes, bytes: d.texBytes, mono: d.monoPages };
+  }, null, { what: 'all resized pictures' });
+  assert.ok(d.mono >= 7 && Object.keys(d.rows).some(i => d.rows[i] && d.sizes[i][1] % 2), JSON.stringify(d));
+  assert.ok(d.rows[7] >= 902 && d.rows[7] < d.sizes[7][1] / 2, 'prefetch just the neutral top of the colour page');
+  // Every retained row is grey. The full replacement must check again.
+  const bytes = Object.values(d.sizes).reduce((sum, [w, h], i) => sum + w * (d.rows[i] || h), 0);
+  assert.equal(d.bytes, bytes);
+  // Grow the viewport far enough to expose rows that were never uploaded.
+  // The page must be promoted before it can cover the new view.
+  await page.setViewport({ width: 1280, height: 1150 });
+  await page.evaluate(() => { window.__rxDump = null; __rx.goTo(8); });
+  await until(page, () => {
+    __rx.dump();
+    return __rx.drawn(8) && window.__rxDump && !__rxDump.topRows[7];
+  }, null, { what: 'colour page promoted after the viewport grows' });
+  const resized = await middle(page, 1100);
+  assert.ok([204, 68, 34].every((v, k) => Math.abs(resized[k] - v) <= 4), JSON.stringify(resized));
+  await page.setViewport({ width: 1280, height: 900 });
+  for (const [n, colour] of [[6, [204, 204, 204]], [8, [204, 68, 34]]]) {
+    await page.evaluate(n => __rx.goTo(n), n);
+    await until(page, n => __rx.drawn(n), n, { what: 'the top of the requested JPEG' });
+    assert.ok((await middle(page)).every(v => Math.abs(v - 68) <= 2));
+    await page.evaluate(() => scrollBy(0, 940));
+    await until(page, n => {
+      __rx.dump();
+      return __rx.drawn(n) && !__rxDump?.topRows[n - 1] && __rowRect(n).top < -850;
+    }, n, { what: 'whole JPEG after scrolling' });
+    const lower = await middle(page);
+    assert.ok(colour.every((v, i) => Math.abs(lower[i] - v) <= 4), JSON.stringify(lower));
+  }
+});
+
+for (const backend of ['webgpu', 'webgl2']) test(backend + ' fitted pages keep green and restore all channels when red and blue differ', { skip: !chromePath() }, async t => {
+  const gid = backend === 'webgpu' ? '1790000001197' : '1790000001198';
+  const seed = await openPage(browser, origin);
+  await seed.goto(origin + '/tasks');
+  await seed.evaluate(async gid => {
+    const api = await import('/app/js/api.js');
+    await api.meta.put({ galleryId: gid, title: { english: 'Fitted channels' }, numPages: 3 });
+    const canvas = new OffscreenCanvas(1800, 2400), g = canvas.getContext('2d');
+    for (const [i, colour] of ['#424242', '#c463c4', '#c46336'].entries()) {
+      g.fillStyle = colour;
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      await api.pages.put(gid, i + 1, await canvas.convertToBlob());
+    }
+  }, gid);
+  await seed.close();
+  const page = await reader(t, { gid, size: [1280, 1344], extra: {
+    'shiori:readerEngineXBackend': JSON.stringify(backend), 'shiori:readerEngineXMemory': '8',
+  } });
+  await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 }));
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => window.__rx?.drawn(2), null, { what: 'paired channels' });
+  if (!await page.evaluate(b => __rx.tier.startsWith(b + '/') && !!window.VideoFrame, backend)) return t.skip('requires ' + backend + ' and VideoFrame');
+  const d = await until(page, () => {
+    __rx.dump();
+    const d = window.__rxDump;
+    return d?.tex.length === 3 && { sizes: d.sizes, bytes: d.texBytes };
+  }, null, { what: 'two RG8 and one RGBA8 picture' });
+  const expected = Object.values(d.sizes).reduce((sum, [w, h], i) => sum + w * h * (i === 2 ? 4 : 2), 0);
+  assert.equal(d.bytes, expected);
+  for (const [n, blue] of [[2, 196], [3, 54], [2, 196]]) {
+    await page.evaluate(n => __rx.goTo(n), n);
+    await until(page, n => __rx.drawn(n), n, { what: 'page ' + n });
+    const rgb = await middle(page);
+    assert.ok([196, 99, blue].every((v, c) => Math.abs(v - rgb[c]) <= 2), 'page ' + n + ' showed ' + rgb);
+  }
+});
+
 test('full size and resized WebP pages preserve greys and colour when switching formats', { skip: !chromePath() }, async t => {
   const gid = '1790000000959';
   const seed = await openPage(browser, origin);
   await seed.goto(`${origin}/tasks`, { waitUntil: 'load' });
   await seed.evaluate(async gid => {
     const api = await import('/app/js/api.js');
-    await api.meta.put({ galleryId: gid, title: { english: 'Engine X monochrome and colour' }, numPages: 4 });
+    await api.meta.put({ galleryId: gid, title: { english: 'Engine X monochrome and colour' }, numPages: 6 });
     const canvas = new OffscreenCanvas(1280, 1664), ctx = canvas.getContext('2d');
     for (const [k, fill] of ['#222', '#888', '#d12e20', '#eee'].entries()) {
       ctx.fillStyle = fill; ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -128,6 +533,13 @@ test('full size and resized WebP pages preserve greys and colour when switching 
       view.setUint32(4, 4 + frame.length, true);
       await api.pages.put(gid, k + 1, new Blob([bytes.subarray(0, 12), frame], { type: 'image/webp' }));
     }
+    // Two RGB pages. Even a small patch of colour away from the corners
+    // must keep all its channels after the profile has been applied.
+    ctx.fillStyle = '#57b483'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await api.pages.put(gid, 5, await canvas.convertToBlob({ type: 'image/webp' }));
+    ctx.fillStyle = '#304bef'; ctx.fillRect(620, 430, 40, 40);
+    ctx.fillStyle = '#30ef4b'; ctx.fillRect(670, 430, 40, 40);
+    await api.pages.put(gid, 6, await canvas.convertToBlob({ type: 'image/png' }));
   }, gid);
   await seed.close();
   const sample = async decoder => {
@@ -155,6 +567,26 @@ test('full size and resized WebP pages preserve greys and colour when switching 
   for (let k = 0; k < rgb.length; k++) {
     if (k % 4 === 1) assert.ok(mono[k][0] > mono[k][1] + 100, 'a colour page stays red');
     assert.ok(rgb[k].every((v, j) => Math.abs(mono[k][j] - v) <= 2), `sample ${k} was ${mono[k]}, expected ${rgb[k]}`);
+  }
+  const strip = await reader(t, { gid, extra: {
+    'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1',
+    'shiori:readerSmoothScroll': 'false',
+  } });
+  const state = await until(strip, () => {
+    __rx.dump();
+    const d = window.__rxDump;
+    return d?.tex.length === 6 && { bytes: d.texBytes, sizes: d.texSizes, losses: __rx.losses };
+  }, null, { what: 'six full-size strip textures' });
+  assert.equal(state.losses, 0);
+  assert.equal(state.bytes, 1280 * 1664 * (3 + 1.5 + 1 + 4) + 1280, `three greys, I420, indexed and RGBA, ${state.sizes}`);
+  const colours = { 2: mono[4], 3: mono[5], 5: [87, 180, 131], 6: [48, 75, 239] };
+  for (const n of [3, 5, 6, 3, 2]) {
+    await strip.evaluate(n => __rx.goTo(n), n);
+    await until(strip, n => __rx.cur === n && __rx.drawn(n), n, { what: 'the requested strip picture' });
+    await sleep(60);
+    const sample = await middle(strip);
+    const expected = colours[n];
+    assert.ok(sample.every((v, i) => Math.abs(v - expected[i]) <= 3), `page ${n} was ${sample}, expected ${expected}`);
   }
 });
 
@@ -419,7 +851,7 @@ test('stats for nerds: Y opens it with the engine\'s figures, its close button c
 });
 
 // The side navigation is the experimental engine's too (the owner reads with it): its rail, pill, fit and zoom,
-// hidden and shown again (X, N, a double-click), wherever it stands; and the progress bar on any edge.
+// hidden and shown again (X, N, a menu tap), wherever it stands; and the progress bar on any edge.
 test('the side navigation under the experimental engine: its buttons, hidden and shown, wherever it stands', { skip: !chromePath() }, async (t) => {
   const page = await reader(t, { nav: 'side', extra: { 'shiori-reader-nav-place': 'left-center', 'shiori:readerProgressPosition': '"left"' } });
   assert.ok(await runsX(page), 'the experimental engine draws');
@@ -436,14 +868,13 @@ test('the side navigation under the experimental engine: its buttons, hidden and
   await page.click('#snMode');
   await until(page, () => localStorage.getItem('shiori:readerMode') === '"double"', null, { what: 'double page' });
   assert.ok(await runsX(page), 'still the experimental engine');
-  // X hides them, X brings them back; so does a double-click beside the pages (on them, clicks turn them, as in the
-  // current engine)
+  // X and the menu zone toggle the controls, including in double page.
   await page.keyboard.press('x');
   await until(page, () => document.body.classList.contains('reader-side-hidden'), null, { what: 'hidden by X' });
   await page.keyboard.press('x');
   await until(page, () => !document.body.classList.contains('reader-side-hidden'), null, { what: 'shown by X' });
-  await page.mouse.click(1274, 450, { count: 2 });
-  await until(page, () => document.body.classList.contains('reader-side-hidden'), null, { what: 'hidden by a double-click' });
+  await page.mouse.click(640, 450);
+  await until(page, () => document.body.classList.contains('reader-side-hidden'), null, { what: 'hidden by the menu zone' });
   await page.keyboard.press('n');
   await until(page, () => !document.body.classList.contains('reader-side-hidden'), null, { what: 'shown by N' });
   // the bar on the left runs down: a press near its foot goes to the last pages
@@ -666,6 +1097,35 @@ async function seriesReader(t, { at, mode, transitions = true, view = 'off', flo
 const where = (page) => page.evaluate(() => [new URLSearchParams(location.search).get('g'), document.getElementById('pageCounter').textContent.trim(),
   document.querySelectorAll('.scrub-segment').length, document.getElementById('tbTitle').textContent.trim()]);
 
+test('cover offset at a chapter boundary keeps the transition card and the next cover', { skip: !chromePath() }, async t => {
+  const page = await seriesReader(t, { at: [SER[0], 1], mode: 'double' });
+  const spread = async (...pages) => {
+    await until(page, ns => !document.body.classList.contains('page-divider') &&
+      __rx.pages().length === ns.length && ns.every(n => __rx.drawn(n)), pages, { what: 'spread ' + pages });
+  };
+  await spread(1, 2);
+  await page.keyboard.press('c');
+  await spread(1);
+  await page.keyboard.press('Space');
+  await spread(2, 3);
+  await page.keyboard.press('Space');
+  await spread(4);
+  await page.keyboard.press('Space');
+  await page.waitForSelector('body.page-divider #dividerPage .chd-adj.next');
+  for (let k = 0; k < 2; k++) {
+    await page.keyboard.press('c');
+    assert.ok(await page.$('body.page-divider #dividerPage .chd-adj.next'));
+    assert.deepEqual(await where(page), [SER[0], '4 / 4', 4, 'Chapter 1']);
+  }
+  await page.keyboard.press('Space');
+  await spread(5);
+  await until(page, id => new URLSearchParams(location.search).get('g') === id, SER[1]);
+  assert.deepEqual(await where(page), [SER[1], '1 / 4', 4, 'Chapter 2']);
+  await page.keyboard.press('Space');
+  await spread(6, 7);
+  await page.keyboard.press('c');
+});
+
 test('a series under the experimental engine, read as one strip: the chapter\'s counter, bar, title and address, and its end card under its last page', { skip: !chromePath() }, async (t) => {
   const page = await seriesReader(t, { at: [SER[1], 1], mode: 'strip' });
   assert.deepEqual(await where(page), [SER[1], '1 / 4', 4, 'Chapter 2']);
@@ -802,13 +1262,113 @@ test('the first turn after a pause asks for the actual spread before predicting 
   assert.equal(d.first, d.here, 'a single step supplies no measured turn rate');
 });
 
-test('a cold strip jump keeps the previous picture until the destination file arrives', { skip: !chromePath() }, async (t) => {
+test('rapid strip page steps with smoothing off draw only whole page stops, including on reversal', { skip: !chromePath() }, async t => {
   const page = await reader(t, { gid: LONG, extra: {
     'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"width"', 'shiori:readerSmoothScroll': 'false',
   } });
-  await until(page, () => __rx.drawn(2), null, { what: 'the second page' });
-  const before = await middle(page);
-  await page.evaluate(() => {
+  await until(page, () => __rx.drawn(2), null, { what: 'the starting row' });
+  await page.mouse.move(640, 450);
+  await page.mouse.down();
+  const trace = await page.evaluate(async () => {
+    const origin = __rowRect(1).top;
+    const stops = Array.from({ length: 16 }, (_, i) => __rowRect(i + 1).top - origin);
+    const now = () => performance.timeOrigin + performance.now();
+    const start = now(), offset = __rx.log.length, turns = [];
+    for (const deltaY of [120, -120]) {
+      for (let i = 0; i < 12; i++) {
+        document.elementFromPoint(640, 450).dispatchEvent(new WheelEvent('wheel',
+          { deltaY, buttons: 1, bubbles: true, cancelable: true, clientX: 640, clientY: 450 }));
+        await new Promise(resolve => setTimeout(resolve, 12));
+      }
+      turns.push({ page: __rx.cur, time: now() });
+    }
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const frames = [];
+    for (const buf of __rx.log.slice(offset)) for (let k = 0; k < buf.length; k += 3 + 3 * buf[k + 1]) {
+      if (buf[k] < start) continue;
+      const row = buf[k + 3], y = buf[k + 2];
+      frames.push({ back: buf[k] >= turns[0].time, row, aligned: buf[k + 1] === 1 && Math.abs(y - stops[row]) < 0.5 });
+    }
+    return { turns, frames };
+  });
+  await page.mouse.up();
+  assert.deepEqual(trace.turns.map(t => t.page), [14, 2]);
+  for (const back of [false, true]) {
+    const rows = new Set(trace.frames.filter(f => f.back === back && f.row > 1 && f.row < 13).map(f => f.row));
+    assert.ok(rows.size >= 2, 'intermediate pages appeared in each direction');
+  }
+  assert.ok(trace.frames.every(f => f.aligned), 'each frame must start at the top of its row, even if grey');
+  assert.equal(trace.frames.at(-1).row, 1);
+  await until(page, () => {
+    __rx.dump();
+    const d = window.__rxDump;
+    return d?.here === 1 && !d.vel && [0, 1, 2].every(i => d.tex.includes(i) && !d.topRows[i]);
+  }, null, { what: 'both neighbours ready after the reversal' });
+});
+
+test('late strip decodes near the start of a burst are reused on immediate return', { skip: !chromePath() }, async t => {
+  // Keep the page below two screens tall. A first-screen texture
+  // legitimately needs a full replacement once the reader stops.
+  const page = await reader(t, {
+    gid: GID, size: [1100, 900],
+    extra: {
+      'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"width"', 'shiori:readerSmoothScroll': 'false',
+      'shiori:readerEngineXMemory': '8', 'shiori:readerEngineXThread': '"main"',
+    },
+    beforeOpen: () => {
+      window.__rxTest = 'frames';
+      Object.defineProperty(navigator, 'hardwareConcurrency', { value: 16 });
+      const send = MessagePort.prototype.postMessage, delayed = [];
+      MessagePort.prototype.postMessage = function (...args) {
+        const m = args[0];
+        if (m?.blob && m.tw && (m.id === 2 || m.id === 3)) {
+          this.addEventListener('message', event => {
+            event.stopImmediatePropagation();
+            delayed.push(() => this.onmessage(event));
+          }, { capture: true, once: true });
+        }
+        send.apply(this, args);
+      };
+      window.__held = () => delayed.length;
+      window.__resume = () => { MessagePort.prototype.postMessage = send; delayed.forEach(deliver => deliver()); };
+    },
+  });
+  const held = await until(page, () => {
+    __rx.dump();
+    const jobs = window.__rxDump?.decodeLog;
+    return __held() === 2 && jobs?.length >= 3 && jobs.slice(1, 3).map(([i]) => i);
+  }, null, { what: 'two delayed startup requests' });
+  assert.ok(held.every(i => i < 5), 'the withheld pages are near the start');
+  await page.mouse.move(640, 450);
+  await page.mouse.down();
+  const result = await page.evaluate(async held => {
+    const turn = deltaY => document.elementFromPoint(640, 450).dispatchEvent(new WheelEvent('wheel',
+      { deltaY, buttons: 1, bubbles: true, cancelable: true, clientX: 640, clientY: 450 }));
+    for (let i = 0; i < 6; i++) turn(120);
+    await new Promise(requestAnimationFrame);
+    __resume();
+    const timeout = performance.now() + 2000;
+    let before = [];
+    do {
+      __rx.dump();
+      await new Promise(requestAnimationFrame);
+      before = __rxDump.tex.filter(i => held.includes(i));
+    } while (before.length < held.length && performance.now() < timeout);
+    for (let i = 0; i < 6; i++) turn(-120);
+    return before;
+  }, held);
+  await page.mouse.up();
+  assert.deepEqual(result.sort(), held.sort(), 'both late decodes reached the GPU before reversing');
+  await until(page, () => __rx.cur === 2 && __rx.drawn(2), null, { what: 'the starting page on return' });
+  await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+  const jobs = await until(page, () => window.__rxDump?.decodeLog, null, { what: 'decode jobs' });
+  for (const i of held) assert.equal(jobs.filter(([k]) => k === i).length, 1, 'no repeat decode for page ' + (i + 1));
+});
+
+test('a cold strip row shows its own placeholder and the visible part of a ready neighbour', { skip: !chromePath() }, async (t) => {
+  // Hold the file from the start. The strip may prefetch page 49 before
+  // the opening picture reaches the test.
+  const hold = () => {
     const send = Worker.prototype.postMessage, pending = [];
     Worker.prototype.postMessage = function (...args) {
       if (args[0]?.type === 'file' && args[0].i === 48) pending.push(() => send.apply(this, args));
@@ -816,15 +1376,41 @@ test('a cold strip jump keeps the previous picture until the destination file ar
     };
     window.__releasePage = () => { Worker.prototype.postMessage = send; pending.forEach(f => f()); };
     window.__pageWaiting = () => pending.length > 0;
-    __rx.goTo(49);
+  };
+  const page = await reader(t, { gid: LONG, beforeOpen: hold, extra: {
+    'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"width"', 'shiori:readerSmoothScroll': 'false',
+  } });
+  await until(page, () => __rx.drawn(2), null, { what: 'the second page' });
+  const card = await page.evaluate(() => {
+    const row = document.createElement('div');
+    row.className = 'page-wrap';
+    document.getElementById('stripView').appendChild(row);
+    const background = getComputedStyle(row).backgroundColor;
+    row.remove();
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+    ctx.fillStyle = background === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.documentElement).getPropertyValue('--card') : background;
+    ctx.fillRect(0, 0, 1, 1);
+    return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
   });
+  await page.evaluate(() => __rx.goTo(49));
   await until(page, () => __rx.cur === 49 && __pageWaiting(), null, { what: 'the cold page requested' });
   await sleep(90);
-  const held = await middle(page);
+  assert.deepEqual(await middle(page), card, 'the previous page must not follow the camera');
+  await page.evaluate(() => scrollBy(0, -250));
+  await until(page, () => __rx.drawn(48) && __rowRect(49).top > 200, null, { what: 'the neighbouring page above the gap' });
+  assert.deepEqual(await middle(page, 150), [204, 136, 68], 'the exposed bottom of page 48');
+  assert.deepEqual(await middle(page), card, 'page 49 stays grey while missing');
+  await page.evaluate(() => __rx.goTo(48));
+  await until(page, () => __rx.cur === 48 && __rx.drawn(48), null, { what: 'the preceding page' });
+  await page.mouse.move(640, 450);
+  await page.mouse.down();
+  await page.mouse.wheel({ deltaY: 120 });
+  await page.mouse.up();
+  await until(page, () => __rx.cur === 49 && !__rx.drawn(48), null, { what: 'the held-button page step' });
+  assert.deepEqual(await middle(page), card, 'discrete turns use the same row placeholder');
   await page.evaluate(() => __releasePage());
   await until(page, () => __rx.drawn(49), null, { what: 'the new page drawn' });
-  assert.notDeepEqual(await middle(page), before, 'a different page was drawn after delivery');
-  assert.deepEqual(held, before, 'the strip replaced its picture with a placeholder while waiting for a file');
+  assert.deepEqual(await middle(page), [136, 204, 68], 'page 49 fills its own slot on delivery');
 });
 
 for (const mode of ['strip', 'single', 'double']) {
@@ -856,6 +1442,197 @@ for (const mode of ['strip', 'single', 'double']) {
   });
 }
 
+for (const [total, backend] of [[28, 'webgpu'], [40, 'webgpu'], [40, 'webgl2']]) test(
+  `a tall strip of ${total} pages gives back borrowed memory during a pen stroke on ${backend}`, { skip: !chromePath() }, async t => {
+  const gid = String(1790000001000 + total * 2 + Number(backend === 'webgl2'));
+  const seed = await openPage(browser, origin);
+  await seed.goto(origin + '/tasks');
+  await seed.evaluate(async ({ gid, big, total }) => {
+    const api = await import('/app/js/api.js');
+    const { blob } = await api.pages.get(big, 1, undefined, ['blob']);
+    await api.meta.put({ galleryId: gid, title: { english: 'Tall strip' }, numPages: total });
+    for (let n = 1; n <= total; n++) await api.pages.put(gid, n, blob);
+  }, { gid, big: BIG, total });
+  await seed.close();
+  const page = await reader(t, { gid, size: [2560, 1440], extra: {
+    'shiori:readerMode': '"strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1',
+    'shiori:readerEngineXMemory': '8', 'shiori:readerEngineXBackend': JSON.stringify(backend),
+  } });
+  await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 }));
+  await page.reload({ waitUntil: 'load' });
+  await until(page, () => window.__rx?.drawn(2), null, { what: 'opening strip page' });
+  if (!await page.evaluate(b => __rx.tier.startsWith(b + '/') && !!window.ImageDecoder, backend)) return t.skip('requires ' + backend + ' and ImageDecoder');
+  const full = await until(page, total => {
+    __rx.dump();
+    const d = window.__rxDump;
+    return d?.tex.length === total && !d.busy.length && [d.pageBudgetMB, d.fileBudgetMB, d.texBytes, d.extra];
+  }, total, { what: 'the compact pages fitting together at rest' });
+  const loan = total === 28 ? 0 : 32;
+  assert.deepEqual(full.slice(0, 2), [128 + loan, 96]);
+  assert.ok(full[2] > (96 + loan) * 2 ** 20 && full[2] <= (128 + loan) * 2 ** 20);
+  assert.equal(full[3], loan * 2 ** 20);
+  await until(page, () => {
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'pen', buttons: 1 }));
+    __rx.dump();
+    const d = window.__rxDump;
+    return d?.pageBudgetMB === 96 && d.fileBudgetMB === 128 && d.texBytes <= 96 * 2 ** 20 && __rx.drawn(2);
+  }, null, { what: 'space released while editing, visible page still drawn' });
+});
+
+test('a starved double strip extends its decode lead only on a sustained turn and resets it on reversal',
+  { skip: !chromePath() }, async t => {
+    const page = await reader(t, { gid: LONG, extra: {
+      'shiori:readerMode': '"double-strip"', 'shiori:readerFitMode': '"width"', 'shiori:readerCoverOffset': 'false',
+      'shiori:readerSmoothScroll': 'false', 'shiori:readerEngineXThread': '"main"', 'shiori:readerEngineXMemory': '8',
+      'shiori:readerEngineXThreads': '4',
+    }, beforeOpen: () => {
+      Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 });
+      // Hold every decode for the lifetime of this tab so each row misses.
+      const send = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (...args) {
+        if (!args[0]?.blob || !args[0].tw) send.apply(this, args);
+      };
+    } });
+    await page.mouse.move(640, 450);
+    await page.mouse.down();
+    const leads = await page.evaluate(async () => {
+      // The main-thread renderer processes each input in a microtask.
+      // Step its clock so the test is independent of the display cadence.
+      let now = performance.now();
+      performance.now = () => now;
+      try {
+        const step = async (deltaY, elapsed, count) => {
+          for (let n = 0; n < count; n++) {
+            now += elapsed;
+            document.elementFromPoint(640, 450).dispatchEvent(new WheelEvent('wheel',
+              { deltaY, buttons: 1, bubbles: true, cancelable: true, clientX: 640, clientY: 450 }));
+            await Promise.resolve();
+          }
+          __rx.dump();
+          await Promise.resolve();
+          await Promise.resolve();
+          const { here, want: { order } } = __rxDump;
+          return Math.sign(deltaY) * (order[0] - here);
+        };
+        const short = await step(120, 16, 5);
+        await step(120, 145, 7);
+        const sustained = await step(120, 16, 8);
+        const reversed = await step(-120, 16, 3);
+        return { short, sustained, reversed, threads: __rxDump.threads };
+      } finally { delete performance.now; }
+    });
+    await page.mouse.up();
+    assert.equal(leads.threads, 4);
+    assert.ok(leads.short > 0 && leads.short <= 8, JSON.stringify(leads));
+    assert.ok(leads.sustained > 8 && leads.sustained <= 16, JSON.stringify(leads));
+    assert.ok(leads.reversed > 0 && leads.reversed <= 8, JSON.stringify(leads));
+  });
+
+for (const backend of ['webgpu', 'webgl2']) test(backend + ' paired strip budgets the full resize and can refill a short two-channel page in colour',
+  { skip: !chromePath() }, async t => {
+    const gid = backend === 'webgpu' ? '1790000001217' : '1790000001218';
+    const seed = await openPage(browser, origin);
+    await seed.goto(origin + '/tasks');
+    await seed.evaluate(async gid => {
+      const api = await import('/app/js/api.js');
+      await api.meta.put({ galleryId: gid, title: { english: 'Paired resize' }, numPages: 10 });
+      const c = new OffscreenCanvas(2401, 3451), g = c.getContext('2d');
+      g.fillStyle = '#c463c4'; g.fillRect(0, 0, c.width, c.height);
+      const bg = await c.convertToBlob();
+      for (let n = 1; n <= 9; n++) await api.pages.put(gid, n, bg);
+      g.fillStyle = '#c46336'; g.fillRect(0, 2770, c.width, 681);
+      await api.pages.put(gid, 10, await c.convertToBlob());
+    }, gid);
+    await seed.close();
+    const page = await reader(t, { gid, size: [2560, 1440], extra: {
+      'shiori:readerMode': '"double-strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1',
+      'shiori:readerSmoothScroll': 'false', 'shiori:readerCoverOffset': 'false', 'shiori:readerEngineXMemory': '8',
+      'shiori:readerEngineXThread': '"main"', 'shiori:readerEngineXBackend': JSON.stringify(backend),
+    }, beforeOpen: () => {
+      Object.defineProperty(navigator, 'hardwareConcurrency', { value: 16 });
+      // Hold the jobs before decode to observe admission without relying on decoder speed.
+      const send = MessagePort.prototype.postMessage, held = [];
+      MessagePort.prototype.postMessage = function (...args) {
+        if (args[0]?.blob && args[0].tw) held.push(() => send.apply(this, args));
+        else send.apply(this, args);
+      };
+      window.releaseDecodes = () => {
+        MessagePort.prototype.postMessage = send;
+        for (const deliver of held) deliver();
+      };
+    } });
+    if (!await page.evaluate(b => window.__rx?.tier.startsWith(b + '/') && !!window.VideoFrame, backend)) return t.skip('requires ' + backend + ' and VideoFrame');
+    await until(page, () => {
+      __rx.dump();
+      const d = window.__rxDump;
+      return d?.busy.length === 6 && d.fileBudgetMB === 96;
+    }, null, { what: 'six full sources within the adjusted allowance' });
+    const duringEdit = await until(page, () => {
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'pen', buttons: 1 }));
+      __rx.dump();
+      const d = window.__rxDump;
+      return d?.limited && [d.busy.length, d.fileBudgetMB];
+    }, null, { what: 'a pen stroke with the six decodes still in flight' });
+    assert.deepEqual(duringEdit, [6, 96], 'in-flight pages still own the borrowed bytes');
+    await page.evaluate(() => { window.__rxDump = null; window.releaseDecodes(); });
+    const state = await until(page, () => {
+      __rx.dump();
+      const d = window.__rxDump;
+      return d?.tex.length === 10 && !d.busy.length && d.fileBudgetMB === 128 &&
+        { bytes: d.texBytes, rows: d.topRows, sizes: d.sizes };
+    }, null, { what: 'ten fitted pages and the restored file cache' });
+    assert.ok(state.rows[9] >= 1442 && state.rows[9] < state.sizes[9][1]);
+    const pairs = Object.values(state.sizes).reduce((sum, [w, h], i) => sum + w * (state.rows[i] || h) * 2, 0);
+    assert.equal(state.bytes, pairs);
+    await page.evaluate(() => { window.__rxDump = null; __rx.goTo(10); });
+    await until(page, () => {
+      __rx.dump();
+      return __rx.drawn(10) && window.__rxDump && !__rxDump.topRows[9];
+    }, null, { what: 'the complete last row' });
+    await page.evaluate(() => scrollBy(0, __rowRect(10).top + 330));
+    await until(page, () => __rx.drawn(10) && __rowRect(10).top < -300, null, { what: 'lower part of the last row' });
+    const [top, bottom] = await colourAt(page, [[1920, 200], [1920, 1300]]);
+    assert.ok(Math.abs(top[2] - 196) < 3 && Math.abs(bottom[2] - 54) < 3, JSON.stringify({ top, bottom }));
+  });
+
+for (const backend of ['webgpu', 'webgl2']) test(backend + ' keeps a full paired strip ready for reversal and releases the extra space during editing',
+  { skip: !chromePath() }, async t => {
+    const gid = backend === 'webgpu' ? '1790000001227' : '1790000001228';
+    const seed = await openPage(browser, origin);
+    await seed.goto(origin + '/tasks');
+    await seed.evaluate(async gid => {
+      const api = await import('/app/js/api.js');
+      await api.meta.put({ galleryId: gid, title: { english: 'Full paired strip' }, numPages: 48 });
+      const c = new OffscreenCanvas(2401, 3451), g = c.getContext('2d');
+      g.fillStyle = '#c463c4'; g.fillRect(0, 0, c.width, c.height);
+      const blob = await c.convertToBlob();
+      for (let n = 1; n <= 48; n++) await api.pages.put(gid, n, blob);
+    }, gid);
+    await seed.close();
+    const page = await reader(t, { gid, size: [2560, 1440], extra: {
+      'shiori:readerMode': '"double-strip"', 'shiori:readerFitMode': '"off"', 'shiori:readerPageZoom': '1',
+      'shiori:readerSmoothScroll': 'false', 'shiori:readerCoverOffset': 'false', 'shiori:readerEngineXMemory': '8',
+      'shiori:readerEngineXBackend': JSON.stringify(backend),
+    }, beforeOpen: () => Object.defineProperty(navigator, 'hardwareConcurrency', { value: 16 }) });
+    if (!await page.evaluate(b => window.__rx?.tier.startsWith(b + '/') && !!window.VideoFrame, backend)) return t.skip('requires ' + backend + ' and VideoFrame');
+    const full = await until(page, () => {
+      __rx.dump();
+      const d = window.__rxDump;
+      return d?.tex.length === 48 && !d.busy.length && d.fileBudgetMB === 96 &&
+        [d.pageBudgetMB, d.extra, d.texBytes];
+    }, null, { what: 'all 24 spreads resident after the decoders finish' });
+    assert.equal(full[0], 192);
+    assert.equal(full[1], 64 * 2 ** 20);
+    assert.ok(full[2] > 160 * 2 ** 20 && full[2] <= 192 * 2 ** 20);
+    await until(page, () => {
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'pen', buttons: 1 }));
+      __rx.dump();
+      const d = window.__rxDump;
+      return d?.limited && d.pageBudgetMB === 96 && d.fileBudgetMB === 128 && d.extra === 0 &&
+        d.texBytes <= 96 * 2 ** 20 && __rx.drawn(1) && __rx.drawn(2);
+    }, null, { what: 'both pages retained on the regular budget during a pen stroke' });
+  });
+
 test('automatic cache reserve is temporary under sustained held turns', { skip: !chromePath() }, async t => {
   const page = await reader(t, { gid: LONG, extra: {
     'shiori:readerMode': '"single"', 'shiori:readerFitMode': '"width"',
@@ -880,6 +1657,31 @@ test('automatic cache reserve is temporary under sustained held turns', { skip: 
   assert.equal(d.burstPeak / 2 ** 20, 32);
   assert.equal(d.extra, 0);
   assert.ok(d.texBytes <= d.texBudgetMB * 2 ** 20, 'the temporary space is released at rest');
+});
+
+test('two opening strip decodes can overlap adapter setup and reach a WebGL2 fallback', { skip: !chromePath() }, async t => {
+  const page = await reader(t, {
+    extra: { 'shiori:readerMode': '"strip"', 'shiori:readerEngineXThread': '"main"', 'shiori:readerEngineXMemory': '8' },
+    beforeOpen: () => {
+      window.__rxTest = 'frames';
+      Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 });
+      Object.defineProperty(navigator, 'gpu', { value: { async requestAdapter() {
+        const until = performance.now() + 3000;
+        while (performance.now() < until) {
+          window.__rx?.dump();
+          await new Promise(done => setTimeout(done, 10));
+          if (window.__rxDump?.decodeLog.length >= 2) break;
+        }
+        window.__early = window.__rxDump?.decodeLog.map(([i]) => i);
+        return null;
+      } } });
+    },
+  });
+  await until(page, () => __rx.drawn(2), null, { what: 'the first picture on the fallback' });
+  assert.equal(await page.evaluate(() => __rx.tier), 'webgl2/page');
+  assert.deepEqual(await page.evaluate(() => window.__early?.sort()), [1, 2]);
+  const px = await middle(page);
+  assert.ok(Math.abs(px[0] - 0xcc) < 12 && Math.abs(px[1] - 0x88) < 12 && Math.abs(px[2] - 0x44) < 12);
 });
 
 test('file latency measures reads in progress without charging each page for the entire queue', { skip: !chromePath() }, async t => {
@@ -987,6 +1789,14 @@ test('the debug view\'s loaded pages follow what the experimental engine draws, 
   }
   assert.ok(frames.some(([, d]) => d.some((n) => n > 10)), 'the strip moved on');
   assert.equal(unmarked, 0, 'pages drawn but not marked');
+  if (flicker) {
+    await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+    const logs = await until(page, () => window.__rxDump && ({
+      evictions: __rxDump.evictLog.map(([i, t, row, n, v, used, cap]) => [i + 1, Math.round(t - performance.timeOrigin), row + 1, n, v, used, cap]),
+      puts: __rxDump.putLog.map(([i, t]) => [i + 1, Math.round(t - performance.timeOrigin)]),
+    }), null, { what: 'page residency' });
+    t.diagnostic(JSON.stringify(logs));
+  }
   assert.equal(flicker, 0, 'marks let go and back within a second');
 });
 
@@ -1044,7 +1854,7 @@ async function restShows(page) {
   await page.evaluate(() => window.__rx.dump()); await sleep(150);
   return page.evaluate(() => window.__rxDump.shows.map(([i, , pic, , text]) => ({ page: i + 1, pic, text })));
 }
-for (const mode of ['strip', 'single', 'double']) for (const display of ['text', 'image']) {
+for (const mode of ['strip', 'single', 'double', 'double-strip']) for (const display of ['text', 'image']) {
   test(`a translation shown as ${display === 'text' ? 'text' : 'its picture'} in ${mode === 'strip' ? 'the strip' : `${mode} page`}: every page on screen with its picture and its text at rest, and never a page without its text moving`, { skip: !chromePath() }, async (t) => {
     const page = await reader(t, { gid: ST, view: 'translate', extra: { 'shiori:readerTranslateDisplay': JSON.stringify(display), 'shiori:readerMode': JSON.stringify(mode), 'shiori:readerSmoothScroll': 'false' } });
     assert.ok(await runsX(page), 'the experimental engine draws');
@@ -1180,11 +1990,11 @@ async function seedTextLong() {
 }
 // Count each direction separately. A page left on screen during a hold,
 // a completed upload or a picture without its lettering cannot fill a gap.
-for (const mode of ['single', 'double', 'strip']) for (const view of ['translate', 'study']) {
+for (const mode of ['single', 'double', 'strip', 'double-strip']) for (const view of ['translate', 'study']) {
   test(`${mode} ${view} paints the pages passed during held wheel turns in both directions`, { skip: !chromePath() }, async t => {
     await seedTextLong();
     const page = await reader(t, { gid: TXL, view, extra: {
-      'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': mode === 'strip' ? '"width"' : '"height"',
+      'shiori:readerMode': JSON.stringify(mode), 'shiori:readerFitMode': mode.endsWith('strip') ? '"width"' : '"height"',
       'shiori:readerTranslateDisplay': '"text"', 'shiori:readerStudyOriginal': '"text"',
       'shiori:readerStudyDisplay': '"text"', 'shiori:readerSmoothScroll': 'false',
     } });
@@ -1222,7 +2032,7 @@ for (const mode of ['single', 'double', 'strip']) for (const view of ['translate
       return { start, end: __rx.cur, legs: legs.map(l => ({
         passed: l.passed.size, painted: l.painted.size, missing: l.missing, frames: l.frames,
       })) };
-    }, mode === 'double' ? 2 : 1);
+    }, mode === 'double' || mode === 'double-strip' ? 2 : 1);
     await page.mouse.up();
     assert.equal(result.end, result.start);
     for (const leg of result.legs) {
@@ -1230,6 +2040,52 @@ for (const mode of ['single', 'double', 'strip']) for (const view of ['translate
       assert.equal(leg.passed, 20);
       assert.equal(leg.missing, 0);
       assert.ok(leg.painted >= 14, 'most intermediate pages were painted with lettering');
+    }
+  });
+}
+
+for (const backend of ['webgpu', 'webgl2']) {
+  test(backend + ' double strip keeps the landing text in place after a fast burst', { skip: !chromePath() }, async t => {
+    await seedTextLong();
+    const page = await reader(t, { gid: TXL, view: 'translate', size: [721, 500], extra: {
+      'shiori:readerEngineXBackend': JSON.stringify(backend),
+      'shiori:readerMode': '"double-strip"', 'shiori:readerFitMode': '"width"',
+      'shiori:readerSmoothScroll': 'false', 'shiori:readerTranslateDisplay': '"text"',
+    } });
+    await until(page, () => __rx.drawn(1) && __rx.drawn(2), null, { what: 'initial pair' });
+    await page.mouse.move(360, 245);
+    await page.mouse.down();
+    const since = await page.evaluate(async () => {
+      __rx.wordsAt(true);
+      for (let n = 0; n < 10; n++) {
+        document.elementFromPoint(360, 245).dispatchEvent(new WheelEvent('wheel', {
+          deltaY: 120, buttons: 1, clientX: 360, clientY: 245, bubbles: true, cancelable: true,
+        }));
+        if (n < 9) await new Promise(resolve => setTimeout(resolve, 16));
+      }
+      return performance.now();
+    });
+    await page.mouse.up();
+    await until(page, () => __rx.drawn(21) && __rx.drawn(22), null, { what: 'landing pair' });
+    await sleep(550);
+    const frames = await frameLog(page, since);
+    for (const p of [21, 22]) {
+      const seen = frames.map(rows => rows.find(([i]) => i === p));
+      const first = seen.findIndex(row => row?.[1] === 2 && row[2]);
+      assert.ok(first >= 0 && seen.length - first >= 2, 'complete page ' + p);
+      assert.ok(seen.slice(first).every(row => row?.[1] === 2 && row[2]), 'no flash after page ' + p);
+    }
+    await page.evaluate(() => { window.__rxWords = null; __rx.wordsAt(); __rx.dump(); });
+    const state = await until(page, () => window.__rxWords && window.__rxDump && ({
+      ...__rxWords, phase: __rxDump.wrongPhase, stale: __rxDump.staleDrawn, missing: __rxDump.missingFrames,
+    }), null, { what: 'glyph positions' });
+    assert.deepEqual([state.phase, state.stale, state.missing], [0, 0, 0]);
+    const last = new Map(state.last);
+    const landing = state.first.filter(([k]) => /^(20|21):/.test(k));
+    assert.ok(landing.length >= 2);
+    for (const [key, [x, y]] of landing) {
+      const [u, v] = last.get(key);
+      assert.ok(Math.abs(x - u) <= .25 && Math.abs(y - v) <= .25, 'position of ' + key);
     }
   });
 }
@@ -1794,6 +2650,32 @@ async function seedTextBig() {
   }, { gid: TXB, n: NTXB });
   await page.close();
 }
+for (const view of ['study', 'translate']) {
+  test(`Engine X prepares ${view} text while the clean page is still being read`, { skip: !chromePath() }, async t => {
+    const page = await reader(t, { gid: ST, view, extra: {
+      'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"', 'shiori:readerTranslateDisplay': '"text"',
+    }, beforeOpen: () => {
+      const gate = new Promise(resolve => { window.releasePage = resolve; });
+      window.heldReads = 0;
+      import('/app/js/api.js').then(({ pages }) => {
+        const get = pages.forDecoder;
+        pages.forDecoder = async (...args) => {
+          if (args[1] === 3 && args[3].includes('studyBg')) { window.heldReads++; await gate; }
+          return get(...args);
+        };
+      });
+    } });
+    await until(page, () => window.heldReads && __rx.drawn(2), null, { what: 'a pending background for the next page' });
+    await until(page, () => __rx.textPlan.textured.includes(2), null, { what: 'page 3 lettering before its picture' });
+    assert.equal(await page.evaluate(() => __rx.loaded.split(',').includes('2')), false);
+    await page.evaluate(() => { window.releasePage(); __rx.goTo(3); });
+    await until(page, () => __rx.drawn(3), null, { what: 'page 3 with its lettering' });
+    assert.equal(await page.evaluate(() => window.heldReads), 1);
+    const [r, g] = await middle(page);
+    assert.ok(r < 100 && g > 140, 'the clean green page is behind the lettering');
+  });
+}
+
 test('opening directly in study mode uses the clean page once, including on the first frame with text', { skip: !chromePath() }, async (t) => {
   await seedTextBig();
   const page = await reader(t, { gid: TXB, view: 'study', extra: { 'shiori:readerStudyOriginal': '"text"', 'shiori:readerStudyDisplay': '"text"' } });

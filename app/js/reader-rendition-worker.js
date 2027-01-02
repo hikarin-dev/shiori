@@ -8,11 +8,17 @@
 // nh: read from its header), it is decoded and scaled in one step, which is about twice as fast as
 // decoding it whole first.
 
+import { pageAnimation } from './page-animation.js';
+
 const RESIZE = { resizeQuality: 'high' };
 
 self.onmessage = async ({ data: { id, blob, w, h, nw: knownW, nh: knownH } }) => {
   let full = null;
   try {
+    if (await pageAnimation(blob)) {
+      self.postMessage({ id, animated: true });
+      return;
+    }
     if (knownW > w && knownH > h) {
       const out = await createImageBitmap(blob, { ...RESIZE, resizeWidth: w, resizeHeight: h });
       if (out.width === w && out.height === h) { self.postMessage({ id, nw: knownW, nh: knownH, bitmap: out }, [out]); return; }

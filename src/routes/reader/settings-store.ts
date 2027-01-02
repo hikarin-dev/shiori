@@ -16,11 +16,12 @@ import { useRef, useSyncExternalStore } from 'react';
 export type Edge = 'top' | 'left' | 'right' | 'bottom';
 export type Along = 'start' | 'center' | 'end';
 export type SettingsValues = {
-  mode: 'single' | 'double' | 'strip';
+  mode: 'single' | 'double' | 'strip' | 'double-strip';
   fit: 'off' | 'width' | 'height';
   zoom: { scale: number; min: number; max: number };
   gap: number; dim: number; dimMax: number; speed: number; speedLabel: string;
   navDirection: 'ltr' | 'rtl'; pageDirection: 'ltr' | 'rtl'; coverOffset: boolean; smoothScroll: boolean;
+  tapLayout: string; tapInvert: string; tapOverlay: boolean;
   overview: boolean; stripFlow: boolean; transitions: boolean; pauseOnUp: boolean;
   nav: 'top' | 'side'; navPlace: { edge: Edge; along: Along }; progress: Edge | 'off'; autoBar: 'top' | 'bottom';
   translateDisplay: 'image' | 'text';
@@ -38,7 +39,10 @@ export type SettingsActions = {
   close(): void; byKeys(): boolean;
   mode(next: string): void; fit(next: string): void; zoom(dir: 1 | -1): void;
   gap(value: number): void; dim(value: number): void; speed(value: number): void;
-  navDirection(next: string): void; pageDirection(next: string): void; coverOffset(on: boolean): void; smoothScroll(on: boolean): void;
+  pageDirection(next: string): void; coverOffset(on: boolean): void; smoothScroll(on: boolean): void;
+  tapPreview(el: HTMLElement | null): void;
+  tapDemo(dir: number): void;
+  tap(field: 'layout' | 'invert' | 'overlay', value: string | boolean): void;
   overview(on: boolean): void; stripFlow(on: boolean): void; transitions(on: boolean): void; pauseOnUp(on: boolean): void;
   nav(layout: string): void; navPlace(edge: string, along?: string): void; progress(edge: string): void; autoBar(edge: string): void;
   translateDisplay(next: string): void; study(key: 'original' | 'display' | 'srcFont' | 'furigana', value: string | boolean): void;

@@ -11,11 +11,12 @@
 
 import * as api from './api.js';
 import { textOutline } from './page-image.js';
-import { studyFace } from './study-fonts.js';
+import { studyFace, studyOriginalFace } from './study-fonts.js';
 
 // page url -> { bg:true|null, bubbles:[{box,region,tr,src,rbox?,style?,furi?,shape?,text?:true}], page:{w,h}|null }
 // The library's study list carries no pictures: `bg` and a bubble's `text` only say the page has one.
 const _pageStudy     = new Map();
+const _loadingLists  = new Set();
 // page url -> { bg:Blob|null, texts:[Blob|null] }: a page's study pictures, from its record as the
 // reader reads it to show it (notePictures), held while its page is (dropPictures).
 const _pagePictures  = new Map();
@@ -39,27 +40,45 @@ export const studyPrefs = () => ({ display: studyDisplay, original: studyOrigina
 export const studyFor = (pageUrl) => _pageStudy.get(pageUrl) || null;
 export const hasAnyStudy = () => _pageStudy.size > 0;
 
-// A page can gain an image and then its study layers in separate writes. Read only
-// this page's metadata, in the same shape as studyList, and ignore an older reply.
-export function liveStudyPages(apply) {
+// Keep the same picture-free metadata as studyList, even when a browser
+// library returns every Blob. Only the active view retains picture bytes.
+export function studyRecord(url, rec) {
+  if (!rec?.bubbles?.length) return null;
+  return { url, bg: rec.studyBg != null ? true : null,
+    bubbles: rec.bubbles.map(b => b?.text != null && b.text !== true ? { ...b, text: true } : b),
+    page: rec.studyPage, job: rec.pipeline?.job, translated: rec.translated != null };
+}
+
+export const studyPictures = () => studyDisplay === 'text' ? ['studyBg'] : ['studyBg', 'texts'];
+export function livePictures(part, study, display) {
+  if (part === 'image') return study ? [] : ['translated'];
+  if (part !== 'study') return [];
+  if (study) return studyPictures();
+  return display === 'text' ? ['studyBg'] : ['studyBg', 'texts'];
+}
+
+// A page can gain an image and then its study layers in separate writes.
+// Include the visible picture with the metadata when the writer identifies
+// it. The stored record still decides which layers are usable.
+/** @param {(url: string, part: string) => string[]} [pictures] */
+export function liveStudyPages(apply, pictures = () => []) {
   const pending = new Map();
-  return async (gid, n, url, job) => {
+  return async (gid, n, url, job, part) => {
     if (!url) return;
     const key = `${gid}:${n}`;
     const state = pending.get(key) || { reading: 0, issued: 0, applied: 0 };
     pending.set(key, state);
     const order = ++state.issued;
     state.reading++;
-    const rec = await api.pages.get(gid, n, url, []).catch(() => null);
+    const fields = pictures(url, part);
+    const rec = await api.pages.get(gid, n, url, fields).catch(() => null);
     if (!--state.reading) pending.delete(key);
     // Only a newer usable result supersedes an outstanding read. A late
     // notification from another job may have arrived while this read ran.
     if (!rec || order < state.applied || (job != null && rec.pipeline?.job !== job)) return;
     if (!rec.bubbles?.length && rec.translated == null) return;
     state.applied = order;
-    const study = rec.bubbles?.length ? { url, bg: rec.studyBg != null ? true : null, bubbles: rec.bubbles,
-      page: rec.studyPage, job: rec.pipeline?.job, translated: rec.translated != null } : null;
-    await apply(gid, n, url, study);
+    await apply(gid, n, url, studyRecord(url, rec), fields.length ? rec : null);
   };
 }
 
@@ -72,7 +91,16 @@ export function liveStudyPages(apply) {
 /** @param {Map<string, any[]> | null} [lists] */
 export async function loadStudyRecords(chapterIds, lists = null) {
   for (const id of chapterIds) {
-    for (const rec of (lists?.get(id) ?? await api.derived.studyList(id))) {
+    let records = lists?.get(id);
+    const changed = new Set();
+    if (!records) {
+      _loadingLists.add(changed);
+      try { records = await api.derived.studyList(id); }
+      finally { _loadingLists.delete(changed); }
+      if (changed.has(null)) return false;   // the reader closed
+    }
+    for (const rec of records) {
+      if (changed.has(rec.url)) continue;
       _pageStudy.set(rec.url, { bg: rec.bg, bubbles: rec.bubbles, page: rec.page, job: rec.job, translated: rec.translated });
       // The faces of what the reader sets as text itself, made ready before a bubble is first shown.
       for (const b of rec.bubbles || []) if (studyDisplay === 'text' || !b.text) studyFace(b.style && b.style.font);
@@ -84,9 +112,14 @@ export async function loadStudyRecords(chapterIds, lists = null) {
 // The faces a page's translations are lettered in, asked for: null when every one is ready (or has
 // failed, or none is named), else the promise of their being so. The reader shows a page's picture
 // and its text together, the text in its face (_buildStudyText).
-export function facesReady(pageUrl) {
+export function facesReady(pageUrl, study = false) {
   let waits = null;
-  for (const b of _pageStudy.get(pageUrl)?.bubbles || []) {
+  const rec = _pageStudy.get(pageUrl);
+  if (study && studyOriginal === 'text' && rec?.bg && rec.bubbles?.some(b => b?.src)) {
+    const face = studyOriginalFace(studySrcFont);
+    if (face && !face.done) waits = new Set([face.ready]);
+  }
+  for (const b of rec?.bubbles || []) {
     const face = b?.tr ? studyFace(b.style && b.style.font) : null;
     if (face && !face.done) (waits ||= new Set()).add(face.ready);
   }
@@ -96,6 +129,7 @@ export function facesReady(pageUrl) {
 // Drop what is held for these pages (translated again: loadStudyRecords reads them back).
 export function forgetStudy(pageUrls) {
   for (const url of pageUrls) {
+    for (const changed of _loadingLists) changed.add(url);
     _pageStudy.delete(url);
     _pagePictures.delete(url);
     _releaseLayerUrls(url);
@@ -104,18 +138,23 @@ export function forgetStudy(pageUrls) {
 
 // A page's study pictures, from its record as the library gives it (pageGet): its background and
 // each balloon's text layer. A page with study data whose record has none (or can't be read: null)
-// holds none, so nothing waits on them again. A record read without them (api.pages.get `pictures`:
-// each one it has left as true) holds nothing either: a layer that shows them reads them then.
+// holds none, so nothing waits on them again. A study view using fonts can
+// retain the background alone and request the sprites if the view changes.
 export function notePictures(pageUrl, record) {
-  if (record && (record.studyBg === true || (record.bubbles || []).some(b => b?.text === true))) return;
+  if (record?.studyBg === true) return;
+  const partial = record?.bubbles?.some(b => b?.text === true);
+  const previous = _pagePictures.get(pageUrl);
+  if (partial && (!record.studyBg || previous)) return;
   const has = !!record && (record.studyBg != null || (record.bubbles || []).some(b => b?.text));
   if (!pageUrl || (!has && !_pageStudy.has(pageUrl))) return;
-  _pagePictures.set(pageUrl, { bg: record?.studyBg || null, texts: (record?.bubbles || []).map(b => b?.text || null) });
+  if (previous?.partial) _releaseLayerUrls(pageUrl);
+  _pagePictures.set(pageUrl, { bg: record?.studyBg || null, partial, texts: partial ? [] : (record?.bubbles || []).map(b => b?.text || null) });
 }
 // Whether a page has study pictures that aren't held yet.
-export function picturesMissing(pageUrl) {
+export function picturesMissing(pageUrl, needTexts = true) {
   const study = _pageStudy.get(pageUrl);
-  return !!study && !_pagePictures.has(pageUrl) && (!!study.bg || study.bubbles.some(b => b?.text));
+  const pics = _pagePictures.get(pageUrl);
+  return !!study && (pics ? !!(needTexts && pics.partial) : !!study.bg || (needTexts && study.bubbles.some(b => b?.text)));
 }
 // Let a page's pictures go with its page (its URLs revoked far from where the reader is), unless a
 // layer still shows them.
@@ -742,6 +781,7 @@ export function stopStudy() {
   _running = null;
   _unlockSelectionHost();
   _removeBubbleLayers();
+  for (const changed of _loadingLists) changed.add(null);
   _pageStudy.clear();
   _pagePictures.clear();
   _outlined?.disconnect();
@@ -798,6 +838,17 @@ export function _syncLayerScale(layer, wrap, pageW) {
     if (first) _drawLayerOutlines(layer);   // its texts' outlines waited for it (_drawOutlines)
   });
   layer._ro.observe(wrap);
+}
+
+// A detached text layer can miss a resize. Reconnect the text observers
+// too, as they stop watching nodes that leave the document.
+export function restoreTextLayer(layer, wrap) {
+  layer.style.removeProperty('--pgscale');
+  wrap.appendChild(layer);
+  layer._ro.observe(wrap);
+  for (const el of layer.querySelectorAll('.study-text-content')) {
+    if (_traced.has(el.parentNode)) _traceOutline(el);
+  }
 }
 
 // Translate-as-text: the page image is ALREADY the inpainted bg, so the overlay is only the

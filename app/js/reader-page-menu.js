@@ -24,6 +24,10 @@ export function openPageMenu(x, y, title, items) {
 
 // One line at the bottom of the reader; `busy` shows a spinner and stays until replaced.
 let _status = null, _statusTimer = 0;
+function visible(on) {
+  _status.classList.toggle('show', on);
+  document.body.classList.toggle('has-page-status', on);
+}
 export function pageStatus(text, { busy = false, error = false } = {}) {
   if (!_status) {
     _status = document.createElement('div');
@@ -36,12 +40,13 @@ export function pageStatus(text, { busy = false, error = false } = {}) {
   _status.classList.toggle('busy', busy);
   _status.classList.toggle('error', error);
   _status.textContent = text;
-  _status.classList.add('show');
-  if (!busy) _statusTimer = setTimeout(() => _status.classList.remove('show'), error ? 7000 : 3500);
+  visible(true);
+  if (!busy) _statusTimer = setTimeout(() => visible(false), error ? 7000 : 3500);
 }
 // The reader's stop: the status line goes, as before it first showed.
 export function clearPageStatus() {
   clearTimeout(_statusTimer);
+  if (_status) visible(false);
   _status?.remove();
   _status = null;
 }

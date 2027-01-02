@@ -13,8 +13,8 @@ import { escHtml, safeExternalUrl } from './sanitize.js';
 import {
   setStudyPrefs, studyPrefs, studyFor, loadStudyRecords, liveStudyPages, _ensureWrap, _removeBubbleLayers,
   _removeWrapBubbleLayer, _layerUrls, _setStudyTextSelectable, forgetStudy, hasAnyStudy,
-  notePictures, picturesMissing, dropPictures, facesReady,
-  startStudy, stopStudy,
+  notePictures, picturesMissing, dropPictures, facesReady, studyRecord, livePictures, studyPictures,
+  startStudy, stopStudy, restoreTextLayer,
 } from './reader-study.js';
 import { resizeToWidth, imageToBlob } from './image-util.js';
 import { STORED_THUMB_W, storedThumb, thumbFits } from './page-thumb-store.js';
@@ -24,11 +24,12 @@ import { openPageProperties, propertiesOpen, closePageProperties } from './reade
 import { openPageMenu, pageStatus, closePageMenu, clearPageStatus } from './reader-page-menu.js';
 import { statsOffered, toggleStats } from './reader-stats.js';
 import { translationView } from './page-image.js';
+import { readerGestures } from './reader-gestures.js';
 import { buildPageLayer } from './reader-layers.js';
 import { readOpening, takeOpening, releaseOpening, pageSource, pageVariant } from './reader-opening.js';
 import { READER_PIN_SVG, READER_UNPIN_SVG, snSvg, SN_MODE_SVG, SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from './reader-icons.js';
 import { initPageNav } from './page-nav.js';
-import { createRenditions } from './reader-renditions.js';
+import { createRenditions, stripLead } from './reader-renditions.js';
 import { wireSpeedDrag, autoPageSeconds, speedLabel } from './reader-speed-drag.js';
 
 // What the reader writes on <html> and <body>, by name: the classes, data attributes and inline
@@ -109,7 +110,7 @@ const SITE_ROOT = new URL('../../', import.meta.url);
 // dialog is handed", below; the route's src/routes/reader/settings-store.ts). `keys`: what draws the
 // keys list (show, hide, contains: setKeybindOpen; src/routes/reader/keys-store.ts). A start without
 // any of them throws.
-export function startReader({ go, settings, keys }) {
+export function startReader({ go, settings, keys, modeToast }) {
 if (typeof go !== 'function') throw new TypeError('startReader needs go(path), the way to the other pages of the app');
 if (typeof settings?.show !== 'function') throw new TypeError('startReader needs settings, the host that draws reader settings');
 if (typeof keys?.show !== 'function') throw new TypeError('startReader needs keys, the host that draws the keys list');
@@ -197,7 +198,9 @@ let _chapterDividersOn = true;   // Settings → Reader: chapter transitions (st
 let _stripSeriesFlow   = true;   // Settings → Reader: strip runs the whole series (true) or one chapter (false)
 const _pageIdxByUrl = new Map(); // page url → 0-based merged index (for URL-cache eviction distance)
 let currentPage = 1;
-let mode        = 'strip'; // 'single' | 'double' | 'strip'
+// Both strip modes use the same scrolling, gestures and mounting window.
+let mode = 'strip', doubleStrip = false;
+const readingMode = () => doubleStrip ? 'double-strip' : mode;
 let thumbsOpen    = false;
 let translateView = false; // show stored translated variants when true
 let translateDisplay = 'image'; // translate view: 'image' (rendered page) | 'text' (Settings → Reader)
@@ -205,9 +208,8 @@ let lastPageMode  = 'single';
 let _pageZoom     = 1;     // +/- page scale factor
 let readerFitMode = 'off'; // 'off' | 'width' | 'height' for persistent page-mode fit classes
 let readerFitMaxWidth = 1; // persistent fit cap, 0.1..1, adjusted by zoom keys while fit is active
-let readerNavDirection  = 'ltr'; // 'rtl': the left side / ←, A turns forward
 let readerPageDirection = 'ltr'; // 'rtl': a double spread reads right to left (2 1)
-let readerCoverOffset   = false; // double spreads open on a blank page before each chapter's first
+let readerCoverOffset   = false; // blank after each chapter's cover
 let readerDebugLoaded   = false; // debug: the bar shows which pages the reader holds (_paintLoaded)
 let readerDisplaySize   = true;  // Reader settings → Debug: pages decoded at the size they're shown (_applyReaderDisplaySize)
 let readerAutoScrollSpeed = 150; // px/s: how fast auto-play reads on (the play buttons, K; _speedLabel)
@@ -218,7 +220,7 @@ let readerPageGap = 4;
 let readerProgressPosition = 'bottom';
 let readerAutoBarPosition = 'bottom';   // the auto-play bar: across the window's top or bottom (_placeAutoBar)
 let readerAutoPauseOnUp = true;         // going back up (a scroll, a page turned back) pauses auto-play
-let readerSmoothScroll = true;          // the strip glides to another page (_glideStripTo), or is there at once
+let readerSmoothScroll = true;          // keep the saved preference for strip glides and paged slides
 let _skipOverview = false;              // Settings → Reader: open a series straight to reading (the library reads it)
 // Cached pages know their true aspect ratio before the first render where their header could be read
 // (_takeDimensions), and otherwise learn it as they decode. Missing-page slots share one baseline
@@ -259,7 +261,14 @@ const _translateAsText = () => _showTranslated() && translateDisplay === 'text';
 // Bubble overlays back two displays: study mode's revealable bubbles, and the translate view's
 // text over the inpainted page (DOM text, or the balloons' text layers of a page kept as them).
 const _bubbleLayersOn = () => studyMode || _showTranslated();
-const _variantKey = (page) => page?.url ? `${pageVariant(_showTranslated(), translateDisplay)}:${page.url}` : '';
+// When both sides use selectable text, Study and translation can share
+// the same decoded clean page. A page without a background stays original.
+function _studyBackground(page) {
+  if (!studyMode || !page?.url) return false;
+  const prefs = studyPrefs(), study = studyFor(page.url);
+  return prefs.original === 'text' && prefs.display === 'text' && !!study?.bg && !!study.bubbles?.length;
+}
+const _variantKey = (page) => page?.url ? `${_studyBackground(page) ? 'b' : pageVariant(_showTranslated(), translateDisplay)}:${page.url}` : '';
 let _libraryOpen = false;   // the library has answered (init); page reads wait for it
 let _stripGen  = 0; // bumped on every buildStrip call to cancel stale loads
 
@@ -284,12 +293,12 @@ function _loadStudy(lists = null) {
 }
 
 // The stored bytes the current variant asks for (reader-opening.js pageSource).
-const _variantSrc = (record) => pageSource(record, _showTranslated(), translateDisplay);
+const _variantSrc = (record, page) => (_studyBackground(page) && record.studyBg) || pageSource(record, _showTranslated(), translateDisplay);
 // The pictures of a page's record a read to show it asks the library for (api.pages.get): the one the view
 // shows, and the study pictures where its layers show them (study mode; a translation kept as its balloons'
 // text layers), as the study list tells. All of them where the list isn't read yet.
 function _picturesFor(page) {
-  if (studyMode) return ['blob', 'studyBg', 'texts'];
+  if (studyMode) return _studyBackground(page) ? ['studyBg'] : ['blob', ...studyPictures()];
   if (!_showTranslated()) return ['blob'];
   if (!_studyLoaded) return undefined;
   const study = studyFor(page.url);
@@ -322,7 +331,7 @@ async function _readPageUrl(page, key, current) {
     record = await api.pages.get(page.gid, page.pageNum, page.url, _picturesFor(page)).catch(() => null); if (_rsStopped) return;
     // The picture the view shows not among those read (the record says what the study list didn't: a
     // translation since): read again whole.
-    if (record && _variantSrc(record) === true) { record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return; }
+    if (record && _variantSrc(record, page) === true) { record = await api.pages.get(page.gid, page.pageNum, page.url).catch(() => null); if (_rsStopped) return; }
   }
   finally { _pageReadsInFlight--; }
   // Its study pictures come with it where its layers show them, held before any layer of the page is
@@ -332,7 +341,7 @@ async function _readPageUrl(page, key, current) {
   if (!current()) return pageBlobUrl(page);
   notePictures(page.url, record);
   if (record && record.translated == null && record.studyBg == null) _readPlain.add(page.url); else _readPlain.delete(page.url);
-  const src = record ? _variantSrc(record) : null;
+  const src = record ? _variantSrc(record, page) : null;
   const blob = await imageToBlob(src); if (_rsStopped) return;
   if (!current()) return pageBlobUrl(page);
   const url = blob ? URL.createObjectURL(blob) : '';
@@ -621,6 +630,7 @@ const _whenDecoded = (urls) => urls.every(u => !u || _isHeld(u)) ? null : _decod
 // (translate view). The rest only load when a bubble is revealed.
 function _overlayImageUrls(pageNum) {
   const page = pages[pageNum - 1];
+  if (_studyBackground(page)) return [];
   const study = page?.url && _bubbleLayersOn() ? studyFor(page.url) : null;
   const urls = study && _layerUrls(page.url);
   if (!urls) return [];
@@ -641,7 +651,7 @@ function _pageHasOverlay(p) {
   return studyMode ? study.bubbles?.length > 0 : !!translationView(study, translateDisplay).overlay;
 }
 // The faces page p's text is lettered in, asked for: null when they are ready (or it has none).
-const _pageFaces = (p) => (_pageHasOverlay(p) ? facesReady(pages[p - 1].url) : null);
+const _pageFaces = (p) => (_pageHasOverlay(p) ? facesReady(pages[p - 1].url, studyMode) : null);
 // A face is fetched once and kept (study-fonts.js); the first time, a page waits this long at most for
 // it, and then shows with its text held unseen until the face is in (_buildStudyText).
 const FACE_WAIT_MS = 1000;
@@ -712,7 +722,13 @@ function _leadTurns() {
   if (_overlayPictures(currentPage)) return 0;
   const turns = rate * (_rend.serviceMs() || 250) / 1000;
   // (the strip's at most what its window reads ahead, URL_EVICT_BEYOND)
-  return turns >= 1 ? Math.min(mode === 'strip' ? URL_EVICT_BEYOND / 2 : Infinity, Math.ceil(turns * LEAD_MARGIN) + 1) : 0;
+  if (turns < 1) return 0;
+  const lead = Math.ceil(turns * LEAD_MARGIN) + 1;
+  if (mode === 'strip') return Math.min(URL_EVICT_BEYOND / 2, lead);
+  // Aiming beyond the end of a chapter left every remaining job waiting
+  // until the landing timeout, including the one at the end itself.
+  const left = _pageDir > 0 ? pages.length - currentPage : currentPage - 1;
+  return Math.min(lead, mode === 'double' ? Math.floor(left / 2) : left);
 }
 // Turns from what is shown to page p in the direction of travel (0: shown; below 0: passed).
 function _turnsTo(p) {
@@ -739,7 +755,11 @@ function _copyRank(u) {
     // passes a row in a few milliseconds, and a row asked for at the aim is behind it by the time a
     // worker is free.)
     const k = (idx + 1 - currentPage) * _stripDir, lead = _leadTurns();
-    if (lead) return k < 0 ? -1 : k < _turnRate() * (_rend.serviceMs() || 250) / 1000 ? Infinity : Math.abs(k - lead);
+    if (lead) {
+      const earliest = stripLead(_turnRate() * (_rend.serviceMs() || 250) / 1000,
+        currentPage, _viewBase + 1, _viewCount, _stripDir, lead);
+      return k < 0 ? -1 : k < earliest ? Infinity : Math.abs(k - lead);
+    }
     return k >= 0 ? k : -2 * k;
   }
   if (mode !== 'single' && mode !== 'double') return 0;
@@ -857,7 +877,9 @@ function _keepCopiesNear(n) {
     return (d >= -behind && d <= ahead) || shown.includes(p) || (!_barPress && (p - at) * (n - p) > 0 && (n - at) * _pageDir > 0) || _preloadPages.has(p);
   };
   for (const u of [..._decoded.keys()]) if (!keep(u)) _decoded.delete(u);
-  if (_displaySizeOn()) _rend.keepOnly(keep);
+  // Retain already decoded copies for an immediate reversal, inside the
+  // existing cache limit. No extra read or full-size decode for this.
+  if (_displaySizeOn()) _rend.keepOnly(keep, _turnRate() >= 10 ? 32 * 2 ** 20 : 0);
   _noteLoaded();
 }
 
@@ -934,7 +956,8 @@ function _pagesShownAt(n) {
   const shown = [];
   for (let i = n - 1 - _viewBase, h = 0; i >= 0 && i < _viewCount && h < window.innerHeight; i++) {
     shown.push(_viewBase + i + 1);
-    h += _stripWraps[i].offsetHeight;
+    h += _rowHeight(i);
+    if (_rowAfter(i) === i + 2) shown.push(_viewBase + ++i + 1);
   }
   return shown.length ? shown : [n];
 }
@@ -1262,6 +1285,7 @@ const modeToggle    = document.getElementById('modeToggle');
 const modeSingle    = document.getElementById('modeSingle');
 const modeDouble    = document.getElementById('modeDouble');
 const modeStrip     = document.getElementById('modeStrip');
+const modeDoubleStrip = document.getElementById('modeDoubleStrip');
 const thumbBtn      = document.getElementById('thumbBtn');
 const viewToggle    = document.getElementById('viewToggle');   // translate ⇄ study segmented toggle
 const translateSeg  = document.getElementById('translateSeg');
@@ -1436,7 +1460,6 @@ async function init() {
   _applyReaderFitMaxWidth(saved.readerFitMaxWidth || FIT_WIDTH_MAX, false);
   _applyReaderFitMode(saved.readerFitMode || 'off', false);
   // Both directions start from the single reading direction they were split from.
-  _applyReaderNavDirection(saved.readerNavDirection || saved.readerDirection || 'ltr', false);
   _applyReaderPageDirection(saved.readerPageDirection || saved.readerDirection || 'ltr', false);
   _applyReaderCoverOffset(saved.readerCoverOffset === true, false);
   _applyReaderDebugLoaded(saved.readerDebugLoaded === true, false);
@@ -1480,6 +1503,7 @@ async function init() {
   if (startCh.id === gid) _takeDimensions(startCh, o.dims);   // (the sizes read are the opened gallery's)
   loadingScreen.style.display = 'none';
   setMode(saved.readerMode || 'strip', true);
+  _gestures.open(saved);
   goTo(currentPage, true);
   _urlLive = true;
   _syncUrl();
@@ -1584,7 +1608,7 @@ function _handlePageStored(event) {
     if (localIdx >= 0 && localIdx < _viewCount) {
       _stripWraps[localIdx]?.classList.remove('page-placeholder');
       if (localIdx >= _winLo && localIdx <= _winHi) {
-        void _mountOne(localIdx, _stripGen, false);
+        void _mountOne(localIdx, _stripGen);
       }
     }
   } else {
@@ -1681,6 +1705,7 @@ function _resizeChapters(sizes) {
 // to }) after their old last rows — before any chapter divider — then renumber every row. Rows on
 // screen keep their element and image. Chapters outside the strip's scope have no rows to grow.
 function _growStripRows(grown) {
+  if (doubleStrip) { buildStrip(); return; }
   ++_stripGen;               // in-flight loads were aimed at the old row indices
   _stripAnnouncedPage = -1;
   // Find every target row first: inserted rows carry new numbers that an old one may share.
@@ -1731,7 +1756,7 @@ _rsDisposers.push(platform.jobs.subscribe((event) => {
   else if (event?.type === 'TRANSLATION_STORED') {
     const gid = String(event.gid), ch = _chapters.find(c => String(c.id) === gid);
     const p = ch && pages[ch.start + event.pageNum - 1];
-    if (p && String(p.gid) === gid) void _liveStudy(gid, event.pageNum, p.url, event.job);
+    if (p && String(p.gid) === gid) void _liveStudy(gid, event.pageNum, p.url, event.job, event.part);
   }
   else if (event?.kind === 'translate') _onTranslateEvent(event);
 }));
@@ -1849,18 +1874,31 @@ async function _liveTranslations(gid) {
   }
   if (!near.length) return;
   const now = await Promise.all(near.map(p => api.pages.get(p.gid, p.pageNum, p.url, []).catch(() => null))); if (_rsStopped) return;
-  const urls = new Set(near.filter((p, k) => now[k] && (now[k].translated != null || now[k].studyBg != null)).map(p => p.url));
+  const urls = new Set(), records = [];
+  near.forEach((p, k) => {
+    if (!_readPlain.has(p.url) || (now[k]?.translated == null && now[k]?.studyBg == null)) return;
+    urls.add(p.url);
+    const rec = studyRecord(p.url, now[k]);
+    if (rec) records.push(rec);
+  });
   if (!urls.size) return;
   urls.forEach(u => _readPlain.delete(u));
-  await _refreshTranslations(gid, urls);
+  await _refreshTranslations(gid, urls, new Map([[gid, records]]));
 }
 
-const _liveStudy = liveStudyPages(async (gid, n, url, study) => {
-  if (_rsStopped) return;
+function _liveVisible(url) {
+  if (_rsStopped || !_bubbleLayersOn()) return false;
+  if (mode === 'strip') return pages[currentPage - 1]?.url === url;
+  const at = _shownAt[mode] || currentPage;
+  return (mode === 'double' ? Object.values(_spreadAt(at)) : [at]).some(n => pages[n - 1]?.url === url);
+}
+const _liveStudy = liveStudyPages(async (gid, n, url, study, record) => {
+  const page = pages[_pageIdxByUrl.get(url)];
+  if (_rsStopped || !page || page.pageNum !== n || String(page.gid) !== gid) return;
   _readPlain.delete(url);
-  await _refreshTranslations(gid, new Set([url]), new Map([[gid, study ? [study] : []]]));
-});
-async function _refreshTranslations(gid, only = null, records = null) {
+  await _refreshTranslations(gid, new Set([url]), new Map([[gid, study ? [study] : []]]), record);
+}, (url, part) => _liveVisible(url) ? livePictures(part, studyMode, translateDisplay) : []);
+async function _refreshTranslations(gid, only = null, records = null, record = null) {
   const ch = _chapters.find(c => String(c.id) === gid);
   if (!ch) return;
   if (!records) ch.meta = (await api.meta.get(gid).catch(() => null)) || ch.meta;
@@ -1879,10 +1917,26 @@ async function _refreshTranslations(gid, only = null, records = null) {
     }
   }
   forgetStudy(urls);
-  await loadStudyRecords([gid], records); if (_rsStopped) return;
+  const loaded = loadStudyRecords([gid], records);
+  if (record) {
+    const url = urls.values().next().value;
+    if (_liveVisible(url)) {
+      const page = pages[_pageIdxByUrl.get(url)];
+      notePictures(url, record);
+      const blob = (_showTranslated() || _studyBackground(page)) && _variantSrc(record, page);
+      if (blob instanceof Blob) {
+        const src = URL.createObjectURL(blob);
+        _pageUrlCache.set(_variantKey(page), src);
+        _notePageUrl(src, page);
+      }
+    }
+  }
+  await loaded; if (_rsStopped) return;
   hasStudy = hasAnyStudy();
   _syncStudyAvailability();
-  setTimeout(() => stale.forEach(u => URL.revokeObjectURL(u)), 5000);   // after the swap has decoded
+  if (stale.length) setTimeout(() => {
+    for (const u of stale) { URL.revokeObjectURL(u); _rend.forget(u); _blobPage.delete(u); _decoded.delete(u); }
+  }, 5000);   // after the swap has decoded
   if (!_bubbleLayersOn()) return;
   if (mode === 'strip') {
     let mounted = false;
@@ -1896,7 +1950,7 @@ async function _refreshTranslations(gid, only = null, records = null) {
     const shown = mode === 'double' ? Object.values(_spreadAt(at)) : [at];
     if (!shown.some(n => urls.has(pages[n - 1]?.url))) return;
   }
-  await _redrawView();
+  await _redrawView(urls);
 }
 
 viewport.addEventListener('contextmenu', (e) => {
@@ -1908,34 +1962,30 @@ viewport.addEventListener('contextmenu', (e) => {
   void _openPageMenu(n, e.clientX, e.clientY);
 }, { signal: _rsSignal });
 
-// Double-page spreads are paired from each chapter's first page and never straddle a chapter
-// boundary (the transition card must appear before the next chapter's first page, not after it
-// has already been shown). The cover offset pairs from a blank page before the first page instead.
-// Returns the page number in each half of the spread holding page n — `lead` is read first — with
-// 0 for a white blank half: the page before the first (lead, with the cover offset), or the one
-// beside a chapter's lone last page (trail), which keeps that page on its own side instead of
-// shifting the pairing.
+// Pair pages within each chapter. The optional blank back of the cover
+// and a missing last partner both occupy the second slot in reading order.
+// A blank (0) is never a navigation target.
 function _spreadAt(n) {
   const ch = _chapters[_chapterAt(n)];
   const start = ch ? ch.start : 0;
   const end = ch ? ch.start + ch.count : pages.length;
-  const off = readerCoverOffset ? 1 : 0;
-  const lead = start + 1 - off + 2 * Math.floor((n - start - 1 + off) / 2);
-  return { lead: lead > start ? lead : 0, trail: lead + 1 <= end ? lead + 1 : 0 };
+  if (readerCoverOffset && n === start + 1) return { lead: n, trail: 0 };
+  const first = start + (readerCoverOffset ? 2 : 1);
+  const lead = first + 2 * Math.floor((n - first) / 2);
+  return { lead, trail: lead < end ? lead + 1 : 0 };
 }
 // Where goTo(n) settles: clamped to the series and, in double mode, on the first page of n's spread.
 function _landingPage(n) {
   n = Math.max(1, Math.min(pages.length, n));   // chapters are continuous; only the series clamps
-  if (mode !== 'double') return n;
-  const { lead, trail } = _spreadAt(n);
-  return lead || trail;
+  if (mode !== 'double' && !doubleStrip) return n;
+  return _spreadAt(n).lead;
 }
 // The raw target of one flip forward (dir 1) or back (−1): the adjacent page, or in double mode
 // the page just past the current spread on that side — goTo lands on the spread holding it.
-function _flipTarget(dir) {
-  if (mode !== 'double') return currentPage + dir;
-  const { lead, trail } = _spreadAt(currentPage);
-  return dir > 0 ? (trail || lead) + 1 : (lead || trail) - 1;
+function _flipTarget(dir, from = currentPage) {
+  if (mode !== 'double' && !doubleStrip) return from + dir;
+  const { lead, trail } = _spreadAt(from);
+  return dir > 0 ? (trail || lead) + 1 : lead - 1;
 }
 // Jump to a merged page number in whatever the current mode is: strip lands there instantly
 // (re-scoping a chapter-only strip if needed), page modes flip straight there — no transition page.
@@ -2115,7 +2165,8 @@ function _scrollEnd() {
   return Math.max(0, Math.floor(document.documentElement.scrollHeight - Math.max(window.innerHeight, _vhProbe.getBoundingClientRect().height)));
 }
 
-function _scrollPageModeToStart() {
+function _scrollPageModeToStart(nav) {
+  if (nav.keepY != null) { window.scrollTo(window.scrollX, nav.keepY); return; }
   if (!readerPinned) _hideReaderNav();
   const navH = topbar?.offsetHeight || parseInt(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h'), 10) || 54;
   const inner = mode === 'double' ? doubleInner : mode === 'single' ? singleInner : null;
@@ -2126,7 +2177,7 @@ function _scrollPageModeToStart() {
 
 function _scrollPageModeToStartSoon(nav) {
   requestAnimationFrame(() => {
-    if (nav.token === _pageNavReady.token && mode !== 'strip') _scrollPageModeToStart();
+    if (nav.token === _pageNavReady.token && mode !== 'strip') _scrollPageModeToStart(nav);
   });
 }
 
@@ -2154,6 +2205,7 @@ function _onTheWay(m, n, spread, urls) {   // spread: [lead, trail], urls alongs
 // Put the page (or the spread) at n on screen with its overlays, in one task: the picture and its text
 // paint in the same frame. Returns the pictures shown.
 function _putPages(m, n, lead, trail, [lUrl, rUrl], nav) {
+  _textLayers.clear();
   let imgs;
   if (m === 'single') {
     imgs = [mainImg];
@@ -2166,20 +2218,22 @@ function _putPages(m, n, lead, trail, [lUrl, rUrl], nav) {
     doubleInner.classList.toggle('right-placeholder', _showSpreadHalf(imgRight, trail, rUrl));
   }
   _shownAt[m] = n;
-  _scrollPageModeToStart();
+  _scrollPageModeToStart(nav);
   if (_bubbleLayersOn()) _refreshBubbleLayers();
   else if (document.body.classList.contains('study-bubbles-active')) _clearBubbleLayers();
   return imgs;
 }
 
-async function goTo(n, skipDivider = false) {
+async function goTo(n, skipDivider = false, slide = null, keepY = null) {
+  if (!slide?.offset || _slide?.finishing) _endSlide();
   if (!pages.length) return;
   if (!skipDivider && _interceptPageDivider(n)) return;   // boundary flips show the transition page
   // A flip past the series' first or last page lands where it already is: leave the page and its
   // overlays alone rather than rebuilding them in place.
   if (!skipDivider && _pageDivider === null && mode !== 'strip' && _landingPage(n) === currentPage) return;
   if (_pageDivider !== null) _hidePageDivider();          // any other navigation dismisses it
-  const nav = _beginPageNav();
+  let nav = _beginPageNav();
+  if (keepY != null) nav = { ...nav, keepY };
   n = _landingPage(n);
   _noteTurn(currentPage, n);
   currentPage = n;
@@ -2204,14 +2258,14 @@ async function goTo(n, skipDivider = false) {
     _thumbsFollowPage(n - 1);
 
     if (mode === 'single' || mode === 'double') {
-      const m = mode;
+      const m = mode, offset = readerCoverOffset;
       _warmNeighbors(n);
       const { lead, trail } = m === 'double' ? _spreadAt(n) : { lead: n, trail: 0 };
       const urls = await Promise.all([lead, trail].map(p => p ? pageBlobUrl(pages[p - 1]) : '')); if (_rsStopped) return;
       const shown = [lead, trail].filter(Boolean);
       const together = shown.some(_pageHasOverlay);
       // Turned faster than its copy is made: shown once it is, as a page with text is (step I).
-      const hold = together || (_leadTurns() > 0 && urls.some(u => u && _renditionBox(u)));
+      const hold = slide || together || (_leadTurns() > 0 && urls.some(u => u && _renditionBox(u)));
       if (mode !== m || (currentPage !== n && !hold)) return;
       const all = [...urls, m === 'double' && !(lead && trail) ? _defaultBlankSrc() : '', ...shown.flatMap(_overlayImageUrls)];
       // Turned to while turning fast, with none of its pictures under way (read ahead aims past it): it will be
@@ -2223,21 +2277,28 @@ async function goTo(n, skipDivider = false) {
       const faces = together ? _facesOf(shown) : null;
       if (hold && (pic || faces)) {
         const ready = Promise.all([pic, faces && _atMost(faces, FACE_WAIT_MS)]);
-        await (together ? ready : Promise.race([ready, _landed()])); if (_rsStopped) return;
+        await (together || slide ? ready : Promise.race([ready, _landed()])); if (_rsStopped) return;
         // (on the way only with its copies made: one let go, passed before it was begun, isn't)
         if (mode !== m || (currentPage !== n && !(_onTheWay(m, n, [lead, trail], urls) && all.every(u => !u || !_renditionBox(u) || _isHeld(u))))) return;
       }
+      if (currentPage !== n && !_onTheWay(m, n, [lead, trail], urls)) return;
+      if ([lead, trail].some((p, i) => p && urls[i] && _pageUrlCache.get(_variantKey(pages[p - 1])) !== urls[i])) return;
+      if (slide && nav.token === _pageNavToken && _shownAt[m] && _shownAt[m] !== n) {
+        await _finishSlide(slide, n, urls);
+        if (_rsStopped || mode !== m || nav.token !== _pageNavToken) return;
+        if ([lead, trail].some((p, i) => p && urls[i] && _pageUrlCache.get(_variantKey(pages[p - 1])) !== urls[i])) return;
+      }
+      if (m === 'double' && offset !== readerCoverOffset) return;
       const imgs = _putPages(m, n, lead, trail, urls, nav);
       if (pic && !hold) { await pic; if (_rsStopped) return; }   // (its decode, not asked again of the page shown)
       await _waitForImgLayout(imgs); if (_rsStopped) return;
-      if (currentPage !== n || mode !== m) return;
-      if (m === 'double') {
-        if (!lead) _shapeBlankLike(imgLeft, imgRight);
-        if (!trail) _shapeBlankLike(imgRight, imgLeft);
-      }
-      _scrollPageModeToStart();
+      if (currentPage !== n || mode !== m || nav.token !== _pageNavToken) return;
+      if (m === 'double' && !trail) _shapeBlankLike(imgRight, imgLeft);
+      _scrollPageModeToStart(nav);
+      _gestures.sync();
     }
   } finally {
+    if (slide && nav.token === _pageNavToken && _slide?.n === n && !_slide.finishing) _endSlide();
     _finishPageNav(nav);
   }
   if (currentPage === n) _announceCurrentPage();
@@ -2270,7 +2331,7 @@ function _renderScrubSegments(ch) {
 // long chapter moves the page every frame.
 let _scrubShown = null;   // [first, last] local segments marked active
 function _updateScrubSegments(ch) {
-  const spread = mode === 'double' && _pageDivider === null ? _spreadAt(currentPage) : null;
+  const spread = (mode === 'double' || doubleStrip) && _pageDivider === null ? _spreadAt(currentPage) : null;
   const shown = spread ? [spread.lead, spread.trail].filter(Boolean) : [currentPage];
   const base = ch ? ch.start + 1 : 1;
   const first = Math.min(...shown) - base, last = Math.max(...shown) - base;
@@ -2290,10 +2351,7 @@ function updateCounter() {
   const chIdx = _chapterAt(currentPage);
   if (chIdx !== _curChIdx) _applyChapterChrome(chIdx);
   const ch = _chapters[chIdx];
-  const label = ch
-    ? `${formatCount(currentPage - ch.start)} / ${formatCount(ch.count)}`
-    : `${formatCount(currentPage)} / ${formatCount(pages.length)}`;
-  pageCounter.textContent = label;
+  pageCounter.firstChild.nodeValue = `${formatCount(currentPage - (ch?.start || 0))} / ${formatCount(ch?.count ?? pages.length)}`;
   _syncSideChapter();
   _updateScrubSegments(ch);
   _scheduleThumbWarm();   // the pages nearest the new one get their thumbnails next
@@ -2450,8 +2508,8 @@ function _setCurrentPageFromProportion(p) {
   const n = _viewCount;   // proportion is over the strip's scoped range, not the whole series
   if (!n) return;
   const at = Math.min(n - 1, Math.max(0, p * (n - 1)));
-  let row = Math.round(at);
-  if (row > Math.floor(at) && _stripRowShows(row) < _stripRowShows(row - 1)) row--;
+  const first = _rowFirst(Math.floor(at)), next = _rowAfter(first);
+  const row = next < n && at >= (first + next) / 2 && _stripRowShows(next) >= _stripRowShows(first) ? next : first;
   const pg = _viewBase + row + 1;
   if (pg === currentPage) return;
   _noteStripMove(currentPage, pg);
@@ -2773,7 +2831,18 @@ function _stripRowAt(y) {
     const mid = (lo + hi + 1) >> 1;
     if (_stripWraps[mid].offsetTop <= y) lo = mid; else hi = mid - 1;
   }
-  return lo;
+  return _rowFirst(lo);
+}
+function _rowFirst(i) { return doubleStrip && _stripWraps[i]?.previousElementSibling ? i - 1 : i; }
+function _rowAfter(i) { return doubleStrip && _stripWraps[i]?.nextElementSibling ? i + 2 : i + 1; }
+function _rowHeight(i) {
+  const wrap = _stripWraps[i];
+  return (doubleStrip ? wrap.parentElement : wrap).offsetHeight;
+}
+function _rowPosition(i, y, gap) {
+  const end = _rowAfter(i), top = _stripWraps[i].offsetTop;
+  const h = gap && end < _stripWraps.length ? _stripWraps[end].offsetTop - top : _rowHeight(i);
+  return i + (end - i) * Math.max(0, Math.min(1, (y - top) / Math.max(1, h)));
 }
 
 // How much of the screen (below a pinned header) strip row idx fills, in px.
@@ -2781,7 +2850,7 @@ function _stripRowShows(idx) {
   const wrap = _stripWraps[idx];
   if (!wrap) return 0;
   const top = window.scrollY + _pinOffset(), bottom = window.scrollY + window.innerHeight;
-  return Math.max(0, Math.min(bottom, wrap.offsetTop + wrap.offsetHeight) - Math.max(top, wrap.offsetTop));
+  return Math.max(0, Math.min(bottom, wrap.offsetTop + _rowHeight(idx)) - Math.max(top, wrap.offsetTop));
 }
 
 // Map scrollY → proportion via page index, not linear interpolation.
@@ -2793,6 +2862,7 @@ function _scrollYToProportion(scrollY) {
   const n = imgs.length;
   if (n < 2) return Math.max(0, Math.min(1, scrollY / Math.max(1, document.documentElement.scrollHeight - window.innerHeight)));
   const i = _stripRowAt(scrollY);
+  if (doubleStrip) return _rowPosition(i, scrollY, true) / (n - 1);
   if (i >= n - 1) {
     const last = imgs[n - 1];
     return (n - 1 + Math.max(0, Math.min(1, (scrollY - last.offsetTop) / Math.max(1, last.offsetHeight)))) / (n - 1);
@@ -2810,6 +2880,11 @@ function _proportionToScrollY(p) {
   const n = imgs.length;
   if (n < 2) return Math.round(p * Math.max(1, document.documentElement.scrollHeight - window.innerHeight));
   const scaled = Math.max(0, Math.min(n, p * (n - 1)));
+  if (doubleStrip) {
+    const first = _rowFirst(Math.min(n - 1, Math.floor(scaled))), end = _rowAfter(first);
+    const top = imgs[first].offsetTop, h = end < n ? imgs[end].offsetTop - top : _rowHeight(first);
+    return Math.round(top + (scaled - first) * h / (end - first));
+  }
   if (scaled > n - 1) return Math.round(imgs[n - 1].offsetTop + (scaled - (n - 1)) * imgs[n - 1].offsetHeight);
   const i = Math.min(n - 2, Math.floor(scaled));
   const frac = scaled - i;
@@ -2828,7 +2903,7 @@ function _scrubEndP() {
 // bar, where the strip's own end puts its last page (#stripView's padding).
 function _rowEndP(idx) {
   const row = _stripWraps[idx];
-  const y = row.offsetTop + row.offsetHeight + parseFloat(getComputedStyle(stripView).paddingBottom) - window.innerHeight;
+  const y = row.offsetTop + _rowHeight(idx) + parseFloat(getComputedStyle(stripView).paddingBottom) - window.innerHeight;
   return _scrollYToProportion(y + _pinOffset());
 }
 
@@ -3390,8 +3465,7 @@ function _settleSideNav() {
 }
 _settleSideNav();   // the first paint
 
-// X or N, or a double-click on the pages: hide the controls, or bring them back for good (the top
-// bar: unpin or pin it).
+// X, N and the menu zone toggle the side controls or pin and unpin the top bar.
 function _toggleControls() {
   if (readerNavLayout === 'side') applyReaderSidePin(!readerSidePinned);
   else applyReaderPin(!readerPinned);
@@ -3439,7 +3513,8 @@ topbar.addEventListener('pointerleave', (e) => {
 const SN_MODES = {
   single: { next: 'double', tip: 'kb.single', svg: SN_MODE_SVG.single },
   double: { next: 'strip',  tip: 'kb.double', svg: SN_MODE_SVG.double },
-  strip:  { next: 'single', tip: 'kb.strip',  svg: SN_MODE_SVG.strip },
+  strip:  { next: 'double-strip', tip: 'kb.strip', svg: SN_MODE_SVG.strip },
+  'double-strip': { next: 'single', tip: 'kb.double_strip', svg: SN_MODE_SVG['double-strip'] },
 };
 const SN_FIT_WIDTH  = snSvg('<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>');
 const SN_FIT_HEIGHT = snSvg('<path d="M12 2v20"/><path d="m8 18 4 4 4-4"/><path d="m8 6 4-4 4 4"/>');
@@ -3454,7 +3529,7 @@ function _snTip(btn, key) {
 }
 
 function _syncSideNav() {
-  const m = SN_MODES[mode] || SN_MODES.strip;
+  const m = SN_MODES[readingMode()] || SN_MODES.strip;
   snMode.innerHTML = m.svg;
   _snTip(snMode, m.tip);
   snTranslate.hidden = snStudy.hidden = !(_translateAvailable || hasStudy);
@@ -3500,7 +3575,7 @@ function _syncSideChapter() {
     snChPrev.disabled = _curChIdx <= 0;
     snChNext.disabled = _curChIdx >= _chapters.length - 1;
   } else {
-    snChNum.textContent = pageCounter.textContent;
+    snChNum.firstChild.nodeValue = pageCounter.textContent;
     snChTotal.textContent = '';
   }
   snChPrev.hidden = snChNext.hidden = !series;
@@ -3555,7 +3630,7 @@ snChaptersClose.addEventListener('click', _closeChapterList, { signal: _rsSignal
 document.addEventListener('pointerdown', (e) => {
   if (_chapterListOpen() && !e.target.closest?.('#snChapters, #snChLabel')) _closeChapterList();
 }, { capture: true, signal: _rsSignal });
-snMode.addEventListener('click', () => setMode((SN_MODES[mode] || SN_MODES.strip).next), { signal: _rsSignal });
+snMode.addEventListener('click', () => setMode((SN_MODES[readingMode()] || SN_MODES.strip).next), { signal: _rsSignal });
 snTranslate.addEventListener('click', () => setView(translateView ? 'off' : 'translate'), { signal: _rsSignal });
 snStudy.addEventListener('click', () => { if (hasStudy) setView(studyMode ? 'off' : 'study'); }, { signal: _rsSignal });
 snThumbs.addEventListener('click', () => setThumbsOpen(!thumbsOpen), { signal: _rsSignal });
@@ -3726,7 +3801,7 @@ function _autoPagesFrame(dt) {
   if (_autoShown >= time) {
     const next = _landingPage(_flipTarget(1));
     if (_pageDivider !== null || next === _landingPage(currentPage) || _chapterAt(next) !== _curChIdx) return false;   // its chapter's end
-    goTo(_flipTarget(1));
+    _turnPage(1);
     return true;
   }
   _placeAutoBar(_autoShown / time);
@@ -3747,7 +3822,7 @@ const _speedLabel = () => speedLabel(readerAutoScrollSpeed, mode);
 // stands is reader.css's, from the page bar's and the thumbnails' state.
 function _placeAutoBar(done) {
   autoBar.dataset.at = readerAutoBarPosition;
-  autoBar.classList.toggle('rtl', readerNavDirection === 'rtl');
+  autoBar.classList.toggle('rtl', _gestures.rtl());
   autoBarFill.style.transform = `scaleX(${done})`;
   autoBar.classList.add('show');
 }
@@ -3786,10 +3861,28 @@ let _winLo = 0, _winHi = -1, _winC = 0;   // the window's local rows and its cen
 let _winDir = 1;
 
 function _measureStripReach(row) {   // row: local index at the reading line
-  const perScreen = window.innerHeight / Math.max(1, _stripWraps[row]?.offsetHeight || window.innerHeight);
+  // Reach is counted in pages. Both halves must stay mounted even
+  // when a narrow screen shows several full rows at the same time.
+  const perScreen = (doubleStrip ? 2 : 1) * window.innerHeight / Math.max(1, _stripWraps[row]?.offsetHeight || window.innerHeight);
   _mountAhead = Math.max(4, Math.min(50, Math.ceil(MOUNT_AHEAD_SCREENS * perScreen)));
   _mountBehind = Math.max(2, Math.min(25, Math.ceil(MOUNT_BEHIND_SCREENS * perScreen)));
   _decodeAhead = Math.max(2, Math.min(_mountAhead, Math.ceil(DECODE_SCREENS * perScreen)));
+  // Tall native pages otherwise get only two turns of lead even when
+  // adjacent pictures fit. Charge both directions at full RGBA size.
+  // Only extend the normal window, and only with known page dimensions.
+  if (_decodeAhead >= 5 || !(navigator.deviceMemory >= 8 && navigator.hardwareConcurrency >= 8)) return;
+  let bytes = 0;
+  for (let d = 0; d <= Math.min(5, _mountAhead); d++) {
+    for (const k of d && d % 2 === 0 ? [d, -d / 2] : [d]) {
+      const idx = row + k * _winDir;
+      if (idx < 0 || idx >= _viewCount) continue;
+      const size = _naturalSize(_viewBase + idx + 1);
+      if (!size) return;
+      bytes += size[0] * size[1] * 4;
+    }
+    if (bytes > 192 * 2 ** 20) return;
+    _decodeAhead = Math.max(_decodeAhead, d);
+  }
 }
 
 // How far row i is from the reading row c, rows behind counting double: loads and decodes go ahead
@@ -3884,9 +3977,9 @@ function _stripLineAt(scaled) {
   if (mode !== 'strip' || !n || !stripView.classList.contains('active')) return null;
   const line = window.scrollY + _pinOffset();
   const lo = _stripRowAt(line);
-  const wrap = _stripWraps[lo], off = line - wrap.offsetTop, h = wrap.offsetHeight;
-  if (off >= h && lo < n - 1) {
-    const next = _stripWraps[lo + 1];
+  const wrap = _stripWraps[lo], off = line - wrap.offsetTop, h = _rowHeight(lo);
+  if (off >= h && _rowAfter(lo) < n) {
+    const next = _stripWraps[_rowAfter(lo)];
     return { wrap: next, frac: 0, px: line - next.offsetTop };
   }
   return scaled && off >= 0 && off < h ? { wrap, frac: off / h, px: 0 } : { wrap, frac: 0, px: off };
@@ -3894,7 +3987,7 @@ function _stripLineAt(scaled) {
 
 function _scrollStripLineTo(at) {
   if (!at?.wrap.isConnected || mode !== 'strip' || _glideEl) return;
-  const y = at.wrap.offsetTop + at.frac * at.wrap.offsetHeight + at.px - _pinOffset();
+  const y = at.wrap.offsetTop + at.frac * (doubleStrip ? at.wrap.parentElement : at.wrap).offsetHeight + at.px - _pinOffset();
   if (Math.abs(y - window.scrollY) >= 1) window.scrollTo(0, y);
   if (_scrubSetY !== null) _scrubSetY = window.scrollY;   // keeping the point isn't moving the page under a scrub
 }
@@ -3936,10 +4029,15 @@ function _releaseStripRow(idx) {
   _noteLoaded();
 }
 
-// Load one page into its strip slot. On a translation-view swap (swap=true) a visible page's
-// replacement is decoded BEFORE its src changes, so it never blanks. Bails out silently when the
-// pass was superseded or the window has already moved past this page.
-async function _mountOne(idx, gen, swap) {
+function _stripLayer(i, replace) {
+  const wrap = _stripWraps[i];
+  if (replace) _removeWrapBubbleLayer(wrap);
+  if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + i + 1);
+}
+
+// A mounted row without a variant is awaiting a replacement. Keep that
+// state on the row across scrolls that supersede this loading pass.
+async function _mountOne(idx, gen) {
   const page = pages[_viewBase + idx];
   const url = await pageBlobUrl(page); if (_rsStopped) return;
   if (_stripGen !== gen || !url) return;
@@ -3949,9 +4047,7 @@ async function _mountOne(idx, gen, swap) {
   const vk  = _variantKey(page);
   if (img.dataset.vk === vk && img.getAttribute('src') === url) {
     _mountedIdx.add(idx);
-    const wrap = _stripWraps[idx];
-    if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + idx + 1);
-    return;
+    return _stripLayer(idx);
   }
   // A page with text over it shows once its text's faces are in (FACE_WAIT_MS at most), picture and
   // text together.
@@ -3961,11 +4057,14 @@ async function _mountOne(idx, gen, swap) {
     if (_stripGen !== gen || idx < _winLo || idx > _winHi) return;
   }
   const near = _rowCost(idx, _winC) <= _decodeAhead;
-  if (swap && near && img.getAttribute('src')) {
-    if (!await _readyInBox(url, img)) {   // the replacement made ready before swapping in
-      const pre = new Image(); pre.src = url;
-      try { await pre.decode(); } catch {}
-    }
+  const previous = img.getAttribute('src');
+  if (previous && near) {
+    const layers = async () => {
+      if (!_bubbleLayersOn()) return;
+      await _readLayerPictures(page);
+      if (_stripGen === gen && !_rsStopped) await _whenDecoded(_overlayImageUrls(_viewBase + idx + 1));
+    };
+    await Promise.all([layers(), previous !== url && _readyInBox(url, img).then(ready => ready || _decodeFull(url))]);
     if (_rsStopped || _stripGen !== gen) return;
   }
   if (vk !== _variantKey(page) || url !== _pageUrlCache.get(vk)) return;
@@ -3973,13 +4072,12 @@ async function _mountOne(idx, gen, swap) {
   // browser would decode it whole as the row went by (some 100 ms a 28 MP page, on the threads the copies
   // need), and the row passes in a frame or two. Its copy shows over it once made.
   img.classList.toggle('rend-wait', !!_winLead && _displaySizeOn());
-  img.src = url;
+  if (previous !== url) img.src = url;
   img.dataset.vk = vk;
   _mountedIdx.add(idx);
   if (_displaySizeOn()) _rend.watch(img);
   _rend.show(img);   // a copy held at its box shows at once
-  const wrap = _stripWraps[idx];
-  if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + idx + 1);
+  _stripLayer(idx, previous);
   // (moving faster than copies are made, a copy waits its turn in the workers' queue, which orders them:
   // no load's place is held for it)
   if (near) { const made = _decodeRow(img); if (!_winLead) await made; }
@@ -3998,9 +4096,14 @@ function _decodeRow(img) {
     _decodeWaits.set(img, end);
     // At screen size: its copy, or (shown at or above its own size) the original.
     // (a copy let go, its row passed before it was begun: nothing else is asked for it)
-    const decoded = () => { _rowDecoded.set(img, src); _noteLoaded(); end(); };
+    const current = () => _decodeWaits.get(img) === end && img.getAttribute('src') === src;
+    const decoded = () => { if (current()) { _rowDecoded.set(img, src); _noteLoaded(); } end(); };
     const src = img.getAttribute('src');
-    if (_displaySizeOn()) _rend.render(img).then(ok => (ok || ok === null ? end() : (img.classList.remove('rend-wait'), img.decode().then(decoded, end))), end);
+    if (_displaySizeOn()) _rend.render(img).then(ok => {
+      if (ok !== false || !current()) { end(); return; }
+      img.classList.remove('rend-wait');
+      img.decode().then(decoded, end);
+    }, end);
     else img.decode().then(decoded, end);
   });
 }
@@ -4021,6 +4124,12 @@ function _syncStripWindow(swap = false, aim = currentPage) {
   _winDir = _glideEl?.isConnected && _glideBack ? _glideBack : _stripDir;
   _measureStripReach(c);
   _winLead = _leadTurns();
+  // When the projected decode is beyond this chapter, only read the
+  // endpoint's file. Mounting a dense layer here stalls a quick reversal.
+  const edge = _winDir > 0 ? _viewCount - 1 : 0;
+  if (_winLead > Math.abs(edge - c) && _mountsActive < STRIP_CONCURRENCY) {
+    void pageBlobUrl(pages[_viewBase + edge]).catch(() => {});
+  }
   const ahead = Math.max(_mountAhead, _winLead + _decodeAhead);
   const lo = _winLo = Math.max(0, c - (_winDir > 0 ? _mountBehind : ahead));
   const hi = _winHi = Math.min(_viewCount - 1, c + (_winDir > 0 ? ahead : _mountBehind));
@@ -4034,13 +4143,11 @@ function _syncStripWindow(swap = false, aim = currentPage) {
 
   for (const idx of [..._mountedIdx]) {
     const img = _stripImgs[idx];
-    if ((idx < lo || idx > hi) && _stripWraps[idx]?.querySelector(':scope > .bubble-layer')) {
-      _removeWrapBubbleLayer(_stripWraps[idx], pages[idx]?.url);
-    }
-    const far   = idx < lo - _mountAhead || idx > hi + _mountAhead;   // a whole reach outside the window
-    const stale = img.dataset.vk !== _variantKey(pages[_viewBase + idx]) && (idx < lo || idx > hi);
-    if (!far && !stale) continue;
-    _releaseStripRow(idx);
+    if (swap) delete img.dataset.vk;
+    if (idx >= lo && idx <= hi) continue;
+    const page = pages[_viewBase + idx];
+    if (idx < lo - _mountAhead || idx > hi + _mountAhead || img.dataset.vk !== _variantKey(page)) _releaseStripRow(idx);
+    else if (_stripWraps[idx]?.querySelector(':scope > .bubble-layer')) _removeWrapBubbleLayer(_stripWraps[idx], page?.url);
   }
   _evictFarUrls(_viewBase + c);
   // Pages at screen size: a row's copy is kept while it is within twice the decode reach, then let go (as the
@@ -4056,8 +4163,7 @@ function _syncStripWindow(swap = false, aim = currentPage) {
     if (img.getAttribute('src') && img.dataset.vk === _variantKey(pages[_viewBase + i])) {
       // Already mounted: re-warm the decode cache near the viewport (no-op when still resident).
       if (_rowCost(i, c) <= _decodeAhead) { if (_displaySizeOn()) _rend.render(img); else img.decode().catch(() => {}); }
-      const wrap = _stripWraps[i];
-      if (_bubbleLayersOn() && wrap && !wrap.querySelector(':scope > .bubble-layer')) _renderBubbleLayer(wrap, _viewBase + i + 1);
+      _stripLayer(i);
       continue;
     }
     if (_rowCost(i, c) < Infinity) pending.push(i);
@@ -4069,7 +4175,7 @@ function _syncStripWindow(swap = false, aim = currentPage) {
     while (_mountsActive < STRIP_CONCURRENCY && at < pending.length) {
       const idx = pending[at++];
       _mountsActive++;
-      _mountOne(idx, gen, swap).finally(() => { _mountsActive--; if (!_rsStopped) _stripPump?.(); });
+      _mountOne(idx, gen).finally(() => { _mountsActive--; if (!_rsStopped) _stripPump?.(); });
     }
   }
   _stripPump = next;
@@ -4104,7 +4210,7 @@ function _scheduleStripAnnounce() {
 // While a glide is on its way (a jump from the bar or the thumbnails, a page step), the window aims at
 // where it's going, not at the pages it passes: the destination loads while the glide travels, and
 // a fast glide flying past pages doesn't hold it back.
-const _stripAim = () => (_glideEl?.isConnected ? Number(_glideEl.dataset.page) : currentPage);
+const _stripAim = () => (_glideEl !== stripView && _glideEl?.isConnected ? Number(_glideEl.dataset.page) : currentPage);
 
 function _scheduleStripSync() {
   if (mode !== 'strip') return;
@@ -4188,6 +4294,23 @@ function _reshapeRows() {
   }, false);
 }
 
+// Reparent the existing wraps so changing the offset keeps decoded
+// images and selectable lettering. A chapter card always starts a new row.
+function _pairStrip() {
+  const fragment = document.createDocumentFragment();
+  let row;
+  for (const el of stripView.querySelectorAll('.page-wrap, .chapter-divider')) {
+    if (!el.dataset.page) { fragment.append(el); row = null; continue; }
+    const n = Number(el.dataset.page);
+    if (!row || _spreadAt(n).lead === n) {
+      row = document.createElement('div');
+      row.className = 'strip-spread';
+      fragment.append(row);
+    }
+    row.append(el);
+  }
+  stripView.replaceChildren(fragment);
+}
 function buildStrip() {
   ++_stripGen;               // cancel in-flight loads aimed at the previous strip DOM
   _stripAnnouncedPage = -1;  // re-scope / re-enter re-arms the position broadcast
@@ -4218,6 +4341,7 @@ function buildStrip() {
     }
   }
   stripView.appendChild(fragment);
+  if (doubleStrip) _pairStrip();
   _stripWraps = [...stripView.querySelectorAll('.page-wrap')];
   _stripImgs  = _stripWraps.map(w => w.firstElementChild);
 
@@ -4227,12 +4351,6 @@ function buildStrip() {
 }
 
 // ── Mode switching ──
-function _applyReaderNavDirection(next, persist = true) {
-  readerNavDirection = next === 'rtl' ? 'rtl' : 'ltr';
-  if (persist) platform.kv.set({ readerNavDirection });
-  _syncReaderSettingsUI();
-}
-
 function _applyReaderPageDirection(next, persist = true) {
   readerPageDirection = next === 'rtl' ? 'rtl' : 'ltr';
   document.body.classList.toggle('reader-page-rtl', readerPageDirection === 'rtl');
@@ -4245,13 +4363,24 @@ function _applyReaderPageDirection(next, persist = true) {
 // new spread would land on that spread's first page and walk back a page with every press.
 let _coverAnchor = 0;
 function _applyReaderCoverOffset(on, persist = true) {
-  const shown = mode === 'double' && _pageDivider === null ? _spreadAt(currentPage) : null;   // old pairing
+  const shown = (mode === 'double' || doubleStrip) && _pageDivider === null ? _spreadAt(currentPage) : null;   // old pairing
   readerCoverOffset = !!on;
   if (persist) platform.kv.set({ readerCoverOffset });
   _syncReaderSettingsUI();
   if (!shown) return;
   if (!_coverAnchor || (_coverAnchor !== shown.lead && _coverAnchor !== shown.trail)) _coverAnchor = currentPage;
-  goTo(_coverAnchor, true);
+  if (doubleStrip) {
+    const wrap = _stripWraps[_coverAnchor - _viewBase - 1], top = wrap.offsetTop;
+    _stopStripGlide();
+    _pairStrip();
+    window.scrollBy(0, wrap.offsetTop - top);
+    currentPage = _landingPage(_coverAnchor);
+    _lastSyncCenter = Infinity;
+    _syncStripWindow();
+    updateCounter();
+    return;
+  }
+  goTo(_coverAnchor, true, null, window.scrollY);
 }
 
 // ── Debug: loaded pages on the bar (Reader settings → Debug) ──
@@ -4376,6 +4505,7 @@ function _applyReaderPauseOnUp(on) {
 }
 
 function _applyReaderSmoothScroll(on) {
+  if (!on) _endSlide();
   readerSmoothScroll = !!on;
   platform.kv.set({ readerSmoothScroll });
   _syncReaderSettingsUI();
@@ -4407,6 +4537,7 @@ function _rebuildStripInPlace() {
   _stripLine = _stripLineAt(true);
 }
 function _applyTranslateDisplay(next) {
+  _textLayers.clear();
   translateDisplay = next === 'text' ? 'text' : 'image';
   platform.kv.set({ readerTranslateDisplay: translateDisplay });
   if (_showTranslated()) _redrawView();
@@ -4420,9 +4551,11 @@ const STUDY_PREF_KEYS = {
   furigana: (v) => ({ readerFurigana: v ? 'on' : 'off' }),
 };
 function _applyStudyPref(key, value) {
+  _textLayers.clear();
   setStudyPrefs({ [key]: value });
   platform.kv.set(STUDY_PREF_KEYS[key](value));
-  if (_bubbleLayersOn()) _refreshBubbleLayers();
+  if (studyMode) _redrawView();
+  else if (_bubbleLayersOn()) _refreshBubbleLayers();
   _syncReaderSettingsUI();
 }
 function _applySkipOverview(skip) {
@@ -4435,11 +4568,18 @@ let _modeApplied = false;
 function setMode(m, skipAnim) {
   // Already in this mode (e.g. pressing 3 repeatedly) → no-op, so we don't rebuild the view
   // and make it jitter. The very first call always runs (the view isn't built yet).
-  if (_modeApplied && m === mode) return;
+  if (_modeApplied && m === readingMode()) return;
+  if (_modeApplied) modeToast(m);
+  _textLayers.clear();
   _modeApplied = true;
   _hidePageDivider();   // never carry a transition page across modes
 
-  mode = m;
+  _stopStripGlide();
+  doubleStrip = m === 'double-strip';
+  mode = m = doubleStrip ? 'strip' : m;
+  if (doubleStrip && pages.length) currentPage = _landingPage(currentPage);
+  _endSlide();
+  _gestures.sync();
   _syncTopButtons();
   setAutoScroll(false);   // a new reading mode stops auto-play
   document.documentElement.classList.add('reader-scroll');
@@ -4455,13 +4595,15 @@ function setMode(m, skipAnim) {
 
   // Slide the reading-mode toggle to the active mode.
   if (m !== 'strip') lastPageMode = m;
-  platform.kv.set({ readerMode: m, readerLastPageMode: lastPageMode });
+  platform.kv.set({ readerMode: readingMode(), readerLastPageMode: lastPageMode });
   _updateModeToggle();
 
   if (m === 'strip') {
     buildStrip();
     updateCounter();   // a spread's two pages were the current page; now just the one
-    if (!skipAnim) requestAnimationFrame(_scrollStripToCurrent);
+    // Restore the new row before a scroll event can interpret the old
+    // layout's offset as a turn, especially when alternating both strips.
+    if (!skipAnim) _scrollStripToCurrent();
   } else {
     // The strip, hidden now, stops loading and lets its pages go: it's built afresh on coming back.
     ++_stripGen;
@@ -4534,7 +4676,7 @@ function _eventDominantWheelDelta(e) {
 function _stripJumpTo(n) {
   if (!pages.length) return false;
   _stopScrubEase();
-  n = Math.max(1, Math.min(pages.length, n));
+  n = _landingPage(n);
   currentPage = n;
   if (n <= _viewBase || n > _viewBase + _viewCount) buildStrip();
   updateCounter();        // applies the new chapter's chrome, which re-scopes the thumbnails
@@ -4565,12 +4707,13 @@ function _stopStripGlide() {
   document.documentElement.classList.remove('reader-strip-gliding');
 }
 
+let _tapY = 0;
 function _glideStripTo(el) {
   _stopScrubEase();   // a scrub that ended easing gives way to the new destination
   // Smooth page scrolling off (Reader settings), or less motion asked for: there at once.
   if (!readerSmoothScroll || matchMedia('(prefers-reduced-motion: reduce)').matches) { _stopStripGlide(); el.scrollIntoView(); return; }
   _glideEl = el;
-  const away = el.getBoundingClientRect().top - _pinOffset();
+  const away = el === stripView ? _tapY - window.scrollY : el.getBoundingClientRect().top - _pinOffset();
   _glideBack = Math.abs(away) > DECODE_SCREENS * window.innerHeight ? -Math.sign(away) : 0;
   // The glide follows the target's live geometry. Automatic scroll anchoring as images load
   // would look like user scrolling to the cancellation check and strand a long jump midway.
@@ -4587,7 +4730,7 @@ function _stripGlideFrame(now) {
   const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   // A shorter loaded page can shrink the document and clamp the previous scroll offset.
   if (mode !== 'strip' || !_glideEl?.isConnected || Math.abs(window.scrollY - Math.min(_glideY, max)) > 2) { _stopStripGlide(); return; }
-  const target = Math.max(0, Math.min(max, window.scrollY + _glideEl.getBoundingClientRect().top - _pinOffset()));
+  const target = Math.max(0, Math.min(max, _glideEl === stripView ? _tapY : window.scrollY + _glideEl.getBoundingClientRect().top - _pinOffset()));
   const from = window.scrollY;
   // The first frame counts as one frame: no clock says how long ago the glide was asked for (the
   // next frame's timestamp can come before that moment in Chrome — the first step went backwards —
@@ -4610,11 +4753,17 @@ function _stripGlideFrame(now) {
 
 function _scrollStripToPage(n) {
   if (!pages.length) return false;
-  n = Math.max(1, Math.min(pages.length, n));
+  n = _landingPage(n);
   // Chapter-only strip: a target outside the scoped range re-scopes and lands instantly.
   if (n <= _viewBase || n > _viewBase + _viewCount) return _stripJumpTo(n);
   const t = stripView.querySelector(`[data-page="${n}"]`);
   if (!t) return false;
+  if (n !== currentPage && Math.sign(n - currentPage) !== _stripDir) {
+    // A discrete reverse turn overrides the previous scroll's velocity.
+    _stripDir = Math.sign(n - currentPage);
+    _scrollTrail.length = 0;
+    _lastSyncCenter = Infinity;
+  }
   _glideStripTo(t);
   _noteStripMove(currentPage, n);
   currentPage = n;
@@ -4631,7 +4780,7 @@ function _clickWheelPageNav(dir) {
   if (!pages.length) return false;
   if (mode === 'strip') {
     const base = _clickWheelNavPage ?? currentPage;
-    const rawNext = base + dir;
+    const rawNext = _flipTarget(dir, base);
     if (rawNext < 1 || rawNext > pages.length) return false;   // series edge — chapters are continuous
     if (_clickWheelNavSteps > 0 && _chapterAt(rawNext) !== _chapterAt(base)) return false;
     if (_scrollStripToPage(rawNext)) {
@@ -4675,13 +4824,6 @@ viewport.addEventListener('pointerdown', _armClickWheelNav, { capture: true, sig
 // whenever the press happened to land in that band.
 topbarReveal.addEventListener('pointerdown', _armClickWheelNav, { capture: true, signal: _rsSignal });
 
-viewport.addEventListener('click', (e) => {
-  if (!_clickWheelNavUsed) return;
-  _clickWheelNavUsed = false;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-}, { capture: true, signal: _rsSignal });
-
 window.addEventListener('wheel', (e) => {
   if (!_clickWheelNavHeld || (e.buttons !== 0 && !(e.buttons & 1))) return;
   const delta = _eventDominantWheelDelta(e);
@@ -4689,6 +4831,7 @@ window.addEventListener('wheel', (e) => {
   e.preventDefault();
   e.stopImmediatePropagation();
   _clickWheelNavUsed = true;
+  _gestures.cancel();
   _clickWheelNavDelta += delta;
   if (Math.abs(_clickWheelNavDelta) < _clickWheelNavStep(delta)) return;
   const dir = _clickWheelNavDelta > 0 ? 1 : -1;
@@ -4717,7 +4860,7 @@ window.addEventListener('wheel', (e) => {
   _fitWheelDelta += delta;
   if (Math.abs(_fitWheelDelta) < _clickWheelNavStep(delta)) return;
   _fitWheelDelta = 0;
-  goTo(_flipTarget(delta > 0 ? 1 : -1));
+  _turnPage(delta > 0 ? 1 : -1);
 }, { passive: false, capture: true, signal: _rsSignal });
 
 document.addEventListener('pointerup', _endClickWheelNav, { signal: _rsSignal });
@@ -4727,45 +4870,147 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) _endC
 
 // Forward (1) or back (−1) for a flip toward one side of the screen, per the navigation direction.
 function _sideDir(side) {
-  return (readerNavDirection === 'rtl') === (side === 'left') ? 1 : -1;
+  return _gestures.rtl() === (side === 'left') ? 1 : -1;
 }
 
-// Single/double: a click on the page turns it, its left half toward the left and its right half
-// toward the right (per the navigation direction). Only on the page: the screen beside it is left
-// alone, so a double-click there can hide the controls. With study bubbles on the page, its clicks
-// are theirs. A chapter's transition page fills the screen: a click anywhere but its card turns off it.
-// A click on the card is the card's alone, even once its button has taken the transition page away
-// (its next chapter button would otherwise land on that chapter's page 1, then turn on to page 2).
-function _pageFlipSideAt(e) {
-  if (mode === 'strip' || document.body.classList.contains('study-bubbles-active')) return null;
-  if (e.target.closest?.('.chd')) return null;
-  if (_pageDivider !== null) return e.clientX < window.innerWidth / 2 ? 'left' : 'right';
-  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-  for (const img of mode === 'single' ? [mainImg] : [imgLeft, imgRight]) {
-    const r = _fitItemForImg(img).getBoundingClientRect();
-    if (!r.width || !r.height) continue;
-    left = Math.min(left, r.left); right = Math.max(right, r.right);
-    top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom);
+function _canPan() {
+  return mode !== 'strip' && document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+}
+
+// The live page stays in its own row. The adjacent spread borrows the
+// already prepared pictures until the normal atomic handover in goTo.
+let _slide = null;
+function _endSlide() {
+  const s = _slide;
+  if (!s) return;
+  _slide = null;
+  cancelAnimationFrame(s.frame);
+  s.inner.style.translate = '';
+  s.inner.parentElement.style.overflow = '';
+  for (const img of s.images) { _rend.unwatch(img); _rend.unattach(img); }
+  for (const wrap of s.row.children) _removeWrapBubbleLayer(wrap);
+  s.clip.remove();
+  s.done?.();
+}
+_rsDisposers.push(_endSlide);
+window.addEventListener('resize', _endSlide, { signal: _rsSignal });
+
+function _slideTo(n, side, offset, urls) {
+  if (_slide && (_slide.n !== n || _slide.finishing)) _endSlide();
+  if (!_slide) {
+    const inner = mode === 'double' ? doubleInner : singleInner;
+    const clip = document.createElement('div'), row = document.createElement('div');
+    clip.className = 'turn-preview';
+    clip.inert = true;
+    clip.append(row);
+    viewport.append(clip);
+    const style = getComputedStyle(inner);
+    const top = _pinOffset();
+    row.style.cssText = 'position:absolute;display:flex;justify-content:center;inset-inline:0;gap:' + style.columnGap +
+      ';padding-inline:' + style.paddingLeft + ' ' + style.paddingRight + ';flex-direction:' + style.flexDirection;
+    inner.parentElement.style.overflow = 'clip';
+    _slide = { n, inner, clip, row, side, images: [], top, width: clip.clientWidth };
   }
-  if (!(e.clientX >= left && e.clientX <= right && e.clientY >= top && e.clientY <= bottom)) return null;
-  return e.clientX < (left + right) / 2 ? 'left' : 'right';
+  const s = _slide;
+  if (!s.images.length) {
+    const numbers = mode === 'double' ? Object.values(_spreadAt(n)) : [n];
+    const files = urls || numbers.map(p => p && _pageUrlCache.get(_variantKey(pages[p - 1])));
+    const sizes = numbers.map(p => p && _slotSize(p));
+    const ready = numbers.every((p, i) => !p || (sizes[i] && files[i] && _isHeld(files[i]) &&
+      !_pageFaces(p) && _overlayImageUrls(p).every(u => !u || _isHeld(u))));
+    if (ready) {
+      const height = Math.max(...sizes.map(b => b?.h || 0));
+      const room = parseFloat(getComputedStyle(s.inner.parentElement).minHeight);
+      s.row.style.top = (s.top + Math.max(0, (room - height) / 2)) + 'px';
+      numbers.forEach((p, i) => {
+        const box = sizes[i] || sizes[1 - i];
+        const wrap = document.createElement('div');
+        wrap.className = 'page-wrap';
+        wrap.style.cssText = 'flex:none;width:' + box.w + 'px;height:' + box.h + 'px';
+        s.row.append(wrap);
+        if (!p) { wrap.style.background = '#fff'; return; }
+        const img = new Image();
+        img.style.cssText = 'display:block;width:100%;height:100%';
+        img.src = files[i];
+        wrap.append(img);
+        s.images.push(img);
+        const page = pages[p - 1];
+        if (_bubbleLayersOn()) buildPageLayer(wrap, page.url, { study: studyMode, translateDisplay, mode,
+          srcMeta: _chapters[_chapterAt(p)]?.meta, cleanPageDrawn: _studyBackground(page) });
+      });
+      for (const img of s.images) _rend.show(img);
+    }
+  }
+  _moveSlide(s, offset);
+  return s;
+}
+function _moveSlide(s, offset) {
+  s.offset = offset;
+  const x = Math.round(offset * s.width * devicePixelRatio) / devicePixelRatio;
+  s.inner.style.translate = x + 'px';
+  s.row.style.translate = (x + s.side * s.width) + 'px';
+}
+function _settleSlide(s, end) {
+  const from = s.offset, duration = 90 + 115 * Math.abs(end - from);
+  s.finishing = true;
+  let start;
+  function frame(t) {
+    if (_slide !== s) return;
+    start ??= t;
+    const u = (t - start) / duration;
+    if (u >= 1) { _endSlide(); return; }
+    _moveSlide(s, end + (from - end) * (1 - u) ** 3);
+    s.frame = requestAnimationFrame(frame);
+  }
+  s.frame = requestAnimationFrame(frame);
+  return new Promise(done => { s.done = done; });
+}
+function _finishSlide(slide, n, urls) {
+  const s = _slideTo(n, slide.side, slide.offset, urls);
+  if (!s.images.length) { _endSlide(); return; }
+  return _settleSlide(s, -slide.side);
+}
+function _dragPage(dir, offset) {
+  if (!dir) {
+    if (_slide && !_slide.finishing) _settleSlide(_slide, 0);
+    return;
+  }
+  const n = _landingPage(_flipTarget(dir));
+  if (n === currentPage || _chapterAt(n) !== _chapterAt(currentPage) || _pageDivider !== null) { _endSlide(); return; }
+  _slideTo(n, dir * (_gestures.rtl() ? -1 : 1), offset);
 }
 
-// A double-click on the pages hides the controls, or brings them back for good (like X). Not on the
-// page in single/double, where those clicks were two page turns. Counted in pairs of quick clicks
-// rather than by dblclick, which fires once per run of them: double-clicking again straight away,
-// to toggle back, would otherwise do nothing until the pointer had rested.
-let _clickPairOpen = false;   // the last click began a pair; a quick next one completes it
-viewport.addEventListener('click', (e) => {
-  const side = _pageFlipSideAt(e);
-  if (side) goTo(_flipTarget(_sideDir(side)));
-  const open = _clickPairOpen;
-  _clickPairOpen = false;
-  if (side || !e.detail || e.target.closest?.('button, a, input, .bubble-box, .chd')) return;
-  if (e.detail === 1 || !open) { _clickPairOpen = true; return; }
-  window.getSelection()?.removeAllRanges();
-  _toggleControls();
-}, { signal: _rsSignal });
+function _turnPage(dir, offset = 0, held = false) {
+  if (mode === 'strip') {
+    _tapY = window.scrollY + dir * innerHeight * .75;
+    if (readerSmoothScroll && !matchMedia('(prefers-reduced-motion: reduce)').matches) _glideStripTo(stripView);
+    else { _stopStripGlide(); window.scrollTo(0, _tapY); }
+    return;
+  }
+  const n = _flipTarget(dir);
+  const slide = !held && _pageDivider === null && _landingPage(n) !== currentPage &&
+    _chapterAt(_landingPage(n)) === _chapterAt(currentPage) ? _gestures.slide(dir, offset) : null;
+  goTo(n, false, slide);
+}
+
+const _gestures = readerGestures({
+  viewport, signal: _rsSignal, save: obj => platform.kv.set(obj),
+  strip: () => mode === 'strip', animate: () => readerSmoothScroll,
+  boxes: () => {
+    let items;
+    if (mode === 'strip') {
+      const top = scrollY + _pinOffset();
+      items = _stripWraps.slice(_stripRowAt(top), _rowAfter(_stripRowAt(scrollY + innerHeight)));
+    } else items = mode === 'double' ? [imgLeft, imgRight] : [mainImg];
+    return items.map(el => el.getBoundingClientRect()).filter(r => r.bottom > _pinOffset() && r.top < innerHeight)
+      .map(r => [r.left, r.width]);
+  },
+  pan: _canPan, busy: () => thumbsOpen || _keysOpen || _settingsOpen || _rsStopped,
+  usedWheel: () => _clickWheelNavUsed, toggle: _toggleControls,
+  label: dir => t(dir ? dir > 0 ? 'kb.next' : 'kb.prev' : 'kb.hide_controls'),
+  drag: _dragPage, turn: _turnPage,
+});
+window.addEventListener('scroll', _gestures.refresh, { signal: _rsSignal, passive: true });
 
 // ── Page progress: pointing, pressing, dragging ──
 // Chapter-relative, like the counter: one segment per page of the chapter being read. Pointing
@@ -5027,8 +5272,8 @@ function _syncScrubView() {
 // The page in the strip at document y, as a fractional global index: 12.25 is a quarter of the way
 // down the 13th page.
 function _stripPageAt(y) {
-  const i = _stripRowAt(y), wrap = _stripWraps[i];
-  return _viewBase + i + Math.max(0, Math.min(1, (y - wrap.offsetTop) / Math.max(1, wrap.offsetHeight)));
+  const i = _stripRowAt(y);
+  return _viewBase + _rowPosition(i, y, false);
 }
 
 // What the screen shows, as [from, to] ranges in pages of `ch` (0 is its first page's top).
@@ -5063,15 +5308,17 @@ const _scrubViewResize = new ResizeObserver(_scheduleScrubView);
 
 // Reading-mode segmented toggle: each square selects its mode; the indicator slides across.
 function _updateModeToggle() {
-  modeToggle.dataset.state = mode;
+  modeToggle.dataset.state = readingMode();
   modeSingle.classList.toggle('active', mode === 'single');
   modeDouble.classList.toggle('active', mode === 'double');
-  modeStrip.classList.toggle('active', mode === 'strip');
+  modeStrip.classList.toggle('active', mode === 'strip' && !doubleStrip);
+  modeDoubleStrip.classList.toggle('active', doubleStrip);
   _syncSideNav();
 }
 modeSingle.addEventListener('click', () => setMode('single'), { signal: _rsSignal });
 modeDouble.addEventListener('click', () => setMode('double'), { signal: _rsSignal });
 modeStrip.addEventListener('click', () => setMode('strip'), { signal: _rsSignal });
+modeDoubleStrip.addEventListener('click', () => setMode('double-strip'), { signal: _rsSignal });
 
 // Back to top (the classic button, the rail's last one): the strip glides to its top, the way a jump
 // does, and auto-play makes way for the glide (_autoScrollFrame). Going back up pauses auto-play,
@@ -5114,13 +5361,15 @@ viewport.addEventListener('click', (e) => {
 // Decode a whole spread and its overlays before replacing any of the visible
 // layers. Another switch, a new page result or navigation can overtake this work.
 let _variantSwap = 0;
-async function _redrawView() {
+async function _redrawView(changed = null) {
+  _endSlide();
   const swap = ++_variantSwap, m = mode;
   if (_bubbleLayersOn() && !_studyLoaded) await _loadStudy();
   if (_rsStopped || swap !== _variantSwap || mode !== m) return;
   if (m === 'strip') {
-    _syncStripWindow(true);
-    _refreshBubbleLayers();
+    // Each row retires its old lettering when its replacement is decoded.
+    // A live write already invalidated just the rows it changed.
+    _syncStripWindow(!changed);
     return;
   }
   const at = _shownAt[m] || currentPage;
@@ -5146,7 +5395,19 @@ async function _redrawView() {
     item.img.src = item.url;
     _showRendition(item.img);
   }
-  _refreshBubbleLayers();
+  if (changed && m === 'double') {
+    // Two writes can overtake each other while a spread decodes. Compare
+    // the actual records on both halves before preserving a selection.
+    for (const n of shown) {
+      const wrap = _ensureWrap(n === lead ? imgLeft : imgRight);
+      const shownLayer = _shownLayers.get(wrap), url = pages[n - 1].url;
+      if (shownLayer?.url === url && shownLayer.record === studyFor(url) && shownLayer.study === studyMode &&
+          shownLayer.display === translateDisplay && !changed.has(url) && wrap.querySelector('.bubble-layer')) continue;
+      _removeWrapBubbleLayer(wrap);
+      _renderBubbleLayer(wrap, n);
+    }
+    document.body.classList.toggle('study-bubbles-active', !!document.querySelector('.bubble-box'));
+  } else _refreshBubbleLayers();
 }
 
 // ── Translate ⇄ Study view (one segmented toggle, mutually exclusive or both off) ──
@@ -5155,6 +5416,7 @@ async function _redrawView() {
 function setView(target) {
   if (target === 'study' && !hasStudy) target = 'off';
   if (target === 'translate' && !_translateAvailable) target = 'off';
+  if (target !== (studyMode ? 'study' : translateView ? 'translate' : 'off')) modeToast(target);
   studyMode     = target === 'study';
   translateView = target === 'translate';
   document.body.classList.toggle('study-mode', studyMode);
@@ -5187,10 +5449,11 @@ studySeg.addEventListener('click', () => { if (hasStudy) setView(studyMode ? 'of
 // finds them not held (its page read before its study data was read again) is built once they are.
 const _picturesRead = new Map();   // page urls being read for their pictures
 function _readLayerPictures(page) {
-  if (!picturesMissing(page.url)) return null;
+  if (_studyBackground(page)) return null;
+  if (!picturesMissing(page.url, !studyMode || studyPrefs().display !== 'text')) return null;
   if (!studyMode && translationView(studyFor(page.url), translateDisplay).overlay !== 'images') return null;
   if (_picturesRead.has(page.url)) return _picturesRead.get(page.url);
-  const read = api.pages.get(page.gid, page.pageNum, page.url, ['studyBg', 'texts']).catch(() => null).then(record => {
+  const read = api.pages.get(page.gid, page.pageNum, page.url, studyMode ? studyPictures() : ['studyBg', 'texts']).catch(() => null).then(record => {
     if (_picturesRead.get(page.url) !== read) return;
     _picturesRead.delete(page.url);
     if (!_rsStopped) notePictures(page.url, record);
@@ -5198,6 +5461,12 @@ function _readLayerPictures(page) {
   _picturesRead.set(page.url, read);
   return read;
 }
+
+const _shownLayers = new WeakMap();
+// At most two text views of the current page or spread. A turn, a
+// preference change or a new record retires the previous controls.
+const _textLayers = new Map();
+_rsDisposers.push(() => _textLayers.clear());
 
 // Build one page's overlay (reader-layers.js), with the page-turning areas under its balloons in page modes.
 function _renderBubbleLayer(wrap, pageNum) {
@@ -5210,13 +5479,30 @@ function _renderBubbleLayer(wrap, pageNum) {
     return;
   }
   wrap.dataset.feedbackPage = String(pageNum);
-  const zones = mode === 'strip' ? null
-    : mode === 'single' ? [() => goTo(_flipTarget(_sideDir('left'))), () => goTo(_flipTarget(_sideDir('right')))]
-    : [() => {   // double: this page turns the whole spread toward its side of the screen
-      const onLeft = (pageNum === _spreadAt(currentPage).lead) === (readerPageDirection === 'ltr');
-      goTo(_flipTarget(_sideDir(onLeft ? 'left' : 'right')));
-    }];
-  buildPageLayer(wrap, page.url, { study: studyMode, translateDisplay, mode, srcMeta: _chapters[_chapterAt(pageNum)]?.meta, zones });
+  const record = studyFor(page.url), cleanPageDrawn = _studyBackground(page);
+  if (mode === 'double') _shownLayers.set(wrap, { url: page.url, record, study: studyMode, display: translateDisplay });
+  let views;
+  if (mode !== 'strip') {
+    const saved = _textLayers.get(wrap);
+    if (saved && (saved.record !== record || saved.page !== page)) _textLayers.delete(wrap);
+    if (record?.page?.w && record.bubbles.length <= 96 &&
+        (cleanPageDrawn || (_translateAsText() && translationView(record, translateDisplay).overlay === 'text'))) {
+      views = _textLayers.get(wrap) || { page, record };
+      const layer = studyMode ? views.study : views.translation;
+      if (layer && !layer.querySelector('.revealed, .study-sel-host')) {
+        restoreTextLayer(layer, wrap);
+        return;
+      }
+    }
+  }
+  buildPageLayer(wrap, page.url, { study: studyMode, translateDisplay, mode, srcMeta: _chapters[_chapterAt(pageNum)]?.meta,
+    cleanPageDrawn });
+  const layer = wrap.lastElementChild;
+  if (views && layer?._ro && layer.classList.contains('bubble-layer')) {
+    if (studyMode) views.study = layer;
+    else views.translation = layer;
+    _textLayers.set(wrap, views);
+  }
 }
 
 // Strip rows near the reading line that carry overlays.
@@ -5229,7 +5515,7 @@ function _overlayStripRows() {
 // around them) keep their URLs, so the overlays rebuilt next paint from images already decoded.
 function _clearBubbleLayers() {
   const shown = mode === 'double' ? Object.values(_spreadAt(_shownAt.double || currentPage)) : [_shownAt.single];
-  const keepPages = mode === 'strip' ? _overlayStripRows().map(idx => Number(_stripWraps[idx]?.dataset.page)) : [..._nearPages(currentPage), ...shown];
+  const keepPages = mode === 'strip' ? _overlayStripRows().map(i => _viewBase + i + 1) : [..._nearPages(currentPage), ...shown];
   _removeBubbleLayers(new Set(keepPages.map(p => pages[p - 1]?.url).filter(Boolean)));
 }
 
@@ -5239,10 +5525,7 @@ function _refreshBubbleLayers() {
   _clearBubbleLayers();
   if (!_bubbleLayersOn()) return;
   if (mode === 'strip') {
-    for (const idx of _overlayStripRows()) {
-      const wrap = _stripWraps[idx];
-      if (wrap) _renderBubbleLayer(wrap, parseInt(wrap.dataset.page));
-    }
+    for (const i of _overlayStripRows()) _stripLayer(i);
   } else if (mode === 'single') {
     _renderBubbleLayer(_ensureWrap(mainImg), _shownAt.single || currentPage);
   } else if (mode === 'double') {
@@ -5270,10 +5553,10 @@ function _readerZoomScale() {
 function _settingsValues() {
   const study = studyPrefs();
   return {
-    mode, fit: readerFitMode,
+    mode: readingMode(), fit: readerFitMode,
     zoom: { scale: _readerZoomScale(), min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
     gap: readerPageGap, dim: readerDim, dimMax: READER_DIM_MAX, speed: readerAutoScrollSpeed, speedLabel: _speedLabel(),
-    navDirection: readerNavDirection, pageDirection: readerPageDirection, coverOffset: readerCoverOffset, smoothScroll: readerSmoothScroll,
+    pageDirection: readerPageDirection, coverOffset: readerCoverOffset, smoothScroll: readerSmoothScroll, ..._gestures.values(),
     overview: !_skipOverview, stripFlow: _stripSeriesFlow, transitions: _chapterDividersOn, pauseOnUp: readerAutoPauseOnUp,
     nav: readerNavLayout, navPlace: { edge: readerNavPos, along: readerNavAlign }, progress: readerProgressPosition, autoBar: readerAutoBarPosition,
     translateDisplay, study: { original: study.original, display: study.display, srcFont: study.srcFont, furigana: study.furigana },
@@ -5299,10 +5582,11 @@ const _settingsActions = {
   gap: (value) => _applyReaderPageGap(value),
   dim: (value) => _applyReaderDim(value),
   speed: (value) => _applyReaderAutoScrollSpeed(value),
-  navDirection: (next) => _applyReaderNavDirection(next),
   pageDirection: (next) => _applyReaderPageDirection(next),
   coverOffset: (on) => _applyReaderCoverOffset(on),
   smoothScroll: (on) => _applyReaderSmoothScroll(on),
+  tapPreview: _gestures.watch, tapDemo: _gestures.activate,
+  tap: (field, value) => { _gestures.save(field, value); _syncReaderSettingsUI(); },
   overview: (on) => _applySkipOverview(!on),
   stripFlow: (on) => _applyStripFlow(on),
   transitions: (on) => _applyChapterTransitions(on),
@@ -5462,7 +5746,7 @@ function _applyReaderFitMode(next, persist = true, resetMaxWidth = false) {
     document.body.classList.toggle('reader-fit-height', next === 'height');
   }, true);
   if (next !== 'off' && resetMaxWidth) _applyReaderFitMaxWidth(FIT_WIDTH_MAX, persist);
-  if (persist) platform.kv.set({ readerFitMode: next });
+  if (persist) { _endSlide(); _gestures.sync(); platform.kv.set({ readerFitMode: next }); }
   _syncReaderSettingsUI();
 }
 function _clearReaderFitMode() {
@@ -5474,18 +5758,13 @@ function _fitItemForImg(img) {
 }
 
 function _currentFitWidthFraction() {
-  const imgs = mode === 'strip'
-    ? _fitPageImgs()
-    : mode === 'single'
-      ? (mainImg.naturalWidth ? [mainImg] : [])
-      : [imgLeft, imgRight].filter(img => img.naturalWidth);
-  const widths = imgs
+  const widths = _fitPageImgs()
     .map(img => _fitItemForImg(img)?.getBoundingClientRect().width || 0)
     .filter(w => w > 0);
   if (!widths.length) return readerFitMaxWidth;
-  const basisEl = mode === 'double' ? doubleInner : mode === 'single' ? singleInner : document.documentElement;
+  const basisEl = mode === 'double' ? doubleInner : mode === 'single' ? singleInner : stripView;
   const basis = basisEl?.getBoundingClientRect().width || document.documentElement.clientWidth || window.innerWidth || 1;
-  return Math.max(FIT_WIDTH_MIN, Math.min(FIT_WIDTH_MAX, Math.max(...widths) / Math.max(1, basis)));
+  return Math.max(FIT_WIDTH_MIN, Math.min(FIT_WIDTH_MAX, Math.max(...widths) / Math.max(1, doubleStrip ? (basis - readerPageGap) / 2 : basis)));
 }
 
 // Zooming turns a fit off, in every mode, carrying on from the size the fit shows the pages at.
@@ -5534,8 +5813,10 @@ function _applyPageZoom(z) {
     const r = el.getBoundingClientRect();
     if (r.height > 0 && r.top <= anchorY && r.bottom >= anchorY) { anchorEl = el; frac = (anchorY - r.top) / r.height; break; }
   }
+  _endSlide();
   _pageZoom = next;
   document.documentElement.style.setProperty('--page-zoom', _pageZoom);
+  _gestures.sync();
   if (anchorEl) {
     void document.documentElement.scrollHeight;   // flush the new layout before measuring
     const r = anchorEl.getBoundingClientRect();
@@ -5569,7 +5850,10 @@ function adjustPageZoom(dir) {
 function _fitPageImgs() {
   // Strip: measure only the mounted window around the reading line — pages outside it are
   // unmounted placeholders, and measuring thousands of rows for a median is pointless anyway.
-  if (mode === 'strip')  return _stripImgs.filter((_, i) => Math.abs(i + 1 - (currentPage - _viewBase)) <= _mountAhead);
+  if (mode === 'strip') {
+    const i = currentPage - _viewBase - 1;
+    return _stripImgs.slice(Math.max(0, i - _mountAhead), i + _mountAhead + 1);
+  }
   if (mode === 'single') return mainImg.naturalWidth ? [mainImg] : [];
   return [imgLeft, imgRight].filter(i => i.naturalWidth);
 }
@@ -5642,7 +5926,7 @@ function _openHoveredFeedback() {
   _stopScroll(); _endClickWheelNav(); _setStudyTextSelectable(false);
   openFeedback({ pageUrl: page.url, page, study, index: hit.index, wrap: hit.wrap,
     context: { pageNumber: pageNum, pageWidth: study.page?.w || hit.wrap.querySelector('img')?.naturalWidth,
-      readerMode: mode, view: 'study', study: studyPrefs(), surface: hit.surface, zoom: _pageZoom, fit: readerFitMode, direction: readerNavDirection } });
+      readerMode: readingMode(), view: 'study', study: studyPrefs(), surface: hit.surface, zoom: _pageZoom, fit: readerFitMode, direction: _gestures.direction() } });
 }
 
 // The browser rings whatever has the focus once a key is pressed. A button the mouse pressed a moment
@@ -5774,7 +6058,7 @@ document.addEventListener('keydown', (e) => {
       if (ends) {
         _scrollStripToPage(fwd ? chLast : chFirst);
       } else {
-        const next = currentPage + (fwd ? 1 : -1);
+        const next = _flipTarget(fwd ? 1 : -1);
         if (next < 1 || next > pages.length) return;   // series edge — chapters are continuous
         if (held && (next < chFirst || next > chLast)) return;   // held nav stops at the chapter edge
         _scrollStripToPage(next);                      // re-scopes a chapter-only strip at its edges
@@ -5790,7 +6074,7 @@ document.addEventListener('keydown', (e) => {
       // No transition page to park on (transitions off) → held nav stops at the chapter edge.
       if (held && (rawN > chLast || rawN < chFirst) && !(_chapterDividersOn && _series)) return;
       if (ends) goTo(fwd ? chLast : chFirst);
-      else goTo(rawN);
+      else _turnPage(dir, 0, held);
     }
     if (e.key === 'Home') goTo(chFirst);
     if (e.key === 'End')  goTo(chLast);
@@ -5804,7 +6088,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '1') setMode('single');
   if (e.key === '2') setMode('double');
   if (e.key === '3') setMode('strip');
-  if ((e.key === 'c' || e.key === 'C') && mode === 'double' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (e.key === '4') setMode('double-strip');
+  if ((e.key === 'c' || e.key === 'C') && (mode === 'double' || doubleStrip) && !e.ctrlKey && !e.metaKey && !e.altKey) {
     _applyReaderCoverOffset(!readerCoverOffset);   // Ctrl/Cmd+C stays copy
   }
   if (e.key === '[') _gotoAdjacentChapter(-1);   // previous chapter (series)

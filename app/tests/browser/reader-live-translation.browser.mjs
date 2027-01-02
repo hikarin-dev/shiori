@@ -18,33 +18,35 @@ before(async () => {
 after(async () => { await browser?.close(); server?.close(); });
 
 // a gallery of orange pages, none translated, with its translation under way (as the library keeps a job's place)
-async function seed(gid, study = false) {
+async function seed(gid, study = false, studyPage = 1) {
   const page = await openPage(browser, origin);
   await page.goto(`${origin}/tasks`, { waitUntil: 'load' });
-  await page.evaluate(async ({ gid, N, study }) => {
+  await page.evaluate(async ({ gid, N, study, studyPage }) => {
     const api = await import('/app/js/api.js'), platform = await import('/app/js/platform.js');
     const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
     g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 1150);
     const orange = await c.convertToBlob({ type: 'image/png' });
     await api.meta.put({ galleryId: gid, title: { english: 'Live translation fixture' }, numPages: N, translated: false });
     for (let n = 1; n <= N; n++) await api.pages.put(gid, n, orange);
-    if (study) await api.derived.putStudy(gid, 1, { bg: orange, page: { w: 800, h: 1150 }, bubbles: [
+    if (study) await api.derived.putStudy(gid, studyPage, { bg: orange, page: { w: 800, h: 1150 }, bubbles: [
       { box: { x: .2, y: .2, w: .6, h: .1 }, region: { x: .15, y: .15, w: .7, h: .2 }, tr: 'Ready', src: '一' },
     ] });
     // (its pages still being sent: nothing polls a server for it)
     await platform.translateResume.set({ gid, token: 'live-test', cursor: 0, phase: 'uploading', live: false });
-  }, { gid, N, study });
+  }, { gid, N, study, studyPage });
   await page.close();
 }
 
-async function reader(t, { engineX, gid, view, display, displaySize = true }) {
+async function reader(t, { engineX, gid, view, display, displaySize = true, mode = 'single', inspect = false }) {
   const page = await openPage(browser, origin);
   t.after(async () => { await page.close(); });
   await page.setViewport({ width: 1280, height: 900 });
   await page.evaluateOnNewDocument((o) => {
+    if (o.inspect) window.__rxTest = 'geometry';
     localStorage.setItem('shiori:readerEngineX', String(o.engineX));
     localStorage.setItem('shiori:readerDisplaySize', String(o.displaySize));
-    localStorage.setItem('shiori:readerMode', '"single"');
+    localStorage.setItem('shiori:readerMode', JSON.stringify(o.mode));
+    localStorage.setItem('shiori:readerCoverOffset', 'false');
     localStorage.setItem('shiori:readerFitMode', '"height"');
     localStorage.setItem('shiori:readerThumbsOpen', 'false');
     localStorage.setItem('shiori:readerView', JSON.stringify(o.view));
@@ -53,7 +55,7 @@ async function reader(t, { engineX, gid, view, display, displaySize = true }) {
     localStorage.setItem('shiori:readerTranslateDisplay', JSON.stringify(o.display));
     localStorage.setItem('shiori:readerDim', '0');
     window.__loads = (window.__loads || 0) + 1;
-  }, { engineX, view, display, displaySize });
+  }, { engineX, view, display, displaySize, mode, inspect });
   await page.goto(`${origin}/reader?g=${gid}&page=2`, { waitUntil: 'load' });
   await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none'
     && document.getElementById('pageCounter')?.textContent.trim().length > 0, null, { what: 'the reader' });
@@ -62,9 +64,9 @@ async function reader(t, { engineX, gid, view, display, displaySize = true }) {
   return page;
 }
 
-// the colour at the window's middle (the page, single page fit height)
-async function middle(page) {
-  const shot = await page.screenshot({ encoding: 'base64', clip: { x: 630, y: 440, width: 20, height: 20 }, captureBeyondViewport: false });
+// Sample the centre of the requested page, away from the binding.
+async function middle(page, x = 640) {
+  const shot = await page.screenshot({ encoding: 'base64', clip: { x: x - 10, y: 440, width: 20, height: 20 }, captureBeyondViewport: false });
   return page.evaluate(async (b64) => {
     const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
     const o = new OffscreenCanvas(1, 1).getContext('2d');
@@ -87,12 +89,92 @@ async function finish(page, gid, n, kind) {
       await storeTranslatedPage(gid, n, new Uint8Array(await blob.arrayBuffer()), null, { job: 'replacement' });
       return;   // No progress event. This may be a one-page batch.
     }
-    if (kind === 'image') await api.derived.putTranslation(gid, n, { image: blob, pipeline: { job: 'live', lines: [], read: [], regions: [] } });
-    else await api.derived.putStudy(gid, n, { bg: blob, page: { w: 800, h: 1150 }, bubbles: [
+    const study = { bg: blob, page: { w: 800, h: 1150 }, bubbles: [
       { box: { x: 0.2, y: 0.2, w: 0.6, h: 0.1 }, region: { x: 0.15, y: 0.15, w: 0.7, h: 0.2 }, tr: `Live ${n}`, src: 'やあ', style: { fontSize: 40, fg: [0, 0, 0] } },
-    ] });
+    ] };
+    if (kind === 'study-replacement') {
+      const { storeTranslatedPage, storeStudyPage } = await import('/app/js/translate.js');
+      await storeTranslatedPage(gid, n, new Uint8Array(), null, { job: 'revision' });
+      await storeStudyPage(gid, n, study, 'revision');
+      return;
+    }
+    if (kind === 'image') await api.derived.putTranslation(gid, n, { image: blob, pipeline: { job: 'live', lines: [], read: [], regions: [] } });
+    else await api.derived.putStudy(gid, n, study);
     platform.jobs.publish({ gid, kind: 'translate', status: 'progress', done: n, total: N });
   }, { gid, n, kind, N });
+}
+
+for (const mode of ['single', 'double']) {
+  test(`Classic ${mode} reuses unchanged text across views and retires it on reveal or replacement`, { skip: !chromePath() }, async t => {
+    const gid = String(Number(GID) + (mode === 'single' ? 14 : 15));
+    await seed(gid, true, 2);
+    const page = await reader(t, { engineX: false, gid, view: 'study', display: 'text', mode });
+    const study = () => document.querySelector('[data-feedback-page="2"] .bubble-box');
+    const translated = () => document.querySelector('[data-feedback-page="2"] .study-text.plain');
+    await until(page, study, null, { what: 'first study layer' });
+    await page.evaluate(() => {
+      window.firstBox = document.querySelector('.bubble-box');
+      window.firstScale = firstBox.parentElement.style.getPropertyValue('--pgscale');
+      document.getElementById('translateSeg').click();
+    });
+    await until(page, translated, null, { what: 'text translation' });
+    await page.evaluate(() => { window.firstText = document.querySelector('.study-text.plain'); });
+    await page.setViewport({ width: 1152, height: 640 });
+    await page.keyboard.press('b');
+    await until(page, study, null, { what: 'restored study layer' });
+    assert.equal(await page.evaluate(() => firstBox.isConnected), true);
+    await until(page, () => {
+      const layer = firstBox.parentElement, scale = layer.style.getPropertyValue('--pgscale');
+      return scale && scale !== firstScale && Math.abs(800 * scale - layer.parentElement.clientWidth) < 1;
+    }, null, { what: 'updated page scale after a resize while detached' });
+    await page.evaluate(() => firstBox.click());
+    assert.equal(await page.evaluate(() => firstBox.classList.contains('revealed')), true);
+    await page.keyboard.press('t');
+    await until(page, translated, null, { what: 'restored translation' });
+    assert.equal(await page.evaluate(() => firstText.isConnected), true);
+    await page.keyboard.press('b');
+    await until(page, study, null, { what: 'unrevealed study layer' });
+    assert.equal(await page.evaluate(() => !!document.querySelector('.bubble-box.revealed')), false);
+    await finish(page, gid, 2, 'study-replacement');
+    await until(page, () => document.querySelector('[data-feedback-page="2"]')?.textContent.includes('Live 2'), null, { what: 'new record' });
+    await page.keyboard.press('t');
+    await until(page, translated, null, { what: 'new text translation' });
+    assert.equal(await page.evaluate(() => firstText.isConnected), false);
+    assert.match(await page.evaluate(() => document.querySelector('.study-text.plain').textContent), /Live 2/);
+    assert.deepEqual(page.problems, []);
+  });
+}
+
+for (const mode of ['strip', 'double']) {
+  test(`Classic ${mode} keeps a new page and lettering together and preserves the neighbouring layer`, { skip: !chromePath() }, async t => {
+    const gid = String(Number(GID) + (mode === 'strip' ? 10 : 11));
+    await seed(gid, true);
+    const page = await reader(t, { engineX: false, gid, view: 'translate', display: 'text', displaySize: false, mode });
+    await until(page, () => document.querySelector('[data-feedback-page="1"] .study-text'), null, { what: 'neighbouring page' });
+    await page.evaluate(async gid => {
+      window.neighbour = document.querySelector('[data-feedback-page="1"] .study-text');
+      const decode = HTMLImageElement.prototype.decode;
+      const hold = new Promise(resolve => { window.releaseDecode = resolve; });
+      HTMLImageElement.prototype.decode = async function () {
+        if (!this.isConnected) { window.waiting = true; await hold; }
+        return decode.call(this);
+      };
+      const { storeTranslatedPage, storeStudyPage } = await import('/app/js/translate.js');
+      await storeTranslatedPage(gid, 2, new Uint8Array(), null, { job: 'edit' });
+      const c = new OffscreenCanvas(800, 1150), g = c.getContext('2d');
+      g.fillStyle = '#4a4'; g.fillRect(0, 0, 800, 1150);
+      await storeStudyPage(gid, 2, { bg: await c.convertToBlob(), page: { w: 800, h: 1150 }, bubbles: [
+        { box: { x: .2, y: .2, w: .6, h: .1 }, region: { x: .15, y: .15, w: .7, h: .2 }, tr: 'Edited', src: '二' },
+      ] }, 'edit');
+    }, gid);
+    await until(page, () => window.waiting, null, { what: 'new image decoding' });
+    const edited = () => [...document.querySelectorAll('.page-wrap')].some(w => w.textContent.includes('Edited'));
+    assert.equal(await page.evaluate(edited), false, 'the old image has no new lettering');
+    await page.evaluate(() => window.releaseDecode());
+    await until(page, edited, null, { what: 'new lettering' });
+    assert.equal(await page.evaluate(() => window.neighbour.isConnected), true);
+    assert.deepEqual(page.problems, []);
+  });
 }
 
 for (const engineX of [false, true]) {
@@ -136,12 +218,17 @@ for (const engineX of [false, true]) {
     assert.ok(near(await middle(page), GREEN), 'study can be restored');
   });
 
-  test(`${name}: study already open takes a one-page batch without waiting for progress`, { skip: !chromePath() }, async (t) => {
-    const gid = String(Number(GID) + (engineX ? 5 : 4));
+  for (const mode of ['single', 'double-strip']) test(`${name} ${mode}: study already open takes a one-page batch without waiting for progress`, { skip: !chromePath() }, async (t) => {
+    const paired = mode === 'double-strip', x = paired ? 950 : 640;
+    const gid = String(Number(GID) + (paired ? 20 : 0) + (engineX ? 5 : 4));
     await seed(gid, true);
-    const page = await reader(t, { engineX, gid, view: 'study', display: 'text' });
+    const page = await reader(t, { engineX, gid, mode, view: engineX ? 'off' : 'study', display: 'text', inspect: engineX });
+    if (engineX) {
+      await page.keyboard.press('b');
+      await until(page, () => window.__rx?.key === 'study', null, { what: 'Study view' });
+    }
     assert.equal(await page.evaluate(() => document.body.classList.contains('study-mode')), true);
-    assert.ok(near(await middle(page), ORANGE));
+    assert.ok(near(await middle(page, x), ORANGE));
     await page.evaluate(async gid => {
       const { storeTranslatedPage, storeStudyPage } = await import('/app/js/translate.js');
       await storeTranslatedPage(gid, 2, new Uint8Array(), null, { job: 'page' });
@@ -154,10 +241,20 @@ for (const engineX of [false, true]) {
     }, gid);
     const start = performance.now();
     let colour;
-    do { colour = await middle(page); } while (!near(colour, GREEN) && performance.now() - start < 2500);
+    do { colour = await middle(page, x); } while (!near(colour, GREEN) && performance.now() - start < 2500);
     assert.ok(near(colour, GREEN), `study shows the newly stored background, got ${colour}`);
     t.diagnostic(`study write to screen ${Math.round(performance.now() - start)} ms`);
+    if (paired) assert.ok(near(await middle(page, 330), ORANGE), 'the other half keeps its original background');
     await until(page, () => document.querySelector('[data-feedback-page="2"]')?.textContent.includes('Page two'), null, { what: 'the new study layer' });
+    if (engineX) {
+      await page.evaluate(() => { window.__rxDump = null; __rx.dump(); });
+      await until(page, () => !!window.__rxDump, null, { what: 'the view cache' });
+      const original = await page.evaluate(() => __rxDump.kept.find(v => v.startsWith('o:'))?.slice(2).split(','));
+      assert.ok(original?.includes('1'), 'updating the second page preserves its original texture');
+      await page.keyboard.press('b');
+      for (let i = 0; i < 40 && !near(await middle(page, x), ORANGE); i++) await sleep(30);
+      assert.ok(near(await middle(page, x), ORANGE), 'the original returns without the new lettering');
+    }
     assert.equal(await page.evaluate(() => window.__same === true), true);
   });
 

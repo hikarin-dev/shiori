@@ -377,6 +377,10 @@ export const pages = _typed({
   // pictures to send them (the desktop library's) sends only those, each other one it has as true. All of
   // them when not given. (The browser's library hands every one: its Blobs are read only when used.)
   get:  (gid, n, key, pictures) => backend.pageGet(gid, n, key, pictures),
+  // A single decoder image may carry owned bytes and only bubble text flags.
+  // Use get for editing or lettering.
+  forDecoder: (gid, n, key, pictures) => own ? pages.get(gid, n, key, pictures)
+    : desktopLibrary.pageForDecoder(gid, n, key, pictures),
   all:  (gid) => backend.getGalleryImageRecords(gid),           // every page with its data
   // { [pageNum]: token } of what each page shows, read before the pictures for work done away from
   // the library (a translation), which hands each back with its result (derived.putTranslation `source`).

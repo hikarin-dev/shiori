@@ -201,7 +201,7 @@ test("in a short window the reader settings' tab scrolls inside its frame, and a
     await page.setViewport({ width, height: 420 });
     const at = await page.evaluate(() => {
       const rect = el => el.getBoundingClientRect();
-      const box = document.getElementById('readerSettingsBox'), panel = document.querySelector('[role="tabpanel"]:not([data-hidden])');
+      const box = document.getElementById('readerSettingsBox'), panel = document.querySelector('[data-rs-panel]:not([inert])');
       const btn = document.getElementById('readerNavPlace');
       btn.scrollIntoView({ block: 'center' });
       const b = rect(btn);

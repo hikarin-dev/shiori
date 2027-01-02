@@ -19,7 +19,8 @@ import { initPageNav } from '@lib/page-nav.js';
 import { takeOpening, readOpening, releaseOpening, pageSource } from '@lib/reader-opening.js';
 import type { SettingsHost, SettingsValues, SettingsActions } from '@/routes/reader/settings-store';
 import type { KeysHost } from '@/routes/reader/keys-store';
-import { budget, burstBytes } from './budget';
+import { budget, burstBytes, fileReserveBytes } from './budget';
+import { transferFile, type PageFile } from './page-file';
 import { statsOpen, setStat, graphSample } from './stats';
 import { wireSpeedDrag, speedLabel, autoPageSeconds } from '@lib/reader-speed-drag.js';
 import { openPageMenu, closePageMenu, pageStatus, clearPageStatus } from '@lib/reader-page-menu.js';
@@ -30,17 +31,21 @@ import { studyFor, studyPrefs, picturesMissing, forgetStudy, loadStudyRecords, l
 import { translationView } from '@lib/page-image.js';
 import { toggleStats } from '@lib/reader-stats.js';
 import { READER_DOCUMENT } from '@lib/reader.js';
+import { readerGestures } from '@lib/reader-gestures.js';
 import { sideNav } from './side-nav';
 import { siteRoot } from '@/entry';
 import { SN_PLAY, SN_PAUSE, TB_PLAY, TB_PAUSE } from '@lib/reader-icons.js';
 import { textLayers, NEAR } from './layers';
-import { sceneOf, faceSources, familiesOf } from './text-scene';
+import { sceneOf, sceneReader, faceSources, familiesOf } from './text-scene';
 import { thumbStrip, type BarPress } from './thumbs';
-import { notePictures } from '@lib/reader-study.js';
+import { notePictures, studyRecord, livePictures, studyPictures } from '@lib/reader-study.js';
 import { t } from '@lib/i18n.js';
-import { strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, pageBox, room, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
+import { isStrip, rowFirst, rowLast, rowHeight, stripOffset, stripY, strip, rowAt, stripMax, stripPage, spreads, spreadOf, spreadBoxes, pageBox, room, roomW, centeredLeft, type View, type Dim, type Mode, type Fit, type Strip } from './layout';
 
-export type Hosts = { go: (path: string) => void; settings: SettingsHost; keys: KeysHost };
+export type Hosts = {
+  go: (path: string) => void; settings: SettingsHost; keys: KeysHost;
+  modeToast(mode: Mode | 'translate' | 'study' | 'off'): void;
+};
 // `replay`: what the person pressed, pressed again once the current engine has started.
 export type HandOff = (reason: string, replay?: () => void) => void;
 
@@ -96,7 +101,7 @@ function keepDocument() {
 }
 
 // `restart`: this engine started again (a view turned on or off: its pages are read anew).
-export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, restart: () => void): { stop(): void } {
+export function startReaderX({ go, settings, keys, modeToast }: Hosts, handOff: HandOff, restart: () => void): { stop(): void } {
   const html = document.documentElement;
   const was = { title: document.title, doc: keepDocument() };
   const abort = new AbortController();
@@ -131,7 +136,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (vt.dataset.state !== state) { vt.classList.add('no-slide'); if (state !== 'off') vt.dataset.pos = state; vt.dataset.state = state; }
     $('translateSeg').classList.toggle('active', translated); $('studySeg').classList.toggle('active', studyOn);
     $('scrollTopBtn').classList.toggle('visible', !!S && camY > 400);   // (the top bar's go-to-top, over the strip)
-    sn.sync({ mode, fit, zoom: scaleNow(), zoomMin: ZOOM_MIN, zoomMax: mode === 'strip' ? 1 : ZOOM_MAX, counter: pageCounter.textContent || '',
+    sn.sync({ mode, fit, zoom: scaleNow(), zoomMin: ZOOM_MIN, zoomMax: isStrip(mode) ? 1 : ZOOM_MAX, counter: pageCounter.textContent || '',
       topUsable: !!S && camY > 400, translatable, studyable, translated, study: studyOn, thumbs: !!th?.isOpen() });
   }
 
@@ -140,7 +145,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let dims: (Dim | undefined)[] = [];
   let urls: string[] = [];
   let meta: { title?: unknown; source?: string; sourceId?: string } | null = null;
-  let mode: Mode = 'strip', fit: Fit = 'off', zoom = 1, gap = 4, fitMax = 1, rtl = false, navRtl = false, cover = false, smooth = true;
+  let mode: Mode = 'strip', fit: Fit = 'off', zoom = 1, gap = 4, fitMax = 1, rtl = false, cover = false, smooth = true;
   let debugLoaded = false, dimValue = 0;
   let medRatio = 0, missing = 0;   // a page still to come's shape (the median page's)
   const growing = new Set<string>();   // the chapters (a gallery: its one) of no declared length, growing as their pages come
@@ -183,9 +188,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const line = () => 3 / (devicePixelRatio || 1);
   const barAt = () => bottombar.dataset.position;
   const top = () => sn.topRoom() || (barAt() === 'top' ? line() : 0);
-  // the room a page scrollbar takes, kept while there is none (scrollbar.js, document.css's body): the pages' width is
-  // the body's, as in the reader's own engine, so they stand where they did whether a scrollbar shows or not
-  const gutter = () => parseFloat(html.style.getPropertyValue('--page-scrollbar-gap')) || 0;
+  // Use the same fixed-width reader viewport as Classic. The body's scrollbar padding
+  // can still describe the previous mode until the next ResizeObserver delivery.
   // (the window's size as CSS lays the pages out, to the fraction: innerHeight and clientWidth are whole CSS px, and at
   // a pixel ratio of 1.25 a page fitted to the height came out 0.3 px larger than the reader's own (100vh, 100%);
   // the height is a 100vh box's, scrollbars in as 100vh has them (the visual viewport's leaves a scrollbar out))
@@ -193,11 +197,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   vhProbe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:100vh;visibility:hidden;pointer-events:none';
   document.body.appendChild(vhProbe);
   signal.addEventListener('abort', () => vhProbe.remove());
-  const exactW = () => html.getBoundingClientRect().width || html.clientWidth || innerWidth;
+  const exactW = () => viewport.getBoundingClientRect().width || html.clientWidth || innerWidth;
   const exactH = () => vhProbe.getBoundingClientRect().height || innerHeight;
-  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: exactW() - gutter(), vh: exactH(), top: top(), bottom: barAt() === 'bottom' ? line() : 0,
+  const viewOf = (): View => ({ mode, fit, zoom, gap, fitMax, rtl, cover, vw: exactW(), vh: exactH(), top: top(), bottom: barAt() === 'bottom' ? line() : 0,
     left: barAt() === 'left' ? line() : 0, right: barAt() === 'right' ? line() : 0, ratio: medRatio, dpr: devicePixelRatio || 1,
-    ...(series ? { chapters: chs.map((c) => c.start), cards: cards && mode !== 'strip', divider: (cards || !!scoped) && mode === 'strip' ? dividerH() : 0 } : {}) });
+    ...(series ? { chapters: chs.map((c) => c.start), cards: cards && !isStrip(mode), divider: (cards || !!scoped) && isStrip(mode) ? dividerH() : 0 } : {}) });
   let V = viewOf();
   const relayout = () => {
     // what the reader's stylesheet reads off the document, as the current engine writes it: the document scrolls
@@ -207,7 +211,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     document.body.classList.toggle('reader-fit-height', fit === 'height');
     document.body.classList.toggle('reader-page-rtl', rtl);
     html.style.setProperty('--zoom-inv', String(1 / (devicePixelRatio || 1)));
-    V = viewOf(); S = mode === 'strip' ? strip(V, dims) : null; SP = mode === 'strip' ? [] : spreads(V, count);
+    V = viewOf(); S = isStrip(mode) ? strip(V, dims) : null; SP = isStrip(mode) ? [] : spreads(V, count);
     placeCanvas();
     // (the text layers take their pages' new sizes once a zoom settles; their text, drawn by the render thread from
     // the page's own measure, scales with its page meanwhile and never waits for them)
@@ -224,7 +228,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // by a view since replaced is left: its y is the layout before's, and scrolled to, the page went back to where it
   // was a zoom step before and on again, a rubber band through a burst of zoom steps)
   let viewGen = 0;
-  function sendView() { worker?.postMessage({ type: 'view', view: V, dpr: devicePixelRatio || 1, pz: pinched(), gen: ++viewGen }); }
+  function sendView(pair?: number) { worker?.postMessage({ type: 'view', view: V, pair, dpr: devicePixelRatio || 1, pz: pinched(), gen: ++viewGen }); }
   // ── Pinch-zoomed (a touch screen's pinch, the browser's own zoom of what is shown, as in the current engine): the
   // canvas covers what is seen of the window, at the screen's pixels, so the pages are drawn sharp at the zoom
   // (each kept at its shown size times the zoom, never more than its own) rather than the window's picture enlarged;
@@ -251,7 +255,6 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   scroller.style.cssText = 'position:relative;pointer-events:none;visibility:hidden';
   viewport.appendChild(scroller);
   signal.addEventListener('abort', () => { scroller.remove(); });
-  let widthAt = 0;
   let docW = -1, docH = -1, wantX = 0, wantY = 0;
   const overAcross = () => (S ? 0 : spreadBoxes(V, SP[spread] || [], dims).over);
   function sizeDoc() {
@@ -263,9 +266,6 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const h = Math.round(innerHeight + scrollMax() - above), w = Math.round(overAcross());
     if (h !== docH) { docH = h; scroller.style.height = `${h}px`; }
     if (w !== docW) { docW = w; scroller.style.width = w > 0 ? `calc(100% + ${w}px)` : ''; }
-    // a scrollbar came or went: the width the pages have (once in a while: a strip fitted to the width that a
-    // scrollbar makes too short to scroll would otherwise come and go for ever)
-    if (Math.abs(exactW() - gutter() - V.vw) > 0.01 && performance.now() - widthAt > 500) { widthAt = performance.now(); later(() => relaid(), 0); }
   }
   function shownAt(m: { y: number; x: number; s: number }) {
     wantY = Math.round(m.y); wantX = Math.round(m.x + overAcross() / 2);
@@ -275,6 +275,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const now = performance.now();
     if (Math.abs(m.y - lastShown.y) > 25 * V.vh * Math.max(1, now - lastShown.t) / 1000) busyAt = now;
     lastShown = { y: m.y, t: now };
+    gestures.refresh();
     if (S && th) { th.moved(propOf(m.y)); if (pickY !== null && Math.abs(m.y - pickY) < 1) pickY = null; }
     if (Math.abs(m.y - camY) < 0.01 && html.classList.contains('reader-strip-gliding')) html.classList.remove('reader-strip-gliding');
     if (missing) placeSpinners();
@@ -289,12 +290,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!S || cn < 2) return 0;
     const L = cb + cn - 1, i = Math.max(cb, Math.min(L, rowAt(S, y)));
     if (y < S.y[cb]) return 0;
+    if (S.x) return Math.min(cn, stripOffset(S, y) - cb) / (cn - 1);
     if (i >= L) return (cn - 1 + Math.max(0, Math.min(1, (y - S.y[L]) / Math.max(1, S.h[L])))) / (cn - 1);
     return (i - cb + Math.max(0, Math.min(1, (y - S.y[i]) / Math.max(1, S.y[i + 1] - S.y[i])))) / (cn - 1);
   }
   function yOfProp(p: number) {
     if (!S || cn < 2) return S ? S.y[cb] ?? 0 : 0;
     const L = cb + cn - 1, at = Math.max(0, Math.min(cn, p * (cn - 1)));
+    if (S.x) return stripY(S, cb + at);
     if (at > cn - 1) return S.y[L] + (at - (cn - 1)) * S.h[L];
     const i = cb + Math.min(cn - 2, Math.floor(at));
     return S.y[i] + (at - (i - cb)) * (S.y[i + 1] - S.y[i]);
@@ -308,13 +311,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let sentY = 0, sentS = 0;
   // (exact: the browser scrolled the document, a scrollbar dragged or a touch's pan: the camera goes there at once)
   // (laid: where a layout change (a zoom) puts the camera, the same point on the reading line: there at once, not a move)
-  function sendCam(smoothly: boolean | 'wheel' = false, exact = false, laid = false, pageStep = false) {
+  function sendCam(smoothly: boolean | 'wheel' = false, exact = false, laid = false, pageStep = false, slide: { side: number; offset: number } | null = null) {
     pickY = null;   // (another move: the pages no longer glide to a clicked thumb)
     camY = Math.max(0, Math.min(scrollMax(), camY));
     if (camY > sentY || spread !== sentS) sn.movedOn();   // (an unpinned top bar goes as the pages move on)
     sentY = camY; sentS = spread;
     const glide = smoothly === true && smooth && !reducedMotion();
-    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide, exact, laid, pageStep });
+    worker?.postMessage({ type: 'cam', ty: camY, x: camX, s: spread, smooth: smoothly === 'wheel' || glide, exact, laid, pageStep, slide });
     html.classList.toggle('reader-strip-gliding', !!S && glide);   // (the strip gliding to a page, as the current engine marks it)
     sizeDoc();
     const page = pageAtCam();
@@ -326,7 +329,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function goTo(i: number, smoothly = false, pageStep = false) {
     th?.stopEase();   // (a let-go scrub still easing gives way to a glide or a jump)
     i = Math.max(0, Math.min(count - 1, i));
-    if (S) { camY = S.y[i]; cur = i; sendCam(smoothly, false, false, pageStep); pageChanged(); return; }
+    if (S) { camY = S.y[i]; cur = rowFirst(S, i); sendCam(smoothly, false, false, pageStep); pageChanged(); return; }
     const s = spreadOf(SP, i);
     if (s !== spread) { spread = s; camY = 0; camX = 0; }
     cur = lead(spread);
@@ -334,15 +337,25 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     pageChanged();
   }
   // (held: a key's own repeat, which stops at a chapter's edge, or on its transition page; a fresh press goes on)
-  function turn(dir: number, held = false) {
+  function turn(dir: number, held = false, offset = 0, skim = false) {
     th?.stopEase();
-    if (S) { if (held && chAt(cur + dir) !== chAt(cur)) return; goTo(cur + dir, true, true); return; }
+    if (S) {
+      const next = dir > 0 ? rowLast(S, cur) + 1 : rowFirst(S, cur) - 1;
+      if (held && chAt(next) !== chAt(cur)) return;
+      goTo(next, true, true);
+      return;
+    }
     if (held && onCard()) return;
     const s = Math.max(0, Math.min(SP.length - 1, spread + dir));
-    if (s === spread || (held && SP[s].length && chAt(lead(s)) !== chAt(lead(spread)))) return;
+    if (s === spread || (held && SP[s].length && chAt(lead(s)) !== chAt(lead(spread)))) {
+      if (offset) worker?.postMessage({ type: 'swipe', dir: 0 });
+      return;
+    }
+    const slide = !skim && !held && !onCard() && SP[s].length && pinched().k === 1
+      ? gestures.slide(dir, offset) : null;
     spread = s; camX = 0; camY = 0;   // (a turn lands on the spread's top, either way, as the current engine's does)
     cur = lead(spread);
-    sendCam(); pageChanged();
+    sendCam(false, false, false, false, slide); gestures.sync(); pageChanged();
   }
   // the chapter before or after the one being read, from its first page (the keys [ and ], the side pill's arrows,
   // a transition card's)
@@ -402,7 +415,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
   let shownRange: [number, number] | null = null;
   function syncBar() {
-    const shown = (S || onCard() ? [cur] : (SP[spread] || [cur])).map((i) => i - cb);   // (the chapter's own)
+    const visible = S ? [rowFirst(S, cur), rowLast(S, cur)] : onCard() ? [cur] : (SP[spread] || [cur]);
+    const shown = visible.map(i => i - cb);   // (the chapter's own)
     const first = Math.max(0, Math.min(...shown)), last = Math.min(cn - 1, Math.max(...shown));
     const from = shownRange ? Math.max(0, Math.min(first, shownRange[0])) : 0, to = shownRange ? Math.min(cn - 1, Math.max(last, shownRange[1])) : cn - 1;
     for (let i = from; i <= to; i++) { segs[i]?.classList.toggle('visited', i < first); segs[i]?.classList.toggle('active', i >= first && i <= last); }
@@ -422,12 +436,12 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       if ((band as HTMLElement).style.cssText !== css) (band as HTMLElement).style.cssText = css;
     });
   }
-  const frac = (y: number) => { if (!S || !count) return 0; const i = rowAt(S, y); return i + Math.max(0, Math.min(1, (y - S.y[i]) / (S.h[i] || 1))); };
+  const frac = (y: number) => S && count ? stripOffset(S, y, false) : 0;
   let barQueued = false;
   function pageChanged() {
     syncChapter();
     if (series && !S) placeCards();
-    pageCounter.textContent = `${formatCount(cur - cb + 1)} / ${formatCount(cn)}`;
+    pageCounter.firstChild!.nodeValue = `${formatCount(cur - cb + 1)} / ${formatCount(cn)}`;
     syncSide(); if (fit !== 'off') syncZoom();
     if (!S) { busyAt = performance.now(); th?.moved(null); }   // (page modes: turning pages, no thumbnails made meanwhile)
     th?.warm();   // (the pages nearest the new one get their thumbnails next)
@@ -462,6 +476,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) saveProgress();
     worker?.postMessage({ type: 'hidden', hidden: document.hidden });
+    if (!document.hidden) pumpFiles();
   }, { signal });
 
   // ── Files for the render worker: read from the library in the order it asks, a few at a time ──
@@ -477,6 +492,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const revisions = new Map<number, number>();   // incremented when a stored translation replaces a pending read
   const readingP = new Map<number, Promise<unknown>>();   // (a page's file being read: its study pictures come with it)
   function pumpFiles() {
+    if (document.hidden) return;
     while (reading.size < READS) {
       const i = want.find((k) => !reading.has(k) && urls[k]);   // (a page still to come is read once it comes: stored())
       if (i === undefined) return;
@@ -484,17 +500,19 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       reading.add(i);
       const pic = picOf();   // (the picture this view shows: a file read for a view since left is let go)
       const started = performance.now();
+      queueLog?.push([performance.timeOrigin + started, pic, 'read', [i]]);
       const p = readFile(i);
       readingP.set(i, p);
       p.then((blob) => {
         reading.delete(i);
         if (stopped) return;
+        queueLog?.push([performance.timeOrigin + performance.now(), pic, blob && readingP.get(i) === p ? 'post' : 'discard', [i]]);
         if (readingP.get(i) !== p) { pumpFiles(); return; }
         readingP.delete(i);
-        if (blob) readLog.push([performance.now(), blob.size]);
+        if (blob && statsOpen()) readLog.push([performance.now(), blob.size]);
         sentAt.set(i, ++filesSent);
         want = want.filter((k) => k !== i);
-        worker?.postMessage({ type: 'file', i, blob, pic, readMs: performance.now() - started });
+        worker?.postMessage({ type: 'file', i, blob, pic, readMs: performance.now() - started }, transferFile(blob));
         pumpFiles();
       });
     }
@@ -524,7 +542,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   function fieldsFor(i: number): string[] {
     if (studyOn) {
       if (studyClean()) return studyFor(urls[i])?.bg ? ['studyBg'] : ['blob', 'studyBg'];
-      return ['blob', 'studyBg', 'texts'];
+      return ['blob', ...studyPictures()];
     }
     if (!translated) return ['blob'];
     const study = studyFor(urls[i]);
@@ -541,7 +559,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const study = !studyOn && translated ? studyFor(urls[i]) : null;
     return study && translationView(study, display).overlay !== 'images' ? { studyBg: null, bubbles: [] } : rec;
   }
-  async function readFile(i: number): Promise<Blob | null> {
+  async function readFile(i: number): Promise<PageFile | null> {
     if (firstBlob?.i === i) { const b = firstBlob.blob; firstBlob = null; return b; }
     const rev = revisions.get(i), key = keyOf();
     try {
@@ -549,8 +567,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       // goes over), with the study pictures its layer shows (notePictures); study mode: the original, and those
       // (only the pictures the view shows, as the current engine's _picturesFor: a translation read with its original
       // and its clean page besides took twice the reads, and the strip outran them)
-      let rec = await api.pages.get(gidOf(i), numOf(i), urls[i], fieldsFor(i));
-      if (rec && translated && !pageSource(rec, true, display)) rec = await api.pages.get(gidOf(i), numOf(i), urls[i], ['blob']);
+      let rec = await api.pages.forDecoder(gidOf(i), numOf(i), urls[i], fieldsFor(i));
+      if (rec && translated && !pageSource(rec, true, display)) rec = await api.pages.forDecoder(gidOf(i), numOf(i), urls[i], ['blob']);
       const srcOf = (r: any) => r && (translated ? pageSource(r, true, display) || r.blob || r.dataUrl : (studyOn && studyClean() && r.studyBg) || (r.blob ?? r.dataUrl));
       // (a library that sends only the pictures asked for (the desktop library's) has each other one as true: read
       // before the page's study record was in (a view switched to as the gallery opens), the picture the view shows
@@ -558,10 +576,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       // for good (2026-12-17))
       if (srcOf(rec) === true) rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['blob', 'studyBg', 'texts'] : ['translated', 'studyBg', 'blob']);
       if (stopped) return null;
-      if (revisions.get(i) !== rev) return picOf() === 'o' && rec?.blob instanceof Blob ? rec.blob : null;
+      if (revisions.get(i) !== rev) return picOf() === 'o' && (rec?.blob instanceof Blob || rec?.blob?.data instanceof Uint8Array) ? rec.blob : null;
       if (rec && rec.translated == null && rec.studyBg == null) readPlain.add(i); else readPlain.delete(i);
-      if (rec && textOn && keyOf() === key) notePictures(urls[i], layerPictures(i, rec));
+      if (rec && textOn && keyOf() === key) {
+        const layers = layerPictures(i, rec);
+        // A late view change can make the same background a layer image.
+        // Layer URLs need their own Blob before the buffer moves away.
+        const bg = layers.studyBg;
+        notePictures(urls[i], bg?.data instanceof Uint8Array ? { ...layers, studyBg: new Blob([bg.data], { type: bg.type }) } : layers);
+      }
       const src = srcOf(rec);
+      if (src?.data instanceof Uint8Array) return src;
       return src && src !== true ? await imageToBlob(src) : null;
     } catch { return null; }
   }
@@ -570,9 +595,9 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let settingsOpen = false, keysOpen = false;
   const speed = () => Number(saved.readerAutoScrollSpeed) || 150;   // auto-play's, px a second (Reader settings)
   const values = (): SettingsValues => ({
-    mode, fit, zoom: { scale: scaleNow(), min: ZOOM_MIN, max: mode === 'strip' ? 1 : ZOOM_MAX },
+    mode, fit, zoom: { scale: scaleNow(), min: ZOOM_MIN, max: isStrip(mode) ? 1 : ZOOM_MAX },
     gap, dim: dimValue, dimMax: DIM_MAX, speed: speed(), speedLabel: speedLabel(speed(), mode),
-    navDirection: navRtl ? 'rtl' : 'ltr', pageDirection: rtl ? 'rtl' : 'ltr', coverOffset: cover, smoothScroll: smooth,
+    pageDirection: rtl ? 'rtl' : 'ltr', coverOffset: cover, smoothScroll: smooth, ...gestures.values(),
     overview: !saved.readerSkipOverview, stripFlow: saved.readerStripMode !== 'chapter', transitions: saved.readerChapterDivider !== false, pauseOnUp: saved.readerAutoPauseOnUp !== false,
     nav: sn.side ? 'side' : 'top',
     navPlace: { edge: (html.dataset.snPos || 'right') as SettingsValues['navPlace']['edge'], along: (html.dataset.snAlign || 'start') as SettingsValues['navPlace']['along'] },
@@ -587,7 +612,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // laid out again (zoom, fit, the window's size): the same point of the page stays on the reading line in the strip
   // (the current engine's _stripLine), the same page elsewhere
   const relaid = (anchor = cur) => {
-    const i = S ? rowAt(S, camY) : -1, f = S && anchor === cur ? (camY - S.y[i]) / Math.max(1, S.h[i]) : null;
+    const i = S ? rowAt(S, camY) : -1, f = S && anchor === cur ? (camY - S.y[i]) / Math.max(1, rowHeight(S, i)) : null;
     relayout();
     // (the text of the pages shown read at their new size before the render thread draws them at it: drawn first at
     // the old size's places scaled, it moved up to a device px some 50 ms into the zoom, where the current engine's
@@ -600,43 +625,82 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     }
     sendView();
     if (S && f !== null) {
-      camY = S.y[i] + f * S.h[i]; sendCam(false, false, true);
+      camY = S.y[i] + f * rowHeight(S, i); sendCam(false, false, true);
       // the document scrolled to the camera in the same task as it is resized (sendCam), not when the render thread
       // tells where it is: the scrollbar's thumb would show the new length at the old place for a frame or two, a
       // jump and back
       shownAt({ y: camY, x: camX, s: spread });
     } else goTo(anchor);
-    update(); syncZoom();
+    gestures.sync(); update(); syncZoom();
   };
   // the size the pages show at, as a zoom: fitted, the size the fit gives the current page, as the current engine's
   // _fitAsZoom has it (the strip: a share of its width; single page: of a page min(1280px, the window); double: of
   // half the row's whole width, at most 900px), where a zoom from a fit carries on
   const shownZoom = () => {
     if (fit === 'off') return zoom;
-    const base = mode === 'strip' ? V.vw : mode === 'double' ? Math.min(V.vw / 2, 900) : Math.min(1280, V.vw);
+    const base = mode === 'double-strip' ? (roomW(V) - gap) / 2 : isStrip(mode) ? roomW(V) : mode === 'double' ? Math.min(V.vw / 2, 900) : Math.min(1280, V.vw);
     return pageBox(V, dims[cur]).w / base;
   };
   // the zoom shown (the side's %, its − and + and the settings' stepper), as the current engine's _readerZoomScale:
   // unfitted the zoom; fitted to the width its widest; fitted to the height the page's share of the window's width
-  const scaleNow = () => (fit === 'off' ? Math.min(mode === 'strip' ? 1 : ZOOM_MAX, zoom)
-    : fit === 'width' ? fitMax : Math.max(0.1, Math.min(1, pageBox(V, dims[cur]).w / Math.max(1, V.vw))));
-  const syncZoom = () => { $('snZoomValue').textContent = `${Math.round(scaleNow() * 100)}%`; };
+  const scaleNow = () => (fit === 'off' ? Math.min(isStrip(mode) ? 1 : ZOOM_MAX, zoom)
+    : fit === 'width' ? fitMax : Math.max(0.1, Math.min(1, S ? shownZoom() : pageBox(V, dims[cur]).w / Math.max(1, V.vw))));
+  const syncZoom = () => {
+    const value = $('snZoomValue'), label = `${Math.round(scaleNow() * 100)}%`;
+    if (value.textContent !== label) value.textContent = label;
+  };
+  // Re-pair around the same real page while it stays on screen. Taking
+  // each new lead as the next anchor walks backwards on repeated presses.
+  let coverAnchor = -1;
+  function setCover(on: boolean) {
+    cover = on;
+    keep({ readerCoverOffset: on });
+    if (S?.x) {
+      if (coverAnchor < 0 || rowFirst(S, coverAnchor) !== rowFirst(S, cur)) coverAnchor = cur;
+      const offset = camY - S.y[coverAnchor];
+      relayout();
+      cur = rowFirst(S, coverAnchor);
+      camY = S.y[cur] + offset;
+      sendView(); sendCam(false, true, true);
+      shownAt({ y: camY, x: camX, s: spread });
+      pageChanged(); gestures.sync(); update();
+      return;
+    }
+    if (mode !== 'double') { update(); return; }
+    const card = onCard();
+    if (card || !SP[spread]?.includes(coverAnchor)) coverAnchor = cur;
+    const anchor = coverAnchor;
+    const topOf = () => spreadBoxes(V, SP[spread] || [], dims).boxes.find(b => b.i === anchor)?.y ?? 0;
+    const before = topOf();
+    relayout();
+    spread = spreadOf(SP, anchor) + (card ? 1 : 0);
+    cur = lead(spread);
+    camY += topOf() - before;
+    const over = overAcross() / 2;
+    camX = Math.max(-over, Math.min(over, camX));
+    sendView(spread);
+    sendCam(false, true, true);
+    shownAt({ y: camY, x: camX, s: spread });
+    pageChanged(); gestures.sync(); update();
+  }
   const actions: SettingsActions = {
     close: () => setSettingsOpen(false), byKeys: () => focusByKeys,
     mode: (next) => setMode(next as Mode),
     // (a fit: at its widest, and the strip's zoom back to 100 %; no fit: 100 %, as the current engine's)
-    fit: (next) => { fit = next as Fit; if (fit === 'off' || mode === 'strip') zoom = 1; if (fit !== 'off') fitMax = 1; keep({ readerFitMode: fit, readerPageZoom: zoom, readerFitMaxWidth: fitMax }); relaid(); },
+    fit: (next) => { fit = next as Fit; if (fit === 'off' || isStrip(mode)) zoom = 1; if (fit !== 'off') fitMax = 1; keep({ readerFitMode: fit, readerPageZoom: zoom, readerFitMaxWidth: fitMax }); relaid(); },
     zoom: (dir) => zoomBy(dir),
     gap: (value) => { gap = value; keep({ readerPageGap: gap }); relaid(); },
     dim: (value) => { dimValue = dimOf(value); keep({ readerDim: dimValue }); worker?.postMessage({ type: 'dim', value: dimValue / 100 }); update(); },
     speed: (value) => { keep({ readerAutoScrollSpeed: value }); update(); },
-    navDirection: (next) => { navRtl = next === 'rtl'; keep({ readerNavDirection: next }); update(); },
     pageDirection: (next) => { rtl = next === 'rtl'; keep({ readerPageDirection: next }); relaid(); },
-    coverOffset: (on) => { cover = on; keep({ readerCoverOffset: on }); relaid(); },
-    smoothScroll: (on) => { smooth = on; keep({ readerSmoothScroll: on }); update(); },
+    coverOffset: setCover,
+    tapPreview: el => gestures.watch(el),
+    tapDemo: dir => gestures.activate(dir),
+    tap: (field, value) => { gestures.save(field, value); update(); },
+    smoothScroll: (on) => { if (!on) worker?.postMessage({ type: 'swipe', stop: true }); smooth = on; keep({ readerSmoothScroll: on }); update(); },
     overview: (on) => { keep({ readerSkipOverview: !on }); update(); },
     // (a series read a chapter at a time in the strip: the reader's own engine, for now)
-    stripFlow: (on) => { keep({ readerStripMode: on ? 'series' : 'chapter' }); if (series && mode === 'strip') { saveProgress(); flushUrl(); restart(); } else update(); },
+    stripFlow: (on) => { keep({ readerStripMode: on ? 'series' : 'chapter' }); if (series && isStrip(mode)) { saveProgress(); flushUrl(); restart(); } else update(); },
     transitions: (on) => { cards = on; keep({ readerChapterDivider: on }); if (series) relaid(); update(); },
     pauseOnUp: (on) => { keep({ readerAutoPauseOnUp: on }); update(); },
     nav: (layout) => { try { localStorage.setItem('shiori-reader-nav', layout); } catch {} sn.layout(layout); relaid(); },
@@ -676,23 +740,23 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
 
   function setMode(next: Mode) {
-    if (!['single', 'double', 'strip'].includes(next)) return;
+    if (!['single', 'double', 'strip', 'double-strip'].includes(next)) return;
     const at = cur;
-    if (next !== mode) setAuto(false);   // (auto-play stops on another reading mode)
+    if (next !== mode) { setAuto(false); modeToast(next); }
     // (a series read a chapter at a time: the strip is the chapter alone, page modes the series: started again)
     const chapterAlone = !!series && saved.readerStripMode === 'chapter';
-    if (chapterAlone && next !== mode && (next === 'strip' || mode === 'strip')) { mode = next; keep({ readerMode: mode, ...(mode !== 'strip' ? { readerLastPageMode: mode } : {}) }); saveProgress(); flushUrl(); restart(); return; }
+    if (chapterAlone && next !== mode && isStrip(next) !== isStrip(mode)) { mode = next; keep({ readerMode: mode, ...(!isStrip(mode) ? { readerLastPageMode: mode } : {}) }); saveProgress(); flushUrl(); restart(); return; }
     mode = next;
-    keep({ readerMode: mode, ...(mode !== 'strip' ? { readerLastPageMode: mode } : {}) });
-    if (mode === 'strip' && zoom > 1) zoom = 1;
+    keep({ readerMode: mode, ...(!isStrip(mode) ? { readerLastPageMode: mode } : {}) });
+    if (isStrip(mode) && zoom > 1) zoom = 1;
     modeToggle.dataset.state = mode;
-    for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']]) $(id).classList.toggle('active', m === mode);
+    for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip'], ['modeDoubleStrip', 'double-strip']]) $(id).classList.toggle('active', m === mode);
     spread = -1;
     relaid(at);
     th?.scope();
   }
   function zoomBy(dir: number) {
-    const max = mode === 'strip' ? 1 : ZOOM_MAX;
+    const max = isStrip(mode) ? 1 : ZOOM_MAX;
     // zooming turns a fit off, carrying on from the size the fit showed the page at (the current engine's _fitAsZoom)
     // (from a fit not rounded, so the next step lands where the fit's size and a step make; unfitted on 0.01's grid)
     zoom = Math.max(ZOOM_MIN, Math.min(max, fit === 'off' ? Math.round((zoom + dir * ZOOM_STEP) * 100) / 100 : shownZoom() + dir * ZOOM_STEP));
@@ -704,6 +768,17 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // ── Input: as the current engine reads it (reader spec §2, §3, §12) ──
   const overDialog = (el: EventTarget | null) => el instanceof Element && (settings.contains(el) || keys.contains(el));
   const wheelOff = (e: Event) => overDialog(e.target) || propertiesOpen() || feedbackOpen() || keysOpen;
+  let lastInteraction = -Infinity;
+  function reserveInteraction() {
+    const now = performance.now();
+    if (now - lastInteraction < 100) return;
+    lastInteraction = now;
+    worker?.postMessage({ type: 'interaction' });
+  }
+  window.addEventListener('pointermove', e => {
+    if (e.buttons && (e.pointerType === 'pen' || overDialog(e.target) ||
+        (e.target instanceof Element && e.target.closest('.study-text, [contenteditable], [role="dialog"]')))) reserveInteraction();
+  }, { passive: true, signal });
   // A notch of the wheel in CSS pixels, and how far it travels for a page (finer input, a trackpad, goes
   // CLICK_WHEEL_STEP for one)
   const notchOf = (e: WheelEvent) => {
@@ -733,6 +808,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   let fitAcc = 0;
   window.addEventListener('wheel', (e) => {
     if (!worker || e.ctrlKey || wheelOff(e)) return;   // (Ctrl: the browser's zoom)
+    if (performance.now() - e.timeStamp > 40) reserveInteraction();
     // over the thumbnails, theirs (they pan) while they can scroll and aren't dragged; mid-scrub the pages scroll,
     // a sideways (Shift) turn as the page scroll it means, and the scrub carries on from where they went
     const ts = th?.isOpen() ? $('thumbStrip') : null;
@@ -753,7 +829,11 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       heldAcc += d;
       if (Math.abs(heldAcc) < stepOf(d)) return;
       heldAcc = 0;
-      if (S) { heldPage = Math.max(0, Math.min(count - 1, heldPage + Math.sign(d))); goTo(heldPage, true, true); } else turn(Math.sign(d));
+      if (S) {
+        const next = d > 0 ? rowLast(S, heldPage) + 1 : rowFirst(S, heldPage) - 1;
+        heldPage = Math.max(0, Math.min(count - 1, next));
+        goTo(heldPage, true, true);
+      } else turn(Math.sign(d), false, 0, true);
       return;
     }
     e.preventDefault();
@@ -827,7 +907,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (typing(e.target) || !worker) return;
     if (e.key === '0' && (e.ctrlKey || e.metaKey) && !e.altKey) {   // the pages' size back: fit width at its widest, or 100 %
       e.preventDefault();
-      if (fit !== 'off') { if (mode === 'strip') actions.fit('width'); else { fitMax = 1; keep({ readerFitMaxWidth: 1 }); relaid(); } }
+      if (fit !== 'off') { if (isStrip(mode)) actions.fit('width'); else { fitMax = 1; keep({ readerFitMaxWidth: 1 }); relaid(); } }
       else { zoom = 1; keep({ readerPageZoom: 1 }); relaid(); }
       return;
     }
@@ -839,7 +919,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // ←/A and →/D turn toward their side of the screen (the navigation direction), Space always reads on and
     // Shift+Space goes back; the others with Shift, to the first or last page. In the strip a turn glides.
     const side = k === 'ArrowLeft' || k === 'a' ? 'left' : k === 'ArrowRight' || k === 'd' ? 'right' : null;
-    const dir = k === ' ' ? (shift ? -1 : 1) : side ? (navRtl === (side === 'left') ? 1 : -1) : 0;
+    const dir = k === ' ' ? (shift ? -1 : 1) : side ? (gestures.rtl() === (side === 'left') ? 1 : -1) : 0;
     if (dir) {
       e.preventDefault();
       if (shift && k !== ' ') goTo(dir > 0 ? cb + cn - 1 : cb, !!S); else turn(dir, e.repeat);   // (the ends: the chapter's)
@@ -850,8 +930,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       PageDown: () => scrollBy(innerHeight * PAGE_KEY, 'wheel'), PageUp: () => scrollBy(-innerHeight * PAGE_KEY, 'wheel'),
       Home: () => goTo(cb), End: () => goTo(cb + cn - 1),
       '[': () => stepChapter(-1), ']': () => stepChapter(1),
-      '1': () => setMode('single'), '2': () => setMode('double'), '3': () => setMode('strip'),
-      c: () => { if (mode === 'double') actions.coverOffset(!cover); },
+      '1': () => setMode('single'), '2': () => setMode('double'), '3': () => setMode('strip'), '4': () => setMode('double-strip'),
+      c: () => { if (mode === 'double' || mode === 'double-strip') actions.coverOffset(!cover); },
       '+': () => zoomBy(1), '=': () => zoomBy(1), '-': () => zoomBy(-1), _: () => zoomBy(-1),
       e: () => (shift ? actions.fit('width') : zoomBy(1)), q: () => (shift ? actions.fit('height') : zoomBy(-1)),
       '?': () => setKeysOpen(!keysOpen),
@@ -866,33 +946,25 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (k === 'g') { e.preventDefault(); th?.setOpen(!th.isOpen()); }
   }, { signal });
 
-  // A click on the page turns it in single and double page: its left half toward the left, its right half
-  // toward the right (the navigation direction). Beside the page nothing, so a double-click there can hide
-  // the controls (counted in pairs of quick clicks: a dblclick fires once a run). A balloon's clicks are its own.
-  let pairOpen = false;
-  function flipSideAt(e: MouseEvent): 'left' | 'right' | null {
-    if (S || !SP[spread]) return null;
-    if (onCard()) return e.clientX < V.vw / 2 ? 'left' : 'right';   // (a transition page fills the screen: a click anywhere but its card turns)
-    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
-    for (const i of SP[spread]) {
-      const x = boxOf(i, camY, spread);
-      if (x) { l = Math.min(l, x.x); r = Math.max(r, x.x + x.w); t = Math.min(t, x.y); b = Math.max(b, x.y + x.h); }
-    }
-    if (!(e.clientX >= l && e.clientX <= r && e.clientY >= t && e.clientY <= b)) return null;
-    return e.clientX < (l + r) / 2 ? 'left' : 'right';
-  }
-  viewport.addEventListener('click', (e) => {
-    if (heldUsed) { heldUsed = false; e.preventDefault(); e.stopImmediatePropagation(); return; }   // the end of a click-held wheel
-    const own = !!(e.target as Element).closest?.('button, a, input, .bubble-box, .chd');
-    const side = own ? null : flipSideAt(e);
-    if (side) turn(navRtl === (side === 'left') ? 1 : -1);
-    const open = pairOpen;
-    pairOpen = false;
-    if (side || !e.detail || own) return;
-    if (e.detail === 1 || !open) { pairOpen = true; return; }
-    getSelection()?.removeAllRanges();
-    sn.toggle();
-  }, { signal });
+  const canPan = () => !!V && !S && !!SP[spread]?.length && spreadBoxes(V, SP[spread], dims).over > 1;
+  const gestures = readerGestures({
+    viewport, signal, save: keep, strip: () => isStrip(mode), animate: () => smooth,
+    boxes: () => onScreen(lastShown.y, spread).flatMap(i => {
+      const r = boxOf(i, lastShown.y, spread);
+      return r && r.y + r.h > V.top && r.y < V.vh ? [[r.x, r.w]] : [];
+    }),
+    pan: canPan, busy: () => !worker || th?.isOpen() || settingsOpen || keysOpen,
+    usedWheel: () => heldUsed, toggle: () => sn.toggle(),
+    label: (dir: number) => t(dir ? dir > 0 ? 'kb.next' : 'kb.prev' : 'kb.hide_controls'),
+    drag: (dir: number, offset: number) => {
+      if (dir && (!SP[spread + dir]?.length || onCard())) dir = 0;
+      worker?.postMessage({ type: 'swipe', dir, offset, side: dir * (gestures.rtl() ? -1 : 1) });
+    },
+    turn: (dir: number, offset: number) => {
+      if (S) scrollBy(dir * innerHeight * .75, true);
+      else turn(dir, false, offset);
+    },
+  });
 
   // The progress bar: pressed or dragged, the page under the pointer; pointed at, its number. (It holds the
   // chapter's pages: a place on it is the chapter's, k, page cb + k.)
@@ -996,7 +1068,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   }
 
   // The top bar's controls: its own, and those it hands over.
-  for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']] as const) $(id).addEventListener('click', () => setMode(m), { signal });
+  for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip'], ['modeDoubleStrip', 'double-strip']] as const) $(id).addEventListener('click', () => setMode(m), { signal });
   $('readerSettingsBtn').addEventListener('click', () => setSettingsOpen(!settingsOpen), { signal });
   $('keybindBtn').addEventListener('click', () => setKeysOpen(!keysOpen), { signal });
   $('translateSeg').addEventListener('click', () => setView(translated ? 'off' : 'translate'), { signal });
@@ -1018,7 +1090,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   // ── A page on its own (right-click, I): its menu, properties, translating it; feedback on a balloon (F) ──
   // as the current engine offers them (reader.js _openPageMenu, _openProperties, _openHoveredFeedback)
   function pageAt(x: number, y: number) {
-    if (S) { const i = rowAt(S, Math.max(0, camY + y - V.top)); return Math.abs(x - V.vw / 2) <= S.w[i] / 2 ? i : -1; }
+    if (S) {
+      const line = camY + y - V.top, i = rowAt(S, line);
+      for (let j = i; j <= rowLast(S, i); j++) {
+        const left = S.x?.[j] ?? centeredLeft(V, S.w[j]);
+        if (x >= left && x < left + S.w[j] && line >= S.y[j] && line < S.y[j] + S.h[j]) return j;
+      }
+      return -1;
+    }
     const b = spreadBoxes(V, SP[spread] || [], dims, camX).boxes.find((r) => x >= r.x && x < r.x + r.w && y >= V.top + r.y - camY && y < V.top + r.y - camY + r.h);
     return b ? b.i : -1;
   }
@@ -1180,7 +1259,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       const y = lastShown.y, dpr = devicePixelRatio || 1;
       for (let c = chAt(rowAt(S, y)); c < chs.length; c++) {
         const L = chs[c].start + chs[c].count - 1;
-        const sy = V.top + S.y[L] + S.h[L] + (L < count - 1 ? V.gap : 0) - y;
+        const sy = V.top + S.y[L] + rowHeight(S, L) + (L < count - 1 ? V.gap : 0) - y;
         if (sy > V.vh) break;
         if (sy + V.divider < 0) continue;
         keep.add(c);
@@ -1226,30 +1305,40 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!list.length) return;
     const now = await Promise.all(list.map((i) => api.pages.get(gidOf(i), numOf(i), urls[i], []).catch(() => null)));
     if (stopped) return;
-    const done = list.filter((_, j) => now[j] && (now[j].translated != null || now[j].studyBg != null));
+    const records: unknown[] = [];
+    const done = list.filter((i, j) => {
+      if (!readPlain.has(i) || (now[j]?.translated == null && now[j]?.studyBg == null)) return false;
+      const rec = studyRecord(urls[i], now[j]);
+      if (rec) records.push(rec);
+      return true;
+    });
     if (!done.length) return;
-    await refreshPages(g, done);
+    await refreshPages(g, done, records);
   }
-  const liveStudy = liveStudyPages(async (g: string, n: number, url: string, study: unknown) => {
+  const liveVisible = (url: string) => !stopped && (translated || studyOn) && onScreen(lastShown.y, spread).some((i) => urls[i] === url);
+  const liveStudy = liveStudyPages(async (g: string, n: number, url: string, study: unknown, record: any) => {
     const i = (series ? chs.find((c) => String(c.id) === g)?.start ?? -1 : 0) + n - 1;
     if (stopped || urls[i] !== url || numOf(i) !== n || String(gidOf(i)) !== g) return;
     translatable = true;
-    await refreshPages(g, [i], new Map([[g, study ? [study] : []]]));
-  });
-  async function refreshPages(g: string, done: number[], records?: Map<string, unknown[]>) {
+    await refreshPages(g, [i], study ? [study] : [], record);
+  }, (url: string, part: string) => liveVisible(url) ? livePictures(part, studyOn, display) : []);
+  async function refreshPages(g: string, done: number[], records: unknown[], record?: any) {
+    const versions = new Map<number, number>();
     for (const i of done) {
       readPlain.delete(i);
       revisions.set(i, (revisions.get(i) || 0) + 1);
+      versions.set(i, revisions.get(i)!);
       if (picOf() !== 'o') readingP.delete(i);
     }
     forgetStudy(done.map((i) => urls[i]));
-    if (!records) studyLists = null;
-    else if (studyLists?.has(g)) {
+    if (studyLists?.has(g)) {
       const changed = new Set(done.map((i) => urls[i]));
-      studyLists.set(g, [...(studyLists.get(g) || []).filter((s) => !changed.has(s.url)), ...records.get(g)!]);
+      studyLists.set(g, [...(studyLists.get(g) || []).filter((s) => !changed.has(s.url)), ...records]);
     }
-    try { await loadStudyRecords([g], records); } catch {}
+    try { await loadStudyRecords([g], new Map([[g, records]])); } catch {}
     if (stopped) return;
+    done = done.filter((i) => versions.get(i) === revisions.get(i));
+    if (!done.length) return;
     if (done.some((i) => studyFor(urls[i])?.bubbles?.length)) studyable = true;
     viewsOf = { gid, translatable, studyable };
     syncSide();
@@ -1261,13 +1350,24 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       for (const key of ['tr-text', 'tr-image', 'study']) sentScene.delete(`${key}:${i}`);
       if (firstBlob?.i === i) firstBlob = null;
     }
-    worker?.postMessage({ type: 'refresh', list: done.map((i) => ({ i, pic: picOf() !== 'o', text: textOn && texted.has(i) })) });
+    let blob: Blob | null = null;
+    if (record && liveVisible(urls[done[0]])) {
+      const i = done[0];
+      if (textOn) notePictures(urls[i], layerPictures(i, record));
+      const src = translated ? pageSource(record, true, display) : studyClean() && record.studyBg;
+      if (src instanceof Blob) {
+        blob = src;
+        want = want.filter((k) => k !== i);
+        if (statsOpen()) readLog.push([performance.now(), blob.size]);
+      }
+    }
+    worker?.postMessage({ type: 'refresh', list: done.map((i) => ({ i, pic: picOf() !== 'o', text: textOn && texted.has(i), blob })) });
     if (layers) textNear(true);
   }
   const dropJobs = platform.jobs.subscribe((event: any) => {
     if (event?.type === 'TRANSLATION_STORED' && ownGid(String(event.gid))) {
       const g = String(event.gid), start = series ? chs.find((c) => String(c.id) === g)!.start : 0;
-      void liveStudy(g, event.pageNum, urls[start + event.pageNum - 1], event.job);
+      void liveStudy(g, event.pageNum, urls[start + event.pageNum - 1], event.job, event.part);
       return;
     }
     if (event?.kind !== 'translate' || !ownGid(String(event.gid))) return;
@@ -1290,16 +1390,18 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     if (!study?.bubbles[hit.index]) return;
     _setStudyTextSelectable(false);
     openFeedback({ pageUrl: urls[i], page: { gid, pageNum: i + 1, url: urls[i] }, study, index: hit.index, wrap: hit.wrap,
-      context: { pageNumber: i + 1, pageWidth: study.page?.w || dims[i]?.w, readerMode: mode, view: 'study', study: studyPrefs(), surface: hit.surface, zoom, fit, direction: navRtl ? 'rtl' : 'ltr' } });
+      context: { pageNumber: i + 1, pageWidth: study.page?.w || dims[i]?.w, readerMode: mode, view: 'study', study: studyPrefs(), surface: hit.surface, zoom, fit, direction: gestures.direction() } });
   }
 
   // The window resized: the same page stays.
   let resizeQueued = false;
-  window.addEventListener('resize', () => {
+  function scheduleResize() {
     if (resizeQueued) return;
     resizeQueued = true;
     requestAnimationFrame(() => { resizeQueued = false; if (stopped || !worker) return; relaid(); syncDense(); });
-  }, { signal });
+  }
+  window.addEventListener('resize', scheduleResize, { signal });
+  window.addEventListener('shiori-scrollbar-change', scheduleResize, { signal });
 
   // ── Auto-scroll (K, its buttons): the strip moves on by itself at the speed set (Reader settings), as the current
   // engine's (_autoScrollFrame): it stops at the end, on the wheel turned up (where Reader settings says so), on
@@ -1362,7 +1464,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       turn(1); return true;
     }
     autoBar.dataset.at = saved.readerAutoBarPosition === 'top' ? 'top' : 'bottom';
-    autoBar.classList.toggle('rtl', navRtl);
+    autoBar.classList.toggle('rtl', gestures.rtl());
     autoFill.style.transform = `scaleX(${autoShown / time})`;
     autoBar.classList.add('show');
     if (max > 1) {
@@ -1408,7 +1510,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   type Rect = { x: number; y: number; w: number; h: number };
   // where page i is drawn with the camera at y (and spread s): as the render worker places it (onScreen)
   function boxOf(i: number, y: number, s: number, pan = camX): Rect | null {
-    if (S) return S.h[i] ? { x: (V.vw - S.w[i]) / 2, y: V.top + S.y[i] - y, w: S.w[i], h: S.h[i] } : null;
+    if (S) return S.h[i] ? { x: S.x?.[i] ?? centeredLeft(V, S.w[i]), y: V.top + S.y[i] - y, w: S.w[i], h: S.h[i] } : null;
     const b = SP[s] && spreadBoxes(V, SP[s], dims, pan).boxes.find((x) => x.i === i);
     return b ? { x: b.x, y: V.top + b.y - y, w: b.w, h: b.h } : null;
   }
@@ -1434,12 +1536,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       // own reads behind them)
       pictures: (i: number) => (async () => {
         try {
-          const rev = revisions.get(i), key = keyOf();
-          await readingP.get(i);
-          if (stopped || rev !== revisions.get(i) || key !== keyOf() || !picturesMissing(urls[i])) return;
+          // A font-only layer uses the page's geometry and metadata. Start
+          // its layout while the clean background is still being read.
           const none = layerPictures(i, null);
           if (none) { notePictures(urls[i], none); return; }
-          const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? ['studyBg', 'texts'] : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated'));
+          const rev = revisions.get(i), key = keyOf();
+          await readingP.get(i);
+          if (stopped || rev !== revisions.get(i) || key !== keyOf() || !picturesMissing(urls[i], !studyOn || studyPrefs().display !== 'text')) return;
+          const rec = await api.pages.get(gidOf(i), numOf(i), urls[i], studyOn ? studyPictures() : fieldsFor(i).filter((f) => f !== 'blob' && f !== 'translated'));
           if (rec && !stopped && rev === revisions.get(i) && key === keyOf()) notePictures(urls[i], rec);
         } catch {}
       })(),
@@ -1516,8 +1620,14 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // picture is (a page's text waits for it in the render thread))
     // (the pages whose pictures are on their way first: a page shows only with both, and fast, those are a few in many)
     const cands = [...new Set([...shownNow].sort((a, b) => (a - b) * textDir).concat(picsDue, want.slice(shownNow.length)))];
-    for (let i = edgeOf(want, textDir) + textDir; inBook(i) && textWindow(i).arrive <= TEXT_HORIZON_MS; i += textDir) cands.push(i);
     const wraps = layers?.wraps() || new Map(), buildMs = Math.max(layers?.buildMs() ?? 20, 1000 / 60 / 4);
+    // Laying out dense vertical text can take a whole refresh. When
+    // turning faster than we can build, don't spend input time on pages
+    // a second away. Still follow pictures already in the decoder queue.
+    const horizon = Math.abs(textRate) * buildMs > 400
+      ? Math.min(TEXT_HORIZON_MS, Math.max(180, textLat + TEXT_MIN_SHOW + 3 * buildMs))
+      : TEXT_HORIZON_MS;
+    for (let i = edgeOf(want, textDir) + textDir; inBook(i) && textWindow(i).arrive <= horizon; i += textDir) cands.push(i);
     const build: number[] = [];
     let j = 0;
     for (const i of cands) {
@@ -1591,14 +1701,23 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       let changed = false;
       for (const [i, t] of idleBuild) if (performance.now() - t > IDLE_GIVE_UP) { idleBuild.delete(i); idleSkip.add(i); changed = true; }
       // (moving: again at rest; the line full: again as its texts come (texted), or give up on them)
-      if (!textDir && idleBuild.size < IDLE_LINE) {
+      // Let incoming pictures through between speculative layouts. The
+      // visible pages and their immediate neighbours use textPages above.
+      const limit = reading.size ? 1 : IDLE_LINE;
+      if (!textDir && idleBuild.size < limit) {
         const wraps = layers.wraps(), from = last.shown.length ? last.shown : [cur];
         const ahead = edgeOf(from, readDir), behind = edgeOf(from, -readDir);
         const open = (i: number) => i >= 0 && i < count && !textured.has(i) && !wraps.has(i) && !idleBuild.has(i) && !idleSkip.has(i) && layers!.needs(i);
         // (nearest first, either way: after a zoom, every text held is read again at the new size, those nearest the
         // page shown first whichever way the reader goes on)
-        for (let k = 1; k <= IDLE_AHEAD && idleBuild.size < IDLE_LINE; k++) {
-          for (const i of [ahead + k * readDir, ...(k <= IDLE_AHEAD / 3 ? [behind - k * readDir] : [])]) if (idleBuild.size < IDLE_LINE && open(i)) { idleBuild.set(i, performance.now()); changed = true; }
+        // Prepare the immediate return first, then three forward pages
+        // for each page behind. A turn can use those scenes in reverse too.
+        const enqueue = (i: number) => {
+          if (idleBuild.size < limit && open(i)) { idleBuild.set(i, performance.now()); changed = true; }
+        };
+        for (let k = 1; k <= IDLE_AHEAD && idleBuild.size < limit; k++) {
+          enqueue(ahead + k * readDir);
+          if (k % 3 === 0) enqueue(behind - k / 3 * readDir);
         }
       }
       if (changed) textNear(true);
@@ -1606,7 +1725,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       if (idleBuild.size) idleTimer = window.setTimeout(idleText, IDLE_GIVE_UP);
     });
   }
-  function textAt(m: { y: number; x: number; s: number; ss?: number; v?: number; pics?: number[] }) {
+  let sliding = false;
+  function textAt(m: { y: number; x: number; s: number; ss?: number; sliding?: boolean; v?: number; pics?: number[] }) {
     textDir = Math.sign(S ? m.y - last.y : m.s - last.s) || textDir;
     if (textDir) readDir = textDir;
     textRate = m.v || 0;
@@ -1619,7 +1739,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     textNear();
     if (placed) { placed = false; layers?.place(null); }
     clearTimeout(placeTimer);
-    placeTimer = window.setTimeout(placeAtRest, 120);
+    // During a drag the canvas moves independently of the scroll position.
+    // Keep the invisible selection and reveal targets away until it settles.
+    if (!m.sliding) {
+      if (sliding) placeAtRest();
+      else placeTimer = window.setTimeout(placeAtRest, 120);
+    }
+    sliding = !!m.sliding;
   }
   function placeAtRest() {
     if (!layers || stopped) return;
@@ -1635,6 +1761,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
   const sceneDue = new Map<number, number>();   // (page → tries: one not ready is tried again each frame, some 2 s)
   const sentScene = new Map<string, number>();   // (view:page → the last sent's hash: a scene read the same isn't sent again)
   const facesSent = new Set<string>();
+  const measured = sceneReader();
   let sceneRaf = 0, glyphWorker: Worker | null = null, gpuMaxDim = 8192, sceneReads = 0;   // (sceneReads: layers read, for the tests)
   const SCENE_MS = 6, SCENE_TRIES = 120;
   function dueScene(i: number) { sceneDue.set(i, 0); if (!sceneRaf && !stopped) sceneRaf = requestAnimationFrame(readScenes); }
@@ -1647,7 +1774,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
       if (performance.now() - t0 > SCENE_MS) break;
       const w = wraps.get(i);
       if (!w) { sceneDue.delete(i); continue; }
-      const sc = sceneOf(w);
+      const sc = measured.read(w, !textDir && last.shown.includes(i));
       if (!sc) { if (tries >= SCENE_TRIES) sceneDue.delete(i); else sceneDue.set(i, tries + 1); continue; }
       sceneDue.delete(i); sceneReads++;
       let h = 2166136261;   // (FNV-1a over its glyphs and keys)
@@ -1675,16 +1802,22 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     for (const r of list) {
       const w = (r.target instanceof Element ? r.target : r.target.parentElement)?.closest('.page-wrap') as HTMLElement | null;
       if (!w || (r.target === w && r.type === 'attributes')) continue;
+      const el = r.target instanceof Element ? r.target : r.target.parentElement;
+      if (el) measured.changed(w, el);
       const i = layers.pageOf(w);
       if (i >= 0 && !sceneDue.has(i)) dueScene(i);
     }
   }).observe(layerHost, { subtree: true, childList: true, attributes: true, characterData: true });
-  document.fonts?.addEventListener?.('loadingdone', () => { if (layers) for (const i of layers.wraps().keys()) dueScene(i); }, { signal } as AddEventListenerOptions);
+  document.fonts?.addEventListener?.('loadingdone', () => {
+    measured.clear();
+    if (layers) for (const i of layers.wraps().keys()) dueScene(i);
+  }, { signal } as AddEventListenerOptions);
   // Translate (T, its buttons) and study mode (B): the engine started again in the view
   function setView(target: 'off' | 'translate' | 'study') {
     if (opened && target === 'translate' && !translatable) target = 'off';
     if (opened && target === 'study' && !studyable) target = 'off';
     if (target === (studyOn ? 'study' : translated ? 'translate' : 'off')) return;
+    modeToast(target);
     if (opened) { flushUrl(); saveProgress(); }
     keep({ readerView: target });
     translated = target === 'translate'; studyOn = target === 'study'; showView(target);   // (its buttons say so at once, as the engine starts again in it)
@@ -1731,7 +1864,13 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     segs.forEach((s, k) => { if (s.classList.contains('debug-loaded') !== on.has(cb + k)) s.classList.toggle('debug-loaded', on.has(cb + k)); });
   }
   // (the benches read engine X's frames as they are drawn: only where one installed its recorder)
-  const probing = typeof (globalThis as any).__rbCount === 'function' || !!(globalThis as any).__rxTest;   // (and the tests: the same log)
+  // Pixel benchmarks need the page rectangles and backend, without per-glyph tracing in the timed path.
+  const test = (globalThis as any).__rxTest;
+  // Static measurement runs only. Queue snapshots keep the page indices
+  // and picture variant, without retaining the files themselves.
+  const queueLog: [number, string, 'want' | 'read' | 'post' | 'discard', number[]][] | null =
+    test === 'pipeline' ? [] : null;
+  const probing = typeof (globalThis as any).__rbCount === 'function' || (!!test && test !== 'geometry');
   const probeLog: number[][] = [], loadLog: [number, number, string][] = [], textLog: [number, number, string][] = [];
 
   // A decode thread, joined to the render worker by the port returned.
@@ -1786,16 +1925,22 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     switch (m.type) {
       case 'ready':
         loadingScreen.style.display = 'none';
+        gestures.open(saved);
         rendererAs = { kind: m.backend, adapter: m.adapter || '', why: m.why || '' }; gpuMaxDim = m.maxDim || gpuMaxDim;
         if (m.why) console.warn('[reader] WebGPU:', m.why);   // (the reasons, logged where a page's console shows them)
         sayRenderer();
         (globalThis as any).__rbCount?.('shown', cur + 1);
         break;
+      case 'animationFallback': handOff('animated image decoder unavailable'); break;
       case 'fail': handOff('no way to draw'); break;   // (not even a 2D canvas: gpu.ts)
       case 'gpuLost': (globalThis as any).__rxLost = m.losses; gpuLosses = m.losses; lostWhy = m.why || ''; console.warn('[reader] GPU lost:', lostWhy); sayRenderer(); break;   // (the worker builds a new device; the pages come back)
       case 'gpuBack': rendererAs = { ...rendererAs, kind: m.backend, why: m.why || '' }; sayRenderer(); break;
       case 'gpuError': gpuErr = m.why || ''; console.warn('[reader] GPU error:', gpuErr); sayRenderer(); break;
-      case 'want': want = m.got == null ? m.list : m.list.filter((i: number) => !((sentAt.get(i) ?? 0) > m.got)); pumpFiles(); break;
+      case 'want':
+        want = m.got == null ? m.list : m.list.filter((i: number) => !((sentAt.get(i) ?? 0) > m.got));
+        queueLog?.push([performance.timeOrigin + performance.now(), picOf(), 'want', want.slice()]);
+        pumpFiles();
+        break;
       case 'loaded': showLoaded(m.list); break;
       case 'texted': texted(m.list); break;
       case 'at': if (m.gen === viewGen) { shownAt(m); textAt(m); } break;
@@ -1849,8 +1994,8 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     series = isSeries ? o.series : null; seriesTotal = o.members || 1;
     chs = []; urls = [];
     let startAt = 0;
-    const savedMode = ['single', 'double', 'strip'].includes(o.saved?.readerMode) ? o.saved.readerMode : 'strip';
-    scoped = isSeries && o.saved?.readerStripMode === 'chapter' && savedMode === 'strip' ? { list: [], at: 0 } : null;
+    const savedMode = ['single', 'double', 'strip', 'double-strip'].includes(o.saved?.readerMode) ? o.saved.readerMode : 'strip';
+    scoped = isSeries && o.saved?.readerStripMode === 'chapter' && isStrip(savedMode) ? { list: [], at: 0 } : null;
     o.refs.forEach((c: { id: unknown; num: number; title?: string; kind?: string }, k: number) => {
       const { held, count: n } = o.pages[k];
       if (!n) return;
@@ -1894,18 +2039,18 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     // study mode offered where the gallery has study layers (read here where the opening didn't)
     if (!studyable && !o.study) api.derived.studyList(gid).then((l: unknown[]) => {
       if (stopped || !l?.length) return;
-      if (!series && !studyLists) studyLists = new Map([[gid, l]]);
+      if (!series && !studyLists && !revisions.size) studyLists = new Map([[gid, l]]);
       studyable = true; viewsOf = { gid, translatable, studyable }; syncSide();
     }).catch(() => {});
     releaseOpening(opening);
-    mode = ['single', 'double', 'strip'].includes(saved.readerMode) ? saved.readerMode : 'strip';
+    mode = ['single', 'double', 'strip', 'double-strip'].includes(saved.readerMode) ? saved.readerMode : 'strip';
     fit = ['off', 'width', 'height'].includes(saved.readerFitMode) ? saved.readerFitMode : 'off';
     zoom = Number(saved.readerPageZoom) || 1;
     gap = saved.readerPageGap ?? 4; fitMax = Number(saved.readerFitMaxWidth) || 1;
-    navRtl = (saved.readerNavDirection || saved.readerDirection) === 'rtl'; rtl = (saved.readerPageDirection || saved.readerDirection) === 'rtl';
+    rtl = (saved.readerPageDirection || saved.readerDirection) === 'rtl';
     cover = saved.readerCoverOffset === true; smooth = saved.readerSmoothScroll !== false; debugLoaded = saved.readerDebugLoaded === true;
     dimValue = dimOf(saved.readerDim);
-    if (mode === 'strip' && zoom > 1) zoom = 1;
+    if (isStrip(mode) && zoom > 1) zoom = 1;
     // the frame: the current engine's views give way to the canvas
     for (const id of ['singleView', 'doubleView', 'stripView', 'dividerPage']) { const el = $(id); el.classList.remove('active'); el.style.display = 'none'; }
     const { ground, card } = colours();
@@ -1913,7 +2058,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     canvas.after(spinHost, cardHost);
     syncChapter();
     modeToggle.dataset.state = mode;
-    for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip']]) $(id).classList.toggle('active', m === mode);
+    for (const [id, m] of [['modeSingle', 'single'], ['modeDouble', 'double'], ['modeStrip', 'strip'], ['modeDoubleStrip', 'double-strip']]) $(id).classList.toggle('active', m === mode);
     placeBar(saved.readerProgressPosition || 'bottom');
     relayout();
     buildBar();
@@ -1954,7 +2099,7 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const start = cur;
     if (S) camY = S.y[start]; else { spread = spreadOf(SP, start); camY = 0; }
     cur = S ? stripPage(V, S, camY) : lead(spread);
-    if (S && cur !== start) { camY = Math.max(0, S.y[start]); cur = start; }
+    if (S && cur !== start) { camY = Math.max(0, S.y[start]); cur = rowFirst(S, start); }
     // text over the pages (a translation or study layers in the gallery): drawn by the render thread, its glyphs by a
     // worker of their own (glyph-worker.ts); views switch in place
     const gt = textOn || translatable || studyable;
@@ -1969,13 +2114,21 @@ export function startReaderX({ go, settings, keys }: Hosts, handOff: HandOff, re
     const off = main ? null : canvas.transferControlToOffscreen();
     if (textOn) startLayers(o);
     worker.postMessage({ type: 'init', gen: viewGen, pic: picOf(), key: keyOf(), text: textOn, canvas: main ? canvas : off, view: V, dpr: devicePixelRatio || 1, count, dims: dims.map((d) => d || null), ground, card,
-      textureBytes: B.textureBytes, burst: burstBytes(), fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing, atlas: probing && Number(localStorage.getItem('shiori:readerEngineXAtlas')) || 0,
+      textureBytes: B.textureBytes, burst: burstBytes(), fileReserve: fileReserveBytes(), fileBytes: B.fileBytes, ports, absent: urls.map((u, i) => (u ? -1 : i)).filter((i) => i >= 0), adapt: B.adapt ? B.maxThreads : 0, cam: { y: camY, s: spread }, probe: probing, atlas: probing && Number(localStorage.getItem('shiori:readerEngineXAtlas')) || 0,
       backend: ({ '"webgl2"': 'webgl2', '"none"': 'none', '"fail"': 'fail' } as Record<string, string>)[localStorage.getItem('shiori:readerEngineXBackend') || ''] || 'auto', grey: localStorage.getItem('shiori:readerEngineXGrey') === 'true', glyphPort }, [...(off ? [off] : []), ...ports, ...(glyphPort ? [glyphPort] : [])]);
+    // Overlap the first library reads with worker and GPU setup. Use
+    // the normal queue so an opening picture, a view change or a later
+    // request from the worker cannot cause a duplicate read.
+    want = [...new Set([start, cur, ...onScreen(camY, spread)])].slice(0, READS);
+    for (let i = cur + 1; want.length < READS && i < count; i++) if (!want.includes(i)) want.push(i);
+    queueLog?.push([performance.timeOrigin + performance.now(), picOf(), 'want', want.slice()]);
+    pumpFiles();
     if (dimValue) worker.postMessage({ type: 'dim', value: dimValue / 100 });
     sizeDoc();   // (the document scrolls as far as the pages do from the start: a page taller than the window)
     pageChanged();
     // what the benches read (where one is recording)
-    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, stages, drawMs, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, reads: sceneReads, buildMs: layers?.buildMs() ?? 0, textured: [...textured], idle: [...idleBuild.keys()], idleSkip: [...idleSkip], wraps: [...(layers?.wraps().keys() || [])] }; }, budget: B, goTo: (n: number) => goTo(n - 1), scene: (n: number, letters = false) => { (globalThis as any).__rxLetters = letters; const w = layers?.wraps().get(n - 1), s = w && sceneOf(w); (globalThis as any).__rxLetters = false; return s && { keys: s.keys, g: [...s.g] }; }, dump: () => worker?.postMessage({ type: 'dump' }), textOff: (on: boolean | 'outline') => worker?.postMessage({ type: 'textOff', on }), smallAs: (as: string, only: object | null = null) => worker?.postMessage({ type: 'smallAs', as, only }), wordsAt: (clear = false) => worker?.postMessage({ type: 'wordsAt', clear }), lose: () => worker?.postMessage({ type: 'lose' }) };
+    if (probing || (globalThis as any).__rxTest) (globalThis as any).__rx = { box: (n: number) => boxOf(n - 1, S ? lastShown.y : camY, spread), drawn: (n: number) => drawnNow.split(',').includes(String(n - 1)), drawnList: () => (drawnNow ? drawnNow.split(',').map((i) => +i + 1) : []), pages: () => (S ? [] : (SP[spread] || []).map((i) => boxOf(i, camY, spread)).filter(Boolean)), get cur() { return cur + 1; }, get count() { return count; }, get tier() { return `${rendererAs.kind}/${thread}`; }, get why() { return rendererAs.why; }, get losses() { return gpuLosses; }, get mode() { return mode; }, get key() { return keyOf(); }, log: probeLog, loadLog, textLog, queueLog, stages, drawMs, get loaded() { return lastLoaded; }, get textPlan() { return { ...textPages([...new Set([...onScreen(last.y, last.s), ...last.drawn])]), textDir, readDir, textLat, reads: sceneReads, buildMs: layers?.buildMs() ?? 0, textured: [...textured], idle: [...idleBuild.keys()], idleSkip: [...idleSkip], wraps: [...(layers?.wraps().keys() || [])] }; }, budget: B, goTo: (n: number) => goTo(n - 1), scene: (n: number, letters = false) => { (globalThis as any).__rxLetters = letters; const w = layers?.wraps().get(n - 1), s = w && sceneOf(w); (globalThis as any).__rxLetters = false; return s && { keys: s.keys, g: [...s.g] }; }, dump: () => worker?.postMessage({ type: 'dump' }), textOff: (on: boolean | 'outline') => worker?.postMessage({ type: 'textOff', on }), smallAs: (as: string, only: object | null = null) => worker?.postMessage({ type: 'smallAs', as, only }), wordsAt: (clear = false) => worker?.postMessage({ type: 'wordsAt', clear }), lose: () => worker?.postMessage({ type: 'lose' }) };
+    if (test === 'geometry') (globalThis as any).__rx.measureScene = { ...sceneReader(), reference: sceneOf };
   }
   open().catch((err) => { if (!stopped) { console.error(err); handOff('failed to open'); } });
 

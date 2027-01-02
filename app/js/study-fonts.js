@@ -6,6 +6,22 @@ const CACHE = 'shiori-study-fonts';
 const MOST_BYTES = 32 * 1024 * 1024;
 const _faces = new Map();   // url -> { family, ready: Promise<boolean>, done, ok }
 
+// The original text uses one of two local faces from reader.css. Ask
+// before laying out a Study page so the first lines use their final metrics.
+const originals = new Map();
+export function studyOriginalFace(choice) {
+  if (!globalThis.document?.fonts?.load) return null;
+  const family = choice === 'kiwi' ? 'Kiwi Maru' : 'Yasashisa Antique';
+  let face = originals.get(family);
+  if (!face) {
+    face = { done: false };
+    face.ready = document.fonts.load(`16px "${family}"`, 'あ').catch(() => null)
+      .then(() => { face.done = true; });
+    originals.set(family, face);
+  }
+  return face;
+}
+
 async function _bytes(url) {
   const store = globalThis.caches ? await caches.open(CACHE).catch(() => null) : null;
   const held = store && await store.match(url).catch(() => null);

@@ -169,7 +169,7 @@ export function createClient(config, { announce = false, partBytes = PART_BYTES 
 
   function receive(data) {
     let msg;
-    try { msg = decode(data); } catch { return; }
+    try { msg = decode(data, id => pending.get(id)?.decoderField); } catch { return; }
     if (msg?.push) {
       if (!announce) return;
       if (msg.push === 'feed') platform.feed.receive(msg.msg);
@@ -186,10 +186,11 @@ export function createClient(config, { announce = false, partBytes = PART_BYTES 
       msg.error?.galleries != null ? { galleries: msg.error.galleries } : {}));
   }
 
-  async function call(op, ...args) {
+  function call(op, ...args) { return request(op, args); }
+  async function request(op, args, decoderField) {
     const ws = await open_();
     const id = ++seq;
-    const result = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+    const result = new Promise((resolve, reject) => pending.set(id, { resolve, reject, decoderField }));
     // Frames go out in the order calls were made, though encoding one with images takes a moment.
     const frame = encode({ id, op, args });
     sent = sent.then(() => frame).then((bytes) => {
@@ -205,6 +206,10 @@ export function createClient(config, { announce = false, partBytes = PART_BYTES 
 
   const client = Object.fromEntries(OPS.map(op => [op, (...args) => call(op, ...args)]));
   return Object.assign(client, {
+    pageForDecoder(gid, n, key, pictures) {
+      const field = pictures?.length === 1 && ['blob', 'translated', 'studyBg'].includes(pictures[0]) ? pictures[0] : null;
+      return request('pageGet', [gid, n, key, pictures, field], field);
+    },
     // A gallery in parts (transferParts) under one transfer id: the library records it with the last
     // part, whole, and drops what the others wrote should one fail. Resolves the library's { pages }.
     async transferWrite(bundle, opts = {}) {
@@ -313,6 +318,7 @@ export const pageThumbsClear = ownCall('pageThumbsClear');
 export const pageSources = ownCall('pageSources');
 export const pageHas = ownCall('pageHas');
 export const pageGet = ownCall('pageGet');
+export const pageForDecoder = ownCall('pageForDecoder');
 export const getGalleryImageRecords = ownCall('getGalleryImageRecords');
 export const pagePut = ownCall('pagePut');
 export const deleteStaleGalleryImages = ownCall('deleteStaleGalleryImages');

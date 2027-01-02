@@ -66,8 +66,8 @@ async function reader(t, { nav = 'top', pinned = true, mode = 'single', gid = GI
 // A motion met mid-way: what the compositor animates (nothing), what runs, and what is on a layer then
 // that is on none at rest or once it has come to rest (a layer of the state's own, an element shown or
 // hidden, is not the motion's).
-async function midway(watch, act) {
-  const r = await watch.during(act);
+async function midway(watch, act, timing) {
+  const r = await watch.during(act, timing);
   const end = (await watch.read()).map((l) => `${l.who} [${l.why.join(', ')}]`);
   return { ...r, motionOnly: r.gained.filter((l) => !end.includes(l)) };
 }
@@ -84,12 +84,17 @@ test('the top bar unpinned slides in and out by its top, and fit and zoom come a
 
 test('the reading mode\'s mark slides by left, the translate ⇄ study switch\'s comes by its colour: nothing is the compositor\'s', { skip: !chromePath() }, async (t) => {
   const { page, watch } = await reader(t, { gid: TS });
-  const mode = await midway(watch, () => page.keyboard.press('2'));
+  // The new status pill can have a layer of its own. Compare against the settled
+  // reader while the same pill is still visible, before its 1.5 s timer expires.
+  const timing = { sample: 450, settle: 400 };
+  const mode = await midway(watch, () => page.keyboard.press('2'), timing);
+  assert.ok(await page.$('.reader-mode-toast [data-shown]'));
   assert.ok(mode.running.includes('left'), `the mark sliding by left (${mode.running})`);
-  assert.deepEqual([mode.animated, mode.gained], [[], []], 'nothing on a layer for it');
-  const view = await midway(watch, () => page.keyboard.press('t'));
+  assert.deepEqual([mode.animated, mode.motionOnly], [[], []], 'nothing on a layer for the animation');
+  const view = await midway(watch, () => page.keyboard.press('t'), timing);
+  assert.ok(await page.$('.reader-mode-toast [data-shown]'));
   assert.ok(view.running.includes('background-color'), `the mark coming by its colour (${view.running})`);
-  assert.deepEqual([view.animated, view.gained], [[], []], 'nothing on a layer for it');
+  assert.deepEqual([view.animated, view.gained], [[], []], 'updating the visible pill adds no layers');
 });
 
 test('the status line comes up by its bottom and in by its colours, its spinner out of its words\' flow', { skip: !chromePath() }, async (t) => {

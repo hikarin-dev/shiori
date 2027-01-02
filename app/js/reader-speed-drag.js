@@ -20,7 +20,7 @@ export function autoPageSeconds(speed, mode) {
   return slow + (speed - SPEED_MIN) / (SPEED_MAX - SPEED_MIN) * (fast - slow);
 }
 // The speed as the reader shows it: px/s in the strip, seconds a page in single/double.
-export const speedLabel = (speed, mode) => (mode === 'strip' ? `${speed} px/s` : `${autoPageSeconds(speed, mode).toFixed(1)} s/page`);
+export const speedLabel = (speed, mode) => (mode === 'strip' || mode === 'double-strip' ? `${speed} px/s` : `${autoPageSeconds(speed, mode).toFixed(1)} s/page`);
 
 // The readout: one for the document, made on first use. `own` keeps it with whoever made it (removed on stop).
 let speedTip = null;

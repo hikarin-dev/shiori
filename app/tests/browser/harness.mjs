@@ -108,7 +108,7 @@ const NOWHERE = 'ws://127.0.0.1:9/';
 // every page a test opens. `onePage`: sheets (by address) the one page's document links after its own
 // stylesheet (onePageWith). `browse`: the Browse page's engine over stand-in sources (browseEntry, above).
 const downloadSessions = new WeakMap();
-export async function openPage(browser, origin, { allow = [], reader = process.env.READER_START, onePage = null, browse = null } = {}) {
+export async function openPage(browser, origin, { allow = [], reader = process.env.READER_START, onePage = null, browse = null, fixtureWorker = null } = {}) {
   const page = await browser.newPage();
   // Downloads refused in the page's context: the test's Chrome would save them in the user's own
   // Downloads folder. A test that checks a download allows it itself, into a folder of its own. Chrome
@@ -148,13 +148,15 @@ export async function openPage(browser, origin, { allow = [], reader = process.e
     problems.push(`console: ${msg.text()}${url ? ` (${url})` : ''}`);
   });
   const refused = [];
-  await page.setRequestInterception(true);
-  workersInterceptedRightly(page);
   const readerModule = reader ? readerEntry(reader) : null;
   const onePageDoc = onePage ? onePageWith(onePage) : null;
   const browseModule = browse ? browseEntry(browse) : null;
-  page.on('request', (req) => {
+  const handle = (req) => {
     const url = req.url();
+    if (fixtureWorker && url === origin + '/fixture-worker.js') {
+      req.respond({ status: 200, contentType: 'text/javascript', body: '(' + fixtureWorker + ')()' });
+      return;
+    }
     if (readerModule && url.startsWith(origin) && new URL(url).pathname === '/app/js/reader.js') {
       req.respond({ status: 200, contentType: 'text/javascript', body: readerModule });
       return;
@@ -169,7 +171,36 @@ export async function openPage(browser, origin, { allow = [], reader = process.e
     }
     if (url.startsWith(origin) || url.startsWith('data:') || url.startsWith('blob:') || allow.some((other) => url.startsWith(other))) req.continue();
     else { refused.push(url); req.abort(); }
-  });
+  };
+  if (fixtureWorker) {
+    // Timed trials turn off Network events so recording the socket's
+    // payloads does not become the bottleneck. Puppeteer's interception
+    // waits for those events and would strand late fonts and workers.
+    // Answer the same requests on a separate Fetch session throughout.
+    const filter = await page.createCDPSession();
+    filter.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
+      const send = (method, params) => filter.send('Fetch.' + method, { requestId, ...params }).catch(e => {
+        // The page can cancel an allowed load while the continue command
+        // is in transit. Chrome has already removed that pause. Still
+        // report every failure to block or to supply a fixture.
+        if (method === 'continueRequest' && e.message.endsWith(': Invalid InterceptionId.')) return;
+        if (!page.isClosed() && !filter.detached) problems.push('request interception: ' + e.message);
+      });
+      handle({
+        url: () => request.url,
+        isNavigationRequest: () => resourceType === 'Document',
+        respond: ({ status, contentType, body }) => send('fulfillRequest', { responseCode: status,
+          responseHeaders: [{ name: 'Content-Type', value: contentType }], body: Buffer.from(body).toString('base64') }),
+        continue: () => send('continueRequest', {}),
+        abort: () => send('failRequest', { errorReason: 'BlockedByClient' }),
+      });
+    });
+    await filter.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  } else {
+    await page.setRequestInterception(true);
+    workersInterceptedRightly(page);
+    page.on('request', handle);
+  }
   // A socket is not a request the interception sees. One a document (or a frame of it) opens to
   // another address is opened at NOWHERE instead and kept in `page.refused`: nothing is sent, and it
   // fails as an address nothing answers does.

@@ -43,14 +43,13 @@ for (const mode of ['strip', 'single']) {
     await until(page, () => __rx.drawn(1), null, { what: 'page 1 drawn as it came' });
     await sleep(800);
     const first = await asked(page);
-    assert.deepEqual(first, [1, 2, 3, 4, 5, 6, 7, 8, 9], 'the pages around page 1, and no more');
+    assert.deepEqual(first, [1, 2, 3, 4], 'page 1 and the default three pages ahead');
     await page.evaluate(() => __rx.goTo(15));
     await until(page, () => __rx.cur === 15 && __rx.drawn(15), null, { what: 'page 15 drawn as it came' });
     await sleep(1000);
     const turned = await asked(page);
-    assert.equal(new Set(turned).size, turned.length, 'no page asked for twice');
-    assert.ok(turned.every((n) => n <= 9 || (n >= 13 && n <= 23)), `only pages near where it is read (${turned})`);
-    for (let n = 15; n <= 22; n++) assert.ok(turned.includes(n), `page ${n} asked for (${turned})`);
+    assert.deepEqual(turned, [...first, 12, 13, 14, 15, 16, 17, 18],
+      'the first window and page 15 with three pages each way, each requested just once');
     assert.ok(await page.evaluate(() => document.documentElement.classList.contains('reader-engine-x')), 'still the experimental engine');
   });
 }

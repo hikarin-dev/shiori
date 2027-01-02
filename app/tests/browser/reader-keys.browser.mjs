@@ -36,6 +36,7 @@ const LIST = [
     ['kb.single', ['1']],
     ['kb.double', ['2']],
     ['kb.strip', ['3']],
+    ['kb.double_strip', ['4']],
     ['kb.cover_offset', ['C']],
     ['kb.zoom', ['+', '−', 'E', 'Q']],
     ['kb.fit_width', ['Shift+E']],
@@ -48,7 +49,7 @@ const LIST = [
     ['page.properties', ['I']],
     ['page.menu_hint', [{ t: 'page.right_click' }]],
     ['kb.toggle_thumbs', ['G']],
-    ['kb.hide_controls', ['X', 'N', { t: 'kb.double_click' }]],
+    ['kb.hide_controls', ['X', 'N']],
     ['kb.autoscroll', ['K']],
     ['kb.swipe_thumbs', [{ t: 'kb.drag' }]],
     ['kb.scrub', [{ t: 'kb.shift_drag' }]],
@@ -124,7 +125,7 @@ const state = (page) => page.evaluate(() => ({
   others: !!document.querySelector('[data-reader-part="settings"], [data-reader-part="properties"], [data-reader-part="page-menu"]'),
 }));
 
-test('the keys list says what 1.3\'s said: its sections, rows and key caps in the same order, in the person\'s words', { skip: !chromePath() }, async (t) => {
+test('the keys list says which shortcuts are available in the selected language', { skip: !chromePath() }, async (t) => {
   const page = await reader(t);
   await openKeys(page);
   const words = await page.evaluate(async (LIST) => {
@@ -145,7 +146,7 @@ test('the keys list says what 1.3\'s said: its sections, rows and key caps in th
 
 // Space reads on, Shift+Space goes back a page (the owner, 2026-12-15: it went to the last page); Shift with the
 // arrows still goes to the ends.
-for (const mode of ['single', 'double', 'strip']) {
+for (const mode of ['single', 'double', 'strip', 'double-strip']) {
   test(`Space reads on and Shift+Space goes back a page, in every mode (${mode})`, { skip: !chromePath() }, async (t) => {
     const page = await reader(t, { mode, at: 6 });
     const at = async () => Number((await state(page)).page.match(/\d+/)[0]);
@@ -153,7 +154,7 @@ for (const mode of ['single', 'double', 'strip']) {
       if (shift) await page.keyboard.down('Shift');
       await page.keyboard.press('Space');
       if (shift) await page.keyboard.up('Shift');
-      await sleep(mode === 'strip' ? 900 : 300);
+      await sleep(mode.endsWith('strip') ? 900 : 300);
     };
     const start = await at();
     await press(false);
@@ -167,13 +168,13 @@ for (const mode of ['single', 'double', 'strip']) {
     await page.keyboard.down('Shift');
     await page.keyboard.press('ArrowRight');
     await page.keyboard.up('Shift');
-    await sleep(mode === 'strip' ? 1200 : 300);
+    await sleep(mode.endsWith('strip') ? 1200 : 300);
     assert.ok(await page.evaluate(() => [...document.querySelectorAll('#scrubSegments .scrub-segment')].at(-1).classList.contains('active')), 'Shift+→ still goes to the last page');
   });
 }
 
 test('keys with the keys list open: none of the reader\'s keys acts behind it, the pages stay where they are; Escape and ? close it', { skip: !chromePath() }, async (t) => {
-  const KEYS = [['2'], ['3'], ['ArrowRight'], ['d'], ['ArrowLeft'], ['a'], [' '], ['End'], ['Home'], ['PageDown'], ['ArrowDown'], ['s'], ['w'],
+  const KEYS = [['2'], ['3'], ['4'], ['ArrowRight'], ['d'], ['ArrowLeft'], ['a'], [' '], ['End'], ['Home'], ['PageDown'], ['ArrowDown'], ['s'], ['w'],
     ['='], ['-'], ['e'], ['q'], ['Shift', 'E'], ['Shift', 'Q'], ['c'], ['g'], ['x'], ['n'], ['k'], ['t'], ['b'], ['i'], ['1']];
   for (const nav of ['top', 'side']) {
     const page = await reader(t, { mode: 'strip', fit: 'off', nav });

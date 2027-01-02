@@ -33,12 +33,13 @@
   <!-- Auto-scroll (the strip): a press plays or pauses, a drag sets the speed. -->
   <button class="tb-btn" id="autoBtn" type="button" aria-pressed="false"></button>
 
-  <!-- Reading mode: single | double | strip, a 3-way segmented toggle with a sliding indicator. -->
+  <!-- Reading mode: single | double | strip | double strip, a 4-way segmented toggle with a sliding indicator. -->
   <div class="seg-toggle mode-seg" id="modeToggle" data-state="strip" role="group" aria-label="Reader mode" data-i18n-aria="rd.reader_mode">
     <div class="seg-indicator"></div>
     <button class="seg" id="modeSingle" data-tip="Single page" data-i18n-tip="kb.single"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v18"/><rect width="12" height="18" x="6" y="3" rx="2"/><path d="M22 3v18"/></svg></button>
     <button class="seg" id="modeDouble" data-tip="Double page" data-i18n-tip="kb.double"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg></button>
     <button class="seg" id="modeStrip" data-tip="Scroll strip" data-i18n-tip="kb.strip"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2h18"/><rect width="18" height="12" x="3" y="6" rx="2"/><path d="M3 22h18"/></svg></button>
+    <button class="seg" id="modeDoubleStrip" data-tip="Double-page strip" data-i18n-tip="kb.double_strip"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2h18M3 22h18M12 6v12"/><rect width="18" height="12" x="3" y="6" rx="2"/></svg></button>
   </div>
 
   <!-- Translate ⇄ Study: one segmented toggle, mutually exclusive (or both off). The indicator
@@ -70,7 +71,7 @@
 
 <!-- Modern navigation (Reader settings -> Display -> Navigation): the chapter pill at the top corner on
      the rail's side, and a rail of buttons along any edge, at its start, centre or end (data-sn-pos and
-     data-sn-align on <html>). Hidden (X, N, a double-click), they come back while the pointer is where
+     data-sn-align on <html>). Hidden (X, N, a menu tap), they come back while the pointer is where
      they stand (.sn-zone). -->
 <div id="sideNav">
   <div class="sn-zone" id="snZonePill" aria-hidden="true"></div>

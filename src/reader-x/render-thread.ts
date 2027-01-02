@@ -17,23 +17,29 @@
 import { webgpu, webgl2, canvas2d, GLYPH_F, type Backend, type Tex, type Quad, type Over } from './gpu';
 import { CARD, GLYPH, REF, GID, SMALL_PX, ATLAS, STORE_MOST, glyphKey, bitmapKey, addFace, type Scene, type GlyphBits, type Face, type Pic } from './glyphs';
 import { headerSize } from '@lib/page-size.js';
-import { strip, rowAt, spreads, spreadOf, spreadBoxes, pageBox, room, stripPage, type View, type Dim, type Strip } from './layout';
+import { playAnimation } from './animation';
+import { nextDecode } from './decode-order';
+import { DECODE_BYTES, decodeReserveBytes, interactionBudget } from './budget';
+import { fileCost, transferFile, type PageFile } from './page-file';
+import { isStrip, rowFirst, rowLast, strip, rowAt, spreads, spreadOf, spreadBoxes, pageBox, room, centeredLeft, stripPage, type View, type Dim, type Strip } from './layout';
 
 // Where it runs: a worker of its own (render-worker.ts), or the page itself (engine.ts, where a canvas can't be
 // handed to a worker): the messages to and from the main thread, and its frames, go through `scope`.
 export type Scope = {
   onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown, t?: Transferable[]): void;
   requestAnimationFrame(fn: (t: number) => void): number;
+  cancelAnimationFrame?(id: number): void;
 };
 
 export function renderThread(scope: Scope) {
   const post = (m: unknown, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 
   // (fails: its file's decodes failed in this view: read again once, then left (BAD_FILE), its placeholder shown)
-  type Page = { tex: Tex | null; busy: boolean; blob: Blob | null; used: number; fails?: number };
+  type Page = { tex: Tex | null; busy: boolean; blob: PageFile | null; used: number; fails?: number; revision?: number; textureCost?: { w: number; h: number; rows: number; bytes: number } };
   const BAD_FILE = 2;
-  type Port = { port: MessagePort; job: { id: number; i: number; tw: number; th: number; at: number; blobMs: number; bytes: number } | null };
-  type Done = { i: number; native?: boolean; image: { close(): void; mono?: Uint8Array }; w: number; h: number; tw: number; th: number; at?: number };
+  type Port = { port: MessagePort; job: { id: number; i: number; tw: number; th: number; at: number; trace?: number[]; bytes: number; promoted: boolean } | null };
+  type Pixels = { mono?: Uint8Array; i420?: Uint8Array; indexed?: Uint8Array; rg?: Uint8Array; raw?: Uint8Array };
+  type Done = { i: number; animation?: string; rows?: number; native?: boolean; image: Pixels & { close(): void }; w: number; h: number; tw: number; th: number; at?: number };
 
   let be: Backend | null = null;
   let canvas: OffscreenCanvas | HTMLCanvasElement;
@@ -45,7 +51,8 @@ export function renderThread(scope: Scope) {
   let needText: Set<number> | null = null;
   // (t: its box unrounded, [x, y, w] in device px: its text placed as the browser places it, where the picture is put on
   // whole pixels)
-  type Q = Quad & { i: number; sc?: Scene | null; t: number[] };
+  type Q = Quad & { i: number; sc?: Scene | null; t: number[]; paper?: Quad };
+  const white = [1, 1, 1];
   let scenes = new Map<number, Scene>();
   const keptScenes = new Map<string, Map<number, Scene>>();   // (the views left's, by view: a switch back has them at once)
   // The glyphs ('gpu' backends: WebGPU, WebGL2; glyphs.ts). A scene's word or character is shaped by the glyph worker
@@ -196,6 +203,10 @@ export function renderThread(scope: Scope) {
   // picture but not its text, not ready (the owner, 2026-12-18: the pages loaded with text on a third to a quarter of
   // text off's), and turned to it waited for its text)
   const GLYPHS_NEAR = 3;
+  // During a fast sequence of paired page steps, drawing the shaped
+  // outlines can finish before the bitmap worker has rasterised the last
+  // row. A word without outlines must still wait for its actual bitmap.
+  let deferSmall = false;
   function glyphsReady(i: number, sc: Scene) {
     if (!be) return false;
     if (be.text === 'fill') {
@@ -213,7 +224,8 @@ export function renderThread(scope: Scope) {
     // across) was not near, its words not shaped never asked, and it never showed; and at rest the pages asked for
     // (fitNow): a page whose picture is held and whose text was never made ready was not loaded (the bar's marks
     // scattered, the owner, 2026-12-18) and, turned to, waited for its bitmaps)
-    const lead = !S && movingNow() ? Math.min(8, Math.ceil(Math.abs(vel) * 0.05) * (SP[cam.s]?.length || 1)) : 0;
+    const lead = !movingNow() ? 0 : !S ? Math.min(8, Math.ceil(Math.abs(vel) * 0.05) * (SP[cam.s]?.length || 1))
+      : S.x && cam.pageStep ? 8 : 0;
     const near = distance(i) <= Math.max(GLYPHS_NEAR, lead) || screenIdx.has(i) || (!movingNow() && fitNow.has(i)), shape = near || !!P[i]?.tex, W = boxOf(i).w * res, g = sc.g;
     let X0 = NaN;
     const phase = (o: number) => { if (Number.isNaN(X0)) X0 = leftOf(i); return quarterOf(sc, o, X0, W); };
@@ -221,7 +233,7 @@ export function renderThread(scope: Scope) {
     // the text is ready, in the same call: asked on the next, a page near read at rest (a zoom's, read again at the new
     // size) had none asked till something moved, and turned to, its small text came as curves, then as bitmaps)
     const askSmall = () => {
-      if (!near || readyIn.get(sc) !== evictions || smallAsked.get(sc) === W) return;
+      if (!near || deferSmall || readyIn.get(sc) !== evictions || smallAsked.get(sc) === W) return;
       smallAsked.set(sc, W);
       for (let o = 0; o < g.length; o += GLYPH) { const E = g[o + 3] * W; if (E < SMALL_PX && partsOf(sc.keys[g[o]], false)?.canvas) bitmap(bitmapKey(E, g[o + 4] ? 0 : phase(o), 0, sc.keys[g[o]], g[o + 5], lcdOf(g, o, E)), false); }
       sendAsks();
@@ -240,7 +252,7 @@ export function renderThread(scope: Scope) {
       // one from a different quarter moves the word when its own arrives.
       for (const r of ow > 0 ? [ow, 0] : [0]) {
         const bk = bitmapKey(E, q, r, key, sx, r ? '' : lcdOf(g, o, E));
-        if (!bitmap(bk, on) && !blank.has(bk)) ok = false;
+        if (!bitmap(bk, on || deferSmall) && !blank.has(bk)) ok = false;
       }
     }
     sendAsks();
@@ -252,26 +264,54 @@ export function renderThread(scope: Scope) {
   // bitmaps made for the wrong quarters, and turned to, it showed as curves, then as bitmaps)
   function quarterOf(sc: Scene, o: number, X0: number, W: number) {
     const g = sc.g, key = sc.keys[g[o]], sh = partsOf(key, false), v = sh && key.charCodeAt(key.indexOf('\u0001') + 1) === 4;
-    const b = quarter(X0 + g[o + 1] * W + (v ? sh.at[0] * g[o + 3] * W / REF : 0));
+    const b = quarter(X0 + g[o + 1] * W + (v ? sh.at[0] * (g[o + 3] * W / REF) : 0));
     return (b - Math.floor(b)) * 4;
+  }
+  // A vertical scroll changes the pen's Y, but a glyph's bitmap depends
+  // only on its size, horizontal phase and colour. Hold the atlas entries
+  // for a few complete pages and reuse them in both the check and the draw.
+  // Atlas growth updates the entries in place. A shelf eviction, zoom,
+  // revision or new horizontal origin must force another lookup.
+  type SmallText = { entries: (Ent | undefined)[]; used: Set<Shelf>; x: number; width: number; lcd: boolean };
+  const ink = new Map<Scene, SmallText>();
+  function readyInk(sc: Scene, x: number, width: number) {
+    const a = ink.get(sc);
+    return a && a.x === x && a.width === width && a.lcd === lcdText ? a : undefined;
   }
   // (a page on screen's small text all in as bitmaps, at the size and the place it is drawn at, or none to wait for;
   // those not in asked for as a page on screen's, which may let others go: asked as a page ahead's, after a zoom they
   // waited for room in an atlas full of the size before's, till the page was drawn by its curves)
   function smallIn(i: number, sc: Scene) {
-    if (!be || be.text === 'fill' || smallAs === 'curves') return true;
+    if (!be || be.text === 'fill' || smallAs === 'curves' || deferSmall) return true;
     const W = boxOf(i).w * res, g = sc.g, X0 = leftOf(i);
+    const saved = readyInk(sc, X0, W);
+    if (saved) {
+      for (const shelf of saved.used) shelf.used = frameNo;
+      return true;
+    }
+    const n = g.length / GLYPH;
+    const save = n <= 4096 && readyIn.get(sc) === evictions;
+    const entries = save ? new Array<Ent | undefined>(n) : null;
+    const used = new Set<Shelf>();
     let all = true, outOfRoom = false;
     for (let o = 0; o < g.length; o += GLYPH) {
       const E = g[o + 3] * W;
       if (E >= SMALL_PX || !partsOf(sc.keys[g[o]], false)?.canvas) continue;
       const bk = bitmapKey(E, g[o + 4] ? 0 : quarterOf(sc, o, X0, W), 0, sc.keys[g[o]], g[o + 5], lcdOf(g, o, E));
-      if (!bitmap(bk, true) && !blank.has(bk)) {
+      const entry = bitmap(bk, true);
+      if (entry && entries) {
+        entries[o / GLYPH] = entry;
+        used.add(entry.shelf);
+      } else if (!entry && !blank.has(bk)) {
         if (starved.has(bk)) outOfRoom = true;
         else all = false;
       }
     }
     sendAsks();
+    if (all && !outOfRoom && entries) {
+      if (ink.size >= 8) ink.delete(ink.keys().next().value!);
+      ink.set(sc, { entries, used, x: X0, width: W, lcd: lcdText });
+    }
     // A turn can transiently exhaust the atlas. Try a complete spread
     // along the way before drawing the landing page in a different weight.
     // The curve fallback remains available once input pauses or stops.
@@ -280,7 +320,7 @@ export function renderThread(scope: Scope) {
   function letGo(sh: Shelf) {
     if (statsOn) ST.evicted.push(performance.now());
     for (const bk of sh.keys) bitmapAt.delete(bk);
-    sh.keys = []; sh.x = 0; evictions++; starved.clear(); waiting.clear();
+    ink.clear(); sh.keys = []; sh.x = 0; evictions++; starved.clear(); waiting.clear();
     if (probe) textEv.push([performance.timeOrigin + performance.now(), 'shelf', sh.y, sh.h]);
   }
   // The atlas grows (twice the side, what it holds kept in place) before anything is let go, up to a side the GPU's
@@ -397,7 +437,7 @@ export function renderThread(scope: Scope) {
     dirty = true; kick();
   }
   // (with the device: its atlas and store new and empty; the curves and shapes, kept here, put in again as drawn)
-  function forgetGlyphs() { bitmapAt.clear(); blank.clear(); starved.clear(); askedGlyphs.clear(); mayEvict.clear(); waiting.clear(); shelves = []; shelfTop = 0; placed.clear(); storeTop = 0; storeFull = false; evictions++; }
+  function forgetGlyphs() { ink.clear(); bitmapAt.clear(); blank.clear(); starved.clear(); askedGlyphs.clear(); mayEvict.clear(); waiting.clear(); shelves = []; shelfTop = 0; placed.clear(); storeTop = 0; storeFull = false; evictions++; }
   // (the atlas's texels holding fields, MB: the stats')
   const atlasUsed = () => shelves.reduce((a, sh) => a + sh.x * sh.h, 0) / 2 ** 20;
   // A study layer's pictures (Scene pics: a balloon revealed, its patch of the clean page and its lettered text), each
@@ -582,11 +622,15 @@ export function renderThread(scope: Scope) {
       };
       // (the page's small text as bitmaps once every one of them is in, else by its curves: never some of each)
       let small = !fill && smallAs !== 'curves';
-      for (let j = 0; !fill && j < n; j++) {
+      const saved = small && readyInk(sc, X0, W);
+      for (let j = 0; !saved && !fill && j < n; j++) {
         const o = j * GLYPH, E = g[o + 3] * W, key = sc.keys[g[o]], sh = partsOf(key, false);
         if (E >= SMALL_PX || !sh?.canvas) continue;
         const bk = bitmapKey(E, bitPen(o, sh)[2], 0, key, g[o + 5], lcdOf(g, o, E));
-        if (!bitmap(bk, true) && !blank.has(bk)) small = false;
+        if (!(deferSmall ? bitmapAt.get(bk) : bitmap(bk, true)) && !blank.has(bk)) {
+          small = false;
+          if (deferSmall) break;
+        }
       }
       if (probe || statsOn) {
         let k = 0;
@@ -636,7 +680,8 @@ export function renderThread(scope: Scope) {
           continue;
         }
         const [bx, by, bq] = bitPen(o, sh), r = pass === 0 ? ow * W : 0, lc = pass === 1 ? lcdOf(g, o, E) : '';
-        const e = sh ? bitmapAt.get(bitmapKey(E, bq, 0, key, sx, lc)) : bitmap(bitmapKey(E, bq, r, key, sx, lc), true);
+        const e = !sh ? bitmap(bitmapKey(E, bq, r, key, sx, lc), true)
+          : saved ? saved.entries[j] : bitmapAt.get(bitmapKey(E, bq, 0, key, sx, lc));
         if (!e) { if (probe && !blank.has(bitmapKey(E, bq, r, key, sx, lc))) { missing++; lacks.set(key, starved.has(bitmapKey(E, bq, r, key, sx, lc)) ? 'starved' : 'bitmap'); } continue; }
         e.shelf.drawn = e.shelf.used = frameNo;
         if (markReturn && returnKeys.size < 1024 && marked + e.w * e.h * (e.lcd ? 3 : 1) <= 4 * 2 ** 20 && !returnKeys.has(e.bk)) {
@@ -703,6 +748,7 @@ export function renderThread(scope: Scope) {
   const warmBudget = () => texBudget * budgetShare / 3;
   function freeKept(m: Map<number, Tex>, i: number) { const t = m.get(i); if (t) { m.delete(i); texBytes -= t.bytes; keptBytes -= t.bytes; be?.free(t); } }
   function setView(m: { pic: string; key: string; text: boolean }) {
+    slide = null;
     if (m.key === viewKey) return;
     hover = null;
     for (const i of R.keys()) {
@@ -710,25 +756,29 @@ export function renderThread(scope: Scope) {
       drop(i);
       scenes.delete(i);
     }
+    stopAnimations();
     drawnTex.clear();   // (a page drawn in the view left is held by the flip, never shown with the new view's text by held)
     const near = (i: number) => distance(i) <= KEEP_NEAR;
     // what this view showed, kept for the pages near; the new view's own, kept from before, taken back
     if (picKey !== m.pic) {
       const k = kept.get(picKey) || new Map<number, Tex>(); kept.set(picKey, k);
+      residents.clear();
+      filesHeld.clear();
       for (let i = 0; i < P.length; i++) {
         const t = P[i].tex; P[i].tex = null;
         if (t) { if (near(i)) { k.set(i, t); keptBytes += t.bytes; } else { texBytes -= t.bytes; be?.free(t); } }
-        if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; }
-        P[i].busy = false; P[i].fails = 0;
+        if (P[i].blob) setFile(i, null);
+        P[i].busy = false; P[i].fails = 0; P[i].textureCost = undefined;
       }
       const back = kept.get(m.pic);
-      if (back) { for (const [i, t] of back) { P[i].tex = t; keptBytes -= t.bytes; } kept.delete(m.pic); }
+      if (back) { for (const [i, t] of back) { P[i].tex = t; residents.add(i); keptBytes -= t.bytes; } kept.delete(m.pic); }
       for (const p of ports) if (p.job) p.job.id = -1;   // (decodes of the view left: let go as they come)
       uploads.splice(0).forEach((u) => u.image.close());
       lastWant = '';
     }
     for (const [i, sc] of nextScene) scenes.set(i, sc);
     nextScene.clear();
+    fitNow.clear();
     keptScenes.set(viewKey, scenes); stale.clear();
     scenes = keptScenes.get(m.key) || new Map();
     keptScenes.delete(m.key);
@@ -747,12 +797,12 @@ export function renderThread(scope: Scope) {
   // The view before, on screen until the new one is ready on every page there (flip)
   function flipped(quads: Q[]): Q[] {
     if (!flip) return quads;
-    const ready = quads.every((q) => shows(idxOf(q)));
+    const ready = quads.every((q) => absent.has(q.i) || q.tex);
     if ((ready && quads.every(q => !q.sc || smallIn(q.i, q.sc))) || performance.now() > flip.until) { flip = null; return quads; }
     const op = kept.get(flip.pic), os = keptScenes.get(flip.key);
     return quads.map((q) => {
       const i = idxOf(q), t = flip!.pic === picKey ? P[i].tex : op?.get(i);
-      return t ? { ...q, tex: t, sc: os?.get(i) ?? null } : q;
+      return t && covers(t, q.y, q.h) ? { ...q, tex: t, sc: os?.get(i) ?? null } : q;
     });
   }
   // kept views' textures: only for the pages near, the farthest let go first past their budget
@@ -773,11 +823,12 @@ export function renderThread(scope: Scope) {
   // the text of the pages it can have in time (engine.ts textPages), the rest show grey; a text is never let go while
   // its page is on screen (keepWithin). A page drawn before kept no pass: drawn again after its text was let go off
   // screen, it showed without it)
-  const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (R.has(i) || !(needText ? needText.has(i) : true) || textReady(i));
+  const shows = (i: number) => absent.has(i) || !!P[i]?.tex && (S || !P[i].tex?.topRows) &&
+    (R.has(i) || !(needText ? needText.has(i) : true) || textReady(i));
   // Keep the previous complete frame through a resize or a glyph eviction. A held
   // picture alone is never a substitute for its missing text.
   const drawnTex = new Map<number, Tex>();
-  const held = (i: number) => !!P[i]?.tex && drawnTex.get(i) === P[i].tex && screenIdx.has(i);
+  const held = (i: number) => !!P[i]?.tex && !P[i].tex?.topRows && drawnTex.get(i) === P[i].tex && screenIdx.has(i);
   function refreshed(i: number) {
     const r = R.get(i);
     if (!r?.next) return;
@@ -786,7 +837,7 @@ export function renderThread(scope: Scope) {
     stale.delete(i);
     R.delete(i);
     const old = P[i].tex; if (old) { texBytes -= old.bytes; be?.free(old); }
-    P[i].tex = r.next; P[i].used = performance.now();
+    P[i].tex = r.next; residents.add(i); P[i].used = performance.now();
     dirty = true;
   }
   function dropRefresh(i: number) {
@@ -802,9 +853,62 @@ export function renderThread(scope: Scope) {
   let ground = [0, 0, 0], card = [0.2, 0.2, 0.2], dim = 0;
   let S: Strip | null = null, SP: number[][] = [];
   let P: Page[] = [];
+  // The active working set is usually a few dozen pages even for a long
+  // series. Avoid scanning every page to schedule every frame.
+  const residents = new Set<number>(), filesHeld = new Set<number>();
+  function setFile(i: number, blob: PageFile | null) {
+    fileBytes += fileCost(blob) - fileCost(P[i].blob);
+    P[i].blob = blob;
+    if (blob) filesHeld.add(i); else filesHeld.delete(i);
+  }
+  let hasAnimation = false, animationBytes = 0;
+  const playing = new Map<number, { tex: Tex; bytes: number; stop: () => void }>();
+  function stopAnimation(i: number) {
+    const active = playing.get(i);
+    if (!active) return;
+    active.stop();
+    animationBytes -= active.bytes;
+    playing.delete(i);
+  }
+  function stopAnimations() {
+    for (const i of playing.keys()) stopAnimation(i);
+  }
+  function syncAnimations() {
+    for (const [i, active] of playing) {
+      if (hidden || drawnTex.get(i) !== active.tex || P[i].tex !== active.tex || R.has(i)) stopAnimation(i);
+    }
+    if (hidden || flip || movingNow() || !be) return;
+    for (const [i, tex] of drawnTex) {
+      const p = P[i];
+      if (!tex.animation || p.tex !== tex || playing.has(i) || R.has(i) || !p.blob || p.busy) continue;
+      const d = ownSize.get(picKey)?.get(i) ?? dims[i] ?? tex;
+      const bytes = d.w * d.h * 4;
+      const backend = be;
+      const current = () => !stopped && !hidden && be === backend && p.tex === tex && !R.has(i) && drawnTex.get(i) === tex;
+      const stop = playAnimation(p.blob, tex.animation, tex.w, tex.h, frame => {
+        if (!current()) return;
+        backend.updateFrame(tex, frame);
+        dirty = true;
+        kick();
+      }, () => { if (current()) post({ type: 'animationFallback' }); }, () => {
+        // Keep the final frame of a finite animation until it leaves.
+        // Release its decoder allowance without starting another loop.
+        const active = playing.get(i);
+        if (active?.tex === tex) {
+          animationBytes -= active.bytes;
+          active.bytes = 0;
+          kick();
+        }
+      });
+      playing.set(i, { tex, stop, bytes });
+      animationBytes += bytes;
+    }
+  }
   const ports: Port[] = [];
   const uploads: Done[] = [];
   let nativePlanes = true;
+  const stripGpu = () => !!S && nativePlanes && (be?.kind === 'webgpu' || be?.kind === 'webgl2');
+  const planarBytes = (w: number, h: number) => (w + w % 2) * (h + Math.ceil(h / 2));
   // (the page being put on the GPU (WebGPU: awaited), not decoded again meanwhile: it was, and put twice; and the pages
   // asked for that the budget holds, fitting)
   const putting = new Set<number>();
@@ -816,18 +920,70 @@ export function renderThread(scope: Scope) {
   // 23 MB at 2560x1440). With the atlas alone taken, double page at 35-45k px/s reached 803-815 MB with text against
   // 782 without, the ceiling 800)
   const textShare = () => (be?.text === 'gpu' && viewKey !== 'off' ? be.atlasSize ** 2 + be.storeSize * 16 + view.vw * view.vh * dpr * dpr * 4 * 1.5 : 0);
-  let burstCapacity = 0, extra = 0, slowTicks = 0, burstPeak = 0;
-  const pageBudget = () => Math.max(0, texBudget + extra - textShare()) * budgetShare;
+  const interaction = interactionBudget();
+  let burstCapacity = 0, extra = 0, limited = false, burstPeak = 0;
+  let fileLoanLimit = 0, fileLoan = 0, decodeLoan = 0;
+  let resumeTimer: ReturnType<typeof setTimeout> | undefined, visibleShare = 1;
+  const pageBudget = () => Math.max(0, texBudget + extra + fileLoan - textShare()) * budgetShare;
+  function setFileLoan(bytes: number) {
+    fileBudget += fileLoan - bytes;
+    fileLoan = bytes;
+  }
+  function setDecodeLoan(bytes: number) {
+    fileBudget += decodeLoan - bytes;
+    decodeLoan = bytes;
+  }
+  // Grow after a run of compact pictures fills the regular budget. Leave
+  // enough file space for the next reads. Keep the run through a reversal
+  // and release it once those pictures leave or interaction needs room.
+  function adaptFileLoan(canGrow: boolean) {
+    if (!fileLoanLimit) return;
+    if (!nativePlanes || !be || be.kind === 'canvas2d' || hidden || limited || budgetShare < 1 || decodeLoan > fileLoanLimit ||
+        fileBudget + fileLoan - fileLoanLimit < avgFile * 12) {
+      setFileLoan(0);
+      return;
+    }
+    if (!fileLoan && (!canGrow || vel || !compactRun || texBytes - keptBytes < pageBudget() * 0.7)) return;
+    let ready = 0;
+    for (const i of residents) {
+      const t = P[i].tex;
+      if (!t || !(t.paired || (S && (t.topRows || (S.x && t.bytes <= planarBytes(t.w, t.h)))))) continue;
+      if (fileLoan || ++ready >= (S?.x ? 2 : 4)) { setFileLoan(fileLoanLimit); return; }
+    }
+    setFileLoan(0);
+  }
   function adaptCache(dt: number) {
-    if (!burstCapacity) return;
     const now = performance.now();
     const running = movingNow() && track.length >= 3 && now - track[0][0] >= 50;
+    // Driver validation may span several refreshes while the worker
+    // keeps drawing. Charge only the time spent submitting uploads in
+    // this interval. A long async batch must not evict a ready run.
+    const pressure = interaction.frame(now, running, dt, uploadWork);
+    uploadWork = 0;
+    limited = pressure.limited;
+    if (!burstCapacity) return;
+    // Pressure stops new borrowing immediately. Existing workers and queued
+    // uploads still own the bytes until they fit back in the regular pool.
+    if (decodeLoan && (limited || !stripGpu() || !ports.some(p => p.job)) &&
+        heldDecodeBytes() <= DECODE_BYTES - extra - recentBytes) setDecodeLoan(0);
+    adaptFileLoan(pressure.canGrow);
     const speed = Math.abs(vel) / (S ? Math.max(1, S.h[rowAt(S, cam.y)]) : 1);
-    // Look for sustained turns with a nearly full cache and a responsive
-    // worker. Give the space back at rest, on pressure or on a slow GPU.
-    slowTicks = dt > 24 || uploadMs > 18 ? slowTicks + 1 : Math.max(0, slowTicks - 1);
-    if (!running || hidden || budgetShare < 1 || be?.kind !== 'webgpu' || slowTicks >= 3 || speed < 10) extra = 0;
-    else if (!slowTicks && speed >= 15 && texBytes >= pageBudget() * 0.7) extra = burstCapacity;
+    // A strip that filled even the extended cache can use the same
+    // decode reserve before the first turn. Keep it through the start
+    // and the reversal. adaptFileLoan releases it under pressure or on exit.
+    const filled = S && fileLoan && !flip && texBytes - keptBytes >= (pageBudget() - extra) * (extra ? 0.8 : 0.92);
+    if (filled && (extra || (!vel && compactRun && pressure.canGrow))) {
+      // A full paired strip otherwise evicts recently passed rows just
+      // before a reversal. Move a second 32 MiB from the decode pool
+      // only after uploads slow down enough to leave those bytes free.
+      const used = texBytes - keptBytes;
+      const extend = S?.x && tune.max && (extra > burstCapacity
+        ? used >= (pageBudget() - burstCapacity) * 0.8
+        : extra && pressure.canGrow && used >= pageBudget() * 0.94 &&
+          heldDecodeBytes() <= DECODE_BYTES - 2 * burstCapacity - recentBytes);
+      extra = extend ? 2 * burstCapacity : burstCapacity;
+    } else if (!running || hidden || budgetShare < 1 || be?.kind !== 'webgpu' || limited || speed < 10) extra = 0;
+    else if (pressure.canGrow && speed >= 15 && texBytes >= pageBudget() * 0.7) extra = burstCapacity;
     if (probe) burstPeak = Math.max(burstPeak, extra);
   }
   let probe = false, stopped = false, hidden = false;
@@ -845,15 +1001,13 @@ export function renderThread(scope: Scope) {
     camV = (camV - GLIDE_K * a * t) * e;
     if (Math.abs(nx) < 0.5 && Math.abs(camV) < 20) { cam.y = cam.ty; camV = 0; } else cam.y = cam.ty + nx;
   }
-  // Moves without a glide (smooth page scrolling off), coming as a run (a held wheel's notches, a held key): the
-  // strip is drawn where the run stands half an input interval or so back, at the run's own pace, so each frame moves
-  // it as far as the last (input comes some 80 times a second, frames at the screen's rate: a jump at each input
-  // showed it still on half the frames and twice as far on the others). It lags the input by some PACE_LAG ms at most;
-  // a move by itself (a key, a jump) is there at once.
+  // Even out continuous movement when input and display rates differ.
+  // Discrete page turns with smooth scrolling off always snap to the
+  // requested row, including repeated notches and the first reversal.
   const PACE_LAG = 50, PACE_CATCH = 120;
   let inGap = 16;   // ms between the run's moves, as they come
   function pace(dt: number): boolean {
-    if (cam.exact) return false;   // (the document scrolled by the browser, a touch's pan: the camera is where it is)
+    if (cam.exact || cam.pageStep) return false;
     const rem = cam.ty - cam.y, v = Math.abs(vel) / 1000, now = performance.now();
     if (!S || !v || track.length < 2 || now - lastMove > 150 || Math.sign(rem) !== Math.sign(vel) || Math.abs(rem) > v * 250) return false;
     // (it keeps two input intervals behind, so input coming unevenly, two at once then none, still moves it evenly;
@@ -866,6 +1020,9 @@ export function renderThread(scope: Scope) {
     return true;
   }
   const track: [number, number][] = [];   // [when, where] of the camera's recent moves
+  let turnStarted = 0, missedPairs = 0;
+  const PAIR_MISS_LIMIT = 4;
+  const sustainedTurn = () => missedPairs >= PAIR_MISS_LIMIT && lastMove - turnStarted >= 1000;
   // What a page takes from its decode beginning to its picture on the GPU (ms), as measured.
   let latency = 90;
   // A read starts when one of the main thread's read slots opens. Counting
@@ -881,10 +1038,12 @@ export function renderThread(scope: Scope) {
   function relayout() {
     // The same scene can move horizontally by a fraction of a device
     // pixel, even with unchanged width. Check the new bitmap positions.
+    fitNow.clear();
+    ink.clear();
     readyIn = new WeakMap();
     smallAsked = new WeakMap();
-    S = view.mode === 'strip' ? strip(view, dims) : null;
-    SP = view.mode === 'strip' ? [] : spreads(view, count);
+    S = isStrip(view.mode) ? strip(view, dims) : null;
+    SP = isStrip(view.mode) ? [] : spreads(view, count);
     ST.at = null;   // (the pages moved under the camera: none passed by it)
   }
   // The size a page's picture is kept at: its box in device pixels, never more than the page itself.
@@ -893,15 +1052,23 @@ export function renderThread(scope: Scope) {
   const boxW = (i: number) => boxOf(i).w;
   // (the device px a page's left edge is drawn at, as onScreen places it)
   function leftOf(i: number) {
-    if (S) return ((view.vw - S.w[i]) / 2 - pz.x) * res;
+    if (S) return ((S.x?.[i] ?? centeredLeft(view, S.w[i])) - pz.x) * res;
     const sp = SP[spreadOf(SP, i)], b = sp && spreadBoxes(view, sp, dims, Math.round(cam.x * res) / res).boxes.find((x) => x.i === i);
     return b ? (b.x - pz.x) * res : 0;
   }
   // (a page's text read at the size its page is now: its box's width, CSS px, as the text was laid out in)
   const sized = (i: number, sc: Scene) => !sc.w || Math.abs(sc.w - boxW(i)) < 0.5;
+  // The two fitted pages can divide an odd number of device pixels.
+  // Snap both edges so the texture and the quad fill the same interval.
+  function pixelWidth(i: number, w: number, left?: number) {
+    const width = w * res;
+    if ((!S?.x && (view.mode !== 'double' || view.fit !== 'width')) || pz.k !== 1 || Number.isInteger(width)) return Math.round(width);
+    const x = left ?? leftOf(i);
+    return Math.round(x + width) - Math.round(x);
+  }
   function target(i: number) {
     const b = boxOf(i);
-    let tw = Math.max(1, Math.round(b.w * res)), th = Math.max(1, Math.round(b.h * res));
+    let tw = Math.max(1, pixelWidth(i, b.w)), th = Math.max(1, Math.round(b.h * res));
     // (a picture smaller than its box is kept its own size, made larger only as it is drawn: once, as the browser
     // does; made its page's size first (or its box's shape), then drawn larger, a translation's clean page of fewer
     // pixels than its original went soft (sharpness 0.80-0.92 of the current engine's at 100 % in the strip,
@@ -912,6 +1079,35 @@ export function renderThread(scope: Scope) {
     return { tw: Math.max(1, Math.floor(tw * k)), th: Math.max(1, Math.floor(th * k)) };
   }
   const sharp = (i: number) => { const r = R.get(i); if (r) return !!r.next; const t = P[i]?.tex; if (!t) return false; const g = target(i); return Math.abs(t.w - g.tw) <= 1 && Math.abs(t.h - g.th) <= 1; };
+
+  // A partial texture always uses full-page coordinates. Reserve two
+  // source rows for chroma filtering and recheck at the actual draw size.
+  const topLimit = (h: number, sourceH: number) => Math.round(view.vh * dpr) + Math.max(2, Math.ceil(2 * h / sourceH));
+  function covers(t: Tex, y: number, h: number) {
+    return !t.topRows || (!!S && y + h * t.topRows / t.h >= topLimit(h, t.h));
+  }
+  // Keep one screen of a tall page, rounded up to complete chroma rows.
+  function screenRows(h: number, th: number) {
+    const limit = topLimit(h, th);
+    // A paired row can cost two decodes and two textures per turn.
+    // Retain its first screen if that saves at least a sixth per page.
+    return h < limit * (S?.x ? 1.2 : 2) ? th : 2 * Math.ceil(limit * th / (2 * h));
+  }
+  // Scrolling continuously or resting on a page needs the whole picture.
+  function prefetchRows(i: number, th: number) {
+    if (!S || !burstCapacity || !stripGpu() || R.has(i)) return th;
+    const row = rowAt(S, cam.y);
+    const first = rowFirst(S, i);
+    if (!vel ? first <= rowLast(S, row) + 1 && rowLast(S, i) >= row - 1 : !cam.pageStep) return th;
+    const h = Math.round(S.h[i] * res), rows = screenRows(h, th);
+    if (first === row && Math.round((view.top + S.y[i] - cam.y - pz.y) * res) + h * rows / th < topLimit(h, th)) return th;
+    return rows;
+  }
+  function prepared(i: number) {
+    if (!sharp(i)) return false;
+    const t = P[i].tex;
+    return R.has(i) || !t?.topRows || t.topRows >= prefetchRows(i, t.h);
+  }
 
   // The pages on screen with the camera at (y, s): their quads in device pixels.
   function onScreen(y: number, s: number): Quad[] & { idx?: number[] } {
@@ -929,17 +1125,27 @@ export function renderThread(scope: Scope) {
         const sy = top + S.y[i] - y;
         if (sy >= H) break;
         if (sy + S.h[i] <= 0) continue;
-        const x0 = px((view.vw - S.w[i]) / 2), y0 = py(sy);
-        out.push({ x: x0, y: y0, w: Math.round(S.w[i] * res), h: Math.round(S.h[i] * res), tex: shows(i) || held(i) ? P[i].tex : null, sc: scenes.get(i), i, t: [ex((view.vw - S.w[i]) / 2), ey(sy), S.w[i] * res] } as Q);
+        const left = (S.x?.[i] ?? centeredLeft(view, S.w[i])), x0 = px(left), y0 = py(sy);
+        const h = Math.round(S.h[i] * res), tex = shows(i) ? P[i].tex : null;
+        const q: Q = { x: x0, y: y0, w: pixelWidth(i, S.w[i], ex(left)), h, tex: tex && covers(tex, y0, h) ? tex : null,
+          sc: scenes.get(i), i, t: [ex(left), ey(sy), S.w[i] * res] };
+        if (S.x && rowFirst(S, i) === rowLast(S, i)) {
+          const blank = left + (view.rtl ? -1 : 1) * (S.w[i] + view.gap);
+          q.paper = { x: px(blank), y: y0, w: pixelWidth(i, S.w[i], ex(blank)), h, tex: null, fill: white };
+        }
+        out.push(q);
       }
       return out;
     }
     const sp = SP[Math.max(0, Math.min(SP.length - 1, s))];
     if (!sp) return out;
-    const { boxes } = spreadBoxes(view, sp, dims, Math.round(cam.x * res) / res);
+    const { boxes, blankX } = spreadBoxes(view, sp, dims, Math.round(cam.x * res) / res);
     for (const b of boxes) {
       const x0 = px(b.x), y0 = py(top + b.y - y);
-      out.push({ x: x0, y: y0, w: Math.round(b.w * res), h: Math.round(b.h * res), tex: shows(b.i) || held(b.i) ? P[b.i].tex : null, sc: scenes.get(b.i), i: b.i, t: [ex(b.x), ey(top + b.y - y), b.w * res] } as Q);
+      const q: Q = { x: x0, y: y0, w: pixelWidth(b.i, b.w, ex(b.x)), h: Math.round(b.h * res),
+        tex: shows(b.i) || held(b.i) ? P[b.i].tex : null, sc: scenes.get(b.i), i: b.i, t: [ex(b.x), ey(top + b.y - y), b.w * res] };
+      if (blankX !== undefined) q.paper = { x: px(blankX), y: y0, w: pixelWidth(b.i, b.w, ex(blankX)), h: q.h, tex: null, fill: white };
+      out.push(q);
     }
     return out;
   }
@@ -949,9 +1155,13 @@ export function renderThread(scope: Scope) {
   // Strip: the rows on screen where the camera will be once a decode begun now is done, then on ahead; at rest,
   // those on screen, four ahead, two behind. Page modes: the same in spreads.
   const AHEAD = 6, BEHIND = 2, FILES_AHEAD = 24, FILES_BEHIND = 4;
+  // The first eight files stay protected from eviction. On rapid page
+  // steps through tall rows, reading farther than that group repeatedly
+  // evicts and rereads the same files when the predicted lead changes.
+  const FILE_GROUP = 8;
   let restAt = -1;   // the page a press where the pointer rests would show (main thread: rest), till the camera moves
   // (what a press there shows: the page and the row under it in the strip, its spread in page modes)
-  const restPages = () => (restAt < 0 || restAt >= count ? [] : S ? [restAt, restAt + 1].filter((i) => i < count) : SP[SP.findIndex((sp) => sp.includes(restAt))] || []);
+  const restPages = () => (restAt < 0 || restAt >= count ? [] : S?.x ? stripPair(S, restAt) : S ? [restAt, restAt + 1].filter((i) => i < count) : SP[spreadOf(SP, restAt)] || []);
   // Kept for it in a small budget of its own, apart from the pages' (those two pages at most): what the camera needs
   // never gives way to it, and it is let go (into the pages' budget, farthest first) as the pointer leaves or moves on
   const MOTION_MS = 200;
@@ -971,14 +1181,25 @@ export function renderThread(scope: Scope) {
     // read just one page of each spread and leave every decoder idle.
     const here = S ? rowAt(S, cam.ty) : cam.s;
     const size = S ? 1 : SP[here]?.length || 1;
-    const speed = Math.abs(vel) / (S ? Math.max(1, S.h[here]) : 1);
+    const speed = Math.abs(vel) * (S?.x ? 2 : 1) / (S ? Math.max(1, S.h[here]) : 1);
     const batch = Math.max(2, Math.ceil(ports.length / size));
     if (!moving) readGroup = null;
     if (moving && (!S || cam.pageStep) && speed * (latency + fileLat) / 1000 > batch) {
       const end = S ? count - 1 : SP.length - 1;
       const pages = (k: number) => S ? [k] : SP[k] || [];
-      const lead = Math.min(3 * batch, Math.ceil(speed * (fileLat + latency / 2) / 1000));
-      const head = Math.max(0, Math.min(end, here + dir * lead));
+      // A spread arriving late can still be shown on the way. A strip row
+      // is usable only at its own position. Include upload and timing
+      // variation in its lead and ask for the file one read earlier.
+      const decodeLead = S ? latency + Math.min(75, Math.max(2 * inGap, latency / 3)) : latency / 2;
+      const lead = Math.min((S ? 4 : 3) * batch, Math.ceil(speed * (fileLat + decodeLead) / 1000));
+      let head = Math.max(0, Math.min(end, here + dir * lead));
+      // A long prefetched run can fill the entire prediction window.
+      // Read beyond its edge while those rows are being shown. Bound
+      // speculation if the user turns back before leaving that run.
+      if (fileLoan) {
+        const stop = Math.max(0, Math.min(end, here + dir * Math.min(5 * batch, lead + 2 * batch)));
+        while (head !== stop && pages(head).every(i => prepared(i))) head += dir;
+      }
       if (!readGroup || readGroup.dir !== dir || (readGroup.first - here) * dir < 0 ||
           (readGroup.first - here) * dir > 5 * batch ||
           readGroup.pages.every(i => P[i]?.blob || P[i]?.tex || absent.has(i))) {
@@ -991,6 +1212,23 @@ export function renderThread(scope: Scope) {
       seen.clear();
       // Use the files already in memory while the next group is coming.
       // A double turn needs both halves, even when reads finish out of order.
+      if (S) {
+        const aim = Math.min(Math.ceil(speed * decodeLead / 1000), dir > 0 ? end - here : here, 4 * batch);
+        const predicted = here + dir * aim;
+        if (fileLoan && prepared(predicted)) {
+          // Fill the first hole in reading order. Keep the predicted
+          // pages in the queue so a reversal still finds them ready.
+          for (let d = aim + 1; d <= Math.min(5 * batch, aim + 2 * batch); d++) {
+            const i = here + dir * d;
+            if (i < 0 || i >= count) break;
+            if (!prepared(i) && P[i].blob) add(i, order);
+          }
+        }
+        for (let d = aim; d > 0; d--) {
+          const i = here + dir * d;
+          if (P[i]?.blob || P[i]?.tex) add(i, order);
+        }
+      }
       for (let d = 0; d <= 6 * batch; d++) {
         const group = pages(here + dir * d);
         if (group.every(i => P[i]?.blob || P[i]?.tex || absent.has(i))) for (const i of group) add(i, order);
@@ -998,14 +1236,47 @@ export function renderThread(scope: Scope) {
       for (const i of files) add(i, order);
       for (let d = 0; d <= batch; d++) for (const i of pages(here + dir * d)) add(i, order);
       for (const i of order) if (!files.includes(i)) files.push(i);
+      if (S?.x && burstCapacity && !limited) {
+        // A long prediction can jump over one half of a spread, then
+        // withdraw its read on every turn. Put up to four nearby missing
+        // pages first in both queues, finishing the last pair together.
+        const near: number[] = [];
+        // Centre the short queue a little over half a decode ahead.
+        // At sustained speed, starting at the camera spends all four
+        // slots on rows already behind it by the time they finish.
+        // A short run can reverse before a distant pair pays off. After a
+        // second in one direction with repeated misses, give the next
+        // pair time for the entire decode and upload. Keep the same caps.
+        const look = sustainedTurn() ? Math.min(4 * batch, Math.ceil(speed * decodeLead / 1000))
+          : Math.min(ports.length * 2, Math.floor(speed * latency / 1800));
+        const goal = here + dir * look;
+        let row = goal > 0 && goal < count ? goal : here;
+        for (let n = 0; n < ports.length && row >= 0 && row < count && near.length < 4; n++) {
+          const first = rowFirst(S, row), last = rowLast(S, row);
+          for (let i = first; i <= last; i++) {
+            if (!P[i].busy && !absent.has(i) && !prepared(i) && !putting.has(i) && !uploads.some(u => u.i === i)) near.push(i);
+          }
+          row = dir > 0 ? last + 1 : first - 1;
+        }
+        if (near.length) for (const list of [files, order]) {
+          for (const i of near) {
+            const at = list.indexOf(i);
+            if (at >= 0) list.splice(at, 1);
+          }
+          list.unshift(...near);
+        }
+      }
     } else if (S) {
       const rm = room(view);
-      const lead = moving ? vel * latency / 1000 : 0;
+      // A discrete paired turn lands at a row boundary. Leave time for
+      // both uploads before the first frame of that row.
+      const delay = latency + (S.x && cam.pageStep ? Math.min(24, inGap) : 0);
+      const lead = moving ? vel * delay / 1000 : 0;
       const max = Math.max(0, S.total - rm);
       const at = Math.max(0, Math.min(max, cam.ty + lead));
       // files from where the camera will be once a file asked now is read and decoded: rows passed before then are
       // not read at all
-      const atF = Math.max(0, Math.min(max, cam.ty + (moving ? vel * (latency + fileLat) / 1000 : 0)));
+      const atF = Math.max(0, Math.min(max, cam.ty + (moving ? vel * (delay + fileLat) / 1000 : 0)));
       const firstF = rowAt(S, atF);
       let lastF = firstF;
       while (lastF + 1 < count && S.y[lastF + 1] < atF + rm) lastF++;
@@ -1016,7 +1287,13 @@ export function renderThread(scope: Scope) {
       for (let d = 0; first + d <= last || mid - d >= first; d++) { if (mid + d <= last) add(mid + d, order); if (mid - d >= first) add(mid - d, order); }
       if (dir > 0) { for (let k = 1; k <= AHEAD; k++) add(last + k, order); if (!moving) for (let k = 1; k <= BEHIND; k++) add(first - k, order); }
       else { for (let k = 1; k <= AHEAD; k++) add(first - k, order); if (!moving) for (let k = 1; k <= BEHIND; k++) add(last + k, order); }
-      if (moving) { for (let k = 1; k <= FILES_AHEAD; k++) add(dir > 0 ? lastF + k : firstF - k, order); }
+      // During continuous scrolling, extend a partial texture when
+      // it reaches the decode window above. Extending the entire file
+      // queue at once evicts the next pages and then reads them again.
+      if (moving) for (let k = 1; k <= FILES_AHEAD; k++) {
+        const i = dir > 0 ? lastF + k : firstF - k;
+        if (cam.pageStep || !P[i]?.tex?.topRows) add(i, order);
+      }
       seen.clear();
       if (moving) for (let i = firstF; i <= lastF; i++) add(i, files);
       for (const i of order) add(i, files);
@@ -1072,18 +1349,21 @@ export function renderThread(scope: Scope) {
         for (let k = 1; k <= Math.ceil(FILES_BEHIND / n); k++) for (const i of spread(s - dir * k)) add(i, files);
       }
     }
-    // A full-resolution single-channel texture can leave most of the
+    // A partial or compact texture can leave most of the
     // texture budget free. Extend the adjacent run only while idle. Pages
     // already sharp need no second read if their file has left RAM.
-    compactRun = !vel && viewKey === 'off' && order.some(i => {
+    compactRun = !vel && order.some(i => {
       const t = P[i]?.tex;
-      return t && t.bytes === t.w * t.h;
+      return t && (t.paired || (S && t.topRows) || ((S || viewKey === 'off') && t.bytes <= planarBytes(t.w, t.h)));
     });
     if (compactRun) {
       const i = S ? rowAt(S, cam.y) : SP[cam.s]?.[0];
       if (i !== undefined) {
         const { tw, th } = target(i);
-        const span = Math.min(64, Math.floor(pageBudget() / (tw * th)));
+        const h = S && burstCapacity ? Math.round(S.h[i] * res) : 0;
+        const rows = screenRows(h, th);
+        const channels = P[i].tex?.paired ? 2 : 1;
+        const span = Math.min(64, Math.floor(pageBudget() / (tw * rows * channels)));
         seen.clear();
         for (const k of order) seen.add(k);
         // Preserve the adjacent return spread. Give the remaining slots
@@ -1096,19 +1376,19 @@ export function renderThread(scope: Scope) {
         order.sort((a, b) => cost(a) - cost(b));
         files.length = 0;
         for (const k of order) {
-          if (!sharp(k)) files.push(k);
+          if (!prepared(k)) files.push(k);
           if (files.length >= Math.max(8, ports.length * 2)) break;
         }
       }
     }
     // where the pointer rests (the bar, a thumbnail): what a press there shows, after what the camera needs
     if (restAt >= 0 && restAt < count && !moving) {
-      const s = SP.findIndex((sp) => sp.includes(restAt));
       // (its files near the front, as the budget cuts the list's end)
-      for (const i of S ? [restAt, restAt + 1] : SP[s] || []) if (i < count) { if (!order.includes(i)) order.push(i); if (!files.includes(i)) files.splice(Math.min(files.length, 4), 0, i); }
+      for (const i of restPages()) { if (!order.includes(i)) order.push(i); if (!files.includes(i)) files.splice(Math.min(files.length, 4), 0, i); }
     }
     // no more files asked for than their budget holds (a file asked, kept, let go and asked again is a read wasted)
-    const fit = Math.max(8, Math.floor(fileBudget * budgetShare * 0.85 / avgFile));
+    const fit = moving && S && cam.pageStep && S.h[here] >= room(view)
+      ? FILE_GROUP : Math.max(FILE_GROUP, Math.floor(fileBudget * budgetShare * 0.85 / avgFile));
     if (absent.size) return { order: order.filter((i) => !absent.has(i)), files: files.filter((i) => !absent.has(i)).slice(0, fit) };
     return { order, files: files.slice(0, fit) };
   }
@@ -1121,6 +1401,43 @@ export function renderThread(scope: Scope) {
   // on): then no frame is sent until a spread is ready, and the screen keeps the one it has (heldBack).
   const HOLD_LOOK = 256;   // spreads looked back along the way for one ready
   let shownS = -1, paintedS = -1;
+  // Keep both spreads in the ordinary scene. Displace image, patches and
+  // lettering by the same whole device pixels, without rerasterizing text.
+  type Slide = { from: number; to: number; side: number; offset: number; y: number;
+    phase: 'drag' | 'turn' | 'back'; start?: number };
+  let slide: Slide | null = null;
+  function slidePages(ss: number, quads: Q[], t: number) {
+    const p = slide;
+    if (!p) return quads;
+    if (S || flip || (ss !== p.from && ss !== p.to) || !spreadReady(p.from)) {
+      slide = null;
+      return quads;
+    }
+    const forward = p.phase === 'turn';
+    // A cold turn holds its starting position until the destination is
+    // complete, just as an instantaneous turn holds the previous spread.
+    let offset = p.offset;
+    if (p.phase !== 'drag' && (!forward || ss === p.to)) {
+      p.start ??= t;
+      const end = forward ? -p.side : 0;
+      const u = (t - p.start) / (90 + 115 * Math.abs(end - offset));
+      if (u >= 1) { slide = null; return quads; }
+      offset = end + (offset - end) * (1 - u) ** 3;
+    }
+    const w = Math.round(view.vw * dpr);
+    const shift = (qs: Q[], dx: number) => {
+      for (const q of qs) { q.x += dx; q.t[0] += dx; if (q.paper) q.paper.x += dx; screenIdx.add(q.i); }
+      return qs;
+    };
+    const dx = Math.round(w * offset);
+    const out = shift(onScreen(p.y, p.from) as Q[], dx);
+    if (spreadReady(p.to)) {
+      const next = onScreen(0, p.to) as Q[];
+      if (next.every(q => !q.sc || smallIn(q.i, q.sc))) out.push(...shift(next, dx + p.side * w));
+    }
+    const visible = (q: Quad) => q.x < w && q.x + q.w > 0;
+    return out.filter(q => visible(q) || (q.paper && visible(q.paper)));
+  }
   const spreadReady = (k: number) => !!SP[k] && SP[k].every(shows);
   let heldOnce = false;   // a ready spread has been sent (before it, placeholders show: the layers are built from the frames)
   // Keep the last complete canvas when both the destination and the previous
@@ -1147,49 +1464,137 @@ export function renderThread(scope: Scope) {
     return spreadReady(paintedS) ? paintedS : cam.s;
   }
 
-  // What a page's decode holds until it is on the GPU, at most: a JPEG decoded at the largest DCT scale still at
-  // least its box; anything else is made its box's size in the decode thread (decode-worker.ts), smaller still.
-  const DECODE_BYTES = 160 * 2 ** 20;
+  // Only JPEG can shrink the decode at the DCT stage. A bitmap resize
+  // can still hold the full source until the smaller output is ready.
   function decodedBytes(i: number, tw: number, th: number) {
     const d = dims[i];
     if (!d) return tw * th * 4 * 4;
+    const file = P[i].blob;
+    const jpeg = file instanceof Blob ? file.type === 'image/jpeg' :
+      file?.data[0] === 0xff && file.data[1] === 0xd8;
+    if (!jpeg) return d.w * d.h * 4;
     let k = 1;
     while (k < 8 && d.w / (k * 2) >= tw && d.h / (k * 2) >= th) k *= 2;
     return Math.ceil(d.w / k) * Math.ceil(d.h / k) * 4;
   }
 
+  function heldDecodeBytes() {
+    let bytes = animationBytes;
+    for (const p of ports) if (p.job) bytes += p.job.bytes;
+    for (const { image, w, h } of uploads) {
+      const packed = image.mono || image.i420 || image.indexed || image.rg || image.raw;
+      bytes += packed?.buffer.byteLength ?? w * h * 4;
+    }
+    return bytes;
+  }
+
+  let openingGpu: Promise<boolean> | null = null;
+  function started(i: number) {
+    return P[i].busy || prepared(i) || putting.has(i) || uploads.some(u => u.i === i);
+  }
+  function eligible(i: number) {
+    return !!P[i].blob && !started(i);
+  }
+  function dispatchDecodes() {
+    if ((!be && !openingGpu) || !fitNow.size || stopped || hidden) return;
+    const forWebGPU = !be || be.kind === 'webgpu';
+    const maxDim = be?.maxDim ?? 8192;
+    const available = DECODE_BYTES - extra - recentBytes;
+    const borrow = S && (stripGpu() || openingGpu) && budgetShare === 1 && !limited && tune.max > 0 && fileLoanLimit > 0;
+    // Account for full sources in flight and actual queued output sizes.
+    // Only the unused part of the file reserve can extend this allowance.
+    let held = heldDecodeBytes();
+    for (const port of ports) {
+      if (port.job) continue;
+      // At most one job can move ahead of the normal queue. No decoder
+      // waits for a partner and a reversal uses the new direction at once.
+      const turn = be?.kind === 'webgpu' && S?.x && readGroup && cam.pageStep && !cam.smooth && !limited && !flip && !R.size &&
+        sustainedTurn() && movingNow() && !ports.some(p => p.job?.promoted)
+        ? { strip: S, y: cam.ty, velocity: vel, latency, visible: screenIdx, started } : undefined;
+      const next = nextDecode(fitNow, eligible, turn);
+      if (!next) break;
+      let { i } = next;
+      let { tw, th } = target(i);
+      let bytes = decodedBytes(i, tw, th);
+      if (i !== next.first) {
+        const normal = target(next.first);
+        const cost = decodedBytes(next.first, normal.tw, normal.th);
+        if (bytes > cost) {
+          i = next.first;
+          ({ tw, th } = normal);
+          bytes = cost;
+        }
+      }
+      if (!be && Math.max(tw, th) > maxDim) break;
+      if (borrow && dims[i]) {
+        const loan = decodeReserveBytes(bytes, !!S?.x, ports.length, available, fileLoanLimit);
+        if (loan > decodeLoan && loan + fileLoan <= fileLoanLimit * 2) setDecodeLoan(loan);
+      }
+      // Files already in flight can temporarily fill the smaller cache.
+      // Don't spend those bytes until they have actually been released.
+      const spare = borrow ? Math.max(0, decodeLoan - Math.max(0, fileBytes - fileBudget)) : 0;
+      // A playing page can occupy the regular allowance indefinitely.
+      // Keep the existing single-job escape so navigation can proceed.
+      if (held > animationBytes && held + bytes > (available + spare) * budgetShare) break;
+      held += bytes;
+      P[i].busy = true;
+      port.job = { id: ++jobId, i, tw, th, at: performance.now(), bytes, promoted: i !== next.first };
+      if (probe) {
+        port.job.trace = [i, performance.timeOrigin + port.job.at];
+        decodeLog.push(port.job.trace);
+      }
+      const rows = P[i].tex ? th : prefetchRows(i, th);
+      const gl = !!burstCapacity && nativePlanes && be?.kind === 'webgl2';
+      port.port.postMessage({ id: jobId, blob: P[i].blob, tw, th, rows, gl, maxDim, shrink: !!S, raw: forWebGPU, planes: nativePlanes && forWebGPU }, transferFile(P[i].blob));
+    }
+  }
+
   let lastWant = '';
   function schedule() {
     if (!be || !count) return;
-    const { order, files } = wanted();
+    let { order, files } = wanted();
+    if (hidden) {
+      if (lastWant) { lastWant = ''; post({ type: 'want', list: [], got: filesGot }); }
+      return;
+    }
+    if (limited) {
+      // Keep input live, finish work already in flight and prioritise the
+      // requested viewport. Only speculative work loses slots.
+      const visible = onScreen(cam.ty, cam.s).map(idxOf).filter(i => !absent.has(i));
+      const near = Math.max(2, Math.ceil(ports.length / 2));
+      order = [...new Set([...visible, ...order.slice(0, near)])];
+      files = [...new Set([...order, ...files.slice(0, near)])];
+    }
+    // A view switch can restore a poster without its encoded file.
+    // Ask before drawing. The renderer can sleep after this very frame,
+    // and drawnTex still describes the view we just left.
+    if (hasAnimation && !movingNow()) for (const i of shownNow()) {
+      if (P[i].tex?.animation && !playing.has(i) && !R.has(i) && !files.includes(i)) files.unshift(i);
+    }
     // files: ask for those not held, in order (the main thread drops what it no longer finds asked)
-    const ask = files.filter((i) => !P[i].blob && (P[i].fails || 0) < BAD_FILE);
+    const skipReady = S ? cam.pageStep && movingNow() : !!fileLoan;
+    const ask = files.filter((i) => !P[i].blob && (P[i].fails || 0) < BAD_FILE && !(skipReady && prepared(i)));
     const key = ask.join(',');
     if (key !== lastWant) { lastWant = key; post({ type: 'want', list: ask, got: filesGot }); }
-    // decodes: each free thread takes the nearest page that needs one and whose file is in, while the pictures
-    // being decoded and waiting for the GPU stay within DECODE_BYTES (a WebP page is decoded whole: 32 MB at 8 MP)
-    let held = uploads.reduce((a, u) => a + (u.image.mono?.buffer.byteLength ?? u.w * u.h * 4), 0) + ports.reduce((a, p) => a + (p.job ? p.job.bytes : 0), 0);
-    const fits = fitting(order);
-    fitNow = new Set(fits);
-    for (const port of ports) {
-      if (port.job) continue;
-      const i = fits.find((k) => !P[k].busy && P[k].blob && !sharp(k) && !putting.has(k) && !uploads.some((u) => u.i === k));
-      if (i === undefined) break;
-      const { tw, th } = target(i);
-      const bytes = decodedBytes(i, tw, th);
-      if (held && held + bytes > (DECODE_BYTES - extra - recentBytes) * budgetShare) break;
-      held += bytes;
-      P[i].busy = true;
-      port.job = { id: ++jobId, i, tw, th, at: performance.now(), blobMs: 0, bytes };
-      port.port.postMessage({ id: jobId, blob: P[i].blob, tw, th, maxDim: be.maxDim, shrink: !!S, raw: be.kind === 'webgpu', planes: nativePlanes && be.kind === 'webgpu' });   // (WebGPU: its pixels as bytes, decode-worker.ts rgba)
-    }
-    if (!S && needText?.size && movingNow() && !flip && be.text === 'gpu') {
+    fitNow = new Set(fitting(order));
+    dispatchDecodes();
+    if (needText?.size && movingNow() && !flip && be.text === 'gpu' && (!S || (S.x && cam.pageStep))) {
       // Prepare the next spread while the current one is being drawn. A
       // full atlas rejects speculative work, so the immediate successor
       // needs permission to reuse older shelves before the camera lands.
-      for (const i of SP[cam.s + Math.sign(vel)] || []) {
+      const dir = Math.sign(vel);
+      const here = S ? rowAt(S, cam.ty) : cam.s;
+      const next = (S && dir > 0 ? rowLast(S, here) : here) + dir;
+      const pair = S ? stripPair(S, next) : SP[next] || [];
+      for (const i of pair) {
         const sc = scenes.get(i);
-        if (sc && !R.has(i) && P[i].tex && textReady(i, sc)) smallIn(i, sc);
+        if (sc && !R.has(i) && (S || P[i].tex) && textReady(i, sc)) smallIn(i, sc);
+      }
+      // A paired strip can turn again while this spread is decoding.
+      // Request its neighbours' text in parallel with the image work.
+      if (S && !limited) for (let k = 2; k < 8; k++) {
+        const i = next + dir * k, sc = scenes.get(i);
+        if (sc && !R.has(i)) textReady(i, sc);
       }
     }
     tuneBusy();
@@ -1204,11 +1609,16 @@ export function renderThread(scope: Scope) {
     return (wentDir < 0 ? -d : d) < 0 ? Math.abs(d) * 2 : Math.abs(d);   // behind (the way last read, at rest too) counts double
   }
   // (the page or spread just behind those shown, the way last read: kept, a turn back shows at once)
+  function stripPair(s: Strip, i: number) {
+    if (i < 0 || i >= count) return [];
+    const first = rowFirst(s, i), last = rowLast(s, i);
+    return first === last ? [first] : [first, last];
+  }
   function behindOne(shown: Set<number>): number[] {
     if (!shown.size) return [];
     const back = wentDir < 0 ? Math.max(...shown) + 1 : Math.min(...shown) - 1;
     if (back < 0 || back >= count) return [];
-    return S ? [back] : SP.find((sp) => sp.includes(back)) || [back];
+    return S ? stripPair(S, back) : SP[spreadOf(SP, back)] || [back];
   }
   const shownNow = () => new Set([...onScreen(cam.y, cam.s), ...(shownS >= 0 ? onScreen(cam.y, shownS) : [])].map(idxOf));
   // A fast run can reverse all the way back before a large page can be
@@ -1269,13 +1679,44 @@ export function renderThread(scope: Scope) {
   // copy of each on its way there 1-2 GB in the renderer)
   function fitting(order: number[]): number[] {
     const shown = shownNow(), keep = keepOf(order, shown), far = farness(), { room: had, rested } = pagesRoom(shown);
-    const cost = (i: number) => { const { tw, th } = target(i); return (rested.has(i) ? 0 : P[i].tex?.bytes ?? tw * th * 4) + pictureCost(i); };
     const ahead = readGroup && movingNow() ? new Set(order.slice(0, ports.length)) : null;
     const rank = (i: number) => keep.has(i) ? 0 : ahead?.has(i) ? 1 : 2;
-    const all = [...new Set([...P.map((_, i) => i).filter((i) => P[i].tex), ...order])].sort((a, b) => rank(a) - rank(b) || far(a) - far(b));
+    const all = [...new Set([...residents, ...order])].sort((a, b) => rank(a) - rank(b) || far(a) - far(b));
     let room = had;
     const fit = new Set<number>();
-    for (const i of all) { room -= cost(i); if (room < 0 && !keep.has(i)) break; fit.add(i); }
+    const strip = stripGpu();
+    const tryCompact = compactRun && (strip ? be?.kind === 'webgpu' || burstCapacity > 0 : !!fileLoan);
+    // A proven run of compact textures can fit several more neighbours
+    // while a single worst-case RGBA estimate would stall every decoder.
+    // Only predict GPU space. Each job still reserves its full decode
+    // allocation, and keepWithin charges the exact texture on arrival.
+    let compact = 0, paired = false;
+    const predict = tryCompact && burstCapacity && budgetShare === 1 && !limited;
+    for (const i of all) {
+      const { tw, th } = target(i), page = P[i];
+      const rows = strip ? prefetchRows(i, th) : th;
+      const last = page.textureCost;
+      const known = last && tw === last.w && th === last.h && rows === last.rows ? last.bytes : undefined;
+      room -= pictureCost(i);
+      const t = page.tex;
+      if (predict && t) {
+        const h = t.topRows || t.h;
+        paired = !!t.paired;
+        compact = (paired || (strip && t.bytes <= planarBytes(t.w, h))) ? compact + 1 : 0;
+      }
+      const estimate = compact >= 2 && !last && (paired || rows < th || S?.x)
+        ? (paired ? tw * rows * 2 : planarBytes(tw, rows)) : tw * rows * 4;
+      const bytes = rested.has(i) ? 0 : t?.bytes ?? known ?? estimate;
+      if (bytes > room && !keep.has(i)) {
+        // At rest try one more neighbour if its compact form would fit.
+        // Remember the actual cost even after eviction, so a colour page
+        // that doesn't fit can't trigger repeated decodes.
+        if (tryCompact && !page.tex && !known && room >= tw * rows * (S ? 1 : 2)) fit.add(i);
+        break;
+      }
+      room -= bytes;
+      fit.add(i);
+    }
     return order.filter((i) => fit.has(i));
   }
   function keepWithin(order: number[], files: number[]) {
@@ -1284,7 +1725,7 @@ export function renderThread(scope: Scope) {
     let { over } = pagesRoom(shown);
     if (over > 0) {
       const keep = keepOf(order, shown), far = farness();
-      const held = P.map((_, i) => i).filter((i) => P[i].tex && !keep.has(i)).sort((a, b) => far(b) - far(a));
+      const held = [...residents].filter((i) => !keep.has(i)).sort((a, b) => far(b) - far(a));
       for (const i of held) {
         if (over <= 0) break;
         const before = texBytes;
@@ -1297,10 +1738,10 @@ export function renderThread(scope: Scope) {
       }
     }
     if (fileBytes > fileBudget * budgetShare) {
-      const keep = new Set(files.slice(0, 8));
+      const keep = new Set(files.slice(0, FILE_GROUP));
       const requested = new Set(files);
-      const held = P.map((_, i) => i).filter((i) => P[i].blob && !keep.has(i) && !P[i].busy).sort((a, b) => +requested.has(a) - +requested.has(b) || distance(b) - distance(a));
-      for (const i of held) { if (fileBytes <= fileBudget * budgetShare) break; fileBytes -= P[i].blob!.size; P[i].blob = null; }
+      const held = [...filesHeld].filter((i) => !keep.has(i) && !P[i].busy).sort((a, b) => +requested.has(a) - +requested.has(b) || distance(b) - distance(a));
+      for (const i of held) { if (fileBytes <= fileBudget * budgetShare) break; setFile(i, null); }
     }
   }
   function drop(i: number) {
@@ -1311,8 +1752,9 @@ export function renderThread(scope: Scope) {
       // Discard both old and staged data so a return reads the current page.
       dropRefresh(i); scenes.delete(i); stale.delete(i);
     }
+    if (t.animation) stopAnimation(i);
     if (probe) evictLog.push([i, performance.timeOrigin + performance.now(), S ? rowAt(S, cam.y) : cam.s, P.filter((p) => p.tex).length, Math.round(vel), Math.round(texBytes / 2 ** 20), Math.round(pageBudget() / 2 ** 20)]);
-    P[i].tex = null; texBytes -= t.bytes;
+    P[i].tex = null; residents.delete(i); texBytes -= t.bytes;
     be?.free(t);
   }
 
@@ -1320,6 +1762,7 @@ export function renderThread(scope: Scope) {
   // A batch runs up to UPLOAD_MS, yielding to the frame loop at each upload. 6 ms held the strip's pages back: at 8 MP,
   // 45k px/s, the screen was grey 37-44 % with every decode thread busy; 12 ms 25 %, 20 ms 10-14 % (2026-12-14).
   const UPLOAD_MS = 20;
+  let uploadWork = 0;
   // A backend whose uploads return at once (WebGL2: texSubImage2D blocks the worker) runs its batch in the frame, before
   // it is drawn, and a shorter one: a 20 ms batch after each frame let one frame in three be drawn, and single page at
   // 35k px/s painted 53-58 pages a second against WebGPU's 147 (heavy-text fixture, 2026-12-15).
@@ -1327,6 +1770,9 @@ export function renderThread(scope: Scope) {
   const UPT = { n: 0, ms: 0, px: 0 };
   const unsizedOn = new Map<number, number>(); let unsizedShown = 0, viewAt = 0;
   const textEv: unknown[][] = [], sceneLog: number[] = [];   // (probing: the atlas let go, a page's text read again)
+  // Absolute times let the diagnostic runner align both workers with the input clock.
+  // Files [page, render arrival, read ms], decodes [page, sent, received, worker ms].
+  const fileLog: number[][] = [], decodeLog: number[][] = [];
   const putLog: number[][] = [], evictLog: number[][] = [];   // (probing: each page put on the GPU [page, when, its decode's start], and let go [page, when])   // (dump: uploads, their time, their pixels)
 
   // A page's text (text-scene.ts), read by the main thread from its layer: kept by its view; its glyphs asked for as
@@ -1364,13 +1810,29 @@ export function renderThread(scope: Scope) {
   async function put(u: Done) {
     const backend = be!;
     let tex: Tex;
-    const pk = picKey, pending = R.get(u.i);   // (a view switched while it uploads: its picture is the view left's, never shown in the new one)
+    const pk = picKey, pending = R.get(u.i), revision = P[u.i].revision;
     try {
       const tu = performance.now();
-      const pr = backend.upload(u.image, u.w, u.h, u.tw, u.th);
+      // A decoder may already have transferred just the visible rows.
+      // Keep their original coordinates even if the camera moved while
+      // the decode was in flight. covers() guards every subsequent draw.
+      const pixels = u.image;
+      const sent = u.rows ?? u.h;
+      const rows = !u.animation && u.w === u.tw && u.h === u.th && !P[u.i].tex
+        ? Math.min(sent, prefetchRows(u.i, u.h)) : sent;
+      const cropped = rows < u.h;
+      if (rows < sent) {
+        const n = u.w * rows;
+        if (pixels.mono) pixels.mono = pixels.mono.subarray(0, n);
+        if (pixels.rg) pixels.rg = pixels.rg.subarray(0, n * 2);
+        if (pixels.indexed) pixels.indexed = pixels.indexed.copyWithin(n, u.w * sent).subarray(0, n + u.w);
+      }
+      const src = cropped && pixels.i420 ? { i420: pixels.i420, planeHeight: sent } : pixels;
+      const pr = backend.upload(src, u.w, rows, u.tw, cropped ? rows : u.th, !!u.animation);
       u.image.close();
       putting.add(u.i);
       try { tex = pr instanceof Promise ? await pr : pr; } finally { putting.delete(u.i); }
+      if (cropped) { tex.topRows = rows; tex.h = u.th; }
       UPT.n++; UPT.ms += performance.now() - tu; UPT.px += u.w * u.h;
     } catch (err) {
       u.image.close();
@@ -1379,14 +1841,39 @@ export function renderThread(scope: Scope) {
       return;
     }
     if (stopped || be !== backend) { backend.free(tex); return; }
-    if (picKey !== pk || pending !== R.get(u.i)) { be?.free(tex); return; }
+    // The first upload for a page has no previous texture to hold in R.
+    // An edit during that upload must still invalidate its old pixels.
+    if (picKey !== pk || pending !== R.get(u.i) || revision !== P[u.i].revision) { be?.free(tex); return; }
     tex.of = pk;
+    if (u.animation) { tex.animation = u.animation; hasAnimation = true; }
+    P[u.i].textureCost = { w: u.tw, h: u.th, rows: tex.topRows || u.th, bytes: tex.bytes };
     const rf = R.get(u.i);
     if (rf) { if (rf.next) { texBytes -= rf.next.bytes; be?.free(rf.next); } rf.next = tex; texBytes += tex.bytes; refreshed(u.i); dirty = true; return; }
     drop(u.i);
-    P[u.i].tex = tex; texBytes += tex.bytes; P[u.i].used = performance.now();
+    P[u.i].tex = tex; residents.add(u.i); texBytes += tex.bytes; P[u.i].used = performance.now();
     if (probe) putLog.push([u.i, performance.timeOrigin + performance.now(), u.at ?? 0]);
     dirty = true;
+  }
+
+  // A page decoded just after it went past can still serve the return
+  // trip. Use only spare texture space, after the scheduled uploads.
+  function keepForReturn(u: Done, pending: number) {
+    if (!S || !burstCapacity || !cam.pageStep || !movingNow() || limited || hidden ||
+        budgetShare < 1 || flip || R.size || P[u.i].tex || u.w !== u.tw || u.h !== u.th) return false;
+    const home = originPages[0];
+    if (home === undefined) return false;
+    const reach = 2 * ports.length;
+    if (Math.abs(u.i - home) > reach) {
+      // A second half arriving just behind the camera can complete a
+      // return spread. Only keep it on the path back to the starting row.
+      if (!S.x) return false;
+      const here = rowAt(S, cam.y);
+      if (Math.abs(u.i - here) > reach || u.i < Math.min(home, here) || u.i > Math.max(home, here)) return false;
+    }
+    const rows = Math.min(u.rows ?? u.th, prefetchRows(u.i, u.th));
+    const bytes = u.image.i420 ? planarBytes(u.tw, rows) : u.image.indexed ? u.tw * (rows + 1) :
+      u.tw * rows * (u.image.mono ? 1 : u.image.rg ? 2 : 4);
+    return texBytes + pending + bytes <= pageBudget();
   }
 
   async function uploadSome() {
@@ -1403,9 +1890,8 @@ export function renderThread(scope: Scope) {
         for (const i of SP[k] || []) between.push(i);
       }
     }
-    if (S && cam.pageStep && movingNow() && onScreenNow.length) {
-      const dir = Math.sign(vel), from = idxOf(onScreenNow[0]), to = rowAt(S, cam.y);
-      for (let i = to, n = 0; (i - from) * dir > 0 && n < HOLD_LOOK; i -= dir, n++) between.push(i);
+    if (S && cam.pageStep && movingNow()) {
+      const to = rowAt(S, cam.y), dir = Math.sign(vel);
       for (let k = 1; k <= ports.length; k++) between.push(to + dir * k);
     }
     if (!S && movingNow()) {
@@ -1417,19 +1903,22 @@ export function renderThread(scope: Scope) {
     const rank = new Map<number, number>();
     for (const i of [...onScreen(cam.y, cam.s).map(idxOf), ...between, ...wanted().order]) if (!rank.has(i)) rank.set(i, rank.size);
     uploads.sort((a, b) => (rank.get(a.i) ?? 1e9) - (rank.get(b.i) ?? 1e9));
-    const limit = be.sync ? UPLOAD_SYNC_MS : UPLOAD_MS;
+    const limit = limited ? 4 : be.sync ? UPLOAD_SYNC_MS : UPLOAD_MS;
     // Queue both halves of a spread before awaiting driver validation.
     // Bound work in flight and keep synchronous backends in this frame.
-    const width = be.kind === 'webgpu' && budgetShare === 1 && movingNow() ? 2 : 1;
+    const width = !limited && be.kind === 'webgpu' && budgetShare === 1 && movingNow() ? 2 : 1;
     const batch: Promise<void>[] = [];
+    let pending = 0;
     while (uploads.length && (performance.now() - t0 < limit || performance.now() === t0)) {
       const u = uploads.shift()!;
       const g = target(u.i);
-      // passed, or no longer wanted at this size: not worth the upload
-      if (!rank.has(u.i) || g.tw !== u.tw || g.th !== u.th) { u.image.close(); if (statsOn) ST.drops.push(performance.now()); continue; }
+      if (g.tw !== u.tw || g.th !== u.th || (!rank.has(u.i) && !keepForReturn(u, pending))) { u.image.close(); if (statsOn) ST.drops.push(performance.now()); continue; }
+      const begin = performance.now();
       batch.push(put(u));
+      uploadWork += performance.now() - begin;
       if (be?.sync) batch.length = 0;
-      else if (batch.length >= width) { await Promise.all(batch); batch.length = 0; if (!be) break; }
+      else if (batch.length >= width) { await Promise.all(batch); batch.length = pending = 0; if (!be) break; }
+      else pending += u.tw * u.th * 4;
     }
     await Promise.all(batch);
     uploadMs = uploadMs * 0.8 + (performance.now() - t0) * 0.2;
@@ -1437,6 +1926,8 @@ export function renderThread(scope: Scope) {
   // Out of memory: keep three quarters of what was kept, at once.
   function shrink() {
     extra = 0;
+    setDecodeLoan(0);
+    setFileLoan(0);
     recentBits.clear(); returnKeys.clear(); returnBits.clear(); recentBytes = 0;
     budgetShare = Math.max(0.1, budgetShare * 0.75);
     const w = wanted();
@@ -1447,7 +1938,12 @@ export function renderThread(scope: Scope) {
   function addPorts(list: MessagePort[]) {
     for (const port of list) {
       const p: Port = { port, job: null };
-      port.onmessage = (ev) => onDecoded(p, ev.data);
+      port.onmessage = (ev) => {
+        // The backend which actually opened decides whether it accepts
+        // this format. A fallback can request the ordinary bitmap again.
+        if (openingGpu) void openingGpu.then(() => onDecoded(p, ev.data));
+        else onDecoded(p, ev.data);
+      };
       ports.push(p);
     }
   }
@@ -1458,6 +1954,7 @@ export function renderThread(scope: Scope) {
   const tune = { max: 0, done: false, t0: 0, px: 0, busyMs: 0, allSince: 0, prev: 0, waiting: false, added: 0 };
   function tuneBusy() {
     if (!tune.max || tune.done) return;
+    if (limited || hidden) { tune.t0 = tune.px = tune.busyMs = tune.allSince = 0; return; }
     const now = performance.now(), all = ports.length > 0 && ports.every((p) => p.job);
     if (all && !tune.allSince) tune.allSince = now;
     else if (!all && tune.allSince) { tune.busyMs += now - tune.allSince; tune.allSince = 0; }
@@ -1472,7 +1969,15 @@ export function renderThread(scope: Scope) {
     if (tune.prev && rate < tune.prev * TUNE_GAIN) {
       tune.done = true;
       if (tune.added && rate < tune.prev * 0.97) {   // the last added made it slower: let them go
-        for (const p of ports.splice(ports.length - tune.added)) { if (p.job) P[p.job.i].busy = false; p.port.close(); }
+        for (const p of ports.splice(ports.length - tune.added)) {
+          if (p.job && p.job.id !== -1) {
+            const i = p.job.i;
+            P[i].busy = false;
+            // A stopped decoder cannot return its transferred file.
+            if (!(P[i].blob instanceof Blob)) setFile(i, null);
+          }
+          p.port.close();
+        }
         post({ type: 'fewer', n: tune.added });
       }
       return;
@@ -1483,34 +1988,51 @@ export function renderThread(scope: Scope) {
     tune.waiting = true;
     post({ type: 'more', n: tune.added });
   }
-  function onDecoded(port: Port, m: { id: number; ok: boolean; image?: { close(): void }; how?: string; raw?: Uint8Array; mono?: Uint8Array; w: number; h: number; ow?: number; oh?: number; ms: number }) {
-    if (m.mono) {
-      if (probe) monoPages++;
-      m.image = { mono: m.mono, close() {} } as Done['image'];
+  function onDecoded(port: Port, m: Pixels & { id: number; animation?: string; rows?: number; ok: boolean; file?: PageFile; image?: Done['image']; how?: string; w: number; h: number; ow?: number; oh?: number; ms: number }) {
+    const packed = m.mono || m.i420 || m.indexed || m.rg;
+    if (packed || m.raw) {
+      if (probe && m.mono) monoPages++;
+      m.image = { mono: m.mono, i420: m.i420, indexed: m.indexed, rg: m.rg, raw: m.raw, close() {} };
     }
-    if (m.raw) m.image = { raw: m.raw, close() {} } as { close(): void };   // (bytes: let go with the last reference)
     const job = port.job;
     port.job = null;
     if (!job || job.id !== m.id) { m.image?.close(); return; }
+    // Only the matching job can restore a transferred file. A mode change
+    // or a newer translation invalidates the job while it is decoding.
+    if (m.file) P[job.i].blob = m.file;
     P[job.i].busy = false;
     // a file that can't be decoded let go and read again, once: kept, it was decoded again every frame, a decode
     // thread taken each time and its page grey for good (2026-12-17)
     if (!m.ok || !m.image) {
       const p = P[job.i];
       if (probe) textEv.push([performance.timeOrigin + performance.now(), 'decodeFail', job.i, String((m as { error?: string }).error)]);
-      if (p.blob) { fileBytes -= p.blob.size; p.blob = null; }
+      if (p.blob) setFile(job.i, null);
       p.fails = (p.fails || 0) + 1; lastWant = '';
       kick(); return;
     }
     if (stopped) { m.image.close(); return; }
+    job.trace?.push(performance.timeOrigin + performance.now(), m.ms, Number(job.promoted));
     tune.px += m.w * m.h; tuneBusy();
     if (statsOn) { const f = String((m as { type?: string }).type || 'image/?').replace('image/', ''); const s = ST.formats[f] ||= { n: 0, ms: 0 }; s.n++; s.ms += m.ms; ST.decodes.push(performance.now()); }
     // what a page takes, decode to picture: an average leaning on the latest
     latency = latency * 0.8 + (performance.now() - job.at + 8) * 0.2;
     if (!dims[job.i] && m.ow && m.oh) post({ type: 'dims', i: job.i, w: m.ow, h: m.oh });
     if (m.ow && m.oh) { let o = ownSize.get(picKey); if (!o) ownSize.set(picKey, o = new Map()); o.set(job.i, { w: m.ow, h: m.oh }); }
-    if (m.mono && be?.kind !== 'webgpu') { kick(); return; }
-    uploads.push({ i: job.i, native: !!m.mono || m.how === 'native', image: m.image, w: m.w, h: m.h, tw: job.tw, th: job.th, at: performance.timeOrigin + job.at });
+    const glReady = be?.kind === 'webgl2' && (m.raw || m.indexed || m.rg || (m.mono && m.w === job.tw && m.h === job.th));
+    if ((packed || m.raw) && be?.kind !== 'webgpu' && !glReady) { kick(); return; }
+    if (m.w === job.tw && m.h === job.th) P[job.i].textureCost = {
+      w: job.tw, h: job.th, rows: m.rows ?? job.th, bytes: (packed || m.raw)?.byteLength ?? job.tw * job.th * 4,
+    };
+    uploads.push({ i: job.i, animation: m.animation, rows: m.rows, native: !!packed || m.how === 'native', image: m.image, w: m.w, h: m.h, tw: job.tw, th: job.th, at: performance.timeOrigin + job.at });
+    // Keep the already admitted queue moving between refreshes.
+    // Reserve the completed image until the upload takes ownership.
+    if (!limited && !flip && !R.size) dispatchDecodes();
+    // Starting WebGPU validation at the following frame makes even a
+    // just-in-time decode miss that frame. Start the same bounded batch
+    // between ticks when a compact strip page is already available.
+    const replacement = screenIdx.has(job.i) && (R.has(job.i) || flip) && !movingNow();
+    if ((((packed || S?.x) && S && cam.pageStep && movingNow()) || (replacement && be?.kind === 'webgpu')) &&
+        !limited && !hidden && budgetShare === 1) startUploads();
     kick();
   }
 
@@ -1518,10 +2040,19 @@ export function renderThread(scope: Scope) {
   let raf = 0, last = 0, dirty = true, uploading = false, viewDue = 0, viewGen = 0, sizeDue = 0, resizeDue = false;   // (viewGen: the view's number, told with where the camera is shown)
   let logBuf: number[] = [], lastLog = 0, lastLoaded = '';
   function kick() { if (!raf && !stopped) raf = scope.requestAnimationFrame(frame); }
+  let lastSnap = -Infinity, beganUpload = false;
+  function startUploads() {
+    if (beganUpload || uploading || !uploads.length) return;
+    beganUpload = uploading = true;
+    uploadSome().finally(() => { uploading = false; kick(); });
+  }
   function frame(t: number) {
     raf = 0;
     if (stopped || !be) return;
     if (pics.size) sweepPics();
+    // An animation callback can have been timestamped before a turn
+    // that was submitted directly in the preceding task.
+    t = Math.max(t, last);
     const dt = last ? Math.min(100, t - last) : 16;
     last = t;
     if (cam.y !== cam.ty) {
@@ -1531,14 +2062,22 @@ export function renderThread(scope: Scope) {
       dirty = true;
     }
     if (performance.now() - lastMove > MOTION_MS && vel) { vel = 0; restFrame = frameNo; waiting.clear(); }
+    // At 24 paired turns/s there is less than 42 ms per spread.
+    // End the outline path promptly when input stops, including a reversal.
+    const rapid = !!(S?.x && cam.pageStep && be.text === 'gpu' && needText?.size &&
+      (deferSmall || track.length > 1) && Math.abs(vel) >= 24 * Math.max(1, S.h[rowAt(S, cam.ty)]) &&
+      performance.now() - lastMove < 60);
+    if (deferSmall && !rapid) dirty = true;
+    deferSmall = rapid;
     adaptCache(dt);
     schedule();
-    if (!uploading && uploads.length) { uploading = true; uploadSome().finally(() => { uploading = false; kick(); }); }
+    startUploads();
+    beganUpload = false;
     if (nextScene.size) sceneIn();
     for (const i of R.keys()) refreshed(i);
     const ss = shownSpread();
     if (ss !== shownS) { shownS = ss; dirty = true; }
-    let quads = onScreen(cam.y, ss);
+    const quads = onScreen(cam.y, ss);
     screenIdx = new Set((S || ss === cam.s ? quads : [...quads, ...onScreen(cam.y, cam.s)]).map(idxOf));   // (and the spread turned to: its fields may let others go, or it never shows)
     if (probe) {   // (probing: pages come to the screen with their text held at another size only, not yet read again)
       const now = performance.now();
@@ -1553,50 +2092,39 @@ export function renderThread(scope: Scope) {
     // never drawn)
     // (and their small text's bitmaps at the new size: drawn by its curves till they came, a frame or two later)
     if (sizeDue && (performance.now() > sizeDue || !quads.some((q) => { const i = idxOf(q), sc = scenes.get(i); return !!sc && (!sized(i, sc) || !smallIn(i, sc)); }))) sizeDue = 0;
-    // Opening and ordinary page turns need the same small type as a zoom or a
-    // view switch. Ask every visible page together. Leave the last complete canvas
-    // alone until the bitmaps arrive, including when a resize would clear it.
-    // A strip can move farther in a tick than the decode queue can supply.
-    // Keep the last complete canvas while the camera and layer requests advance.
-    // Missing pages in a partial gallery get their spinner immediately. Bound
-    // the hold after input stops in case a file request never completes.
-    let waitForStrip = S && !flip && performance.now() - lastMove < 1000 &&
-      onScreenNow.length && onScreenNow.every(q => q.tex) &&
-      quads.some(q => !q.tex && !absent.has(idxOf(q)) && (P[idxOf(q)].fails || 0) < BAD_FILE);
-    // During discrete strip turns, show the farthest complete stop reached
-    // on the way to a cold page. A continuous pan keeps its exact offset.
-    if (S && waitForStrip && cam.pageStep && movingNow()) {
-      const dir = Math.sign(vel), from = idxOf(onScreenNow[0]), to = rowAt(S, cam.y);
-      for (let i = to - dir, n = 0; (i - from) * dir > 0 && n < HOLD_LOOK; i -= dir, n++) {
-        if (!P[i]?.tex || !shows(i)) continue;
-        const stop = onScreen(S.y[i], ss);
-        if (stop.length && stop.every(q => q.tex)) {
-          quads = stop;
-          waitForStrip = false;
-          break;
-        }
-      }
-    }
-    const incomplete = waitForStrip || (S && quads.some(q => held(idxOf(q)) && !shows(idxOf(q))));
+    // Each strip row stays at its own position. An unavailable picture or
+    // missing lettering leaves just that row in the page placeholder colour.
+    // A spread still waits as a unit for its last glyphs.
     let pendingSmall = false;
     if (dirty && !sizeDue && !flip) for (const q of quads as Q[]) {
-      if (q.tex && q.sc && textReady(q.i, q.sc) && !smallIn(q.i, q.sc)) pendingSmall = true;
+      if (!q.tex || !q.sc || !textReady(q.i, q.sc) || smallIn(q.i, q.sc)) continue;
+      // A complete outline rendering stays valid while the same
+      // page gets its final small text after a rapid strip turn.
+      if (!S) pendingSmall = true;
+      else if (!S.x || !(onScreenNow as Q[]).some(prev => prev.i === q.i && prev.tex === q.tex && prev.sc === q.sc &&
+          prev.t[0] === q.t[0] && prev.t[2] === q.t[2])) q.tex = null;
     }
-    if (dirty && !incomplete && !pendingSmall && !heldBack(ss) && !viewDue && !sizeDue) {
+    if (dirty && !pendingSmall && !heldBack(ss) && !viewDue && !sizeDue) {
       if (resizeDue) { resizeDue = false; be.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr)); }
-      const fq = flipped(quads as Q[]);
+      const fq = slidePages(ss, flipped(quads as Q[]), t);
       if (probe && fq.length && !fq.some((q) => q.tex)) textEv.push([performance.timeOrigin + performance.now(), 'blank', picKey, viewKey, flip && { ...flip, left: Math.round(flip.until - performance.now()) }, [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`).join(' '), fq.map((q) => idxOf(q)).join(','), quads.map((q) => `${idxOf(q)}${P[idxOf(q)].tex ? 't' : ''}${shows(idxOf(q)) ? 's' : ''}`).join(',')]);
       const text = glyphsFor(fq);
-      be.draw(ground, card, fq, dim, text.inst, text.keys); dirty = false; onScreenNow = fq;
+      // Only the drawing backend sees the white half. It is neither a
+      // requested page nor an unfinished image in the frame statistics.
+      const paint = (view.mode === 'double' || view.mode === 'double-strip') && fq.some(q => q.paper)
+        ? fq.flatMap(q => q.paper ? [q, q.paper] : [q]) : fq;
+      be.draw(ground, card, paint, dim, text.inst, text.keys);
+      dirty = slide?.start != null; onScreenNow = fq;
       drawnTex.clear(); for (const q of fq) if (q.tex && q.tex === P[idxOf(q)]?.tex) drawnTex.set(idxOf(q), q.tex);
       if (probe) noteMixed(fq);
       if (statsOn) noteFrame(t, fq);
       // the pages this frame shows sharp (what a test or a bench reads as "shown")
-      const drawn = quads.filter((q) => q.tex && sharp(idxOf(q))).map(idxOf).join(',');
+      const drawn = fq.filter((q) => q.tex && sharp(idxOf(q))).map(idxOf).join(',');
       if (drawn !== lastDrawn) { lastDrawn = drawn; post({ type: 'drawn', list: drawn }); }
       if (!S && spreadReady(ss)) { heldOnce = true; paintedS = ss; }
       else if (S) paintedS = -1;
     }
+    if (hasAnimation) syncAnimations();
     if (statsOn) notePassed(t);
     if (statsOn && t - lastStats > 250) { lastStats = t; postStats(); }
     if (probe) {
@@ -1610,16 +2138,16 @@ export function renderThread(scope: Scope) {
     // (ss: the spread drawn, which a page mode holds while the one turned to isn't ready: its text is kept; v: pages
   // (spreads) a second; pics: moving, with text over the pages, those whose pictures are on their way, nearest first:
   // their text is built for them, as a page shows only with both)
-    if (cam.y !== toldY || cam.x !== toldX || cam.s !== toldS || ss !== toldSS) {
+    if (cam.y !== toldY || cam.x !== toldX || cam.s !== toldS || ss !== toldSS || !!slide !== toldSliding) {
+      toldSliding = !!slide;
       toldY = cam.y; toldX = cam.x; toldS = cam.s; toldSS = ss;
       const pics = vel && !(needText && !needText.size) ? wanted().order : undefined;
-      post({ type: 'at', gen: viewGen, y: cam.y, x: cam.x, s: cam.s, ss, v: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel, pics });
+      post({ type: 'at', gen: viewGen, sliding: toldSliding, y: cam.y, x: cam.x, s: cam.s, ss, v: S ? vel / Math.max(1, S.total / Math.max(1, count)) : vel, pics });
     }
     // the pages drawn now or drawn as soon as they're on screen (the bar's debug view), told the frame they change
     const busy = ports.some((p) => p.job) || uploads.length || uploading;
     const going = cam.y !== cam.ty || busy || dirty || vel || (probe && logBuf.length) || statsOn;
-    let loaded = '';
-    for (let i = 0; i < P.length; i++) if (P[i].tex && shows(i)) loaded += (loaded ? ',' : '') + i;
+    const loaded = [...residents].filter((i) => shows(i)).sort((a, b) => a - b).join(',');
     if (loaded !== lastLoaded) { lastLoaded = loaded; post({ type: 'loaded', list: loaded }); }
     // the pages whose text is held, told as that changes (the main thread reads no text for them again)
     // (not those read at another size (a zoom since): told held, they were read again only once on screen, a few px
@@ -1627,8 +2155,11 @@ export function renderThread(scope: Scope) {
     const texted = [...scenes].filter(([i, sc]) => !stale.has(i) && sized(i, sc)).map(([i]) => i).sort((a, b) => a - b).join(',');
     if (texted !== lastTexted) { lastTexted = texted; post({ type: 'texted', list: texted }); }
     if (going) kick();
+    else if (limited && !hidden && !resumeTimer) {
+      resumeTimer = setTimeout(() => { resumeTimer = undefined; kick(); }, 260);
+    }
   }
-  let toldY = -1, toldX = 0, toldS = -1, toldSS = -1, lastDrawn = '', lastTexted = '', onScreenNow: Quad[] = [];
+  let toldY = -1, toldX = 0, toldS = -1, toldSS = -1, toldSliding = false, lastDrawn = '', lastTexted = '', onScreenNow: Quad[] = [];
 
   // ── Stats for nerds (stats.ts): kept only while the panel is open, sent four times a second ──
   let statsOn = false, lastStats = 0, uploadMs = 0;
@@ -1678,7 +2209,7 @@ export function renderThread(scope: Scope) {
     const passed = new Set(ST.passed.map(([, i]) => i)), onNow = new Set(onScreen(cam.y, shownS < 0 ? cam.s : shownS).map(idxOf));
     let missed = 0, unseen = 0; const greyFrames: number[] = [];
     for (const i of passed) if (!painted.has(i) && !onNow.has(i)) { if (seen.has(i)) { missed++; greyFrames.push(seen.get(i)!); } else unseen++; }
-    const resident = P.filter((p) => p.tex).length, files = P.filter((p) => p.blob).length;
+    const resident = residents.size, files = filesHeld.size;
     const queued = wanted().order.filter((k) => P[k].blob && !P[k].busy && !sharp(k)).length;
     const lead = Math.abs(vel) * (latency + fileLat) / 1000;
     const page = S ? stripPage(view, S, cam.y) : (SP[cam.s]?.[0] ?? SP[cam.s - 1]?.at(-1) ?? 0);
@@ -1714,8 +2245,17 @@ export function renderThread(scope: Scope) {
     be.resize(Math.round(view.vw * dpr), Math.round(view.vh * dpr));
     be.onSaved?.((_t, bytes) => { texBytes -= bytes; kick(); });   // a grey page kept in a quarter: room for more
     be.onLost((lostWhy) => {
-      extra = burstCapacity = 0;
-      for (const p of P) p.tex = null;
+      stopAnimations();
+      extra = burstCapacity = fileLoanLimit = 0;
+      setDecodeLoan(0);
+      setFileLoan(0);
+      for (const i of residents) P[i].tex = null;
+      residents.clear();
+      for (const [i, r] of R) {
+        if (r.scene) scenes.set(i, r.scene); else scenes.delete(i);
+        stale.delete(i);
+      }
+      R.clear();
       kept.clear(); flip = null; forgetGlyphs(); pics.clear();   // (the glyphs drawn again into the new atlas, as asked; the pictures read again)
       texBytes = 0; keptBytes = 0; uploads.splice(0).forEach((u) => u.image.close());
       be = null;
@@ -1748,22 +2288,49 @@ export function renderThread(scope: Scope) {
         addPorts(m.ports);
         if (m.glyphPort) { glyphPort = m.glyphPort as MessagePort; glyphPort.onmessage = (e) => { if ('lcd' in e.data) { lcdText = !!e.data.lcd; dirty = true; kick(); return; } if (e.data.shaped) { onShaped(e.data.shaped, e.data.curves || [], e.data.own || []); return; } glyphWork.ms += e.data.ms || 0; glyphWork.n += e.data.glyphs.length; onGlyphs(e.data.glyphs); }; }
         burstCapacity = m.burst || 0;
+        fileLoanLimit = m.fileReserve || 0;
         tune.max = m.adapt || 0;
         cam.y = cam.ty = m.cam.y; cam.s = m.cam.s;
         relayout();
-        const ok = await start();
+        const opening = start();
+        if (!onlyGl && !noGpu && burstCapacity && S && count) {
+          // Decode the first two pages while the adapter is requested.
+          // The opening read queue already supplies their files. Keep the
+          // usual memory checks and a conservative texture dimension.
+          openingGpu = opening;
+          fitNow = new Set(wanted().order.slice(0, 2));
+        }
+        const ok = await opening;
+        openingGpu = null;
         post(ok ? { type: 'ready', backend: be!.kind, maxDim: be!.maxDim, adapter: be!.adapter || '', why } : { type: 'fail' });
-        if (ok) kick();
+        // Recompute admission with the actual backend and memory limits.
+        if (ok) { schedule(); kick(); }
         break;
       }
       case 'hold': viewDue = performance.now() + 100; break;   // (scenes at a new size come first, then the view: drawn together)
       case 'view': {
+        slide = null;
         viewDue = 0; viewGen = m.gen; viewAt = performance.now();
+        // Old spread indices refer to different pages after a cover toggle.
+        // Install the new target with the layout, before a frame can run.
+        if (m.pair !== undefined) {
+          cam.s = m.pair;
+          shownS = paintedS = -1;
+          vel = 0; track.length = 0;
+        }
         const resized = m.view.vw !== view.vw || m.view.vh !== view.vh || m.dpr !== dpr;
         view = m.view; dpr = m.dpr; pz = m.pz || { x: 0, y: 0, k: 1 }; res = dpr * pz.k;
         if (resized) resizeDue = true;
         sizeDue ||= performance.now() + SIZE_HOLD_MS;   // (not put off by those that follow: a window being resized held at most so long)
         relayout(); dirty = true; kick();
+        break;
+      }
+      case 'swipe': {
+        if (m.stop || S) slide = null;
+        else if (m.dir && paintedS === cam.s && SP[cam.s + m.dir]?.length) {
+          slide = { from: cam.s, to: cam.s + m.dir, y: cam.y, offset: m.offset, side: m.side, phase: 'drag' };
+        } else if (slide?.phase === 'drag') slide.phase = 'back';
+        dirty = true; kick();
         break;
       }
       case 'cam': {
@@ -1772,23 +2339,39 @@ export function renderThread(scope: Scope) {
         // arriving in bursts (several events a frame) reads as the pace it keeps, not as the burst's
         // (a zoom's camera (laid): the same point of the pages where the layout before had it, there at once, and no
         // move: paced as one, the point on the reading line went off by a fifth of a page each step and glided back)
+        fitNow.clear();
         const pos = S ? m.ty : m.s, step = pos - (S ? cam.ty : cam.s);
+        if (!S && step) {
+          slide = m.slide && paintedS === cam.s && Math.abs(step) === 1
+            ? { ...m.slide, from: cam.s, to: m.s, y: cam.y, phase: 'turn' } : null;
+        }
         if (step && !m.laid) {
           // (a press there, the camera going to it: kept till it is there)
           const landing = restAt >= 0 && (S ? Math.abs(rowAt(S, Math.max(0, m.ty - view.top)) - restAt) <= 1 : (SP[m.s] || []).includes(restAt));
           if (!landing) restAt = -1;
-          if (!vel || now - lastMove > MOTION_MS) originPages = S ? [stripPage(view, S, cam.y)] : SP[cam.s] || [];
+          if (!vel || now - lastMove > MOTION_MS) originPages = S ? stripPair(S, stripPage(view, S, cam.y)) : SP[cam.s] || [];
           // Never let the forward samples predict the first backward turn.
           if (now - lastMove > MOTION_MS || step * vel < 0) track.length = 0;
           else inGap = inGap * 0.8 + Math.min(100, now - lastMove) * 0.2;
-          track.push([now, S ? cam.ty : cam.s]);
+          // Timestamp the actual destination of a discrete strip turn.
+          // At the second notch we know the time for one step, not two.
+          const snap = S && m.pageStep && !m.smooth;
+          // Check the row being left, after its entire display interval.
+          // A reversal or a pause always starts with the nearby pairs.
+          if (!snap || !S?.x || !track.length) {
+            turnStarted = now;
+            missedPairs = 0;
+          } else if (missedPairs < PAIR_MISS_LIMIT) {
+            missedPairs = stripPair(S, rowAt(S, cam.ty)).every(prepared) ? 0 : missedPairs + 1;
+          }
+          track.push([now, snap ? pos : S ? cam.ty : cam.s]);
           while (track.length > 1 && now - track[0][0] > 250) track.shift();
           const [t0, p0] = track[0], span = now - t0;
           // (page modes, a jump of more than a spread from rest (a press on the bar, a key to the end) is a jump, not a
           // pace: read as 16 ms of turning (some 3,000 spreads a second), it sent the decodes past the gallery's end
           // and the spread pressed waited 200 ms for the camera to count as stopped (a cold far press ~310 ms))
           const jump = !S && track.length === 1 && Math.abs(step) > 1;
-          vel = jump ? 0 : span >= 30 ? (pos - p0) / span * 1000 : Math.sign(step) * Math.max(Math.abs(vel), Math.abs(step) / 16 * 1000);
+          vel = jump ? 0 : span >= (snap ? 5 : 30) ? (pos - p0) / span * 1000 : Math.sign(step) * Math.max(Math.abs(vel), Math.abs(step) / 16 * 1000);
           if (jump) wentDir = Math.sign(step);
           lastMove = now;
         }
@@ -1796,7 +2379,17 @@ export function renderThread(scope: Scope) {
         cam.ty = m.ty; cam.pageStep = !!m.pageStep; cam.smooth = !!m.smooth; cam.exact = !!m.exact; cam.x = m.x || 0;
         if (m.s !== cam.s) { cam.s = m.s; cam.y = m.ty; }
         if (cam.y === cam.ty || m.exact || m.laid || (!m.smooth && !(S && step && pace(0)))) { cam.y = m.ty; camV = 0; }
-        dirty = true; kick();
+        dirty = true;
+        // One spread at 120 pages/s has a single 60 Hz refresh. A worker
+        // can submit a ready row now. Coalesce clustered events and leave
+        // missing rows, transitions and the main thread on the usual loop.
+        if (scope.cancelAnimationFrame && be && !hidden && !limited && !slide && !flip &&
+            step && !m.laid && !cam.smooth && S?.x && cam.pageStep && now - lastSnap >= 6 &&
+            stripPair(S, rowAt(S, cam.y)).every(i => prepared(i) && shows(i))) {
+          if (raf) scope.cancelAnimationFrame(raf);
+          lastSnap = now;
+          frame(now);
+        } else kick();
         break;
       }
       case 'file': {
@@ -1804,8 +2397,11 @@ export function renderThread(scope: Scope) {
         const p = P[m.i];
         if (!p) break;
         if (m.pic && m.pic !== picKey) break;
+        if (probe && m.blob) fileLog.push([m.i, performance.timeOrigin + performance.now(), m.readMs]);
         if (m.blob && Number.isFinite(m.readMs)) fileLat = fileLat * 0.8 + m.readMs * 0.2;   // (read for a view left)
-        if (m.blob && !p.blob) { p.blob = m.blob; fileBytes += m.blob.size; avgFile = avgFile * 0.9 + m.blob.size * 0.1; }
+        if (m.blob && !p.blob) { setFile(m.i, m.blob); avgFile = avgFile * 0.9 + fileCost(m.blob) * 0.1; }
+        if (m.blob && (flip || R.has(m.i)) && screenIdx.has(m.i) && !movingNow() && !limited && !hidden) schedule();
+        else if (m.blob && !limited && !flip && !R.size && fitNow.has(m.i)) dispatchDecodes();
         kick();
         break;
       }
@@ -1824,12 +2420,18 @@ export function renderThread(scope: Scope) {
         count = m.count; relayout(); dirty = true; kick();
         break;
       }
+      case 'interaction': interaction.pause(performance.now()); kick(); break;
       case 'hidden': {
+        if (hidden === m.hidden) break;
+        if (!hidden) visibleShare = budgetShare;
         hidden = m.hidden;
-        if (hidden) { extra = 0; recentBits.clear(); returnKeys.clear(); returnBits.clear(); recentBytes = 0; }
+        if (hidden) { stopAnimations(); extra = 0; setDecodeLoan(0); setFileLoan(0); recentBits.clear(); returnKeys.clear(); returnBits.clear(); recentBytes = 0; }
         // hidden: only what is on screen kept, on the GPU and in memory
-        budgetShare = hidden ? 0.01 : 1;
-        if (hidden) { const w = wanted(); keepWithin(w.order.slice(0, 2), w.files.slice(0, 2)); }
+        budgetShare = hidden ? 0.01 : visibleShare;
+        if (hidden) {
+          lastWant = ''; post({ type: 'want', list: [], got: filesGot });
+          const w = wanted(); keepWithin(w.order.slice(0, 2), w.files.slice(0, 2));
+        }
         else { dirty = true; kick(); }
         break;
       }
@@ -1841,22 +2443,33 @@ export function renderThread(scope: Scope) {
       }
       case 'showView': setView(m); break;
       case 'refresh': {   // pages translated since read (engine.ts liveTranslation): read again, shown as before until then
-        for (const { i, pic, text } of m.list as { i: number; pic: boolean; text: boolean }[]) {
+        let ready = false;
+        for (const { i, pic, text, blob } of m.list as { i: number; pic: boolean; text: boolean; blob?: Blob }[]) {
           if (!P[i]) continue;
           if (text && scenes.has(i)) stale.add(i);
           dropRefresh(i);
           nextScene.delete(i);
           for (const map of keptScenes.values()) map.delete(i);
           if (!text && !pic) scenes.delete(i);
-          for (const k of kept.values()) freeKept(k, i);   // (the views left showed it untranslated)
+          // A translation may replace every derived picture, but it cannot
+          // change the original. Keep its warm texture for the next toggle.
+          for (const [key, k] of kept) if (key !== 'o') freeKept(k, i);
           if (!pic) continue;   // (its text, read again, replaces the old as it comes)
+          P[i].revision = (P[i].revision || 0) + 1;
+          P[i].textureCost = undefined;
           for (const p of ports) if (p.job?.i === i) p.job.id = -1;
           for (let k = uploads.length - 1; k >= 0; k--) if (uploads[k].i === i) uploads.splice(k, 1)[0].image.close();
           P[i].busy = false; P[i].fails = 0;
           if (P[i].tex && screenIdx.has(i)) R.set(i, { next: null, text });
           else { drop(i); scenes.delete(i); stale.delete(i); }
-          if (P[i].blob) { fileBytes -= P[i].blob!.size; P[i].blob = null; } lastWant = '';
+          setFile(i, blob || null);
+          if (blob && screenIdx.has(i)) ready = true;
+          lastWant = '';
         }
+        // Dispatch an already available update without spending another
+        // refresh waiting to start the decode. Use the usual byte budget
+        // and revision checks. The frame still waits for matching text.
+        if (ready && !movingNow() && !limited && !hidden) schedule();
         dirty = true; kick();
         break;
       }
@@ -1876,10 +2489,14 @@ export function renderThread(scope: Scope) {
       case 'lose': loseNow(); break;
       case 'stats': statsOn = !!m.on; ST.evicted = []; ST.switched = []; if (!probe) lastSmall.clear(); ST.frames = []; ST.passed = []; ST.at = null; ST.decodes = []; ST.drops = []; ST.formats = {}; kick(); break;
       case 'ports': addPorts(m.ports); tune.waiting = false; tune.t0 = 0; kick(); break;
-      case 'dump': post({ type: 'dump', state: { putLog, sceneLog, unsizedShown, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, curvesOnlyN: [...shapes.values()].filter((v) => v && !v.canvas).length, evictions, atlasSide: be?.atlasSize ?? 0, atlasGrows, swaps, pageBudgetMB: pageBudget() / 2 ** 20, avgFile, fileBudgetMB: fileBudget * budgetShare / 2 ** 20, textShareMB: textShare() / 2 ** 20, burstPeak, extra, reused, recentBytes, monoPages, texBudgetMB: texBudget / 2 ** 20, picMB: [...pics.values()].reduce((a, p) => a + (p.tex?.bytes || 0), 0) / 2 ** 20, texSizes: P.map((p, i) => (p.tex ? `${i}:${p.tex.w}x${p.tex.h}` : '')).filter(Boolean).join(' '), missingFrames, staleDrawn, wrongPhase, lacks: [...lacks], smallBy, bitmapKeys: [...bitmapAt.keys()].slice(0, 4), atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+      case 'dump': post({ type: 'dump', state: { animating: [...playing].filter(([, p]) => p.bytes).map(([i]) => i), putLog, fileLog, decodeLog, sceneLog, unsizedShown, evictLog, textEv, mixed, R: [...R].map(([i, r]) => [i, !!r.next]), keptMB: keptBytes / 2 ** 20, kept: [...kept].map(([k, m]) => `${k}:${[...m.keys()]}`), scenes: [...scenes.keys()].join(','), glyphs: bitmapAt.size, curves: curves.size, storeMB: storeTop * 16 / 2 ** 20, words: shapes.size, unshaped: [...shapes].filter(([, v]) => v === null).map(([k]) => k).slice(0, 20), unshapedN: [...shapes.values()].filter((v) => v === null).length, curvesOnlyN: [...shapes.values()].filter((v) => v && !v.canvas).length, evictions, atlasSide: be?.atlasSize ?? 0, atlasGrows, swaps, pageBudgetMB: pageBudget() / 2 ** 20, avgFile, fileBudgetMB: fileBudget * budgetShare / 2 ** 20, textShareMB: textShare() / 2 ** 20, burstPeak, extra, reused, recentBytes, monoPages, texBudgetMB: texBudget / 2 ** 20, picMB: [...pics.values()].reduce((a, p) => a + (p.tex?.bytes || 0), 0) / 2 ** 20, texSizes: P.map((p, i) => (p.tex ? `${i}:${p.tex.w}x${p.tex.h}` : '')).filter(Boolean).join(' '), missingFrames, staleDrawn, wrongPhase, lacks: [...lacks], smallBy, bitmapKeys: [...bitmapAt.keys()].slice(0, 4), atlasMB: atlasUsed(), glyphWork, flip: flip && { ...flip, left: flip.until - performance.now() }, shows: onScreen(cam.y, shownS).map((q) => [idxOf(q), shows(idxOf(q)), !!P[idxOf(q)].tex, textReady(idxOf(q)), scenes.has(idxOf(q))]), picKey, viewKey, here: S ? rowAt(S, cam.y) : cam.s, texP: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0).join(','), need: needText ? needText.size : -1, threads: ports.length, tune: { prev: Math.round(tune.prev * 1000), done: tune.done }, cam: { ...cam }, vel, latency, fileLat, texBytes, fileBytes, budgetShare, limited, uploads: uploads.length, jobs: ports.map((p) => p.job && p.job.i),
+        indexed: [...residents].filter(i => P[i].tex?.indexed),
+        topRows: Object.fromEntries([...residents].map(i => [i, P[i].tex?.topRows ?? 0])),
         tex: P.map((p, i) => (p.tex ? i : -1)).filter((i) => i >= 0), sizes: Object.fromEntries(P.flatMap((p, i) => (p.tex ? [[i, [p.tex.w, p.tex.h]]] : []))), blobs: P.map((p, i) => (p.blob ? i : -1)).filter((i) => i >= 0), busy: P.map((p, i) => (p.busy ? i : -1)).filter((i) => i >= 0), want: wanted(), backend: be?.kind, upt: UPT, quads: onScreenNow.map((q) => [idxOf(q), q.w, q.h]) } }); break;
       case 'stop': {
         stopped = true;
+        stopAnimations();
+        clearTimeout(resumeTimer);
         for (const u of uploads.splice(0)) u.image.close();
         for (let i = 0; i < P.length; i++) drop(i);
         be?.destroy();

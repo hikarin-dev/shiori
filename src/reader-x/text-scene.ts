@@ -137,14 +137,38 @@ function rgba(css: string): number[] {
 const UPRIGHT = /[ᄀ-ᇿ⺀-⿿　-鿿ꥠ-꥿가-퟿豈-﫿︐-︟︰-﹏＀-￯]|[\u{20000}-\u{3ffff}]/u;
 const transform = (s: string, how: string) => (how === 'uppercase' ? s.toUpperCase() : how === 'lowercase' ? s.toLowerCase() : s);
 
+// Each bubble is absolutely positioned in page coordinates. A local edit
+// can reuse the other bubbles' measured runs at the same layout size.
+// Keep only a bounded copy while its interactive wrap is alive. The main
+// glyph buffer is transferred to the renderer and becomes detached here.
+type Runs = { width: number; height: number; dpr: number; scale: string; keys: string[]; glyphs: Float32Array;
+  ranges: Map<Element, [number, number]>; edited: boolean };
+export function sceneReader() {
+  let held = new WeakMap<HTMLElement, Runs>();
+  function changed(wrap: HTMLElement, el: Element) {
+    const runs = held.get(wrap);
+    if (!runs) return;
+    const text = el.closest('.study-text');
+    if (text) runs.ranges.delete(text);
+    else if (!el.closest('.bubble-box')) { held.delete(wrap); return; }
+    runs.edited = true;
+  }
+  return { changed, clear: () => { held = new WeakMap(); },
+    read: (wrap: HTMLElement, keep = true) => sceneOf(wrap, keep ? held : undefined) };
+}
+
 // The scene of a built layer, laid out in `wrap` (its page's box); null when it can't be read yet (a face on its
 // way, its layer not scaled to its box yet)
-export function sceneOf(wrap: HTMLElement): Scene | null {
+export function sceneOf(wrap: HTMLElement, held?: WeakMap<HTMLElement, Runs>): Scene | null {
   const box = wrap.getBoundingClientRect();
   if (!(box.width > 0)) return null;
   const layer = wrap.querySelector<HTMLElement>('.bubble-layer');
   if (layer && !layer.style.getPropertyValue('--pgscale')) return null;
   const W = box.width, L = box.left, T = box.top;
+  const previous = held?.get(wrap), scale = layer?.style.getPropertyValue('--pgscale') || '';
+  const reuse = previous?.edited && previous.width === W && previous.height === box.height &&
+    previous.dpr === devicePixelRatio && previous.scale === scale ? previous : null;
+  const ranges = held && new Map<Element, [number, number]>();
   const keys: string[] = [], keyAt = new Map<string, number>(), out: number[] = [];
   const range = document.createRange(), starts: number[] = [];
   const put = (font: string, ch: string, x: number, y: number, em: number, turn: number, sx: number, fill: number[], ow: number, oc: number[]) => {
@@ -155,9 +179,23 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
   };
   for (const el of wrap.querySelectorAll<HTMLElement>('.study-text')) {
     if (!el.checkVisibility()) continue;
+    const start = out.length;
+    starts.push(start / GLYPH);
+    const span = reuse?.ranges.get(el);
+    if (reuse && span) {
+      const g = reuse.glyphs;
+      for (let pos = span[0]; pos < span[1]; pos += GLYPH) {
+        const key = reuse.keys[g[pos]];
+        let index = keyAt.get(key);
+        if (index == null) { index = keys.length; keys.push(key); keyAt.set(key, index); }
+        out.push(index);
+        for (let k = 1; k < GLYPH; k++) out.push(g[pos + k]);
+      }
+      ranges?.set(el, [start, out.length]);
+      continue;
+    }
     const ecs = getComputedStyle(el);
     if (ecs.visibility === 'hidden') return null;   // (its face on its way: read once it is in)
-    starts.push(out.length / GLYPH);
     const ow = (parseFloat(ecs.getPropertyValue('--outline-w')) || 0) / 2, oc = ow ? rgba(ecs.getPropertyValue('--outline-c').trim() || '#fff') : [0, 0, 0, 0];
     const walker = document.createTreeWalker(el.querySelector('.study-text-content') || el, NodeFilter.SHOW_TEXT);
     for (let node: Text | null; (node = walker.nextNode() as Text | null);) {
@@ -239,6 +277,7 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
       }
       flush();
     }
+    ranges?.set(el, [start, out.length]);
   }
   // its pictures (study mode: a balloon revealed, its patch of the clean page and its lettered text), and its cards
   const pics: Pic[] = [], cards: number[] = [];
@@ -264,6 +303,11 @@ export function sceneOf(wrap: HTMLElement): Scene | null {
     cards.push((r.left - L) / W, (r.top - T) / W, r.width / W, r.height / W, rad / W, f0, f1, f2, f3, rw / W, r0, r1, r2, r3, dy / W, blur / W, d0, d1, d2, d3);
   }
   const sc: Scene = { keys, g: new Float32Array(out), w: parseFloat(wrap.style.width) || W };
+  if (held && ranges) {
+    if (sc.g.byteLength <= 256 * 1024) held.set(wrap, { width: W, height: box.height, dpr: devicePixelRatio,
+      scale, keys, glyphs: sc.g.slice(), ranges, edited: false });
+    else held.delete(wrap);
+  }
   if (starts.length > 1) sc.b = starts;
   if (pics.length) sc.pics = pics;
   if (cards.length) sc.cards = new Float32Array(cards);

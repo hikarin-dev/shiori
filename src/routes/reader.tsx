@@ -19,12 +19,14 @@
 // of a built-in source has its pages fetched around where it is read (@lib/browse-read.js follow: it hears the
 // position the engine broadcasts, and does nothing where no built-in source can be reached); one of a source the
 // desktop app runs installed, there, told where it is read.
-import { memo, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { StatusToast } from '@/components/ui/toast';
+import type { Hosts } from '@/reader-x/engine';
 import { useLocation, useNavigate } from 'react-router';
 import { startEngine } from '@/reader-x/pick';
 import { dropOpening, warmOpening } from '@lib/reader-opening.js';
 import { follow } from '@lib/browse-read.js';
-import { applyTranslations } from '@lib/i18n.js';
+import { applyTranslations, t } from '@lib/i18n.js';
 import { keptSearch, searching } from '@/lib/kept-search';
 import { goTo } from '@/lib/links';
 import { dismissSince, noticeMark } from '@/lib/notice-store';
@@ -49,7 +51,7 @@ export function cool() {
   dropOpening();
 }
 
-const ReaderFrame = memo(function ReaderFrame({ go }: { go: Go }) {
+const ReaderFrame = memo(function ReaderFrame({ go, modeToast }: Pick<Hosts, 'go' | 'modeToast'>) {
   const frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const html = document.documentElement;
@@ -61,7 +63,7 @@ const ReaderFrame = memo(function ReaderFrame({ go }: { go: Go }) {
     const unhost = hostReaderParts();
     const unfollow = follow();   // (before the start, so its first position is heard)
     // reader settings and the keys list, drawn beside the frame; the engine the person chose (src/reader-x/pick.ts)
-    const reader = startEngine({ go, settings: settingsHost(), keys: keysHost() }, frame.current!);
+    const reader = startEngine({ go, modeToast, settings: settingsHost(), keys: keysHost() }, frame.current!);
     return () => {
       reader.stop();   // (it closes what it asked the parts to show)
       unfollow();
@@ -70,9 +72,29 @@ const ReaderFrame = memo(function ReaderFrame({ go }: { go: Go }) {
       takeReaderNames(html);
       delete html.dataset.reader;
     };
-  }, [go]);
+  }, [go, modeToast]);
   return <div ref={frame} className="reader-frame" dangerouslySetInnerHTML={FRAME} />;
 });
+
+// Keep feedback across an engine restart in the same gallery, and leave the frame
+// alone as the latest message replaces the previous one.
+const labels = {
+  single: 'kb.single', double: 'kb.double', strip: 'kb.strip', 'double-strip': 'kb.double_strip',
+  translate: 'page.translation', study: 'rd.tip_study', off: 'page.original',
+};
+function ReaderSession({ go }: { go: Go }) {
+  const [message, setMessage] = useState({ text: '', seq: 0 });
+  const modeToast = useCallback<Hosts['modeToast']>(mode => {
+    const text = t(labels[mode]);
+    setMessage(last => ({ text, seq: last.seq + 1 }));
+  }, []);
+  return (
+    <>
+      <ReaderFrame go={go} modeToast={modeToast} />
+      <StatusToast {...message} duration={1500} className="reader-mode-toast" />
+    </>
+  );
+}
 
 export default function Reader() {
   const navigate = useNavigate();
@@ -80,7 +102,7 @@ export default function Reader() {
   const go = useRef<Go>((path) => { goTo(navigate, path === '' || path === 'browse' ? searching(path, keptSearch()) : path); }).current;
   return (
     <>
-      <ReaderFrame key={g} go={go} />
+      <ReaderSession key={g} go={go} />
       <ReaderParts />
     </>
   );

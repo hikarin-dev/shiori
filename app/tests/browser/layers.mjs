@@ -5,7 +5,7 @@
 // met: an animated transform (rotate, scale, translate) is the compositor's, and while it runs the
 // browser cannot tell what it will come to cover, so every positioned thing painted after it gets a
 // layer (reason "Overlap"). Read from the browser's own layer tree (the protocol's LayerTree), with
-// animations slowed fifty times so that "mid-way" is a moment that can be met.
+// animations slowed so that "mid-way" is a moment that can be met.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function layerWatch(page) {
@@ -55,12 +55,13 @@ export async function layerWatch(page) {
     read,
     // What `act` starts, met mid-way: the layers there for an animation (the compositor running one),
     // and the layers gained over the ones at rest. Then the animation is let run out.
-    async during(act, { settle = 600 } = {}) {
+    async during(act, { settle = 600, sample = 1500 } = {}) {
       const rest = (await read()).map(line);
-      await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.02 });
+      // Sample 30 ms into the animation, even when a real-time message expires sooner.
+      await cdp.send('Animation.setPlaybackRate', { playbackRate: 30 / sample });
       try {
         await act();
-        await sleep(1500);   // some 30 ms into it
+        await sleep(sample);
         const mid = await read();
         const running = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.transitionProperty ?? a.animationName ?? ''));
         const left = [...rest];

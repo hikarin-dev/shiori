@@ -142,6 +142,7 @@ export function siteFiles(): Plugin {
       for (const file of fs.readdirSync(SERVED_MODULES, { recursive: true }) as string[]) {
         if (file.endsWith('.js') && copied(path.join(SERVED_MODULES, file))) copyServed(path.join(SERVED_MODULES, file), path.join(outDir, 'app', 'js', file));
       }
+      for (const sheet of ROUTES.reader.sheets ?? []) copyServed(path.join(ROOT, sheet), path.join(outDir, sheet));
       await writeWorker(outDir, leftOut);
     },
   };
@@ -158,7 +159,10 @@ async function plainScript(entry: string, o: { format?: 'iife' | 'es'; plugins?:
   const bundle = await rolldown({ input: entry, platform: 'browser', plugins: o.plugins ?? [],
     onLog: (level, log) => { if (level === 'warn') throw new Error(`${path.relative(ROOT, entry)}: ${log.message}`); } });
   try {
-    const { output } = await bundle.generate({ format: o.format ?? 'iife' });
+    // The standalone ES module counts toward first install. Shorten local
+    // bindings and whitespace while keeping its exports and property names.
+    const { output } = await bundle.generate({ format: o.format ?? 'iife',
+      minify: o.format === 'es' ? { compress: false, mangle: true, codegen: { removeWhitespace: true } } : 'dce-only' });
     if (output.length !== 1 || output[0].type !== 'chunk') throw new Error(`${path.relative(ROOT, entry)} built as ${output.length} files, not one`);
     return output[0].code;
   } finally { await bundle.close(); }

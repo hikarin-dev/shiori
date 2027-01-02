@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
+import * as wire from '../../app/js/desktop-wire.js';
 
 globalThis.BroadcastChannel = class { postMessage() {} close() {} };
 const { Library } = await import('../server/library.js');
@@ -396,6 +397,40 @@ test('a gallery whose folder is gone reads as missing, waits, and reads again wh
   await whole(library);
 });
 
+test('large page delivery can send the file buffer directly and keeps the same message and picture selection', async t => {
+  const library = await open(t);
+  const gid = '1790000000070', at = { galleryId: gid, pageNum: 1 };
+  const data = Buffer.alloc(300000, 81);
+  data.set(pngBytes(10));
+  await library.metaPut({ galleryId: gid, title: title('Page delivery'), numPages: 1 });
+  await library.pagePut(gid, 1, new Blob([data], { type: 'image/png' }));
+  async function check(fields, picture) {
+    const normal = await library.pageGet(gid, 1, undefined, fields);
+    const reads = [];
+    const result = await library.pageGet(gid, 1, undefined, fields, (bytes, type) => {
+      reads.push(bytes);
+      return wire.pageBytes(bytes, type);
+    });
+    const parts = await wire.encodePage({ id: 3, ok: true, result });
+    const together = Buffer.concat(parts);
+    assert.deepEqual(together, Buffer.from(await wire.encode({ id: 3, ok: true, result: normal })));
+    if (picture) {
+      assert.equal(reads.length, 1);
+      assert.equal(parts[1], reads[0], 'the attachment is the original view');
+      assert.equal(wire.decode(together).result[picture].size, data.length);
+    } else assert.equal(parts.length, 1, 'small or mixed replies stay together');
+  }
+  await check(['blob'], 'blob');
+  await library.files.flush();
+  await library.putPageStudy(at, { bg: new Blob([data], { type: 'image/png' }), page: { w: 10, h: 10 },
+    bubbles: [{ box: [0, 0, 1, 1], text: png(8) }] });
+  await check(['blob'], 'blob');
+  await check(['studyBg'], 'studyBg');
+  await check([]);
+  await check(['texts']);
+  await check(undefined);
+});
+
 test('translations, study layers and masks are written under their layout names, and go with the folder', async (t) => {
   const removed = [];
   const library = await open(t, { remove: async (p) => {
@@ -419,6 +454,15 @@ test('translations, study layers and masks are written under their layout names,
     ['pipeline/0001-raw.webp', 'pipeline/0001-text.webp', 'study/bg/0001.webp', 'study/text/0001-0.png', 'translated/0001.png'], 'nothing temporary left');
   assert.ok(!fs.existsSync(path.join(library.cacheDir, gid)), 'nothing of it in this computer’s cache');
   assert.deepEqual(await bytesOf(await library.getPageBlob(gid, 1, 'translated')), [...pngBytes(9)]);
+  const hints = await library.pageGet(gid, 1, undefined, []);
+  assert.deepEqual([hints.blob, hints.translated, hints.studyBg, hints.bubbles[0].text], [true, true, true, true]);
+  assert.deepEqual(hints.pipeline.masks, { raw: true, text: true });
+  const lettering = await library.pageGet(gid, 1, undefined, ['texts']);
+  assert.deepEqual(await bytesOf(lettering.bubbles[0].text), [...pngBytes(8)]);
+  assert.deepEqual(lettering.bubbles[0].box, [0, 0, 1, 1]);
+  assert.deepEqual(lettering.pipeline.masks, { raw: true, text: true });
+  assert.equal(lettering.studyBg, true);
+  assert.deepEqual(await bytesOf((await library.pageGet(gid, 1)).pipeline.masks.raw), await bytesOf(webp(4)));
   assert.deepEqual(await bytesOf((await library.pageGet(gid, 1)).studyBg), await bytesOf(webp(7)));
   await library.files.flush();
   assert.deepEqual(tree(dir), await exportNames(library, gid), 'the folder is its export, unzipped');

@@ -1,7 +1,7 @@
 // reader-x/side-nav.ts — the side navigation under engine X: the frame's chapter pill, rail of buttons, and fit and
 // zoom (src/routes/reader/frame.html), placed by reader.css from the names set here, as the current engine sets
 // them (app/js/reader.js _applyNavChrome, _syncSideNav, _syncSideZoom): html/body.reader-side-nav for the
-// navigation chosen, body.reader-side-hidden and html.reader-controls-hidden while hidden (X, N, a double-click),
+// navigation chosen, body.reader-side-hidden and html.reader-controls-hidden while hidden (X, N, a menu tap),
 // html.sn-settling while it moves to a new place, and the panels' sizes (--sn-pill-w …) for CSS to place by. The
 // route sets the first of them before the frame paints (src/routes/reader/names.ts), from the same settings.
 import { snSvg, SN_MODE_SVG, SN_PLAY, READER_PIN_SVG, READER_UNPIN_SVG } from '@lib/reader-icons.js';
@@ -28,7 +28,8 @@ export type SideActions = {
 export type SideChapter = { label: string; total: number; at: number; list: { label: string; title: string }[]; owner?: string };
 
 const MODES: Record<Mode, { next: Mode; tip: string }> = {
-  single: { next: 'double', tip: 'kb.single' }, double: { next: 'strip', tip: 'kb.double' }, strip: { next: 'single', tip: 'kb.strip' },
+  single: { next: 'double', tip: 'kb.single' }, double: { next: 'strip', tip: 'kb.double' }, strip: { next: 'double-strip', tip: 'kb.strip' },
+  'double-strip': { next: 'single', tip: 'kb.double_strip' },
 };
 const FIT_WIDTH = snSvg('<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>');
 const FIT_HEIGHT = snSvg('<path d="M12 2v20"/><path d="m8 18 4 4 4-4"/><path d="m8 6 4-4 4 4"/>');
@@ -127,9 +128,16 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
   }
 
   function sync(s: SideState) {
-    const key = JSON.stringify(s);
-    if (key === last) return;   // (called as the camera moves: only a change is written)
-    last = key; state = s;
+    // A page step changes the label without replacing either SVG or
+    // invalidating the styles of every button in the rail.
+    const { counter, ...controls } = s;
+    const key = JSON.stringify(controls);
+    if (key === last && counter === state?.counter) return;
+    const label = chapter ? chapter.label : counter;
+    if (snChNum.textContent !== label) snChNum.firstChild!.nodeValue = label;
+    state = s;
+    if (key === last) return;
+    last = key;
     snMode.innerHTML = SN_MODE_SVG[s.mode];
     tip(snMode, MODES[s.mode].tip);
     snTranslate.hidden = snStudy.hidden = !(s.translatable || s.studyable);
@@ -139,7 +147,6 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
     tip(snTranslate, s.translated ? 'rd.tip_translate_on' : 'rd.tip_translate');
     tip(snStudy, s.study ? 'rd.tip_study_on' : 'rd.tip_study');
     if (snTop.disabled === s.topUsable) snTop.disabled = !s.topUsable;
-    snChNum.textContent = chapter ? chapter.label : s.counter;
     snZoomOut.disabled = s.zoom <= s.zoomMin + 0.001;
     snZoomIn.disabled = s.zoom >= s.zoomMax - 0.001;
     snFit.innerHTML = s.fit === 'width' ? FIT_WIDTH : FIT_HEIGHT;
@@ -189,7 +196,7 @@ export function sideNav(signal: AbortSignal, gid: string, act: SideActions) {
     // Reader settings → Navigation, and its place
     layout(next: string) { side = next !== 'top'; settle(); apply(); act.room(); },
     place() { settle(); },
-    // X, N or a double-click: hide the side controls, or bring them back for good
+    // X, N and the menu zone toggle the side controls or pin and unpin the top bar.
     toggle() {
       if (!side) { setTopPin(!topPinned); return; }
       pinned = !pinned; try { localStorage.setItem('shiori-reader-side-pin', pinned ? '1' : '0'); } catch {} apply();

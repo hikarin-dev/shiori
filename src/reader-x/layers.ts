@@ -68,7 +68,7 @@ export function textLayers(o: {
     wrap.dataset.feedbackPage = String(i + 1);
     wrap.classList.add('rx-unplaced');
     wrap.style.cssText = `position:absolute;left:0;top:0;width:${r.w}px;height:${r.h}px`;
-    buildPageLayer(wrap, urls[i], { study: view.study, translateDisplay: view.display, mode: o.mode(), srcMeta: o.srcMeta(i), zones: null, pageW: o.pageW(i),
+    buildPageLayer(wrap, urls[i], { study: view.study, translateDisplay: view.display, mode: o.mode(), srcMeta: o.srcMeta(i), pageW: o.pageW(i),
       cleanPageDrawn: view.study && o.prefs.readerStudyOriginal === 'text' && o.prefs.readerStudyDisplay === 'text' });
     // (its text's scale set now, from the box it is built in: left to the layer's resize observer, as the current
     // engine leaves it, the text was laid out twice, at no scale and then at its own)
@@ -109,12 +109,12 @@ export function textLayers(o: {
       // (counted by the frame, not by the call: called several times in a frame, it built a dozen layers in one, and their
       // outlines, drawn as each first took its scale, laid the page out again for each: a 230 ms task after a zoom step)
       if (builtIn && builtIn * buildMs + buildMs > BUILD_FRAME_MS) { again(); break; }
-      if (picturesMissing(urls[i])) {   // its pictures come with its file (engine.ts readFile), or are read for it
+      if (picturesMissing(urls[i], !view.study || o.prefs.readerStudyDisplay !== 'text')) {
         const read = o.pictures?.(i);
         if (read) { waiting.add(i); read.finally(() => { waiting.delete(i); if (!stopped) o.again(); }); }
         continue;
       }
-      const faces = facesReady(urls[i]);
+      const faces = facesReady(urls[i], view.study);
       if (faces) { waiting.add(i); faces.then(() => { waiting.delete(i); if (!stopped) o.again(); }); continue; }
       const r = o.box(i);
       if (!r) continue;

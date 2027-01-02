@@ -30,6 +30,7 @@ import { InfoTip } from '@/components/ui/info-tip';
 import { Kbd } from '@/components/ui/kbd';
 import { NumberField } from '@/components/ui/number-field';
 import { Select } from '@/components/ui/select';
+import { tapMap, tapLayouts, tapInversions } from '@lib/reader-gestures.js';
 import { threadOptions, gpuOptions, ramOptions } from '@/reader-x/advanced-options';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
@@ -50,6 +51,7 @@ const BAR = 'stroke-3';   // the bar inside the screen outline
 const ICON = {
   single: <><path d="M2 3v18" /><rect width="12" height="18" x="6" y="3" rx="2" /><path d="M22 3v18" /></>,
   double: <><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M12 3v18" /></>,
+  doubleStrip: <><path d="M3 2h18M3 22h18M12 6v12" /><rect width="18" height="12" x="3" y="6" rx="2" /></>,
   strip: <><path d="M3 2h18" /><rect width="18" height="12" x="3" y="6" rx="2" /><path d="M3 22h18" /></>,
   off: <><rect width="18" height="18" x="3" y="3" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></>,
   width: <><path d="m18 8 4 4-4 4" /><path d="M2 12h20" /><path d="m6 8-4 4 4 4" /></>,
@@ -358,10 +360,11 @@ const Reading = memo(function Reading({ act, t }: { act: SettingsActions; t: Tra
     <>
       <Section title={t('rd.reader_mode')}>
         <Bound pick={(v) => v.mode}>{(mode) => (
-          <Choices value={mode} size="stack" attr="data-reader-mode" onPick={act.mode} items={[
+          <Choices value={mode} size="stack" className="max-[540.02px]:grid-flow-row max-[540.02px]:grid-cols-2" attr="data-reader-mode" onPick={act.mode} items={[
             { value: 'single', label: t('kb.single'), icon: <Ico>{ICON.single}</Ico>, kbd: '1' },
             { value: 'double', label: t('kb.double'), icon: <Ico>{ICON.double}</Ico>, kbd: '2' },
             { value: 'strip', label: t('kb.strip'), icon: <Ico>{ICON.strip}</Ico>, kbd: '3' },
+            { value: 'double-strip', label: t('kb.double_strip'), icon: <Ico>{ICON.doubleStrip}</Ico>, kbd: '4' },
           ]} />
         )}</Bound>
       </Section>
@@ -406,7 +409,29 @@ function BoundSwitch({ pick, ...row }: { pick: (v: SettingsValues) => boolean; i
   return <Bound pick={pick}>{(checked) => <SwitchRow {...row} checked={checked} />}</Bound>;
 }
 
-const Pages = memo(function Pages({ act, t }: { act: SettingsActions; t: Translate }) {
+const tapSelection = (v: SettingsValues) => [v.tapLayout, v.tapInvert, v.mode] as const;
+type TapPreview = { layout?: string; invert?: string } | null;
+
+function TapMap({ t, act, preview }: { t: Translate; act: SettingsActions; preview?: TapPreview }) {
+  const full = preview !== undefined;
+  const [layout, invert, mode] = useSettingsValue(tapSelection);
+  const zones = tapMap(preview?.layout ?? layout, preview?.invert ?? invert, (mode === 'strip' || mode === 'double-strip'));
+  return (
+    <div ref={full ? act.tapPreview : undefined} className={full ? 'tap-hint tap-preview' : 'tap-map'} dir="ltr" aria-hidden={full}>
+      {zones.map(({ dir, area, top, bottom }, i) => {
+        const label = t(dir ? dir > 0 ? 'kb.next' : 'kb.prev' : 'kb.hide_controls');
+        const cell = { style: { gridArea: area }, 'data-action': dir };
+        return full ? <span key={i} {...cell} data-top={top || undefined} data-bottom={bottom || undefined}>{label}</span> : (
+          <button key={i} {...cell} type="button" title={label} aria-label={label} onClick={() => act.tapDemo(dir)}>
+            {dir ? dir > 0 ? '+' : '−' : '≡'}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const Pages = memo(function Pages({ act, t, sample }: { act: SettingsActions; t: Translate; sample: (value: TapPreview) => void }) {
   return (
     <>
       {/* The two spread settings act in double page; they are set from any mode, the reading mode being on another tab. */}
@@ -414,7 +439,7 @@ const Pages = memo(function Pages({ act, t }: { act: SettingsActions; t: Transla
         <div className={ROW} data-rs="row">
           <Name label={t('rd.nav_direction')} tip={t('rd.nav_direction_desc')} />
           <Bound pick={(v) => v.navDirection}>{(value) => (
-            <Choices value={value} attr="data-nav-direction" onPick={act.navDirection} items={[
+            <Choices value={value} attr="data-nav-direction" onPick={next => act.tap('invert', next === 'rtl' ? 'horizontal' : 'none')} items={[
               { value: 'ltr', label: t('rd.left_to_right'), icon: <Ico>{ICON.ltr}</Ico> },
               { value: 'rtl', label: t('rd.right_to_left'), icon: <Ico>{ICON.rtl}</Ico> },
             ]} />
@@ -432,6 +457,25 @@ const Pages = memo(function Pages({ act, t }: { act: SettingsActions; t: Transla
         <BoundSwitch pick={(v) => v.coverOffset} id="readerCoverOffset" label={t('rd.cover_offset')} kbd="C" tip={t('rd.cover_offset_desc')} onChange={act.coverOffset} />
         <BoundSwitch pick={(v) => v.smoothScroll} id="readerSmoothScroll" label={t('rd.smooth_scroll')} tip={t('rd.smooth_scroll_desc')} onChange={act.smoothScroll} />
       </Section>
+      <Bound pick={tapSelection}>{([layout, invert, mode]) => (
+        <Section className="tap-zones" title={t((mode === 'strip' || mode === 'double-strip') ? 'rd.tap_strip' : 'rd.tap_pages')}>
+          <div className="grid grid-cols-[1fr_64px] items-center gap-[12px]" data-rs="row">
+            <div className="grid min-w-0 grid-cols-2 gap-[10px] max-[440px]:grid-cols-1">
+              {([['layout', tapLayouts, layout], ['invert', tapInversions, invert]] as const).map(([key, options, value]) => (
+                <div key={key} className="grid min-w-0 content-end gap-[8px]" data-rs="col">
+                  <Name label={t('rd.tap_' + key)} />
+                  <Select pointer id={key === 'layout' ? 'readerTapLayout' : 'readerTapInvert'} aria-label={t('rd.tap_' + key)}
+                    options={options.map(x => ({ value: x, label: t('rd.tap_' + x) }))}
+                    onPreview={next => sample(next ? { [key]: next } : null)}
+                    value={value} onValueChange={next => act.tap(key, next)} />
+                </div>
+              ))}
+            </div>
+            <TapMap t={t} act={act} />
+          </div>
+          <BoundSwitch pick={v => v.tapOverlay} id="readerTapOverlay" label={t('rd.tap_overlay')} onChange={on => act.tap('overlay', on)} />
+        </Section>
+      )}</Bound>
       <Section title={t('rd.sec_chapters')}>
         <BoundSwitch pick={(v) => v.overview} id="readerOverview" label={t('set.skip_overview')} tip={t('set.skip_overview_desc')} onChange={act.overview} />
         <BoundSwitch pick={(v) => v.stripFlow} id="readerStripFlow" label={t('set.strip_flow')} tip={t('set.strip_flow_desc')} onChange={act.stripFlow} />
@@ -497,7 +541,7 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
             {/* The original as text has a font and furigana; as the image, neither applies. */}
             <Bound pick={(v) => ({ off: v.off.studyText, srcFont: v.study.srcFont, furigana: v.study.furigana })}>{({ off, srcFont, furigana }) => (
               <div className={cn('grid min-w-0 gap-[8px]', off && 'opacity-[.42]')} data-rs="study-text" aria-disabled={off || undefined}>
-                <Select id="readerStudyFont" aria-label={t('set.font')} options={FONTS} value={srcFont} disabled={off}
+                <Select pointer id="readerStudyFont" aria-label={t('set.font')} options={FONTS} value={srcFont} disabled={off}
                   onValueChange={(x) => act.study('srcFont', x)} className="data-disabled:opacity-100 disabled:opacity-100" />
                 <div className="flex min-w-0 items-center justify-between gap-[16px]">
                   <span className="text-11 font-semibold text-muted-foreground" id={`${ids}-furigana`}>{t('set.study_furi')}</span>
@@ -521,14 +565,16 @@ const Display = memo(function Display({ act, t, pickers }: { act: SettingsAction
       <Section title={t('set.experimental')} className="pointer-coarse:hidden">
         <BoundSwitch pick={(v) => v.engineX} id="readerEngineX" label={t('set.engine_x')} tip={t('set.engine_x_desc')} onChange={act.engineX} />
         {/* its advanced settings, as Settings → Reader has them (taken the next time a gallery opens) */}
-        {([['threads', 'readerEngineXThreads', 'set.engine_x_threads', threadOptions], ['gpu', 'readerEngineXGpu', 'set.engine_x_gpu', gpuOptions], ['ram', 'readerEngineXRam', 'set.engine_x_ram', ramOptions]] as const).map(([key, id, label, options]) => (
-          <div key={key} className={ROW} data-rs="row">
-            <Name label={t(label)} tip={t(`${label}_desc`)} />
-            <Bound pick={(v) => v.engineXAdvanced?.[key] ?? 'auto'}>{(value) => (
-              <Select id={id} aria-label={t(label)} options={options(t)} value={value} onValueChange={(x) => act.engineXAdvanced?.(key, x)} />
-            )}</Bound>
-          </div>
-        ))}
+        <div className="mt-[16px] grid grid-cols-3 items-end gap-[12px] max-[440px]:grid-cols-1">
+          {([['threads', 'readerEngineXThreads', 'set.engine_x_threads', threadOptions], ['gpu', 'readerEngineXGpu', 'set.engine_x_gpu', gpuOptions], ['ram', 'readerEngineXRam', 'set.engine_x_ram', ramOptions]] as const).map(([key, id, label, options]) => (
+            <div key={key} className="grid min-w-0 gap-[8px] [overflow-wrap:anywhere]" data-rs="col">
+              <Name label={t(label)} tip={t(`${label}_desc`)} />
+              <Bound pick={(v) => v.engineXAdvanced?.[key] ?? 'auto'}>{(value) => (
+                <Select pointer id={id} aria-label={t(label)} options={options(t)} value={value} onValueChange={(x) => act.engineXAdvanced?.(key, x)} />
+              )}</Bound>
+            </div>
+          ))}
+        </div>
       </Section>
     </>
   );
@@ -556,6 +602,7 @@ export default function ReaderSettings() {
   const act = useSyncExternalStore(subscribe, getActions);
   const t = useT();
   const [tab, setShownTab] = useState(getTab);
+  const [sample, setSample] = useState<TapPreview>(null);
   const popup = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const pickers = usePickers(() => !!act?.byKeys());
@@ -602,7 +649,7 @@ export default function ReaderSettings() {
     return () => { window.removeEventListener('keydown', note, true); off(); };
   }, [open]);
   const dropPickers = useEffectEvent(() => pickers.drop());
-  useEffect(() => { if (!open) dropPickers(); }, [open]);
+  useEffect(() => { if (!open) { dropPickers(); setSample(null); } }, [open]);
   if (!ready || !act) return null;
   const focusClose = () => { close.current?.focus({ preventScroll: true, focusVisible: byKey.current } as FocusOptions); return false as const; };
   const showTab = (next: string) => { setTab(next); setShownTab(next); pickers.close(); };
@@ -618,8 +665,11 @@ export default function ReaderSettings() {
         act.close();
       }}
     >
+      {/* The preview shares the reader's stacking context, outside the dialog portal. */}
+      {open && <TapMap t={t} act={act} preview={sample} />}
       {open && (
         <DialogContent
+          backdropClassName="tap-backdrop"
           ref={popup} size="md" layout="sectioned" id="readerSettingsBox" data-reader-part="settings"
           initialFocus={focusClose} finalFocus={false}
           // The arrows, Home and End reach the reader (they turn its pages, as with the box closed) unless
@@ -628,7 +678,7 @@ export default function ReaderSettings() {
           className={cn('pointer-events-none overflow-visible rounded-none border-0 bg-transparent shadow-none',
             // On a phone, a sheet at the window's foot (the reader's own form for it, where a thumb reaches;
             // the Dialog's phone form is centred): as tall as its tallest tab, the tab shown reaching its foot.
-            'max-[520.02px]:self-end',
+            'max-[520.02px]:self-end max-[520.02px]:max-h-[min(85dvh,calc(100dvh-16px))]',
             // For the place buttons: how far the window's right edge is from the box's left edge (the box
             // centred in the layer's room, the window less a scrollbar and the layer's padding), and the
             // tabs' side padding. Viewport units: container units on the layer would restyle all of it
@@ -654,7 +704,7 @@ export default function ReaderSettings() {
             {/* Every tab in one grid cell: the box as tall as the tallest, its top where it was from tab to tab. */}
             <TabsPanels className="min-h-0 grid-rows-[minmax(0,1fr)]">
               <TabsPanel value="reading" data-rs-panel="reading" className={PANEL} onScroll={() => pickers.close()}><Reading act={act} t={t} /></TabsPanel>
-              <TabsPanel value="pages" data-rs-panel="pages" className={PANEL} onScroll={() => pickers.close()}><Pages act={act} t={t} /></TabsPanel>
+              <TabsPanel value="pages" data-rs-panel="pages" className={PANEL} onScroll={() => pickers.close()}><Pages act={act} t={t} sample={setSample} /></TabsPanel>
               <TabsPanel value="display" data-rs-panel="display" className={PANEL} onScroll={() => pickers.close()}><Display act={act} t={t} pickers={pickers} /></TabsPanel>
             </TabsPanels>
           </Tabs>

@@ -58,6 +58,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { readDirectory, directoryEnd, readEntry, writeZip, appendZip } from './zip.js';
 import { files as layout, galleryExport, linked as linkedSource, content, members, titles, contract, manifest as format, lifecycle, BackendError } from './shared.js';
 
+export const pictureBlob = (bytes, type) => new Blob([bytes], type ? { type } : {});
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS files (
   gid TEXT PRIMARY KEY,
@@ -1623,17 +1625,17 @@ export class FileLibrary {
   _forget(rel) { this._dirs.delete(this._key(rel)); }
 
   // ── Reading originals ──
-  async readOriginal(gid, orig) {
+  async readOriginal(gid, orig, picture = pictureBlob) {
     const row = this._row(gid);
     if (row && orig?.at === 'x') {
       const bytes = await this._readSource(row, orig.entry).catch(() => null);
       await this._seen(row, !!bytes);
-      return bytes ? new Blob([bytes], orig.type ? { type: orig.type } : {}) : null;
+      return bytes ? picture(bytes, orig.type) : null;
     }
     if (!row || orig?.at !== 'p') return null;
     const bytes = await this._read(row, orig.entry).catch(() => null);
     await this._seen(row, !!bytes);
-    return bytes ? new Blob([bytes], orig.type ? { type: orig.type } : {}) : null;
+    return bytes ? picture(bytes, orig.type) : null;
   }
 
   // A file of the gallery's own (`rel`: its name in the gallery's folder, translated/0001.png…), from

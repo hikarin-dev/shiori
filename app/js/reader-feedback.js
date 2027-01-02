@@ -59,7 +59,7 @@ function _frozenPage(wrap) {
   preview.className = 'page-wrap';
   preview.removeAttribute('style');
   preview.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
-  preview.querySelectorAll('.bubble-nav, .bubble-box').forEach(el => el.remove());
+  preview.querySelectorAll('.bubble-box').forEach(el => el.remove());
   preview.setAttribute('aria-hidden', 'true');
   return preview;
 }

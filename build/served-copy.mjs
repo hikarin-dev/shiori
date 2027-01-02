@@ -27,9 +27,21 @@ export function withoutComments(name, code) {
   return out + code.slice(at);
 }
 
-// The copy at `to` of the module at `from`, comments out, its date kept.
+// Keep the reader sheet's line numbers, notices and inline separators.
+// Indentation and trailing comments add to every offline installation.
+function stripSheetNotes(source) {
+  return source
+    .replace(/(^|[ \t]+)\/\*(?!!)(?:[^*]|\*(?!\/))*\*\/[ \t]*(?=\r?$)/gm, block => block.replace(/[^\r\n]/g, ''))
+    .replace(/^[ \t]+(?=[\w-]+:)/gm, '')
+    .replace(/[ \t]+(?=\{)|;[ \t]+(?=\})/g, space => space.trim())
+    // Leave custom properties alone. Their whitespace is part of the value.
+    .replace(/(^|[;{])[ \t]*(-?[a-z][\w-]*:)[ \t]+/gm, '$1$2');
+}
+
+// The copy at `to` of the module or sheet at `from`, comments out, its date kept.
 export function copyServed(from, to) {
-  fs.writeFileSync(to, withoutComments(from, fs.readFileSync(from, 'utf8')));
+  const source = fs.readFileSync(from, 'utf8');
+  fs.writeFileSync(to, from.endsWith('.css') ? stripSheetNotes(source) : withoutComments(from, source));
   const { atimeMs, mtimeMs } = fs.statSync(from);
   fs.utimesSync(to, atimeMs / 1000, mtimeMs / 1000);
 }

@@ -1,5 +1,5 @@
 // reader/keys.tsx — the reader's keys list (its keyboard button, the rail's, ? or Escape; 1.3 drew it in
-// the reader's frame): every key and gesture of the reader, in three sections, in 1.3's words and order.
+// the reader's frame): the reader's shortcuts in three sections.
 // It shows what the engine shows it (./keys-store.ts); the engine decides when it opens and closes.
 //
 // The app's simple Dialog (sm 440: F27, 1.3's 420), its title row (15px with the corner X: F28, F29),
@@ -28,6 +28,7 @@ const LIST: [string, [string, Cap[]][]][] = [
     ['kb.single', ['1']],
     ['kb.double', ['2']],
     ['kb.strip', ['3']],
+    ['kb.double_strip', ['4']],
     ['kb.cover_offset', ['C']],
     ['kb.zoom', ['+', '−', 'E', 'Q']],
     ['kb.fit_width', ['Shift+E']],
@@ -40,7 +41,7 @@ const LIST: [string, [string, Cap[]][]][] = [
     ['page.properties', ['I']],
     ['page.menu_hint', [{ t: 'page.right_click' }]],
     ['kb.toggle_thumbs', ['G']],
-    ['kb.hide_controls', ['X', 'N', { t: 'kb.double_click' }]],
+    ['kb.hide_controls', ['X', 'N']],
     ['kb.autoscroll', ['K']],
     ['kb.swipe_thumbs', [{ t: 'kb.drag' }]],
     ['kb.scrub', [{ t: 'kb.shift_drag' }]],
@@ -78,14 +79,14 @@ export default function ReaderKeys() {
     >
       {open && (
         <DialogContent ref={popup} size="sm" id="keybindBox" data-reader-part="keys" initialFocus={focusClose} finalFocus={false}>
-          <DialogHeader>
+          <DialogHeader className="mb-[8px]">
             <DialogTitle>{t('kb.title')}</DialogTitle>
             <DialogClose ref={close} />
           </DialogHeader>
           {/* One run of headings and rows, as 1.3's: a rule under every row but the last. */}
           {LIST.map(([section, rows], i) => (
             <Fragment key={section}>
-              <Eyebrow as="h3" data-kb="section" className={i ? 'mt-[12px] mb-[5px]' : 'mb-[5px]'}>{t(section)}</Eyebrow>
+              <Eyebrow as="h3" data-kb="section" className={i ? 'mt-[8px] mb-[2px]' : 'mb-[2px]'}>{t(section)}</Eyebrow>
               {rows.map(([desc, caps]) => (
                 <div key={desc} data-kb="row" className="flex items-center justify-between gap-[8px] border-0 border-b border-solid border-border py-[4.5px] text-11 last:border-b-0">
                   <span data-kb="desc" className="text-muted-foreground">{t(desc)}</span>

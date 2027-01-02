@@ -40,12 +40,13 @@ async function seed(browser) {
 after(async () => { for (const b of Object.values(browsers)) await b.close(); server?.close(); });
 
 // The reader opened at page 1 in `mode`, fitted to the height, under one engine.
-async function open(t, scale, { x, mode, bar, custom }) {
+async function open(t, scale, { x, mode, bar, custom, backend = 'auto' }) {
   const page = await openPage(browsers[scale], origin);
   t.after(() => page.close());
   await page.setViewport({ width: 2000, height: 1000, deviceScaleFactor: scale });   // (the browser's own scale kept: a viewport set alone resets it to 1)
   await page.evaluateOnNewDocument((o) => {
     localStorage.setItem('shiori:readerEngineX', String(o.x));
+    localStorage.setItem('shiori:readerEngineXBackend', JSON.stringify(o.backend));
     localStorage.setItem('shiori-reader-nav', 'side');
     localStorage.setItem('shiori:readerMode', JSON.stringify(o.mode));
     localStorage.setItem('shiori:readerFitMode', '"height"');
@@ -56,7 +57,7 @@ async function open(t, scale, { x, mode, bar, custom }) {
     localStorage.setItem('shiori:readerProgressPosition', JSON.stringify(o.bar));
     localStorage.setItem('shiori-reader-pin', '0');
     localStorage.setItem('shiori:customScrollbar', String(o.custom));
-  }, { x, mode, bar, custom });
+  }, { x, mode, bar, custom, backend });
   await page.goto(`${origin}/reader?g=${GID}&page=1`, { waitUntil: 'load' });
   await until(page, () => getComputedStyle(document.getElementById('loadingScreen')).display === 'none'
     && document.getElementById('pageCounter')?.textContent.trim().length > 0, null, { what: 'the reader' });
@@ -79,6 +80,46 @@ const boxes = (page) => page.evaluate(() => {
   return { pages: list.map(r).map((b) => ({ ...b, y: strip ? 0 : b.y + scrollY })).sort((a, b) => a.x - b.x), zoom: document.getElementById('snZoomValue')?.textContent, cw: document.documentElement.clientWidth, sh: document.documentElement.scrollHeight };
 });
 const settle = (page) => page.evaluate(() => new Promise((done) => { let n = 0; const tick = () => (++n < 12 ? requestAnimationFrame(tick) : done()); tick(); }));
+
+// A settled screenshot misses the frame before the browser reports its new scrollbar width.
+for (const [scale, bar, custom] of [[1, 'bottom', false], [1.25, 'right', false], [1, 'left', true]]) {
+  for (const backend of ['classic', 'webgpu', 'webgl2']) test(`${backend} keeps the page centered through single/strip switches at ${scale}x with progress ${bar}`, { skip: !chromePath() }, async t => {
+    const x = backend !== 'classic';
+    const page = await open(t, scale, { x, mode: 'single', bar, custom, backend: x ? backend : 'auto' });
+    if (x) assert.equal(await page.evaluate(() => __rx.tier.split('/')[0]), backend);
+    const samples = await page.evaluate(async () => {
+      const frames = [];
+      function sample() {
+        const strip = window.__rx ? __rx.mode === 'strip' : document.getElementById('stripView').classList.contains('active');
+        const box = window.__rx ? __rx.box(1) : document.querySelector(strip ? '#stripView .page-wrap' : '#mainImg').getBoundingClientRect();
+        const width = box.width ?? box.w;
+        const root = document.documentElement;
+        frames.push({ center: box.x + width / 2, width, gutter: innerWidth - root.clientWidth, overflow: root.scrollWidth - root.clientWidth, strip });
+      }
+      sample();
+      for (const id of ['modeStrip', 'modeSingle', 'modeStrip', 'modeSingle']) {
+        document.getElementById(id).click();
+        sample();
+        for (let i = 0; i < 4; ++i) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          sample();
+        }
+      }
+      return frames;
+    });
+    assert.ok(samples.some(s => s.strip) && !samples.at(-1).strip);
+    if (!custom && samples.some(s => s.gutter)) {
+      assert.ok(samples.some(s => s.strip && s.gutter > 0));
+      assert.ok(samples.some(s => !s.strip && s.gutter === 0));
+    }
+    for (const s of samples) {
+      assert.equal(s.overflow, 0, 'no horizontal scrollbar during a switch');
+      assert.ok(Math.abs(s.center - samples[0].center) < .05, `page center moved from ${samples[0].center} to ${s.center}`);
+      assert.ok(Math.abs(s.width - samples[0].width) < .05, `page width changed from ${samples[0].width} to ${s.width}`);
+    }
+    assert.deepEqual(page.problems, []);
+  });
+}
 
 // Each step: what is pressed, then the boxes read.
 const STEPS = [

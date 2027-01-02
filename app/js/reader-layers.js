@@ -2,7 +2,7 @@
 // experimental one in src/reader-x/): a translation shown as text (translate-as-text: the translations over the
 // page's clean background), or study mode's balloons (each one's original, revealed as its translation on a
 // click, or both as text over the clean background). Built into a page's wrap (.page-wrap), sized by it
-// (_syncLayerScale); `zones` (page modes): the page-turning areas under the balloons, one handler each.
+// (_syncLayerScale).
 import {
   studyPrefs, studyFor, _layerUrls, _clipInset, _buildStudyText, _buildStudySrc, _studySourceRect, _studyTranslationRect,
   _positionBubbleIndicator, _buildBubbleShape, _sharedShapes, _wireSelectableText, _sourceTextLang, _sniffSourceLang, _syncLayerScale,
@@ -179,12 +179,12 @@ function _renderTranslateTextLayer(wrap, pageUrl, translateDisplay, fallbackW) {
 // Build one page's overlay: a bg sub-layer, a text sub-layer, and the clickable boxes on top.
 // Each hover/click indicator follows whichever source or translation region is currently visible
 // and is positioned by page fraction (percent), so it tracks zoom/resize with no recompute.
-export function buildPageLayer(wrap, pageUrl, { study: studyView, translateDisplay, mode, srcMeta = null, zones = null, pageW: fallbackW = 0, cleanPageDrawn = false }) {
+export function buildPageLayer(wrap, pageUrl, { study: studyView, translateDisplay, mode, srcMeta = null, pageW: fallbackW = 0, cleanPageDrawn = false }) {
   _mode = mode;
   if (!studyView) { _renderTranslateTextLayer(wrap, pageUrl, translateDisplay, fallbackW); return; }
   const study = studyFor(pageUrl);
   const hasBubbles = !!study && Array.isArray(study.bubbles) && study.bubbles.length > 0;
-  if (!hasBubbles && mode === 'strip') return;
+  if (!hasBubbles) return;
   const layer = document.createElement('div');
   layer.className = 'bubble-layer';
   const bgLayer = document.createElement('div'); bgLayer.className = 'bubble-bg';
@@ -193,15 +193,6 @@ export function buildPageLayer(wrap, pageUrl, { study: studyView, translateDispl
   layer.appendChild(fgLayer);
   const pageW = (study?.page && study.page.w) || wrap.querySelector('img')?.naturalWidth || fallbackW;
   _syncLayerScale(layer, wrap, pageW);
-  // Page-flip zones under the bubbles (page modes only): click a bubble to reveal it, click
-  // anywhere else on the page to turn the page — restoring the side-click navigation that the
-  // fixed click-zones provide outside study mode. Strip mode scrolls instead.
-  if (zones) {
-    const nav = document.createElement('div'); nav.className = 'bubble-nav';
-    for (const handler of zones) { const z = document.createElement('div'); z.addEventListener('click', handler); nav.append(z); }
-    layer.appendChild(nav);
-  }
-  if (!hasBubbles) { wrap.appendChild(layer); return; }
   // Original-as-text mounts every bubble open on its original text; original-as-image keeps
   // the untouched page and the click-to-reveal flow.
   // Original-as-text sits on the page's clean background; a page without one shows its original.

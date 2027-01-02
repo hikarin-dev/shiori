@@ -23,10 +23,10 @@ import { canDownload } from './sites.js';
 import { resumeAt } from './storage/personal.js';
 import { translationView } from './page-image.js';
 import { imageToBlob } from './image-util.js';
-import { studyFace } from './study-fonts.js';
+import { studyFace, studyOriginalFace } from './study-fonts.js';
 
 // The reader's settings, read as it starts.
-export const READER_SETTINGS = ['readerMode', 'readerLastPageMode', 'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth', 'readerDirection', 'readerNavDirection', 'readerPageDirection', 'readerCoverOffset', 'readerDebugLoaded', 'readerDisplaySize', 'readerAutoScrollSpeed', 'readerDim', 'readerPageGap', 'readerProgressPosition', 'readerView', 'readerTranslateDisplay', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana', 'readerChapterDivider', 'readerStripMode', 'readerAutoBarPosition', 'readerAutoPauseOnUp', 'readerSkipOverview', 'readerSmoothScroll'];
+export const READER_SETTINGS = ['readerMode', 'readerLastPageMode', 'readerThumbsOpen', 'readerThumbHeight', 'readerPageZoom', 'readerFitMode', 'readerFitMaxWidth', 'readerDirection', 'readerNavDirection', 'readerPageDirection', 'readerCoverOffset', 'readerDebugLoaded', 'readerDisplaySize', 'readerAutoScrollSpeed', 'readerDim', 'readerPageGap', 'readerProgressPosition', 'readerView', 'readerTranslateDisplay', 'readerStudyDisplay', 'readerStudyOriginal', 'readerStudySrcFont', 'readerFurigana', 'readerChapterDivider', 'readerStripMode', 'readerAutoBarPosition', 'readerAutoPauseOnUp', 'readerSkipOverview', 'readerSmoothScroll', 'readerTapPages', 'readerTapStrip', 'readerTapOverlay'];
 
 // An opening read ahead and not taken is let go after this long.
 export const OPENING_KEEP_MS = 20000;
@@ -116,7 +116,9 @@ export function readOpening(gid, page = '', gallery = readGallery(String(gid))) 
         : page ? Math.max(1, Math.min(count, parseInt(page, 10) || 1))
         : resumeAt(await api.personal.get(g.refs[g.start].id).catch(() => null), count);
       const url = g.pages[g.start].held.get(within);
-      if (url) first = readFirst(opening, g.refs[g.start].id, within, url, g.view.view === 'translate', g.view.display, g.view.view === 'study');
+      const study = g.view.view === 'study';
+      const clean = study && g.saved.readerStudyOriginal === 'text' && g.saved.readerStudyDisplay === 'text';
+      if (url) first = readFirst(opening, g.refs[g.start].id, within, url, g.view.view === 'translate', g.view.display, study, clean);
     }
     const [study, dims, firstPage] = await Promise.all([g.study, g.dims, first]);
     return { ...g, study, dims, within, first: firstPage };
@@ -168,8 +170,13 @@ async function readStudy(ids) {
 // Translations shown as text, and in the study view those the reader sets as text itself (reader-study.js
 // loadStudyRecords).
 function askFaces(lists, view, settings) {
+  let original = view.view === 'study' && settings?.readerStudyOriginal === 'text';
   for (const list of lists.values()) {
     for (const rec of list || []) {
+      if (original && rec.bg && rec.bubbles?.some(b => b?.src)) {
+        studyOriginalFace(settings.readerStudySrcFont);
+        original = false;
+      }
       const asText = view.view === 'study' ? null : view.view === 'translate' && translationView(rec, view.display).overlay === 'text';
       if (asText === false) continue;
       for (const b of rec.bubbles || []) {
@@ -186,10 +193,13 @@ function askFaces(lists, view, settings) {
 // them (one not translated) is read again whole.
 const firstPictures = (translated, display, study) => (study ? ['blob', 'studyBg', 'texts'] : !translated ? ['blob']
   : display === 'text' ? ['studyBg', 'translated'] : ['translated', 'studyBg', 'texts']);
-async function readFirst(opening, gid, pageNum, url, translated, display, study) {
-  let record = await api.pages.get(gid, pageNum, url, firstPictures(translated, display, study)).catch(() => null);
-  if (record && pageSource(record, translated, display) === true) record = await api.pages.get(gid, pageNum, url).catch(() => null);
-  const blob = record ? await imageToBlob(pageSource(record, translated, display)).catch(() => null) : null;
+async function readFirst(opening, gid, pageNum, url, translated, display, study, clean) {
+  const fields = clean ? ['studyBg'] : firstPictures(translated, display, study);
+  let record = await api.pages.get(gid, pageNum, url, fields).catch(() => null);
+  const usesBg = () => clean && record?.studyBg && record.bubbles?.length;
+  const picture = () => usesBg() ? record.studyBg : pageSource(record, translated, display);
+  if (record && picture() === true) record = await api.pages.get(gid, pageNum, url, clean ? ['blob', 'studyBg'] : undefined).catch(() => null);
+  const blob = record ? await imageToBlob(picture()).catch(() => null) : null;
   if (opening.dropped) return null;
   const src = blob ? URL.createObjectURL(blob) : '';
   opening.src = src;
@@ -200,7 +210,7 @@ async function readFirst(opening, gid, pageNum, url, translated, display, study)
     opening.img = img;
     decoded = img.decode().then(() => (opening.dropped ? null : img), () => null);
   }
-  return { gid, pageNum, url, variant: pageVariant(translated, display), record, src, decoded };
+  return { gid, pageNum, url, variant: usesBg() ? 'b' : pageVariant(translated, display), record, src, decoded };
 }
 
 // ── Read ahead ──

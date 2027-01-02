@@ -19,6 +19,20 @@
 // The smaller 2 and 4 GiB profiles reduce the caches further. Test them in reader-engine-x-budget.test.mjs.
 export const BASELINE = { processMB: 1175, gpuMB: 637, cpuCores: 0.57 } as const;
 export const CEILING = { processMB: 1470, gpuMB: 800 } as const;
+
+// Don't let a single expensive frame change the queue. Three slow frames
+// in a run, a delayed input or a pen stroke reserve time for interaction.
+// Recovery waits a quarter second after the last pressure signal.
+export function interactionBudget() {
+  let slow = 0, until = 0;
+  function pause(now: number) { until = now + 250; }
+  function frame(now: number, moving: boolean, dt: number, uploadMs: number) {
+    slow = !moving ? 0 : dt > 24 || uploadMs > 18 ? Math.min(3, slow + 1) : Math.max(0, slow - 1);
+    if (slow === 3) pause(now);
+    return { limited: now < until, canGrow: now >= until && !slow };
+  }
+  return { pause, frame };
+}
 // (a view's text costs the GPU its glyphs' atlas, 4 MB growing to a sixth of the pages' budget (render-thread.ts
 // atlasCap): taken from the pages' budget while it is on)
 const TEXTURE_MB = 96, FILES_MB = 128;
@@ -36,14 +50,37 @@ export const gpuSteps = () => GPU_STEPS.filter((mb) => mb > autoGpuMB());
 export const ramSteps = () => RAM_STEPS.filter((mb) => mb > autoRamMB() && mb <= memGB() * 128);
 const chosen = (key: string, steps: number[]) => { const v = Number(localStorage.getItem(`shiori:${key}`)); return steps.includes(v) ? v : 0; };
 
-// Allow a busy WebGPU reader to move up to 32 MiB from queued decodes
-// into reusable page textures. Only the automatic GPU setting participates.
+// Allow fast WebGPU turns and compact GPU strips to move 32 MiB from
+// queued decodes into reusable page textures. A full automatic paired
+// strip may use a second idle 32 MiB. Both come out of DECODE_BYTES.
 // Missing hardware information, small profiles and manual limits stay fixed.
 export function burstBytes() {
   const memory = Number(localStorage.getItem('shiori:readerEngineXMemory')) ||
     (navigator as unknown as { deviceMemory?: number }).deviceMemory || 0;
   if ((navigator.hardwareConcurrency || 0) < 8 || memory < 8 || chosen(GPU_KEY, gpuSteps())) return 0;
   return 32 * 2 ** 20;
+}
+
+// Compact fitted pages or the first screen of a tall page can be about
+// as small as the file. Let them use one quarter of the automatic file budget
+// while the GPU keeps up. Respect either manual cache setting.
+export function fileReserveBytes() {
+  return chosen(RAM_KEY, ramSteps()) ? 0 : Math.min(burstBytes(), FILES_MB * 2 ** 20 / 4);
+}
+
+// A fit can hold the full decoded source even when only the first
+// screen is uploaded. A pair of 28.6 MP sources needs about 219 MiB.
+// Reassign file space only when another worker can actually use it.
+export const DECODE_BYTES = 160 * 2 ** 20;
+export function decodeReserveBytes(bytes: number, paired: boolean, workers: number, available: number, reserve: number) {
+  if (!reserve || bytes <= 0 || workers < 2) return 0;
+  const jobs = Math.floor(available / bytes);
+  if (jobs < 1 || jobs >= workers || (jobs > 1 && !paired)) return 0;
+  // Leave a quarter for textures whenever a single quarter suffices.
+  // Only go further to avoid decoding one large source at a time.
+  const needed = (jobs + 1) * bytes - available;
+  if (needed <= reserve) return reserve;
+  return jobs === 1 && needed <= 2 * reserve ? 2 * reserve : 0;
 }
 
 // threads: those started with; adapt: whether the engine may add more while they speed it up (Automatic), up to

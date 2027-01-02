@@ -9,6 +9,7 @@ export const snSvg = (inner) => `<svg xmlns="http://www.w3.org/2000/svg" width="
 export const SN_MODE_SVG = {
   single: snSvg('<path d="M2 3v18"/><rect width="12" height="18" x="6" y="3" rx="2"/><path d="M22 3v18"/>'),
   double: snSvg('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>'),
+  'double-strip': snSvg('<path d="M3 2h18M3 22h18M12 6v12"/><rect width="18" height="12" x="3" y="6" rx="2"/>'),
   strip:  snSvg('<path d="M3 2h18"/><rect width="18" height="12" x="3" y="6" rx="2"/><path d="M3 22h18"/>'),
 };
 export const SN_PLAY  = snSvg('<polygon points="7 4 20 12 7 20" fill="currentColor" stroke="none"/>');

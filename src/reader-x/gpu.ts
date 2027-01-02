@@ -6,10 +6,11 @@
 // (render-thread.ts): a worker's OffscreenCanvas, or the page's own canvas.
 import { ATLAS, STORE_FIRST, NB, MARGIN, VERT } from './glyphs';
 
-export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: string };   // (of: the picture or the view it was made for)
+// w and h cover the entire page, even for a strip prefetch of the first screen.
+export type Tex = { w: number; h: number; bytes: number; handle: unknown; of?: string; topRows?: number; indexed?: boolean; paired?: boolean; mono?: boolean; animation?: string };
 // glyphs: the page's text, [first, count) of the frame's glyph instances, drawn over it and cut to it; over: what goes
 // between the page and its text (a study layer's pictures and cards), cut to it as well
-export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; glyphs?: [number, number]; runs?: [number, number, number][]; over?: Over[] };
+export type Quad = { x: number; y: number; w: number; h: number; tex: Tex | null; fill?: number[]; glyphs?: [number, number]; runs?: [number, number, number][]; over?: Over[] };
 // A picture over a page (its part of the page, its own alpha), or a card (text set on a card): in device px, the
 // card's look [corner radius, fill r g b a, ring width, ring r g b a, shadow's drop, blur, its r g b a]
 // or a line (a study balloon's shape hovered: a segment of its outline, dashed): [x0, y0, x1, y1, half its width,
@@ -41,6 +42,7 @@ export interface Backend {
   storeSize: number;
   storePut(at: number, data: Float32Array): void;
   storeResize(n: number): void;   // (made n float4s, empty: the caller puts its curves in again)
+  updateFrame(t: Tex, frame: VideoFrame | ImageBitmap): void;
   free(t: Tex): void;
   draw(ground: number[], card: number[], quads: Quad[], dim: number, glyphs: Float32Array, keys: string[] | null): void;
   // Called once if the device is lost (with the browser's reason), the backend is dead after it.
@@ -104,9 +106,55 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
   o.uv = k;
   return o;
 }
+fn chroma(p: vec2f, dims: vec2f) -> f32 {
+  // Centre a gather between samples, then interpolate in source coordinates.
+  let texels = textureGather(0, t, s, (floor(p) + 1.0) / dims);
+  let f = fract(p);
+  return mix(mix(texels.w, texels.z, f.x), mix(texels.x, texels.y, f.x), f.y);
+}
+fn planePixel(p: vec2f, size: vec2f, dims: vec2f) -> vec3f {
+  let xy = clamp(p, vec2f(0.0), size - 1.0);
+  let y = textureLoad(t, vec2i(xy), 0).r;
+  if (q.mode.z < 1.5) { return vec3f(y); }
+  if (q.mode.z > 2.5) {
+    // Indexed sRGB. The red sample selects a colour in the last row.
+    let entry = vec2i(i32(round(y * 255.0)) * 4, i32(size.y));
+    return vec3f(y, textureLoad(t, entry + vec2i(1, 0), 0).r, textureLoad(t, entry + vec2i(2, 0), 0).r);
+  }
+  // Limited-range BT.601 I420. Y sits above U and V, which occupy
+  // the left and right halves of the last third of the texture.
+  let chromaSize = ceil(size * 0.5);
+  let uvAt = clamp((xy + 0.5) * 0.5 - 0.5, vec2f(0.0), chromaSize - 1.0) + vec2f(0.0, size.y);
+  let u = chroma(uvAt, dims);
+  let v = chroma(uvAt + vec2f(chromaSize.x, 0.0), dims);
+  let luma = (y * 255.0 - 16.0) / 219.0;
+  let cb = (u * 255.0 - 128.0) / 224.0;
+  let cr = (v * 255.0 - 128.0) / 224.0;
+  let rgb = vec3f(luma + 1.402 * cr, luma - 0.344136 * cb - 0.714136 * cr, luma + 1.772 * cb);
+  return round(saturate(rgb) * 255.0) / 255.0;
+}
+fn planeSample(uv: vec2f) -> vec3f {
+  let dims = vec2f(textureDimensions(t));
+  // The chroma planes need one extra column for odd-width luma.
+  // Use the logical width and the number of resident luma rows.
+  let rows = select(floor(dims.y * (2.0 / 3.0)), dims.y - 1.0, q.mode.z > 2.5);
+  let size = vec2f(q.pad.y, select(rows, dims.y, q.mode.z < 1.5));
+  // Filter in page coordinates. Hardware linear filtering can round
+  // differently on a shorter texture, even with identical visible rows.
+  let p = uv * vec2f(size.x, q.pad.x);
+  if (q.mode.w > 0.5) { return planePixel(floor(p), size, dims); }
+  // Match filtering an RGBA texture. Interpolating YUV first makes
+  // saturated colours bleed at edges when the page is magnified.
+  let a = floor(p - 0.5);
+  let f = fract(p - 0.5);
+  let top = mix(planePixel(a, size, dims), planePixel(a + vec2f(1, 0), size, dims), f.x);
+  let bottom = mix(planePixel(a + vec2f(0, 1), size, dims), planePixel(a + vec2f(1, 1), size, dims), f.x);
+  return mix(top, bottom, f.y);
+}
 @fragment fn fs(v: VO) -> @location(0) vec4f {
-  let c = textureSample(t, s, v.uv);
-  let pic = vec4f(select(c.rgb, c.rrr, q.mode.z > 0.5) * q.mode.y, 1.0);
+  if (q.mode.z > 0.5) { return vec4f(planeSample(v.uv) * q.mode.y, 1.0); }
+  let c = textureSampleLevel(t, s, vec2f(v.uv.x, v.uv.y * q.pad.z), 0.0);
+  let pic = vec4f(select(c.rgb, c.rgr, q.mode.z < 0.0) * q.mode.y, 1.0);
   return select(pic, vec4f(q.color.rgb * q.mode.y, 1.0), q.mode.x > 0.5);
 }`;
 
@@ -412,14 +460,15 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
     fragment: { module: packMod, entryPoint: 'fs', targets: [{ format: 'r8unorm' }] }, primitive: { topology: 'triangle-list' } });
   let savedFn: ((t: Tex, bytes: number) => void) | null = null;
   async function greyen(t: Tex) {
-    const h = t.handle as any, tex = h.tex;
+    // A strip upload can restore the logical page height while the read is pending.
+    const h = t.handle as any, tex = h.tex, rows = tex.height;
     const flag = device.createBuffer({ size: 4, usage: U.STORAGE | U.COPY_SRC });
     const read = device.createBuffer({ size: 4, usage: U.MAP_READ | U.COPY_DST });
     const enc = device.createCommandEncoder();
     const c = enc.beginComputePass();
     c.setPipeline(greyPipe);
     c.setBindGroup(0, device.createBindGroup({ layout: greyPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: { buffer: flag } }] }));
-    c.dispatchWorkgroups(Math.ceil(t.w / 16), Math.ceil(t.h / 16));
+    c.dispatchWorkgroups(Math.ceil(t.w / 16), Math.ceil(rows / 16));
     c.end();
     enc.copyBufferToBuffer(flag, 0, read, 0, 4);
     device.queue.submit([enc.finish()]);
@@ -428,7 +477,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       const colour = new Uint32Array(read.getMappedRange())[0];
       read.unmap();
       if (colour || dead || h.tex !== tex || h.gone) return;
-      const r8 = device.createTexture({ size: [t.w, t.h], format: 'r8unorm', usage: T.TEXTURE_BINDING | T.RENDER_ATTACHMENT });
+      const r8 = device.createTexture({ size: [t.w, rows], format: 'r8unorm', usage: T.TEXTURE_BINDING | T.RENDER_ATTACHMENT });
       const e2 = device.createCommandEncoder();
       const p = e2.beginRenderPass({ colorAttachments: [{ view: r8.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
       p.setPipeline(packPipe);
@@ -438,7 +487,7 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       h.tex = r8; h.group = groupFor(r8.createView()); h.grey = true;
       tex.destroy();
       const before = t.bytes;
-      t.bytes = t.w * t.h;
+      t.bytes = t.w * rows;
       savedFn?.(t, before - t.bytes);
     } catch { /* lost or let go: nothing to keep */ } finally { flag.destroy(); read.destroy(); }
   }
@@ -471,18 +520,41 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
     kind: 'webgpu', maxDim, adapter: [adapter.info?.vendor, adapter.info?.architecture].filter(Boolean).join(' '),
     resize(w, h) { canvas.width = w; canvas.height = h; },
     async upload(src, sw, sh, dw, dh, alpha) {
+      const { mono, i420, planeHeight = sh, indexed, rg, raw } = src as {
+        mono?: Uint8Array; i420?: Uint8Array; planeHeight?: number; indexed?: Uint8Array; rg?: Uint8Array; raw?: Uint8Array;
+      };
+      const resized = dw !== sw || dh !== sh;
+      if (rg && (resized || rg.length !== sw * sh * 2)) throw new Error('Invalid paired page');
+      const cw = Math.ceil(sw / 2), ch = Math.ceil(sh / 2);
+      const columns = i420 ? 2 * cw : dw;
+      const rows = i420 ? dh + ch : indexed ? dh + 1 : dh;
+      const chroma = cw * Math.ceil(planeHeight / 2);
+      const packed = i420 || indexed;
+      if (packed && (resized || columns > maxDim || rows > maxDim ||
+          (i420 && ((planeHeight < sh || (planeHeight !== sh && sh % 2 !== 0)) ||
+            i420.byteLength !== sw * planeHeight + 2 * chroma)) ||
+          (indexed && (sw < 1024 || indexed.byteLength !== sw * rows)))) {
+        throw new Error('Invalid full-size packed page');
+      }
       device.pushErrorScope('out-of-memory');
       device.pushErrorScope('validation');
       const usage = T.TEXTURE_BINDING | T.RENDER_ATTACHMENT;
-      const resized = dw !== sw || dh !== sh;
       // the decoded page and the pass between are scratch, kept while pages come at one size (the queue keeps
       // each use in order); a kept page's own texture comes from those let go at its size where there is one
-      const mono = (src as { mono?: Uint8Array }).mono;
-      const raw = mono || (src as { raw?: Uint8Array }).raw;
-      const format = mono ? 'r8unorm' : 'rgba8unorm', channels = mono ? 1 : 4;
-      const kept = () => (!mono && take(dw, dh)) || device.createTexture({ size: [dw, dh], format, usage: usage | T.COPY_DST });
+      const format = mono || packed ? 'r8unorm' : rg ? 'rg8unorm' : 'rgba8unorm', channels = mono || packed ? 1 : rg ? 2 : 4;
+      const kept = () => (channels === 4 && take(dw, dh)) || device.createTexture({ size: [columns, rows], format, usage: usage | T.COPY_DST });
       const full = resized ? scratch(0, sw, sh, format, usage | T.COPY_DST) : kept();
-      if (raw) device.queue.writeTexture({ texture: full }, raw, { bytesPerRow: sw * channels, rowsPerImage: sh }, [sw, sh]);
+      const bytes = mono || indexed || rg || raw;
+      if (i420) {
+        // A prefetched strip region still points into the full decode. Use
+        // the original plane offsets and send just the rows we need.
+        const pixels = sw * planeHeight;
+        device.queue.writeTexture({ texture: full }, i420, { bytesPerRow: sw }, [sw, sh]);
+        for (let k = 0; k < 2; k++) {
+          device.queue.writeTexture({ texture: full, origin: [k * cw, sh] }, i420,
+            { offset: pixels + k * chroma, bytesPerRow: cw }, [cw, ch]);
+        }
+      } else if (bytes) device.queue.writeTexture({ texture: full }, bytes, { bytesPerRow: sw * channels }, [sw, indexed ? rows : sh]);
       else device.queue.copyExternalImageToTexture({ source: src }, { texture: full }, [sw, sh]);
       let out = full;
       if (resized) {
@@ -499,14 +571,17 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       // the driver is reporting validation errors for this one.
       const [bad, oom] = await Promise.all([device.popErrorScope(), device.popErrorScope()]);
       if (oom || bad) { out.destroy(); throw new Error(oom ? 'out-of-memory' : `gpu: ${bad.message}`); }
-      const t: Tex = { w: dw, h: dh, bytes: dw * dh * channels, handle: { tex: out, group: groupFor(out.createView()), grey: !!mono } };
-      if (grey && !alpha && !mono) greyen(t);
+      const t: Tex = { w: dw, h: dh, bytes: columns * rows * channels, paired: !!rg, handle: { tex: out, group: groupFor(out.createView()), grey: !!mono, packed: indexed ? 3 : i420 ? 2 : rg ? -1 : 0 } };
+      if (grey && !alpha && channels === 4) greyen(t);
       return t;
+    },
+    updateFrame(t, frame) {
+      device.queue.copyExternalImageToTexture({ source: frame }, { texture: (t.handle as any).tex }, [t.w, t.h]);
     },
     free(t) {
       const h = t.handle as any;
       h.gone = true;
-      if (!h.grey && pool.length < POOL) pool.push({ w: t.w, h: t.h, tex: h.tex }); else h.tex.destroy();
+      if (!h.grey && !h.packed && pool.length < POOL) pool.push({ w: t.w, h: t.topRows || t.h, tex: h.tex }); else h.tex.destroy();
     },
     text: 'gpu', get atlasSize() { return atlasSize; }, atlasMost: maxDim, get storeSize() { return storeN; },
     resizeAtlas(n, rows = [[0, 0, atlasSize]]) {
@@ -538,8 +613,15 @@ export async function webgpu(canvas: OffscreenCanvas | HTMLCanvasElement, { grey
       for (let k = 0; k < n; k++) {
         const q = quads[k], o = k * STRIDE / 4;
         quadData[o] = q.x / W * 2 - 1; quadData[o + 1] = 1 - q.y / H * 2; quadData[o + 2] = (q.x + q.w) / W * 2 - 1; quadData[o + 3] = 1 - (q.y + q.h) / H * 2;
-        quadData[o + 4] = card[0]; quadData[o + 5] = card[1]; quadData[o + 6] = card[2]; quadData[o + 7] = 1;
-        quadData[o + 8] = q.tex ? 0 : 1; quadData[o + 9] = 1 - dim; quadData[o + 10] = q.tex && (q.tex.handle as any).grey ? 1 : 0; quadData[o + 11] = 0;
+        const fill = q.fill ?? card;
+        quadData[o + 4] = fill[0]; quadData[o + 5] = fill[1]; quadData[o + 6] = fill[2]; quadData[o + 7] = 1;
+        const h = q.tex?.handle as any;
+        quadData[o + 8] = q.tex ? 0 : 1; quadData[o + 9] = 1 - dim;
+        quadData[o + 10] = h?.packed || (h?.grey ? 1 : 0);
+        quadData[o + 11] = q.tex && q.w === q.tex.w && q.h === q.tex.h ? 1 : 0;
+        quadData[o + 12] = q.tex?.h ?? 0;
+        quadData[o + 13] = q.tex?.w ?? 0;
+        quadData[o + 14] = q.tex?.topRows ? q.tex.h / q.tex.topRows : 1;
       }
       // (what goes over the pages: their slots after the pages', as many as there is room for)
       // An unusually detailed hover polygon must not displace a page's
@@ -615,10 +697,28 @@ void main() {
 }`;
 const GL_FS = `#version 300 es
 precision highp float;
-uniform sampler2D u_t; uniform vec4 u_color; uniform vec3 u_mode; in vec2 v_uv; out vec4 o;
+uniform highp sampler2D u_t; uniform vec4 u_color; uniform vec4 u_mode; in vec2 v_uv; out vec4 o;
+vec3 pixel(ivec2 p, ivec2 size) {
+  float r = texelFetch(u_t, clamp(p, ivec2(0), size - 1), 0).r;
+  ivec2 entry = ivec2(int(round(r * 255.0)) * 4, size.y);
+  return vec3(r, texelFetch(u_t, entry + ivec2(1, 0), 0).r, texelFetch(u_t, entry + ivec2(2, 0), 0).r);
+}
 void main() {
-  vec4 c = u_mode.x > 0.5 ? u_color : texture(u_t, v_uv);
-  o = vec4(c.rgb * u_mode.y, 1.0);
+  vec3 c;
+  if (u_mode.w > 0.0) {
+    // Like WebGPU, filter the reconstructed colours in full-page space.
+    ivec2 size = textureSize(u_t, 0) - ivec2(0, 1);
+    vec2 p = v_uv * vec2(float(size.x), u_mode.w) - 0.5;
+    ivec2 a = ivec2(floor(p));
+    vec2 f = fract(p);
+    c = mix(mix(pixel(a, size), pixel(a + ivec2(1, 0), size), f.x),
+            mix(pixel(a + ivec2(0, 1), size), pixel(a + ivec2(1, 1), size), f.x), f.y);
+  } else {
+    c = u_mode.x > 0.5 ? u_color.rgb : texture(u_t, vec2(v_uv.x, v_uv.y * u_mode.z)).rgb;
+    if (u_mode.w < -1.5) c = c.rrr;
+    else if (u_mode.w < 0.0) c = c.rgr;
+  }
+  o = vec4(c * u_mode.y, 1.0);
 }`;
 // (OVER_FS's, in GLSL: drawn by GL_VS's quad)
 const GL_OVER_FS = `#version 300 es
@@ -777,9 +877,28 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
     kind: 'webgl2', maxDim, sync: true,
     resize(w, h) { canvas.width = w; canvas.height = h; },
     upload(src, sw, sh, dw, dh) {   // (a picture with see-through parts is kept as it is too)
-      const full = tex(sw, sh, gl.RGBA8);
+      const { mono, indexed, rg, raw } = src as { mono?: Uint8Array; indexed?: Uint8Array; rg?: Uint8Array; raw?: Uint8Array };
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sw, sh, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
+      const compact = mono || rg;
+      if (compact) {
+        if (sw !== dw || sh !== dh || compact.length !== sw * sh * (mono ? 1 : 2)) throw new Error('Invalid compact page');
+        const handle = tex(sw, sh, mono ? gl.R8 : gl.RG8);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sw, sh, mono ? gl.RED : gl.RG, gl.UNSIGNED_BYTE, compact);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        return { w: dw, h: dh, bytes: compact.length, paired: !!rg, mono: !!mono, handle };
+      }
+      if (indexed) {
+        if (sw !== dw || sh !== dh || sh >= maxDim || sw < 1024 || indexed.length !== sw * (sh + 1)) throw new Error('Invalid indexed page');
+        const handle = tex(sw, sh + 1, gl.R8);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sw, sh + 1, gl.RED, gl.UNSIGNED_BYTE, indexed);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        return { w: dw, h: dh, bytes: indexed.length, indexed: true, handle };
+      }
+      const full = tex(sw, sh, gl.RGBA8);
+      if (raw) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sw, sh, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sw, sh, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
       let out = full;
       if (dw !== sw || dh !== sh) {
         const mid = tex(dw, sh, half ? gl.RGBA16F : gl.RGBA8);
@@ -821,6 +940,10 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
       gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RED, gl.UNSIGNED_BYTE, data);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     },
+    updateFrame(t, frame) {
+      gl.bindTexture(gl.TEXTURE_2D, t.handle as WebGLTexture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, t.w, t.h, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+    },
     free(t) { gl.deleteTexture(t.handle as WebGLTexture); },
     draw(ground, card, quads, dim, glyphs) {
       if (dead) return;
@@ -831,11 +954,14 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
       gl.clearColor(ground[0], ground[1], ground[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(draw);
       gl.uniform1i(d.t, 0); gl.activeTexture(gl.TEXTURE0);
-      gl.uniform4f(d.color, card[0], card[1], card[2], 1);
       for (const q of quads) {
+        if (!q.tex) {
+          const fill = q.fill ?? card;
+          gl.uniform4f(d.color, fill[0], fill[1], fill[2], 1);
+        }
         // (a texture's first row is the page's top, drawn at the quad's top: v 0)
         gl.uniform4f(d.rect, q.x / W * 2 - 1, 1 - q.y / H * 2, (q.x + q.w) / W * 2 - 1, 1 - (q.y + q.h) / H * 2);
-        gl.uniform3f(d.mode, q.tex ? 0 : 1, 1 - dim, 0);
+        gl.uniform4f(d.mode, q.tex ? 0 : 1, 1 - dim, q.tex?.topRows ? q.tex.h / q.tex.topRows : 1, q.tex?.indexed ? q.tex.h : q.tex?.mono ? -2 : q.tex?.paired ? -1 : 0);
         gl.bindTexture(gl.TEXTURE_2D, q.tex ? q.tex.handle as WebGLTexture : null);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
         // what goes over it, then its text, in the same pass, by the same camera, cut to its page (GPU y up: the
@@ -875,7 +1001,7 @@ export function webgl2(canvas: OffscreenCanvas | HTMLCanvasElement, side = ATLAS
         }
         gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
         gl.bindVertexArray(vao); gl.useProgram(draw);
-        gl.uniform1i(d.t, 0); gl.uniform4f(d.color, card[0], card[1], card[2], 1);
+        gl.uniform1i(d.t, 0);
       }
     },
     onLost(fn) { lostFn = fn; },
@@ -907,13 +1033,18 @@ export function canvas2d(canvas: OffscreenCanvas | HTMLCanvasElement): Backend |
       return { w: dw, h: dh, bytes: dw * dh * 4, handle: c };
     },
     text: 'fill', atlasSize: 0, atlasMost: 0, resizeAtlas: () => false, atlasPut() {}, storeSize: 0, storePut() {}, storeResize() {},
+    updateFrame(t, frame) {
+      const g = (t.handle as OffscreenCanvas).getContext('2d')!;
+      g.clearRect(0, 0, t.w, t.h);
+      g.drawImage(frame, 0, 0);
+    },
     free(t) { const c = t.handle as { width: number; height: number }; c.width = c.height = 0; },
     draw(ground, card, quads, dim, glyphs, keys) {
       ctx.imageSmoothingQuality = 'high';
       ctx.fillStyle = rgb(ground); ctx.fillRect(0, 0, canvas.width, canvas.height);
       for (const q of quads) {
         if (q.tex) ctx.drawImage(q.tex.handle as CanvasImageSource, q.x, q.y, q.w, q.h);
-        else { ctx.fillStyle = rgb(card); ctx.fillRect(q.x, q.y, q.w, q.h); }
+        else { ctx.fillStyle = rgb(q.fill ?? card); ctx.fillRect(q.x, q.y, q.w, q.h); }
         // what goes over it (its pictures; its cards, with the canvas's own shadow), then its text, each glyph from its
         // face (the render thread holds the page's faces), cut to the page; an outline a round-joined stroke under
         // every glyph (its instances come first)

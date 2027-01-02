@@ -92,17 +92,19 @@ function StatusPill({ shown = true, busy, error, className, children, ...props }
 }
 
 // A line said by the reader: `seq` changes with each new line (the same words said again show again).
-function StatusToast({ text, busy = false, error = false, seq }: { text: string; busy?: boolean; error?: boolean; seq: number }) {
+function StatusToast({ text, busy = false, error = false, seq, duration = 3500, className }: {
+  text: string; busy?: boolean; error?: boolean; seq: number; duration?: number; className?: string;
+}) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     if (!seq) return;
     setShown(true);
     if (busy) return;
-    const timer = setTimeout(() => setShown(false), error ? 7000 : 3500);
+    const timer = setTimeout(() => setShown(false), error ? 7000 : duration);
     return () => clearTimeout(timer);
-  }, [seq, busy, error]);
+  }, [seq, busy, error, duration]);
   return (
-    <ToastRegion place="status">
+    <ToastRegion place="status" className={className}>
       <StatusPill shown={shown} busy={busy} error={error}>{text}</StatusPill>
     </ToastRegion>
   );

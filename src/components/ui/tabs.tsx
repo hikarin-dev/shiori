@@ -108,9 +108,10 @@ function TabsPanel({ className, ...props }: TabsPrimitive.Panel.Props) {
     <TabsPrimitive.Panel
       data-slot="tabs-panel"
       keepMounted
-      // Kept in the layout (Base UI would hide it): invisible and inert instead.
+      // Inert follows the selected tab immediately. Firefox can leave the outgoing
+      // scroll panel mounted without data-hidden while it waits for animations.
       hidden={false}
-      className={cn('min-w-0 [grid-area:1/1] self-start data-hidden:invisible', typeof className === 'string' ? className : undefined)}
+      className={cn('min-w-0 [grid-area:1/1] self-start [&[inert]]:invisible', typeof className === 'string' ? className : undefined)}
       {...props}
     />
   );

@@ -39,7 +39,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { plans, model, titles, pageSize, files as galleryFilesModule, galleryExport, lifecycle, linked as linkedSource, personal, manifest as format, temporary, members, BackendError } from './shared.js';
 import { disk, folderStore, replaceFile, writeNewIn } from './folder-store.js';
-import { FileLibrary, libraryId, sourceToken } from './files.js';
+import { FileLibrary, libraryId, sourceToken, pictureBlob } from './files.js';
 import { Folders } from './folders.js';
 import { WriteMeter } from './writes.js';
 import * as linked from './linked.js';
@@ -161,22 +161,6 @@ const RESTORABLE = ['pipeline', 'own', 'translatedLayers'];
 const SORT_COLUMN = { id: 'added_at', updated: 'latest_at', size: 'size', count: 'count', uploadDate: 'upload_date' };
 
 const isRef = (v) => v != null && typeof v === 'object' && !Array.isArray(v) && ('$file' in v || '$own' in v || '$orig' in v || '$page' in v);
-// A page record with only the pictures `pictures` names to be read (pageGet): 'blob' (its original),
-// 'translated', 'studyBg' and 'texts' (its balloons' text layers). Every other stored picture is left
-// as true, saying it has one, as the study list says it.
-function onlyPictures(rec, pictures) {
-  const want = new Set(pictures);
-  const marked = (v) => {
-    if (v == null || typeof v !== 'object') return v;
-    if (isRef(v)) return true;
-    if (Array.isArray(v)) return v.map(marked);
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, marked(x)]));
-  };
-  const bubble = (b) => (b && typeof b === 'object' && !Array.isArray(b)
-    ? Object.fromEntries(Object.entries(b).map(([k, x]) => [k, k === 'text' && want.has('texts') ? x : marked(x)])) : marked(b));
-  return Object.fromEntries(Object.entries(rec).map(([k, v]) => [k,
-    k === 'bubbles' && Array.isArray(v) ? v.map(bubble) : want.has(k) ? v : marked(v)]));
-}
 // A value as an IndexedDB index holds it: a number (not NaN) or a string; anything else isn't indexed.
 const num = (v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null);
 const indexKey = (v) => (typeof v === 'string' || (typeof v === 'number' && !Number.isNaN(v)) ? String(v) : null);
@@ -666,66 +650,87 @@ export class Library {
     return blob ? { n: row.n, blob } : null;
   }
 
-  async _readCache(ref) {
+  async _readCache(ref, picture = pictureBlob) {
     const file = path.resolve(this.cacheDir, String(ref.$file));
     if (!file.startsWith(this.cacheDir + path.sep)) return null;
-    try { return new Blob([await fsp.readFile(file)], ref.type ? { type: ref.type } : {}); } catch { return null; }
+    try { return picture(await fsp.readFile(file), ref.type); } catch { return null; }
   }
 
   // An own file's reference read back, from the gallery's folder or archive.
-  async _readOwn(gid, ref) {
+  async _readOwn(gid, ref, picture = pictureBlob) {
     if (!ownName(ref.$own)) return null;
     const bytes = await this.files.readOwn(gid, ref.$own);
-    return bytes ? new Blob([bytes], ref.type ? { type: ref.type } : {}) : null;
+    return bytes ? picture(bytes, ref.type) : null;
   }
 
   // A cache file's or an own file's reference read back into a Blob.
-  _readFile(gid, ref) { return typeof ref.$own === 'string' ? this._readOwn(gid, ref) : this._readCache(ref); }
+  _readFile(gid, ref, picture) { return typeof ref.$own === 'string' ? this._readOwn(gid, ref, picture) : this._readCache(ref, picture); }
 
   // A page's original as a Blob, from where `orig` (its row's) says it is: staged, or in its folder
   // (or archive).
-  async _readOrigAt(gid, orig) {
+  async _readOrigAt(gid, orig, picture = pictureBlob) {
     if (orig?.at === 's') {
       const file = this._staged(orig.file);
       if (!file) return null;
-      try { return new Blob([await disk.readFile(file)], orig.type ? { type: orig.type } : {}); } catch { return null; }
+      try { return picture(await disk.readFile(file), orig.type); } catch { return null; }
     }
-    return this.files.readOriginal(gid, orig);
+    return this.files.readOriginal(gid, orig, picture);
   }
 
   // Page `n`'s original (`orig`: where its row said it was). Settling moves an original from staging
   // into its folder, and unpacks an archive into one; a read begun before such a move reads the page
   // where its row says it is now.
-  async _readOrig(gid, n, orig) {
-    const blob = await this._readOrigAt(gid, orig);
+  async _readOrig(gid, n, orig, picture) {
+    const blob = await this._readOrigAt(gid, orig, picture);
     if (blob || n == null) return blob;
     const now = parse(this._pageRow(gid, n)?.orig);
-    return now && !sameOrig(now, orig) ? this._readOrigAt(gid, now) : null;
+    return now && !sameOrig(now, orig) ? this._readOrigAt(gid, now, picture) : null;
   }
 
   // `value` with its references read back into Blobs; `gid` the gallery it belongs to, and for a page
   // record its number `n` and where its original is (`orig`). `lazy`: as _lazyRef reads them, for a
   // backup — one that can't be read given as false, not none, so the backup lists it missing
   // (backup-core), never leaves it out saying nothing (S27: a translation's read failing for a moment).
-  async _internalize(value, gid, orig = null, n = null, lazy = false) {
-    const walk = async (v) => {
-      if (v == null || typeof v !== 'object') return v;
-      if (isRef(v)) {
-        if (lazy) return (await this._lazyRef(v, gid, orig, n)) ?? false;
-        if (typeof v.$file === 'string' || typeof v.$own === 'string') return this._readFile(gid, v);
-        if (v.$orig) return this._readOrig(gid, n, orig);
-        if (v.$page != null) {
-          const row = this._pageRow(gid, v.$page);
-          return row ? this._readOrig(gid, row.n, parse(row.orig)) : null;
-        }
-        return null;
+  async _internalize(value, gid, orig = null, n = null, { lazy = false, pictures, picture } = {}) {
+    const read = async (v) => {
+      if (lazy) return (await this._lazyRef(v, gid, orig, n)) ?? false;
+      if (typeof v.$file === 'string' || typeof v.$own === 'string') return this._readFile(gid, v, picture);
+      if (v.$orig) return this._readOrig(gid, n, orig, picture);
+      if (v.$page != null) {
+        const row = this._pageRow(gid, v.$page);
+        return row ? this._readOrig(gid, row.n, parse(row.orig), picture) : null;
       }
-      if (Array.isArray(v)) return Promise.all(v.map(walk));
-      const out = {};
-      await Promise.all(Object.entries(v).map(async ([k, x]) => { out[k] = await walk(x); }));
-      return Object.fromEntries(Object.keys(v).map(k => [k, out[k]]));
+      return null;
     };
-    return walk(value);
+    if (value == null || typeof value !== 'object') return value;
+    if (isRef(value)) return read(value);
+
+    // Each caller supplies a freshly parsed record. Resolve its references in place
+    // in one pass. Only an actual file read needs a promise, even on pages with
+    // thousands of coordinates, style fields and words.
+    const pending = [];
+    const visit = (parent, key, wanted) => {
+      const v = parent[key];
+      if (v == null || typeof v !== 'object') return;
+      if (isRef(v)) {
+        if (wanted) pending.push(read(v).then(blob => { parent[key] = blob; }));
+        else parent[key] = true;
+        return;
+      }
+      for (const k of Object.keys(v)) visit(v, k, wanted);
+    };
+    const want = Array.isArray(pictures) ? new Set(pictures) : null;
+    for (const key of Object.keys(value)) {
+      if (want && key === 'bubbles' && Array.isArray(value.bubbles)) {
+        for (const [i, bubble] of value.bubbles.entries()) {
+          if (isRef(bubble)) { value.bubbles[i] = true; continue; }
+          if (!bubble || typeof bubble !== 'object') continue;
+          for (const k of Object.keys(bubble)) visit(bubble, k, k === 'text' && want.has('texts'));
+        }
+      } else visit(value, key, !want || want.has(key));
+    }
+    await Promise.all(pending);
+    return value;
   }
 
   // A reference read back for a backup, which reads a gallery's pictures one after another: a file
@@ -1931,14 +1936,25 @@ export class Library {
   }
 
   // ── Pages ──
-  // `pictures`: only these of its pictures read and sent (onlyPictures); all of them when not given.
-  async pageGet(galleryId, pageNum, _key, pictures) {
+  // `pictures`: original ('blob'), 'translated', 'studyBg', balloon 'texts'. Omitted
+  // pictures are marked true. Without a selection all stored pictures are sent.
+  async pageGet(galleryId, pageNum, _key, pictures, picture, decoderField) {
     const row = this._pageRow(galleryId, pageNum);
-    return row ? this._readRecord(row, pictures) : null;
+    return row ? this._readRecord(row, pictures, picture, decoderField) : null;
   }
-  async _readRecord(row, pictures) {
-    const record = parse(row.record);
-    const rec = await this._internalize(Array.isArray(pictures) ? onlyPictures(record, pictures) : record, row.gid, parse(row.orig), row.n);
+  async _readRecord(row, pictures, picture, decoderField) {
+    let record = parse(row.record);
+    // A decoder already has the study list. It still selects the picture from
+    // this revision, including the fallback when a translation just changed.
+    // Keep the presence of each balloon image in its original slot. Skip the
+    // second traversal and transmission of lettering, geometry and pipeline data.
+    if (Array.isArray(pictures) && pictures.length === 1 && pictures[0] === decoderField &&
+        ['blob', 'translated', 'studyBg'].includes(decoderField)) {
+      const { blob, dataUrl, translated, studyBg, bubbles } = record;
+      record = { blob, dataUrl, translated, studyBg };
+      if (Array.isArray(bubbles)) record.bubbles = bubbles.map(b => b?.text ? { text: true } : null);
+    }
+    const rec = await this._internalize(record, row.gid, parse(row.orig), row.n, { pictures, picture });
     return { ...rec, pageNum: row.n };
   }
 
@@ -2445,10 +2461,10 @@ export class Library {
       const rows = this._pageRows(gid);
       const records = new Array(rows.length);
       await mapLimit(rows.map((row, i) => [row, i]), 8, async ([row, i]) => {
-        records[i] = { ...await this._internalize(parse(row.record), row.gid, parse(row.orig), row.n, true), pageNum: row.n };
+        records[i] = { ...await this._internalize(parse(row.record), row.gid, parse(row.orig), row.n, { lazy: true }), pageNum: row.n };
       });
       return { meta: this._metaGet(gid), stat: this._statGet(gid), pages: records,
-        cover: cover ? await this._internalize(cover, gid, null, null, true) : null, personal };
+        cover: cover ? await this._internalize(cover, gid, null, null, { lazy: true }) : null, personal };
     }
     return {
       meta: this._metaGet(gid),

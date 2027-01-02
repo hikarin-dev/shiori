@@ -76,6 +76,30 @@ async function reader(t, settings) {
   return page;
 }
 
+test('Firefox at phone width shows only the selected reader settings panel', { skip: !firefox }, async t => {
+  const p = await reader(t, { 'shiori-reader-nav': 'side', 'shiori:readerMode': '"single"' });
+  await p.setViewport({ width: 390, height: 758 });
+  await p.evaluate(() => document.getElementById('snSettings').click());
+  await p.waitForSelector('#readerSettingsBox');
+  for (const tab of ['reading', 'pages', 'display', 'reading', 'pages']) {
+    await p.click('[data-rs-tab=' + tab + ']');
+    await until(p, tab => document.querySelector('[data-rs-tab=' + tab + ']').getAttribute('aria-selected') === 'true', tab, tab);
+    const visible = await p.evaluate(() => [...document.querySelectorAll('[data-rs-panel]')]
+      .filter(el => getComputedStyle(el).visibility === 'visible').map(el => el.dataset.rsPanel));
+    assert.deepEqual(visible, [tab]);
+    if (tab === 'reading') {
+      const modes = await p.$$eval('[data-reader-mode]', nodes => nodes.map(node => {
+        const r = node.getBoundingClientRect();
+        return [r.left, r.top, r.right, r.bottom, node.scrollWidth - node.clientWidth];
+      }));
+      assert.equal(modes.length, 4);
+      assert.ok(modes.every(([left, , right, , overflow]) => left >= 0 && right <= 390 && overflow <= 1), JSON.stringify(modes));
+      assert.ok(modes[0][2] <= modes[1][0] && modes[1][3] <= modes[2][1] && modes[2][2] <= modes[3][0]);
+    }
+  }
+  assert.equal(await p.$eval('#readerTapLayout', el => getComputedStyle(el).cursor), 'pointer');
+});
+
 const tiers = [];
 for (const [name, settings] of [
   ['the best tier Firefox gives', {}],

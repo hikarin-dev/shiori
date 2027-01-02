@@ -267,13 +267,13 @@ export async function storeTranslatedPage(gid, n, image, staged, { job, own, sou
     pipeline: staged ? { job, ...staged.record, masks: staged.masks } : { job }, own, source });
   // An empty image is a promise of layers in the following frame. Keep the previous
   // page on screen until that write succeeds. Progress can cover many frames.
-  if (image.length && !put?.stale) jobs.signal({ type: 'TRANSLATION_STORED', gid, pageNum: n, job });
+  if (image.length && !put?.stale) jobs.signal({ type: 'TRANSLATION_STORED', gid, pageNum: n, job, part: 'image' });
   return put;
 }
 
 export async function storeStudyPage(gid, n, study, job) {
   await api.derived.putStudy(gid, n, study, job);
-  jobs.signal({ type: 'TRANSLATION_STORED', gid, pageNum: n, job });
+  jobs.signal({ type: 'TRANSLATION_STORED', gid, pageNum: n, job, part: 'study' });
 }
 
 // A status-6 frame's study layers as the library keeps them ({ bg, bubbles, page }), or null when

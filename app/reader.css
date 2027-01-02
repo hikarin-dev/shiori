@@ -317,6 +317,7 @@ body[data-bar="top"] .auto-bar[data-at="top"] { top: var(--line); }
 .mode-seg[data-state="single"] .seg-indicator { left: 0; }
 .mode-seg[data-state="double"] .seg-indicator { left: 30px; }
 .mode-seg[data-state="strip"]  .seg-indicator { left: 60px; }
+.mode-seg[data-state="double-strip"] .seg-indicator { left: 90px; }
 
 /* ── The narrow bar: 430px wide and under (the owner's design, A3, chosen 2026-11-26) ──
    One flat band across the whole top, edge to edge, as tall as the bar: Home (the logo), the page
@@ -413,6 +414,57 @@ body[data-bar="top"] .auto-bar[data-at="top"] { top: var(--line); }
   user-select: none; -webkit-user-select: none;
 }
 
+/* A mode switch can change the native scrollbar before the body's padding
+   catches up. Reserve the same width for the pages throughout the switch. */
+#viewport { width: calc(100vw - var(--page-scrollbar-width)); }
+
+/* Tap zones use the same colours in the settings preview and on opening. */
+.tap-map, .tap-hint {
+  display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  overflow: hidden; text-align: center; font-weight: 700; line-height: 1.2;
+}
+.tap-map { position: relative; height: 68px; border-radius: 7px; font-size: 14px; }
+.tap-map > button { padding: 0; border: 0; cursor: pointer; font: inherit; }
+.tap-map > button:hover { filter: brightness(1.15); }
+.tap-map > button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.tap-hint {
+  position: fixed; inset: 0; z-index: 10; pointer-events: none;
+  font-size: clamp(12px, 2.3vw, 24px); animation: tap-hint 1.7s both;
+}
+/* Both hints sit above the artwork and below reader controls. Leave the
+   settings backdrop in place for input, clear while previewing a zone. */
+.tap-preview { display: none; animation: none; }
+@media (any-hover: hover) {
+  .tap-settings:has(.tap-zones:hover, .tap-zones [data-popup-open]) {
+    & .tap-backdrop { opacity: 0; }
+    & .tap-preview { display: grid; opacity: .88; }
+    & .tap-preview > * { padding-bottom: 22vh; font-size: clamp(12px, 2.4vh, 22px); }
+    /* A single top row has no room to lift its label past the pinned header. */
+    & .tap-preview > [data-top] { padding-bottom: 0; }
+    & .tap-preview > [data-bottom] { padding-block: 17vh 0; }
+    & #readerSettingsBox {
+      & [data-rs="top"], & section:not(.tap-zones) { opacity: .18; }
+      & [data-rs-panel] {
+        background: color-mix(in srgb, var(--popover) 18%, transparent);
+        border-color: transparent; box-shadow: none;
+      }
+      & .tap-zones {
+        background: var(--popover); box-shadow: 0 0 0 10px var(--popover);
+        border-radius: 4px; opacity: .88;
+      }
+    }
+  }
+}
+@keyframes tap-hint { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+:is(.tap-hint, .tap-map) > * {
+  min-width: 0; min-height: 0; display: grid; place-items: center; background: #534f62e6; color: white; overflow-wrap: anywhere;
+}
+:is(.tap-hint, .tap-map) > [data-action="1"] { background: #90e4afe0; color: #102c21; }
+:is(.tap-hint, .tap-map) > [data-action="-1"] { background: #ffab70e0; color: #371806; }
+
+.turn-preview { position: fixed; inset: 0; overflow: clip; pointer-events: none; z-index: 1; }
+body.reader-dim .turn-preview .page-wrap { filter: brightness(var(--reader-dim, 1)); }
+
 /* ── SINGLE mode ── */
 #singleView { display: none; }
 /* A page, or a spread, shorter than the room it has (the window, less a pinned header and the bottom
@@ -457,8 +509,7 @@ body.reader-fit-height #singleInner > .page-wrap > #mainImg { width: 100%; }
 body.reader-page-rtl #doubleInner { flex-direction: row-reverse; }
 body.reader-page-rtl #doubleInner.left-placeholder::before { left: 75%; }
 body.reader-page-rtl #doubleInner.right-placeholder::after { left: 25%; }
-/* A spread's blank half, a white page: before a chapter's first page (cover offset), and beside a
-   chapter's lone last page, keeping it on its own side of the spread. */
+/* The blank back of a cover or the empty half after a lone last page. */
 .dImg.page-blank { background: #fff; }
 
 .dImg { display: block; max-width: none; height: auto; user-select: none; flex-shrink: 0; }
@@ -486,10 +537,31 @@ html.reader-strip-gliding { overflow-anchor: none; }
 #stripView {
   display: none;
   flex-direction: column; align-items: center; gap: var(--reader-page-gap);
+  margin: 0 var(--bar-right-room) 0 var(--bar-left-room);
   /* Scrolled to the end, the last page stops right above the bottom bar, as a fitted page does. */
   padding-bottom: var(--botbar-visual-h);
 }
 #stripView.active { display: flex; }
+.strip-spread {
+  display: flex; width: 100%; align-items: flex-start; justify-content: center;
+  gap: var(--reader-page-gap);
+  --half: calc((100% - var(--reader-page-gap)) / 2);
+}
+body.reader-page-rtl .strip-spread { flex-direction: row-reverse; }
+.strip-spread > .page-wrap { --leaf: calc(var(--half) * var(--page-zoom)); width: var(--leaf); flex: none; }
+body.reader-fit-width .strip-spread > .page-wrap { --leaf: var(--half); }
+body.reader-fit-height .strip-spread > .page-wrap {
+  --leaf: min(var(--half), calc(var(--reader-fit-page-height) * var(--page-ratio, 0.681)));
+}
+/* An unpaired page reserves a white back the exact size of the picture.
+   The empty side never has a page number, thumbnail or text layer. */
+.strip-spread > .page-wrap:only-child { margin-right: calc(var(--leaf) + var(--reader-page-gap)); }
+.strip-spread > .page-wrap:only-child::before {
+  content: ""; position: absolute; inset: 0; background: white; pointer-events: none;
+  transform: translateX(calc(100% + var(--reader-page-gap)));
+}
+body.reader-page-rtl .strip-spread > .page-wrap:only-child { margin: 0 0 0 calc(var(--leaf) + var(--reader-page-gap)); }
+body.reader-page-rtl .strip-spread > .page-wrap:only-child::before { transform: translateX(calc(-100% - var(--reader-page-gap))); }
 /* Default aspect-ratio reserves approximate height before each page is measured, so the
    document/scrollbar size is correct from the start. JS later sets style.aspect-ratio per image
    to the exact natural ratio. object-fit: contain prevents stretching during the brief window
@@ -595,11 +667,6 @@ img.page-rendered { opacity: 0; }
   object-fit: fill; display: block; pointer-events: none;
   user-select: none; -webkit-user-select: none;
 }
-/* Page-flip zones live INSIDE the overlay, just below the bubble boxes (single/double only),
-   so clicking a bubble reveals it while clicking anywhere else on the page still turns the
-   page. Strip mode scrolls, so it gets no nav zones. */
-.bubble-nav { position: absolute; inset: 0; display: flex; z-index: 2; }
-.bubble-nav > div { flex: 1; pointer-events: auto; cursor: pointer; }
 .bubble-box {
   position: absolute; z-index: 4; pointer-events: auto; cursor: pointer;
   border-radius: 4px;
@@ -730,10 +797,6 @@ body.study-text-selecting.study-sel-lock .study-text-content.study-sel-host {
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.25);
   padding: 2px 4px;
 }
-/* Disable fixed zones only while visible bubble boxes need the lower in-page navigation layer.
-   Study-less pages and chapter transition cards retain the normal full-viewport click zones. */
-/* Single/double: a click on the page turns it (reader.js, _pageFlipSideAt); the screen beside it is
-   left alone. With study bubbles on the page, its clicks are theirs. */
 #mainImg, .dImg { cursor: pointer; }
 body.study-bubbles-active #mainImg, body.study-bubbles-active .dImg { cursor: auto; }
 
@@ -969,6 +1032,10 @@ html.reader-side-nav[data-sn-pos="left"] .rx-stats { top: calc(var(--sn-top) + v
 #bottombar[data-position="right"] .scrub-view { left: 0; right: 0; }
 #bottombar[data-position="left"] .scrub-view + .scrub-view,
 #bottombar[data-position="right"] .scrub-view + .scrub-view { border-left: 0; border-top: 1px solid var(--reader-background); }
+
+/* Mode feedback never catches page taps or replaces an active translation status. */
+.reader-mode-toast > * { pointer-events: none; }
+.has-page-status .reader-mode-toast { bottom: 76px; }
 
 /* ── The status line of a page's translation ── */
 .page-status {

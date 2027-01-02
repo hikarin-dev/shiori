@@ -163,10 +163,10 @@ test('a reader set to the side controls never shows the top bar, not even before
   }
 });
 
-test('the mode button steps through single, double and the strip', { skip: !chromePath() }, async t => {
+test('the mode button steps through single, double and both strips', { skip: !chromePath() }, async t => {
   const page = await reader(t, { mode: 'single' });
   const mode = () => page.$eval('#modeToggle', el => el.dataset.state);
-  for (const next of ['double', 'strip', 'single']) {
+  for (const next of ['double', 'strip', 'double-strip', 'single']) {
     await page.click('#snMode');
     assert.equal(await mode(), next);
   }
@@ -267,9 +267,9 @@ test("a page turn never scrolls into the room a phone's address bar leaves; a ta
   assert.equal(await page.evaluate(() => Math.round(document.getElementById('singleInner').getBoundingClientRect().top)), 0, 'the next page at the top of the window');
 });
 
-test('X and a double-click hide the side controls, and the right edge brings them back', { skip: !chromePath() }, async t => {
+test('X and a menu tap hide the side controls, and the right edge brings them back', { skip: !chromePath() }, async t => {
   const page = await reader(t);
-  assert.equal(await page.$('#snPin'), null, 'no pin button: X, N or a double-click hide them');
+  assert.equal(await page.$('#snPin'), null, 'X, N or a menu tap hide the controls');
   await page.mouse.move(700, 450);
   assert.equal(await opacity(page, '#sideNav'), 1);
   await page.keyboard.press('x');
@@ -282,44 +282,41 @@ test('X and a double-click hide the side controls, and the right edge brings the
   await settle();
   assert.deepEqual([await opacity(page, '#sideNav'), await opacity(page, '#sideZoom')], [0, 1], 'the bottom right corner brings back zoom');
   await page.mouse.move(700, 450);
-  await page.mouse.click(700, 450, { count: 2 });
+  await page.mouse.click(700, 450);
   await settle();
-  assert.equal(await opacity(page, '#sideNav'), 1, 'a double-click on the pages brings them back for good');
+  assert.equal(await opacity(page, '#sideNav'), 1, 'a menu tap brings them back for good');
   assert.equal(await page.evaluate(() => localStorage.getItem('shiori-reader-side-pin')), '1');
 });
 
-test('N does what X does, and double-clicks straight after one another toggle the controls each time', { skip: !chromePath() }, async t => {
+test('N does what X does, and every quick click in the menu zone toggles the controls', { skip: !chromePath() }, async t => {
   const page = await reader(t);
   const hidden = () => page.$eval('body', b => b.classList.contains('reader-side-hidden'));
   await page.keyboard.press('n');
   assert.equal(await hidden(), true, 'N hides them');
   await page.keyboard.press('n');
   assert.equal(await hidden(), false, 'N brings them back');
-  // One run of quick clicks, counted the way the browser does (1, 2, 3, …): every second one toggles.
+  // The browser increments clickCount during a run of clicks at the same spot.
   await page.mouse.move(700, 450);
   for (let n = 1; n <= 6; n++) {
     await page.mouse.down({ clickCount: n });
     await page.mouse.up({ clickCount: n });
-    assert.equal(await hidden(), Math.floor(n / 2) % 2 === 1, `after click ${n} of the run`);
+    assert.equal(await hidden(), n % 2 === 1, `after click ${n} of the run`);
   }
 });
 
-test('in single page only a click on the page turns it, and a double-click beside it hides the controls', { skip: !chromePath() }, async t => {
+test('single page tap zones reach into the margins, with a central menu zone', { skip: !chromePath() }, async t => {
   const page = await reader(t, { mode: 'single' });
   const box = await page.evaluate(() => { const r = __pageRects()[0]; return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
   assert.ok(box.left > 100, 'the page leaves room beside it');
   const y = (box.top + Math.min(box.bottom, 850)) / 2;
-  await page.mouse.click(box.left / 2, y);
-  await settle(300);
-  assert.equal(await counter(page), 1, 'a click beside the page leaves it');
-  await page.mouse.click(box.right - 40, y);
-  await until(page, () => document.getElementById('pageCounter').textContent.trim().startsWith('2'), null, { what: 'the right half to turn the page on' });
+  await page.mouse.click((1400 + box.right) / 2, y);
+  await until(page, () => document.getElementById('pageCounter').textContent.trim().startsWith('2'), null, { what: 'the right margin to turn the page on' });
   await page.mouse.click(box.left + 40, y);
-  await until(page, () => document.getElementById('pageCounter').textContent.trim().startsWith('1'), null, { what: 'the left half to turn it back' });
-  await page.mouse.click(box.left / 2, y, { count: 2 });
+  await until(page, () => document.getElementById('pageCounter').textContent.trim().startsWith('1'), null, { what: 'the left zone to turn it back' });
+  await page.mouse.click(700, y);
   await settle();
   assert.equal(await counter(page), 1);
-  assert.equal(await page.$eval('body', b => b.classList.contains('reader-side-hidden')), true, 'the double-click beside the page hides the controls');
+  assert.equal(await page.$eval('body', b => b.classList.contains('reader-side-hidden')), true, 'one centre tap hides the controls');
 });
 
 // The card stands over where the page goes: its click once also reached the page, as a turn.

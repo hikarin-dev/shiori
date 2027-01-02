@@ -3,7 +3,16 @@
 // rounding is the browser's: edges on its grid of 64ths of a device pixel, halves up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { paintedSpan } from '../js/reader-renditions.js';
+import { paintedSpan, stripLead } from '../js/reader-renditions.js';
+
+test('strip lookahead can reach both ends of a scoped chapter even at very high speed', () => {
+  assert.equal(stripLead(46, 105, 101, 10, 1, 50), 5);
+  assert.equal(stripLead(46, 105, 101, 10, -1, 50), 4);
+  assert.equal(stripLead(46, 110, 101, 10, 1, 50), 0);
+  assert.equal(stripLead(46, 101, 101, 10, -1, 50), 0);
+  assert.equal(stripLead(6, 301, 1, 800, -1, 50), 6);
+  assert.equal(stripLead(120, 301, 1, 800, 1, 50), 50);
+});
 
 test('a box is painted from its rounded left edge to its rounded right edge', () => {
   assert.equal(paintedSpan(0, 895.73, 1), 896);

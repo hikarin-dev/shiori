@@ -124,7 +124,7 @@ test('at 430px and under the bar is one band of five 44px buttons, the first thr
         assert.ok(panel.left >= 0 && panel.right <= width && panel.bottom <= 760, `${what}: the list inside the window: ${JSON.stringify(panel)}`);
         assert.equal(panel.w, 272, `${what}: the list 272px wide`);
         const choices = await page.$$eval('#modeToggle > .seg', (s) => s.map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
-        assert.deepEqual(choices, [[44, 44], [44, 44], [44, 44]], `${what}: the reading mode's three choices side by side, 44px`);
+        assert.deepEqual(choices, Array(4).fill([44, 44]), `${what}: the reading mode's four choices side by side, 44px`);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${what}: nothing past the window's side with the list open`);
       }
     }
@@ -277,9 +277,9 @@ test('a narrow window with a mouse: the list\'s rows are reached by the keyboard
     await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift');
     walk.push(await page.evaluate(() => document.activeElement.id || document.activeElement.dataset.pageLink));
   }
-  assert.deepEqual(walk, ['settings', 'overview', 'keybindBtn', 'readerPinBtn', 'modeStrip'], 'Shift+Tab walks up the rows from "⋯"');
+  assert.deepEqual(walk, ['settings', 'overview', 'keybindBtn', 'readerPinBtn', 'modeDoubleStrip'], 'Shift+Tab walks up the rows from "⋯"');
   await page.keyboard.press('Enter');
-  await until(page, () => document.getElementById('modeToggle').dataset.state === 'strip', null, { what: 'Enter on a choice' });
+  await until(page, () => document.getElementById('modeToggle').dataset.state === 'double-strip', null, { what: 'Enter on a choice' });
 });
 
 test('page properties on a phone with a translated gallery is as wide as the window: the bar no longer widens the page', { skip: !chromePath() }, async (t) => {
