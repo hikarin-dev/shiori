@@ -214,7 +214,13 @@ test('the benchmark is offered for a local server that answers', () => {
 });
 
 test('what the choices say: labels, step names and tips, presets, the target language, the notes', () => {
-  const model = settingsModel(CAPS, { schema: 3, params: { 'translator.translator': 'chatgpt', 'ocr.ocr': 'gone' } });
+  // (A server with no model for reading text, and none for translating that it can run.)
+  const caps = structuredClone(CAPS);
+  for (const stage of caps.stages) {
+    if (stage.id === 'ocr') stage.implementations = [];
+    if (stage.id === 'translate') for (const impl of stage.implementations) impl.available = false;
+  }
+  const model = settingsModel(caps, { schema: 3, params: { 'translator.translator': 'chatgpt', 'ocr.ocr': 'gone' } });
   const translate = model.stages.find((s) => s.id === 'translate');
   const chatgpt = translate.choices.find((c) => c.value === 'chatgpt');
   assert.equal(unavailableChoice(chatgpt), true);

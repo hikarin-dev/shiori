@@ -32,6 +32,8 @@ export type JobNews = {
   // A download that says its bar's fill itself, from 0 to 1.
   fraction?: number;
   skipped?: number; stale?: number; failed?: number; costNote?: string;
+  // A translation's pages left out: more than the account had left.
+  rest?: number;
   // A library folder's check (folder-scan.js).
   found?: number; foundKey?: string; doneKey?: string; updated?: number; problems?: number; left?: number;
   [field: string]: unknown;
@@ -95,6 +97,7 @@ export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'ta
     return view(job.status === 'done' ? 100 : 0, [said, folderCounts(job, f)].filter(Boolean).join(' · '), job.status === 'done');
   }
 
+  const limited = job.rest ? ` · ${t('usage.limit_reached')}` : '';
   const skipped = (job.skipped ?? 0) > 0 ? ` (${t('prog.already_cached', { n: count(job.skipped!) })})` : '';
   switch (job.status) {
     case 'error': return view(card ? undefined : 0, errorLabel(job, f));
@@ -121,7 +124,7 @@ export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'ta
       : pagesPct(job, done, total);
     if (job.kind === 'translate') {
       return view(pct, isDone
-        ? `${t('prog.translated')} ${tally}${job.failed ? ` (${count(job.failed)} failed)` : ''}${(job.stale ?? 0) > 0 ? ` · ${t('prog.stale_pages', { n: count(job.stale!) })}` : ''}${job.costNote ? ` · ${job.costNote}` : ''}`
+        ? `${t('prog.translated')} ${tally}${job.failed ? ` (${count(job.failed)} failed)` : ''}${(job.stale ?? 0) > 0 ? ` · ${t('prog.stale_pages', { n: count(job.stale!) })}` : ''}${limited}${job.costNote ? ` · ${job.costNote}` : ''}`
         : label || `${t('prog.translating')} ${count(done)} / ${count(total)}`, isDone, stageLayers(job, total));
     }
     if (job.kind === 'sync') return view(pct, isDone ? t('prog.synced') : `${t('prog.syncing')} · ${tally}`, isDone);
@@ -135,7 +138,7 @@ export function jobView(job: JobNews, f: JobFormat, place: 'task' | 'card' = 'ta
     : total ? Math.round((done / total) * 100) : 0;
   if (isDone) {
     return view(100, job.kind === 'translate'
-      ? `${t('prog.translated')} ${tally}${(job.stale ?? 0) > 0 ? ` · ${t('prog.stale_pages', { n: count(job.stale!) })}` : ''}`
+      ? `${t('prog.translated')} ${tally}${(job.stale ?? 0) > 0 ? ` · ${t('prog.stale_pages', { n: count(job.stale!) })}` : ''}${limited}`
       : job.kind === 'sync' ? t('prog.synced') : `${t('prog.done')} — ${tally}${skipped}`, true);
   }
   if (job.kind === 'translate') return view(pct, label || `${t('prog.translating')} ${shortTally}`, false, stageLayers(job, total));

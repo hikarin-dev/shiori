@@ -5,6 +5,7 @@ import type { Route } from './routes';
 import { HeaderNodesContext, NO_NODES, type HeaderNodes } from './components/header-slot';
 import { NoticeHost } from './components/notice-host';
 import { AppHeader } from './components/ui/app-header';
+import { UsageLine } from './components/usage-line';
 // The look chosen in Settings → Appearance: another tab's change of it is followed on every page.
 import './lib/appearance';
 import { watchFullScreen } from './lib/full-screen';
@@ -98,6 +99,8 @@ export default function Frame() {
       <HeaderNodesContext.Provider value={nodes}>
         <Outlet />
       </HeaderNodesContext.Provider>
+      {/* (Settings has the figures on the page; the reader has a line of its own.) */}
+      {route?.header && route.page !== 'settings' && <UsageLine />}
       <NoticeHost />
     </>
   );

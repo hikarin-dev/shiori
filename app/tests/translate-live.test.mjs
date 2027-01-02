@@ -80,7 +80,7 @@ globalThis.fetch = async (url, init = {}) => {
   const path = new URL(url).pathname;
   server.requests.push(path);
   const refusal = server.refuse[path];
-  if (refusal) { delete server.refuse[path]; return json({ detail: refusal.detail }, refusal.status); }
+  if (refusal) { delete server.refuse[path]; return json({ detail: refusal.detail, ...(refusal.code ? { code: refusal.code } : {}) }, refusal.status); }
   const reply = await server.routes[path]?.(init.body, init);
   return reply || new Response('not found', { status: 404 });
 };
@@ -251,8 +251,16 @@ test('the server\'s refusals reach the caller as codes', async () => {
     assert.equal(error?.code, code, `${status} at open`);
     assert.equal(error.message, `refused ${status}`, 'with the server\'s own words');
   }
+  // The account's own limits say which they are; the same statuses without a code stay as above.
+  for (const [status, said, code] of [[429, 'pages', 'page_limit'], [403, 'live', 'not_in_plan'], [429, 'jobs_at_once', 'rate_limited'], [503, 'spending', 'unavailable']]) {
+    useServer();
+    server.refuse['/translate/live/open'] = { status, detail: 'refused', code: said };
+    assert.equal(await codeOf(live.openHeld()), code);
+  }
   useServer();
   const { session } = await live.openHeld();
+  server.refuse['/translate/live/add'] = { status: 429, detail: '0 pages left this hour', code: 'pages' };
+  assert.equal(await codeOf(live.addHeld(session, [{ key: 'a', blob: new Blob([PNG(1)]) }])), 'page_limit');
   server.refuse['/translate/live/add'] = { status: 429, detail: 'too many pages waiting (max 60) — add more once some are done' };
   assert.equal(await codeOf(live.addHeld(session, [{ key: 'a', blob: new Blob([PNG(1)]) }])), 'queue_full');
   server.refuse['/translate/live/add'] = { status: 413, detail: 'too large' };

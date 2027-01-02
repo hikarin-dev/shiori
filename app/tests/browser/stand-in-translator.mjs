@@ -21,9 +21,10 @@ const pageFrame = (token, index) => {
 };
 
 // `host`: the address it listens on (another loopback address stands for a server elsewhere);
-// `state.delay`: how long the status ping waits before it answers.
+// `state.delay`: how long the status ping waits before it answers; `state.usage`: what GET /usage
+// answers (null: an account with nothing to count, as for the server's owner).
 export async function startTranslator({ online = true, caps = CAPS, host = '127.0.0.1' } = {}) {
-  const state = { online, hold: false, delay: 0, requests: [], starts: [], cancels: [], token: null, count: 0, caps };
+  const state = { online, hold: false, delay: 0, requests: [], starts: [], cancels: [], token: null, count: 0, caps, usage: null };
   const server = http.createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -41,6 +42,7 @@ export async function startTranslator({ online = true, caps = CAPS, host = '127.
       if (req.headers['if-none-match'] === `"${state.caps.etag}"`) { res.writeHead(304, headers); res.end(); return; }
       return json(state.caps);
     }
+    if (path === '/usage') return json(state.usage);
     if (path === '/benchmark/info') return json({ api_version: 1, limits: {}, queue: { live_jobs: 0, uploads_pending: 0 }, workers: { busy: 0 }, uptime_s: 1 });
     if (path === '/translate/gallery/resolve') { const f = await form(); return json({ config: JSON.parse(f.get('config')), signature: 'build', builds: {} }); }
     if (path === '/benchmark/gallery/start') {

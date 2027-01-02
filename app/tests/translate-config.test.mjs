@@ -153,19 +153,48 @@ test('settings are drawn from the capabilities document', () => {
   assert.deepEqual(model.problems, []);
 });
 
-test('a model the server no longer offers is shown as such and blocks translation', () => {
+test('a model the server no longer offers gives way to one it does, and is back when offered again', () => {
   const trimmed = structuredClone(CAPS);
   const ocr = trimmed.stages.find(s => s.id === 'ocr');
   ocr.implementations = ocr.implementations.filter(i => i.id !== 'hayai');
   const settings = migrateTranslateSettings(LEGACY[2]);
-  const model = settingsModel(trimmed, settings);
-  const choice = model.stages.find(s => s.id === 'ocr').choices.find(c => c.value === 'hayai');
-  assert.ok(choice.missing && !choice.available);
-  assert.deepEqual(unavailableChoices(settings, trimmed).map(p => p.value), ['hayai']);
-  // An implementation the server lists as unavailable (e.g. no API key there) blocks too.
+  const stage = settingsModel(trimmed, settings).stages.find(s => s.id === 'ocr');
+  const other = ocr.implementations.find(i => i.default)?.id;
+  assert.equal(stage.value, other);
+  assert.ok(!stage.choices.some(c => c.missing || c.value === 'hayai'));
+  assert.equal(buildConfig(settings, trimmed).ocr.ocr, other);
+  assert.deepEqual(unavailableChoices(settings, trimmed), []);
+  assert.equal(buildConfig(settings, CAPS).ocr.ocr, 'hayai', 'the stored choice is left alone');
+  // One the server lists and can't run (e.g. no API key there) gives way too.
   const noKey = structuredClone(CAPS);
-  noKey.stages.find(s => s.id === 'translate').implementations.find(i => i.id === 'deepseek').available = false;
-  assert.deepEqual(unavailableChoices(settings, noKey).map(p => p.stage), ['translate']);
+  const translate = noKey.stages.find(s => s.id === 'translate');
+  translate.implementations.find(i => i.id === 'deepseek').available = false;
+  const instead = buildConfig(settings, noKey).translator.translator;
+  assert.ok(instead !== 'deepseek' && translate.implementations.find(i => i.id === instead).available);
+});
+
+test('with no model left to take its place, a stage is a problem', () => {
+  const none = structuredClone(CAPS);
+  for (const impl of none.stages.find(s => s.id === 'translate').implementations) impl.available = false;
+  const settings = migrateTranslateSettings(LEGACY[2]);
+  assert.deepEqual(unavailableChoices(settings, none).map(p => p.stage), ['translate']);
+  const empty = structuredClone(CAPS);
+  empty.stages.find(s => s.id === 'ocr').implementations = [];
+  const choice = settingsModel(empty, settings).stages.find(s => s.id === 'ocr').choices[0];
+  assert.ok(choice.missing && !choice.available);
+  assert.deepEqual(unavailableChoices(settings, empty).map(p => p.value), ['hayai']);
+});
+
+test('a server that chooses the models itself is told apart, and is sent no more than it asks for', () => {
+  assert.equal(settingsModel(CAPS, {}).fixed, false);
+  const fixed = { ...structuredClone(CAPS), pipeline: 'fixed', presets: [] };
+  for (const stage of fixed.stages) {
+    stage.implementations = [{ ...(stage.implementations.find(i => i.default && i.available !== false) || stage.implementations.find(i => i.available !== false)), default: true }];
+  }
+  const model = settingsModel(fixed, migrateTranslateSettings(LEGACY[2]));
+  assert.equal(model.fixed, true);
+  for (const stage of model.stages) assert.equal(stage.value, fixed.stages.find(s => s.id === stage.id).implementations[0].id);
+  assert.deepEqual(model.problems, []);
 });
 
 test('without any server answer nothing is offered and saved picks are untouched', () => {
@@ -266,6 +295,8 @@ test('with another detector everything is as before, and the stored choices are 
 test('a settled stage\'s own stored choice is never a problem', () => {
   const caps = pairedCaps();
   const ts = withParams({ 'detector.detector': 'whole', 'ocr.ocr': 'hayai', 'inpainter.inpainter': 'gone' });
+  assert.deepEqual(unavailableChoices(ts, caps), []);
+  caps.stages.find((s) => s.id === 'inpaint').implementations = [];
   assert.deepEqual(unavailableChoices(ts, caps), []);
   assert.equal(unavailableChoices(withParams({ 'detector.detector': 'default', 'inpainter.inpainter': 'gone' }), caps).length, 1);
 });

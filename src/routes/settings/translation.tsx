@@ -46,12 +46,13 @@ import { cn } from '@/lib/utils';
 import { AccountRow } from './account';
 import { BenchmarkSection } from './benchmark';
 import { Section, SectionStatus, useStatus } from './parts';
+import { UsageSection } from './usage';
 
 type Choice = { value: unknown; label: string; short?: string | null; version?: string; available?: boolean; missing?: boolean };
 type Param = { key: string; type: string; value: unknown; label?: string; labelKey?: string | null; choices?: Choice[]; primary?: boolean; group?: string;
   multiline?: boolean; placeholder?: string; min?: number; max?: number; step?: number; integer?: boolean };
 type Stage = { id: string; label: string; headingKey: string | null; implParam: string; implLabelKey: string | null; stepKey: string | null; value: unknown; choices: Choice[]; params: Param[] };
-type Model = { offline: boolean; stages: Stage[]; presets: { id: string; label: string }[]; preset?: string; batching: { translator: string; label: string; value: number }[]; problems: { value: unknown }[] };
+type Model = { offline: boolean; fixed?: boolean; stages: Stage[]; presets: { id: string; label: string }[]; preset?: string; batching: { translator: string; label: string; value: number }[]; problems: { value: unknown }[] };
 
 // App-owned presentation: which implementation choices span the whole window, and each pipeline step's
 // icon (a stage the app doesn't know gets the scan icon). As 1.3's.
@@ -161,7 +162,8 @@ export function TranslationPanel() {
       </Section>
 
       <Section title={t('set.translation')}>
-        <Pipeline model={model} onChoose={(control) => say(showConfig)(store.apply(control, { redraw: true }))} />
+        {/* (An account whose plan sets the models has none to choose, nor their options.) */}
+        {!model.fixed && <Pipeline model={model} onChoose={(control) => say(showConfig)(store.apply(control, { redraw: true }))} />}
         {target && (
           <SettingRow id="translateLanguageField" label={target.labelKey ? t(target.labelKey) : target.label} description={t('set.tr_lang_desc')} control={(
             <Select id="translateLanguage" data-param={target.key} data-value={json(target.value)} options={choiceOptions(target.choices ?? [], t)} value={json(target.value)}
@@ -176,17 +178,19 @@ export function TranslationPanel() {
           control={<Switch id="translateSaveSnapshots" aria-label={t('set.snapshots')} checked={fields.saveSnapshots} onCheckedChange={set('saveSnapshots', showConfig)} />} />
         <SettingRow kind="switch" sub label={t('set.snapshots_revert')} description={t('set.snapshots_revert_desc')}
           control={<Switch id="translateKeepSnapshots" checked={fields.keepSnapshotsOnRevert} onCheckedChange={set('keepSnapshotsOnRevert', showConfig)} />} />
-        <div className={cn('translate-advanced flex justify-end border-0 border-t border-solid border-border px-[20px] py-[10px]', '@max-[480.02px]/settings-panel:px-[15px]')}>
+        {!model.fixed && <div className={cn('translate-advanced flex justify-end border-0 border-t border-solid border-border px-[20px] py-[10px]', '@max-[480.02px]/settings-panel:px-[15px]')}>
           <Button id="openTranslateModalBtn" variant="subtle" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
             <SlidersHorizontal aria-hidden strokeWidth={2} /><span>{t('set.tr_modal_btn')}</span>
           </Button>
-        </div>
+        </div>}
         <SectionStatus id="translateStatus" status={config} />
       </Section>
 
+      {state.loaded && hasConfiguredServer(state.settings) && <UsageSection account={`${state.settings.serverUrl ?? ''} ${state.settings.serverToken ?? ''}`} />}
+
       {dev && <BenchmarkSection offered={state.benchmark} />}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open && !model.fixed} onOpenChange={setOpen}>
         <DialogContent id="translateBox" size="2xl" layout="sectioned" initialFocus={() => document.getElementById('translateClose')}>
           <DialogHeader>
             <DialogTitle id="translateTitle">{t('tm.title')}</DialogTitle>

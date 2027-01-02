@@ -10,8 +10,12 @@ import { chooseQuality, quality as qualityOf } from '@lib/browse.js';
 import { formatCount } from '@lib/format.js';
 import { pickSeriesTitle, pickTitle } from '@lib/titles.js';
 import { pages, personal } from '@lib/api.js';
+import { translatesAgain } from '@lib/page-data.js';
+import { hasTranslation } from '@lib/page-image.js';
+import { pagesAllowed, pagesThatFit, pageWeight, usageLine } from '@lib/translate-usage.js';
 import type { Choice, List, Lists } from './notice-store';
 import { NEXT, lastRead, planOf, type Left, type Listed, type Plan, type Step } from './download-plan';
+import { askUsage, usageFormat } from './usage';
 import { emptyTag, versionLabel, type Version } from './versions';
 import { alertDialog, choiceDialog, confirmDialog, promptDialog } from '@lib/notice.js';
 
@@ -78,13 +82,41 @@ export async function askDownload({ source, gid = null, about, again, translated
   if (!changes || !translated) return how;
   return await confirmNotice({ title: t('dlg.quality_translated_title'), body: t('dlg.quality_translated_body'), ...about, ok: t('ov.download'), danger: true }) ? { ...how, overwrite: true } : null;
 }
-// A translation: none of a gallery with no pages (told so); a first one asked first.
+// Pages to translate against what the account has left: 'all' when they fit (or nothing is limited),
+// 'part' when the first of them were offered and taken, null when not to be: none left (told so), or
+// the offer turned down. `every`: all the gallery's pages again, which is every one or none (a re-run
+// starts from the first page each time); else those with no translation. The server holds it to the
+// same either way (translate.js cuts what it sends): this says so before rather than after.
+async function pagesLeftFor(gid: string, about: About, every = false): Promise<'all' | 'part' | null> {
+  const usage = await askUsage().catch(() => null);
+  const most = pagesAllowed(usage);
+  if (most === Infinity) return 'all';
+  const records = ((await pages.all(gid)) as { pageNum: number; blob?: unknown; dataUrl?: unknown }[])
+    .filter((r) => (r.blob ?? r.dataUrl) && (every || !hasTranslation(r as never))).sort((a, b) => a.pageNum - b.pageNum);
+  const sizes = usage!.megapixelsPerPage ? await pages.dimensions(gid) as Record<number, { w: number; h: number }> : {};
+  const fit = pagesThatFit(usage, records.map((r) => pageWeight(usage, sizes[r.pageNum]!))).filter(Boolean).length;
+  if (fit === records.length) return 'all';
+  const inAll = usage!.left === null || usage!.left > most;   // held by one translation's limit, not by what is left
+  const line = inAll ? t('usage.job_most', { n: formatCount(most) }) : usageLine(usage, usageFormat(t));
+  if (!fit || every) {
+    const needs = every ? `\n\n${t('usage.rerun_needs', { n: formatCount(records.length) })}` : '';
+    await alertNotice({ title: t('usage.limit_reached'), body: line + needs, ...about });
+    return null;
+  }
+  return await confirmNotice({ title: t('usage.part_title', { n: formatCount(fit) }),
+    body: `${line}\n\n${t('usage.part_body', { n: formatCount(records.length - fit) })}`, ...about, ok: t('dlg.tr_ok') }) ? 'part' : null;
+}
+// The same for a page that asks nothing else first (a series' chapter chosen from its list).
+export const askPagesLeft = async (gid: string, about: About) => !!(await pagesLeftFor(gid, about));
+
+// A translation: none of a gallery with no pages (told so); a first one asked first, or the part of it there are pages left for.
 export async function askTranslate(g: ShownGallery, about: About) {
   if (g.count === 0) {
     alertNotice({ title: t('dlg.no_pages_title'), body: t('dlg.no_pages_body'), detail: about.detail[0], cover: about.cover });
     return false;
   }
-  return !!g.translated || confirmNotice({
+  const left = await pagesLeftFor(g.id, about);
+  return left !== 'all' ? !!left : !!g.translated || confirmNotice({
     title: t('dlg.tr_title'), body: t('dlg.tr_body', { n: formatCount(g.count) }), detail: about.detail, cover: about.cover, ok: t('dlg.tr_ok'),
   });
 }
@@ -92,8 +124,8 @@ export async function askTranslate(g: ShownGallery, about: About) {
 export const askRevert = (about: About) => confirmNotice({
   title: t('dlg.revert_title'), body: t('dlg.revert_body'), detail: about.detail, cover: about.cover, ok: t('dlg.revert_ok'), danger: true,
 });
-// A translation again from the step `stage` (its name) of the re-run menu.
-export const askRerun = (stage: string, about: About) => confirmNotice({
+// A translation again from the step `point` of the re-run menu (`stage`, its name).
+export const askRerun = async (gid: string, point: string, stage: string, about: About) => (!translatesAgain(point) || !!(await pagesLeftFor(gid, about, true))) && confirmNotice({
   title: t('dlg.rerun_title', { stage }), body: t('dlg.rerun_body'), detail: about.detail, cover: about.cover, ok: t('dlg.rerun_ok'),
 });
 // A gallery deleted; a linked one (its files Shiori didn't make) leaves the library, its files kept.

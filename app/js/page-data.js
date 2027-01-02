@@ -128,6 +128,11 @@ export function planPage(rec, entries, resolved, changes, rerun = null) {
   return { from, keep, data: true };
 }
 
+// Whether a page's run takes its translation from its data: only what comes after is done again.
+export const keepsTranslation = (pipeline, plan) => !!plan?.data && ORDER[plan.from] > ORDER.translate && !!pipeline?.regions?.length;
+// Whether re-running from this choice translates the pages again.
+export const translatesAgain = (point) => ORDER[RERUN_POINTS[point]] <= ORDER.translate;
+
 // "Re-run from…": per choice, how many pages it affects and how many of them have the saved data
 // to start there (the rest run in full). Pages that stop before a stage are unaffected by it.
 export function rerunAvailability(records) {

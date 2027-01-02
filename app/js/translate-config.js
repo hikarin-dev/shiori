@@ -154,7 +154,7 @@ function setPath(target, path, value) {
 }
 
 // The effective parameter values: the user's choices over the server's recommended defaults, with
-// a model that can't run with the others chosen replaced by one that can.
+// a model that isn't offered, or can't run with the others chosen, replaced by one that can.
 function effectiveParams(settings, caps) {
   const values = {};
   for (const [key, spec] of paramSpecs(caps)) if (spec.default !== undefined) values[key] = spec.default;
@@ -168,12 +168,13 @@ function requiresMet(requires, values) {
 }
 
 // A model may name, in its own `requires`, the choices it runs with. One chosen that doesn't fit
-// the rest gives way to its stage's default, or the first the server lists, among those that do.
-// The stored choice is left alone, so it comes back when the rest fits it again.
+// the rest, or that the server doesn't offer (this account, or at all now), gives way to its stage's
+// default, or the first the server lists, among those that do. The stored choice is left alone, so it
+// comes back when the rest fits it, or the server offers it, again.
 function fitted(values, caps) {
   for (const stage of caps?.stages || []) {
     const chosen = stage.implementations.find((i) => i.id === values[stage.implementation_param]);
-    if (!chosen?.requires || requiresMet(chosen.requires, values)) continue;
+    if (chosen && chosen.available !== false && requiresMet(chosen.requires, values)) continue;
     const fits = stage.implementations.filter((i) => i.available !== false && requiresMet(i.requires, values));
     const next = fits.find((i) => i.default) || fits[0];
     if (next) values[stage.implementation_param] = next.id;
@@ -211,7 +212,8 @@ export function buildConfig(ts, caps = null) {
   return config;
 }
 
-// Choices the server no longer offers (or can't run), so a job can say so instead of failing.
+// Choices the server doesn't offer (or can't run) and has nothing in place of, so a job can say so
+// instead of failing.
 export function unavailableChoices(settings, caps) {
   if (!caps) return [];
   const values = effectiveParams(settings, caps);
@@ -303,6 +305,7 @@ export function settingsModel(caps, ts) {
   }));
   return {
     offline: false, stages, values, batching,
+    fixed: caps.pipeline === 'fixed',   // the models are the server's own choice, not the person's
     presets: (caps.presets || []).filter((p) => !(p.stage in provided)).map((p) => ({ ...p })),
     preset: matchPreset(caps, values),
     problems: unavailableChoices(settings, caps),
