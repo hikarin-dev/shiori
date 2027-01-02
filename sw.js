@@ -111,7 +111,7 @@ self.addEventListener('install', (e) => {
     // person's Update tells it to take over (app-update.js). With every tab closed, the browser lets
     // it take over by itself. 1.3's pages can't be asked (theirs learn of a new release when the
     // worker changes): it takes over at once, as it always did.
-    if (await pagesCanAsk()) return;
+    if (await pagesCanAsk()) { noticeOfOtherKind(); return; }
     // A batch of imports running in the worker this one replaces would end with it: then this one
     // waits, and takes over once that worker's imports are done (__shioriTakeOver).
     if (!await platform.jobs.workerImporting()) self.skipWaiting();
@@ -122,7 +122,10 @@ self.addEventListener('install', (e) => {
 // itself, which is the only thing that can answer for it (a cache's name or contents can be left by
 // other code: 1.3's worker keeps on demand whatever a page asks it for); 1.3's has no answer, and no
 // answer within ASK_MS is a release that can't. No worker in charge: none to ask.
+// Nor is there anything to ask where the worker in charge is this same release's of the other kind
+// (the site's library moved between this browser and the desktop app): its pages' files are these.
 const ASK_MS = 3000;
+const otherKind = () => !!self.registration.active && self.registration.active.scriptURL !== self.location.href;
 function pagesCanAsk() {
   const before = self.registration.active;
   if (!before) return Promise.resolve(false);
@@ -130,9 +133,15 @@ function pagesCanAsk() {
     const channel = new MessageChannel();
     const answer = (asks) => { clearTimeout(timer); channel.port1.close(); resolve(asks); };
     const timer = setTimeout(() => answer(false), ASK_MS);
-    channel.port1.onmessage = (e) => answer(e.data?.pagesAsk === true);
+    channel.port1.onmessage = (e) => answer(e.data?.pagesAsk === true && !(otherKind() && e.data.release === SHELL_ID));
     before.postMessage({ __shioriPagesAsk: true }, [channel.port2]);
   });
+}
+// The pages show the notice for a waiting worker of the kind in charge (app-update.js). One of the
+// other kind, of a newer release, says so itself: once installed, and to each page as it starts (the
+// message below).
+function noticeOfOtherKind() {
+  if (otherKind()) platform.control.send({ type: 'APP_UPDATE_AVAILABLE' });
 }
 
 // Pull in the deferred assets once the app is up and idle (boot-core.js asks for this from its
@@ -312,11 +321,14 @@ self.addEventListener('message', (e) => {
   // A release before this one whose pages can be asked is replaced only by a page's Update (`by`); any
   // other hand-over (its worker's imports done, a page of 1.3 as it starts) counts where they can't.
   if (d && d.__shioriTakeOver) {
-    e.waitUntil((async () => { if (d.by === 'update' || !await pagesCanAsk()) self.skipWaiting(); })());
+    e.waitUntil((async () => {
+      if (d.by === 'update' || !await pagesCanAsk()) self.skipWaiting();
+      else noticeOfOtherKind();
+    })());
     return;
   }
   // This release's pages can be asked to update (pagesCanAsk, from the worker after it).
-  if (d && d.__shioriPagesAsk) { e.ports[0]?.postMessage({ pagesAsk: true }); return; }
+  if (d && d.__shioriPagesAsk) { e.ports[0]?.postMessage({ pagesAsk: true, release: SHELL_ID }); return; }
   if (d && d.__shioriWarmShell) { e.waitUntil(warmDeferredShell().catch(() => {})); return; }
   // Updating: a page asks for its files to be brought up to date before it reloads (answered on the
   // port). They are: the cache is this release, whole.

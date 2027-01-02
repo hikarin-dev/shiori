@@ -23,7 +23,7 @@ const { put, add } = IDBObjectStore.prototype;
 // The built site (asking for it throws, saying so, when there is none or a source changed since).
 const site = builtSite();
 const siteUrl = pathToFileURL(site + '/').href;
-const { SHELL, HASHES } = await import(new URL('shell-files.js', siteUrl).href);
+const { SHELL, SHELL_ID, HASHES } = await import(new URL('shell-files.js', siteUrl).href);
 const isCode = (u) => /\.(m?js|html|css|webmanifest)$/.test(u);
 const onFirstUse = (u) => u.startsWith('vendor/pdfjs/') || u.startsWith('vendor/harfbuzzjs/') || u === 'vendor/marked.min.js' || /^assets\/(engine|render-thread|render-worker|glyph-worker|decode-worker)-[\w-]+\.js$/.test(u);
 const BOOT = SHELL.filter((u) => isCode(u) && !onFirstUse(u));
@@ -84,8 +84,8 @@ async function worker(fetch, { before = null } = {}) {
   return { listeners, caches: globalThis.caches, took };
 }
 // The worker in charge as another worker sees it: one of this release's kind answers whether its pages
-// can be asked (its own message listener, `answers`); 1.3's has no answer.
-const beforeWorker = (answers) => ({ postMessage(data, ports) { if (answers) answers({ data, ports, waitUntil() {} }); } });
+// can be asked (its own message listener, `answers`); 1.3's has no answer. `kind`: what its address ends with.
+const beforeWorker = (answers, kind = '') => ({ scriptURL: `${ORIGIN}/sw.js${kind}`, postMessage(data, ports) { if (answers) answers({ data, ports, waitUntil() {} }); } });
 const dispatch = (listener, event) => new Promise((resolve, reject) => {
   const waited = [];
   listener({ ...event, waitUntil: (p) => waited.push(p) });
@@ -194,6 +194,13 @@ test('a new worker waits where the release in charge has pages that can be asked
   assert.equal(sw.took.length, 1, 'Update: it takes over');
 });
 
+test('after a worker of the other kind (the site\'s library moved), one of the same release takes over at once', async () => {
+  const older = await worker(server().fetch);
+  const sw = await worker(server().fetch, { before: beforeWorker((event) => older.listeners.message(event), '?library=desktop') });
+  await install(sw);
+  assert.equal(sw.took.length, 1);
+});
+
 test('a new worker takes over at once where the release in charge has no answer (1.3), or there is none', async () => {
   const started = Date.now();
   const after13 = await worker(server().fetch, { before: beforeWorker(null) });
@@ -214,5 +221,5 @@ test('the worker in charge says its pages can be asked', async () => {
     channel.port1.onmessage = (e) => { channel.port1.close(); resolve(e.data); };
     sw.listeners.message({ data: { __shioriPagesAsk: true }, ports: [channel.port2], waitUntil() {} });
   });
-  assert.deepEqual(answered, { pagesAsk: true });
+  assert.deepEqual(answered, { pagesAsk: true, release: SHELL_ID });
 });

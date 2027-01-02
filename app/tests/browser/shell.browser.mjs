@@ -340,6 +340,54 @@ test('a newer release waits while pages of this one are open: each shows the not
   assert.deepEqual(page.problems, []);
 });
 
+// A site whose library moves to Shiori Desktop has a worker of another kind (sw.js?library=desktop, boot-core.js).
+// Of this release, it takes over by itself: its files are the same. Of a newer one, it waits like any other, and
+// the pages say so (found on a phone, 2027-01-02: it waited with no notice, and the site stayed on the old release).
+test('the library moved to Shiori Desktop: its worker takes over with no notice, and a newer one still shows the notice', async (t) => {
+  if (!browser) { t.skip('Chrome not found (set CHROME_PATH)'); return; }
+  const http = await import('node:http');
+  const { LOCALES } = await import('../../js/locales.js');
+  const { SHELL_ID } = await import(pathToFileURL(join(builtSite(), 'shell-files.js')).href);
+  const site = await startServer();
+  let next = false;
+  const front = http.createServer((req, res) => {
+    if (next && new URL(req.url, 'http://x').pathname === '/sw.js') {
+      readFile(join(builtSite(), 'sw.js'), 'utf8').then((body) => res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-cache' })
+        .end(body.replaceAll(SHELL_ID, `${SHELL_ID}-next`)));
+      return;
+    }
+    const ask = http.request({ host: '127.0.0.1', port: site.port, path: req.url, method: req.method, headers: req.headers }, (answer) => {
+      res.writeHead(answer.statusCode, answer.headers);
+      answer.pipe(res);
+    });
+    ask.on('error', () => res.writeHead(502).end());
+    req.pipe(ask);
+  });
+  await new Promise((r) => front.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${front.address().port}`;
+  t.after(() => { front.close(); site.server.close(); });
+  const page = await fresh(t, { site: at });
+  const notice = (text) => [...document.querySelectorAll('[data-slot="toast"]')].some((el) => el.textContent.includes(text));
+  const inCharge = async (kind) => { const reg = await navigator.serviceWorker.getRegistration(); return !reg?.waiting && !reg?.installing && reg?.active?.state === 'activated' && reg.active.scriptURL.endsWith(kind) && navigator.serviceWorker.controller?.scriptURL === reg.active.scriptURL; };
+  await page.goto(`${at}/tasks`, { waitUntil: 'load' });
+  await until(page, inCharge, '/sw.js', { what: 'this browser\'s worker in charge', timeout: 30000 });
+
+  await page.evaluate(() => localStorage.setItem('shiori:libraryLocation', JSON.stringify({ kind: 'desktop', url: 'http://127.0.0.1:9', token: 'nobody-there' })));
+  await page.reload({ waitUntil: 'load' });
+  await until(page, inCharge, '/sw.js?library=desktop', { what: 'the desktop library\'s worker in charge', timeout: 30000 });
+  assert.equal(await page.evaluate(notice, LOCALES.en['update.available']), false, 'the same release: nothing to update');
+
+  // Moved back, with a newer release out: the worker of this browser's library is another kind again, and newer.
+  next = true;
+  await page.evaluate(() => localStorage.removeItem('shiori:libraryLocation'));
+  await page.reload({ waitUntil: 'load' });
+  await until(page, notice, LOCALES.en['update.available'], { what: 'the notice', timeout: 30000 });
+  assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).waiting?.state), 'installed', 'it waits for Update');
+  await page.evaluate((label) => { window.before = true; [...document.querySelectorAll('[data-slot="toast"] button')].find((b) => b.textContent.trim() === label).click(); }, LOCALES.en['update.now']);
+  await until(page, async (id) => !window.before && (await caches.keys()).filter((k) => k.includes('-shell-v')).every((k) => k.endsWith(id)), `${SHELL_ID}-next`, { what: 'the newer release in charge', timeout: 30000 });
+  await until(page, inCharge, '/sw.js', { what: 'its worker in charge', timeout: 30000 });
+});
+
 test('the comparison page, not installed, opens with the network and is kept from then on', async (t) => {
   const page = await fresh(t);
   if (!page) return;
