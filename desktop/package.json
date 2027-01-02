@@ -63,6 +63,7 @@
         ]
       }
     ],
+    "afterPack": "scripts/check-package.ts",
     "electronFuses": {
       "enableCookieEncryption": true
     },
